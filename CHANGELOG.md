@@ -7,6 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- Fix selective remap reusing every base map when a change reaches a wrapper a framework injects around every page under a name the wrapper rule did not know: Remix / React Router 7 `root`, SvelteKit `+layout`, Vue/Nuxt `App.vue`, `app.vue` and `layouts/*.vue`, the Vite `main` mount, and Gatsby `gatsby-browser` / `gatsby-ssr`. These now count as wrappers and re-capture everything.
 - Improve forced-state capture performance by sharing a document baseline when it saves work, including stylesheet scopes that fall back to the document. Plan from one element count; if the final baseline check detects drift, discard the pass and retry once with per-target baselines.
 - Avoid redundant head npm installs after cold base capture when checkout, metadata, and hidden-lockfile checks permit reuse. Missing optional packages are allowed only when their folders are absent and OS, CPU, or libc constraints exclude the current platform.
 - Schedule parallel head captures largest-first by base map file size, preserving artifact ordering and explicit serial capture order.
