@@ -487,7 +487,11 @@ export function detectOverlayCandidates({
     const style = getComputedStyle(el);
     return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
   };
-  const textOf = (el: Element): string => (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  // Cut long overlay copy to 120 characters and end it with an ellipsis, so a reviewer can see it was cut.
+  const textOf = (el: Element): string => {
+    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+    return text.length > 120 ? `${text.slice(0, 119)}…` : text;
+  };
   const toastish = (el: Element): boolean => {
     const haystack = [
       el.id,

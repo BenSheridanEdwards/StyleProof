@@ -22,8 +22,11 @@ test('#1142 captureText: false keeps overlay text out of the map', async ({ page
 });
 
 test('#1142 captureText defaults on and keeps overlay text', async ({ page }) => {
-  await page.setContent(HTML);
+  await page.setContent(HTML.replace('Payment of 42 GBP sent', 'Payment sent. '.repeat(12)));
   await page.click('#open');
   const map = await captureStyleMap(page);
   expect(JSON.stringify(map.overlays)).toContain('alice@example.com');
+  const toast = map.overlays?.find((o) => o.role === 'status');
+  expect(toast?.text).toHaveLength(120);
+  expect(toast?.text?.endsWith('…')).toBe(true);
 });
