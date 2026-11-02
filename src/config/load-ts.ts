@@ -275,6 +275,14 @@ function spawnConfigModuleEval(
        });
        const mod = await import(${JSON.stringify(pathToFileURL(filePath).href)}).catch((error) => {
          importError = error;
+         // Imported CommonJS parse failures can follow config side effects. They cannot
+         // be repaired by stripping the config's types, so never evaluate it again.
+         if (error instanceof SyntaxError &&
+             /Cannot use import statement outside a module|Unexpected token ['"]export['"]/.test(error.message) &&
+             !error.stack?.split('\\n', 1)[0]?.startsWith(${JSON.stringify(filePath)} + ':')) {
+           evaluated = true;
+           invalid = NAME + ': could not load — ' + describe(error);
+         }
          throw error;
        });
        evaluated = true;
