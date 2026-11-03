@@ -279,7 +279,8 @@ function spawnConfigModuleEval(
          // be repaired by stripping the config's types, so never evaluate it again.
          if (error instanceof SyntaxError &&
              /Cannot use import statement outside a module|Unexpected token ['"]export['"]/.test(error.message) &&
-             !error.stack?.split('\\n', 1)[0]?.startsWith(${JSON.stringify(filePath)} + ':')) {
+             error.stack?.split('\\n', 1)[0]?.startsWith('/') &&
+             !error.stack.split('\\n', 1)[0]?.startsWith(${JSON.stringify(fs.realpathSync(filePath))} + ':')) {
            evaluated = true;
            invalid = NAME + ': could not load — ' + describe(error);
          }
