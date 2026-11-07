@@ -138,6 +138,37 @@ function locator(image, rects, count) {
   <figcaption>Where: ${count} on the page</figcaption></figure>`;
 }
 
+// Diagnostics: kept apart from the before/after pictures and only rendered when the
+// report.json carries them. "Product-state identity unproven" is a StyleProof bug under
+// investigation, not a normal report state, so it is shown as such with no invented fix.
+const GAP_NAMES = {
+  J1: 'Changed stylesheets that no capture loaded',
+  J2: 'Changed script lines',
+  J3: 'Changed class lists',
+};
+function diagnostics(report) {
+  const notes = [];
+  const unproven = (report.comparability || []).filter((c) => c.status === 'unproven' && c.reason === 'state-identity-missing');
+  if (unproven.length) {
+    notes.push(`<p><strong>Under investigation.</strong> This run flagged “product-state identity unproven” (${unproven.map((c) => `<code>${escape(c.surface)}</code>`).join(', ')}). That flag is a known StyleProof bug under investigation, not a normal result, so this comparison is not yet certified as the same product state. Nothing to do on your side: there is no proven fix yet.</p>`);
+  }
+  if (report.reach && report.reach.complete === false) {
+    const gaps = report.reach.gaps
+      .map((g) => {
+        const name = escape(GAP_NAMES[g.join] || g.join);
+        // A gap whose check is not built has no user-side remedy, whatever the remedy text says.
+        if (g.kind === 'not-built') return `<li>${name}: StyleProof does not check this yet. Nothing to do on your side.</li>`;
+        const remedy = g.remedy.split(';')[0].trim();
+        return /^none yet/i.test(remedy)
+          ? `<li>${name}: not checked, and there is no proven fix yet.</li>`
+          : `<li>${name}: not checked. To check it, ${escape(remedy)}.</li>`;
+      })
+      .join('');
+    notes.push(`<p><strong>Change Reach incomplete.</strong> The changed rule${report.reach.rules.length === 1 ? '' : 's'} reached the captured page, but these were not covered:</p><ul>${gaps}</ul>`);
+  }
+  return notes.length ? `<aside class="diag" aria-label="Diagnostics for this comparison"><p class="diag-title">Diagnostics</p>${notes.join('')}</aside>` : '';
+}
+
 const sections = [];
 
 // S1: card title colour
@@ -157,6 +188,7 @@ const sections = [];
     line: `The titles on all ${names.length} product cards (${names.join(', ')}) change from dark indigo to dark red.`,
     visuals: pair({ beforeImage: shot('main'), afterImage: shot('s1-colour'), beforeRects: b.slice(0, 1), afterRects: a.slice(0, 1), what: 'the first card title' }),
     where: locator(shot('s1-colour'), a, `${a.length} titles`),
+    diag: diagnostics(report),
     css: cssDisclosure([{ ...t, selector: 'h2.card-title' }], report.reach.rules),
   });
 }
@@ -176,6 +208,7 @@ const sections = [];
     line: `All ${after.length} product cards get more space inside, so their content moves in from the edge and each card grows ${grow}px taller.`,
     visuals: pair({ beforeImage: shot('main'), afterImage: shot('s2-spacing'), beforeRects: [before[0].rect], afterRects: [after[0].rect], what: 'the first product card' }),
     where: locator(shot('s2-spacing'), after.map((e) => e.rect), `${after.length} cards`),
+    diag: diagnostics(report),
     css: cssDisclosure([{ ...t, selector: 'article.card' }], report.reach.rules),
   });
 }
@@ -206,6 +239,7 @@ const sections = [];
     line: `On all ${after.length} cards, hovering turns the button red instead of blue and the keyboard focus ring turns green instead of amber. The resting button is unchanged.`,
     visuals,
     where: locator(shot('s3-hover-focus'), after.map((e) => e.rect), `${after.length} buttons`),
+    diag: diagnostics(report),
     css: cssDisclosure(groups, report.reach.rules),
   });
 }
@@ -272,6 +306,13 @@ small { color: var(--muted); }
   vertical-align: -1px; border: 1px solid rgb(0 0 0 / .15); }
 .paths summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 .paths ol { margin: 6px 0 0; padding-left: 20px; font-size: .8rem; overflow-wrap: anywhere; }
+.diag { margin-top: 16px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px;
+  font-size: .85rem; color: var(--muted); }
+.diag p, .diag ul { margin: 0 0 6px; }
+.diag ul { padding-left: 18px; }
+.diag > :last-child { margin-bottom: 0; }
+.diag-title { font-weight: 600; text-transform: uppercase; letter-spacing: .06em; font-size: .72rem; }
+.diag strong { color: var(--ink); }
 footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 @media (max-width: 720px) {
   .head { grid-template-columns: 1fr; }
@@ -294,10 +335,11 @@ ${sections
   <div class="head"><div><h2>${escape(s.title)}</h2><p class="line">${escape(s.line)}</p></div>${s.where}</div>
   ${s.visuals}
   ${s.css}
+  ${s.diag}
 </section>`,
   )
   .join('\n')}
-<footer>Throwaway design preview. Each section is one real fixture pull request (S1 colour, S2 spacing, S3 hover and focus) compared with the fixture app's main branch; screenshots, element boxes and CSS values come from those captures and their report.json. The real reports also say product-state identity is unproven and Change Reach is incomplete.</footer>
+<footer>Throwaway design preview. Each section is one real fixture pull request (S1 colour, S2 spacing, S3 hover and focus) compared with the fixture app's main branch; screenshots, element boxes and CSS values come from those captures and their report.json.</footer>
 </main>
 </body>
 </html>

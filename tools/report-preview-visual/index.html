@@ -60,6 +60,13 @@ small { color: var(--muted); }
   vertical-align: -1px; border: 1px solid rgb(0 0 0 / .15); }
 .paths summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 .paths ol { margin: 6px 0 0; padding-left: 20px; font-size: .8rem; overflow-wrap: anywhere; }
+.diag { margin-top: 16px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px;
+  font-size: .85rem; color: var(--muted); }
+.diag p, .diag ul { margin: 0 0 6px; }
+.diag ul { padding-left: 18px; }
+.diag > :last-child { margin-bottom: 0; }
+.diag-title { font-weight: 600; text-transform: uppercase; letter-spacing: .06em; font-size: .72rem; }
+.diag strong { color: var(--ink); }
 footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 @media (max-width: 720px) {
   .head { grid-template-columns: 1fr; }
@@ -78,25 +85,25 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 </header>
 <section class="change" id="card-title">
   <div class="head"><div><h2>Card titles</h2><p class="line">The titles on all 3 product cards (Lamp, Chair, Rug) change from dark indigo to dark red.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 titles highlighted" class="shot after">
-  <defs><mask id="m633tu0"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="449" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="865" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mt66baq"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="449" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="865" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s1-colour-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m633tu0)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mt66baq)"/>
   <rect class="ring" x="33" y="172" width="382" height="46" rx="6"/><rect class="ring" x="449" y="172" width="382" height="46" rx="6"/><rect class="ring" x="865" y="172" width="382" height="46" rx="6"/>
 </svg>
   <figcaption>Where: 3 titles on the page</figcaption></figure></div>
   <div class="pair">
   <figure><figcaption><span class="side before">Before</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first card title" class="shot before">
-  <defs><mask id="m3ev39d"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="m8yaxfz"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
   <image href="shots/main-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m3ev39d)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m8yaxfz)"/>
   <rect class="ring" x="33" y="172" width="382" height="46" rx="6"/>
 </svg></figure>
   <figure><figcaption><span class="side after">After</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="After: the first card title" class="shot after">
-  <defs><mask id="m24xhfa"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mxhcgei"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s1-colour-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m24xhfa)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mxhcgei)"/>
   <rect class="ring" x="33" y="172" width="382" height="46" rx="6"/>
 </svg></figure>
 </div>
@@ -138,28 +145,29 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
     <details class="paths"><summary>Element paths</summary><ol><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(1) &gt; h2:nth-child(1)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(2) &gt; h2:nth-child(1)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(3) &gt; h2:nth-child(1)</code></li></ol></details>
   </div>
 </details>
+  <aside class="diag" aria-label="Diagnostics for this comparison"><p class="diag-title">Diagnostics</p><p><strong>Under investigation.</strong> This run flagged “product-state identity unproven” (<code>index@1280</code>). That flag is a known StyleProof bug under investigation, not a normal result, so this comparison is not yet certified as the same product state. Nothing to do on your side: there is no proven fix yet.</p><p><strong>Change Reach incomplete.</strong> The changed rule reached the captured page, but these were not covered:</p><ul><li>Changed stylesheets that no capture loaded: StyleProof does not check this yet. Nothing to do on your side.</li><li>Changed script lines: StyleProof does not check this yet. Nothing to do on your side.</li><li>Changed class lists: StyleProof does not check this yet. Nothing to do on your side.</li></ul></aside>
 </section>
 <section class="change" id="card">
   <div class="head"><div><h2>Product cards</h2><p class="line">All 3 product cards get more space inside, so their content moves in from the edge and each card grows 16px taller.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 cards highlighted" class="shot after">
-  <defs><mask id="m931am0"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="432" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="848" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mmjtrju"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="432" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="848" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s2-spacing-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m931am0)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mmjtrju)"/>
   <rect class="ring" x="16" y="155" width="416" height="171" rx="6"/><rect class="ring" x="432" y="155" width="416" height="171" rx="6"/><rect class="ring" x="848" y="155" width="416" height="171" rx="6"/>
 </svg>
   <figcaption>Where: 3 cards on the page</figcaption></figure></div>
   <div class="pair">
   <figure><figcaption><span class="side before">Before</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first product card" class="shot before">
-  <defs><mask id="m7zuhxt"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="155" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mhwdzap"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="155" rx="6" fill="#000"/></mask></defs>
   <image href="shots/main-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m7zuhxt)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mhwdzap)"/>
   <rect class="ring" x="16" y="155" width="416" height="155" rx="6"/>
 </svg></figure>
   <figure><figcaption><span class="side after">After</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="After: the first product card" class="shot after">
-  <defs><mask id="mld8oww"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mh135eq"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s2-spacing-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mld8oww)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mh135eq)"/>
   <rect class="ring" x="16" y="155" width="416" height="171" rx="6"/>
 </svg></figure>
 </div>
@@ -174,43 +182,44 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
     <details class="paths"><summary>Element paths</summary><ol><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(1)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(2)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(3)</code></li></ol></details>
   </div>
 </details>
+  <aside class="diag" aria-label="Diagnostics for this comparison"><p class="diag-title">Diagnostics</p><p><strong>Under investigation.</strong> This run flagged “product-state identity unproven” (<code>index@1280</code>). That flag is a known StyleProof bug under investigation, not a normal result, so this comparison is not yet certified as the same product state. Nothing to do on your side: there is no proven fix yet.</p><p><strong>Change Reach incomplete.</strong> The changed rule reached the captured page, but these were not covered:</p><ul><li>Changed stylesheets that no capture loaded: StyleProof does not check this yet. Nothing to do on your side.</li><li>Changed script lines: StyleProof does not check this yet. Nothing to do on your side.</li><li>Changed class lists: StyleProof does not check this yet. Nothing to do on your side.</li></ul></aside>
 </section>
 <section class="change" id="btn">
   <div class="head"><div><h2>Add to basket buttons</h2><p class="line">On all 3 cards, hovering turns the button red instead of blue and the keyboard focus ring turns green instead of amber. The resting button is unchanged.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 buttons highlighted" class="shot after">
-  <defs><mask id="mz4dwen"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="449" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="865" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="m9vli7u"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="449" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="865" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s3-hover-focus-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mz4dwen)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m9vli7u)"/>
   <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/><rect class="ring" x="449" y="246" width="126" height="47" rx="6"/><rect class="ring" x="865" y="246" width="126" height="47" rx="6"/>
 </svg>
   <figcaption>Where: 3 buttons on the page</figcaption></figure></div>
   <div class="pair">
   <figure><figcaption><span class="side before">Before</span><span class="state">while hovered</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first Add to basket button while hovered" class="shot before">
-  <defs><mask id="mj5fphr"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mky6wxv"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
   <image href="shots/main-hover.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mj5fphr)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mky6wxv)"/>
   <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
 </svg></figure>
   <figure><figcaption><span class="side after">After</span><span class="state">while hovered</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="After: the first Add to basket button while hovered" class="shot after">
-  <defs><mask id="mkfl1rn"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mti4sg4"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s3-hover-focus-hover.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mkfl1rn)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mti4sg4)"/>
   <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
 </svg></figure>
 </div><div class="pair">
   <figure><figcaption><span class="side before">Before</span><span class="state">while focused</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first Add to basket button while focused" class="shot before">
-  <defs><mask id="mkuswdm"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mm999hv"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
   <image href="shots/main-focus.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mkuswdm)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mm999hv)"/>
   <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
 </svg></figure>
   <figure><figcaption><span class="side after">After</span><span class="state">while focused</span></figcaption>
     <svg viewBox="12 151 424 179" role="img" aria-label="After: the first Add to basket button while focused" class="shot after">
-  <defs><mask id="m7qf3pp"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mzjng8n"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s3-hover-focus-focus.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m7qf3pp)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mzjng8n)"/>
   <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
 </svg></figure>
 </div>
@@ -228,8 +237,9 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
     <details class="paths"><summary>Element paths</summary><ol><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(1) &gt; button:nth-child(3)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(2) &gt; button:nth-child(3)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(3) &gt; button:nth-child(3)</code></li></ol></details>
   </div>
 </details>
+  <aside class="diag" aria-label="Diagnostics for this comparison"><p class="diag-title">Diagnostics</p><p><strong>Under investigation.</strong> This run flagged “product-state identity unproven” (<code>index@1280</code>). That flag is a known StyleProof bug under investigation, not a normal result, so this comparison is not yet certified as the same product state. Nothing to do on your side: there is no proven fix yet.</p><p><strong>Change Reach incomplete.</strong> The changed rules reached the captured page, but these were not covered:</p><ul><li>Changed stylesheets that no capture loaded: StyleProof does not check this yet. Nothing to do on your side.</li><li>Changed script lines: StyleProof does not check this yet. Nothing to do on your side.</li><li>Changed class lists: StyleProof does not check this yet. Nothing to do on your side.</li></ul></aside>
 </section>
-<footer>Throwaway design preview. Each section is one real fixture pull request (S1 colour, S2 spacing, S3 hover and focus) compared with the fixture app's main branch; screenshots, element boxes and CSS values come from those captures and their report.json. The real reports also say product-state identity is unproven and Change Reach is incomplete.</footer>
+<footer>Throwaway design preview. Each section is one real fixture pull request (S1 colour, S2 spacing, S3 hover and focus) compared with the fixture app's main branch; screenshots, element boxes and CSS values come from those captures and their report.json.</footer>
 </main>
 </body>
 </html>
