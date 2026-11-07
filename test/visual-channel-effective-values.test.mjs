@@ -13,6 +13,7 @@ const alphabet = [
   { name: 'blob', value: '(blob URL; not compared)' },
   { name: 'unset', value: '' },
   { name: 'unproven', value: 'A', unproven: true },
+  { name: 'gone', value: '(gone)', known: true },
 ];
 const target = 'body > button';
 const props = (prop, entry) => (entry.value === undefined ? {} : { [prop]: entry.value });
@@ -83,7 +84,9 @@ for (const pseudo of ['', '::before', '::marker'])
   for (const layer of [undefined, ...STATE_LAYER_NAMES])
     test(`effective channel oracle independently checks ${pseudo || 'element'} ${layer || 'rest'}`, () => {
       let pairs = 0,
-        failures = 0;
+        failures = 0,
+        legacyPairs = 0,
+        legacyFailures = 0;
       const samples = [];
       for (const prop of ['animation keyframes (pulse)', 'img currentSrc'])
         for (const restA of alphabet)
@@ -91,8 +94,11 @@ for (const pseudo of ['', '::before', '::marker'])
             for (const stateA of layer ? alphabet : [undefined])
               for (const stateB of layer ? alphabet : [undefined]) {
                 const { actual, expected } = checkPair(prop, restA, restB, stateA, stateB, pseudo, layer);
+                const legacy = ![restA, restB, stateA, stateB].some((entry) => entry?.name === 'gone');
+                if (legacy) legacyPairs++;
                 if (JSON.stringify(actual) !== JSON.stringify(expected)) {
                   failures++;
+                  if (legacy) legacyFailures++;
                   if (samples.length < 3)
                     samples.push({
                       prop,
@@ -106,8 +112,12 @@ for (const pseudo of ['', '::before', '::marker'])
                 }
                 pairs++;
               }
-      console.log(JSON.stringify({ pseudo, layer: layer ?? 'rest', pairs, failures, samples }));
-      assert.equal(pairs, layer ? 4802 : 98);
+      console.log(
+        JSON.stringify({ pseudo, layer: layer ?? 'rest', pairs, failures, legacyPairs, legacyFailures, samples }),
+      );
+      assert.equal(pairs, layer ? 8192 : 128);
+      assert.equal(legacyPairs, layer ? 4802 : 98);
+      assert.equal(legacyFailures, 0);
       assert.equal(failures, 0, JSON.stringify(samples));
     });
 

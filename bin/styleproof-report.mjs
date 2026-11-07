@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Visual diff report: side-by-side before/after crops of every changed region plus
 // the exact property changes, as markdown ready for a PR comment.
-// Exit 0 = no changes, 1 = report generated, 2 = usage error.
+// Exit 0 = no changes, 1 = changes or incomplete evidence, 2 = usage error.
 import fs from 'node:fs';
 import { generateStyleMapReport } from '../dist/report.js';
 import { renderArtifactHtml } from '../dist/report/html.js';
@@ -38,7 +38,10 @@ const cli = defineCli({
     },
   },
   notes: [
-    'exit: 0 no changes, 1 report generated, 2 usage error.',
+    'exit: 0 no changes, 1 changes or incomplete evidence, 2 usage error.',
+    'Opted-in captures exit 1 for incomplete channel evidence even with zero findings.',
+    'This includes one-sided opt-in, a base map captured before opting in, or base/head channel-confidence differences.',
+    'Comparisons of maps without channels are unaffected.',
     'Capture dirs read <key>@<width>.json[.gz]; other JSON is ignored.',
   ],
 });

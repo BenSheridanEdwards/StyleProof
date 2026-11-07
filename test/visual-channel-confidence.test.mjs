@@ -49,8 +49,8 @@ test('a one-sided state channel without comparable resting evidence is not a cha
 });
 
 test('generated channel confidence pairs obey the same rule at every property layer', () => {
-  const alphabet = ['A', 'B', unknown, undefined, blob, ''];
-  const known = (v) => v === 'A' || v === 'B';
+  const alphabet = ['A', 'B', unknown, undefined, blob, '', '(gone)'];
+  const known = (v) => v === 'A' || v === 'B' || v === '(gone)';
   let pairs = 0;
   for (const prop of [keyframe, 'img currentSrc'])
     for (const pseudo of ['', '::before', '::marker'])
@@ -83,7 +83,54 @@ test('generated channel confidence pairs obey the same rule at every property la
               assert.equal(result.visualChannels.limits.length, expectedMissing);
               pairs++;
             }
-  assert.equal(pairs, 7776);
+  assert.equal(pairs, 14406);
+});
+
+test('channel markers distinguish proven absence from unavailable evidence', () => {
+  for (const prop of [keyframe, 'img currentSrc']) {
+    const known = prop === keyframe ? ['(gone)', '(no @keyframes)'] : ['(gone)', '(no source)'];
+    for (const value of known) {
+      assert.deepEqual(channels.compareChannelValues(prop, value, value), {
+        status: 'compared',
+        before: value,
+        after: value,
+        different: false,
+      });
+      assert.equal(channels.compareChannelValues(prop, value, 'A').different, true);
+      assert.equal(channels.compareChannelValues(prop, value, unknown).status, 'not-compared');
+      assert.equal(
+        channels.compareChannelValues(prop, value, value, undefined, undefined, false).status,
+        'not-compared',
+      );
+    }
+    for (const value of [
+      undefined,
+      '',
+      unknown,
+      blob,
+      '(unset)',
+      '(state does not change it)',
+      '(state no longer changes it)',
+    ])
+      assert.equal(channels.compareChannelValues(prop, value, 'A', value, 'A').status, 'not-compared');
+    assert.equal(channels.compareChannelValues(prop, '(gone)', undefined, 'A', 'A').different, true);
+  }
+});
+
+test('report help documents opted-in incomplete-channel exits without findings', () => {
+  const env = { ...process.env };
+  delete env.GH_TOKEN;
+  const result = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL('../bin/styleproof-report.mjs', import.meta.url)), '--help'],
+    { encoding: 'utf8', env },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /exit: 0 no changes, 1 changes or incomplete evidence, 2 usage error/i);
+  assert.match(result.stdout, /opted-in captures.*exit 1.*zero findings/i);
+  assert.match(result.stdout, /base map captured before opting in/i);
+  assert.match(result.stdout, /base\/head.*confidence/i);
+  assert.match(result.stdout, /maps without channels are unaffected/i);
 });
 
 test('the central decision treats absent, unproven and non-comparable values as limits', () => {

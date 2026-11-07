@@ -1494,7 +1494,9 @@ Channel comparison uses confidence-aware effective values at every element, pseu
 and forced-state target. A missing state delta falls back to that target's resting
 value. A finding occurs exactly when both effective values are known and comparable
 and differ. Unknown rest does not veto a present known state value. An absent state
-delta still inherits that side's resting value and confidence. Missing evidence,
+delta still inherits that side's resting value and confidence. `(gone)` is known:
+a completed forced-state read proved the channel absent. It compares with another
+proven absence or a known body. Missing evidence,
 unknown models, unloaded/blob image sources, unproven
 capture, volatile targets and incomplete state sweeps are never changes or clean
 channel evidence. `diffStyleMapsWithEvidence` returns findings plus the counted
@@ -1506,7 +1508,9 @@ self-check; skipping a diff is not a determinism proof.
 
 `styleproof-diff` and `styleproof-report` exit 1 on incomplete channel evidence,
 even with zero findings. This applies to opted-in captures, including comparisons
-where only one side opted in. Comparisons of maps without channels are unaffected.
+where only one side opted in. A base map captured before opting in, or a base/head
+difference in channel confidence, also exits 1. Comparisons of maps without
+channels are unaffected.
 
 A read-only CDP matched-rule check verifies the engine's source against the CSSOM
 winner. The CSSOM name/layer index respects applying media/supports, normal cascade
@@ -2343,7 +2347,12 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 | `--include-layout-noise`   | off                 | Keep size/position-derived longhands (`height`, `width`, `transform-origin`, `top`, …) that a reflow changes up the whole ancestor chain.    |
 | `--include-content`        | off                 | Render the advisory content layer; needs captures taken with `captureText` on (the default); never affects the check.                        |
 
-`styleproof-report` exits `0` when there are no changes, `1` when a report was generated, and `2` on a usage error.
+`styleproof-report` exits `0` when there are no changes and no blocking evidence gaps,
+`1` for changes or blocking evidence gaps, and `2` on a usage error.
+For opted-in captures, both `styleproof-diff` and `styleproof-report` exit `1` on
+incomplete channel evidence even with zero findings. This includes one-sided
+opt-in, a base map captured before opting in, or a base/head difference in channel
+confidence. Comparisons of maps without channels are unaffected.
 
 `styleproof-capture` (`styleproof crawl`) — see the bullet above and [Match a design pixel-for-pixel](#match-a-design-pixel-for-pixel).
 

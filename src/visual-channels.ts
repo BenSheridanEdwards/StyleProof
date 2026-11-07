@@ -37,7 +37,6 @@ export function compareChannelValues(
     ![
       '(keyframes unknown; not compared)',
       '(blob URL; not compared)',
-      '(gone)',
       '(unset)',
       '(state does not change it)',
       '(state no longer changes it)',
