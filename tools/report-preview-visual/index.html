@@ -4,51 +4,72 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>StyleProof report preview</title>
+<script>
+(() => {
+  const root = document.documentElement;
+  const fromUrl = new URLSearchParams(location.search).get('theme');
+  let saved = null;
+  try { saved = localStorage.getItem('styleproof-preview-theme'); } catch {}
+  const apply = (theme) => {
+    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme; else delete root.dataset.theme;
+    document.querySelectorAll('[data-set-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.setTheme === (theme || 'auto'))));
+  };
+  apply(fromUrl || saved || 'auto');
+  addEventListener('DOMContentLoaded', () => {
+    apply(root.dataset.theme || 'auto');
+    document.querySelectorAll('[data-set-theme]').forEach((b) => b.addEventListener('click', () => {
+      apply(b.dataset.setTheme);
+      try { localStorage.setItem('styleproof-preview-theme', b.dataset.setTheme); } catch {}
+    }));
+  });
+})();
+</script>
 <style>
-:root {
-  color-scheme: light dark;
-  --bg: #f6f7f9; --panel: #fff; --ink: #14171c; --muted: #5b6370; --line: #dde1e7;
-  --before: #8a5a00; --before-bg: #fff3d6; --after: #0b6b3a; --after-bg: #dcf5e6;
-  --ring: #e0119d; --dim: rgb(255 255 255 / .55);
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038;
-    --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --dim: rgb(255 255 255 / .5); }
-}
+
+:root { color-scheme: light; --bg: #f6f7f9; --panel: #fff; --ink: #14171c; --muted: #535b67; --line: #d5dae1; --link: #0b57c2; --focus: #0b57c2; --before: #7a4f00; --before-bg: #fff3d6; --after: #0a6436; --after-bg: #dcf5e6; --ring: #e0119d; --dim: rgb(255 255 255 / .55); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038; --link: #8ab4ff; --focus: #8ab4ff; --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --ring: #e0119d; --dim: rgb(255 255 255 / .5); } }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038; --link: #8ab4ff; --focus: #8ab4ff; --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --ring: #e0119d; --dim: rgb(255 255 255 / .5); }
+
+.theme { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.theme button { font: inherit; font-size: .85rem; padding: 4px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.theme button + button { border-left: 1px solid var(--line); }
+.theme button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.theme button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--link); }
 main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
-header.top h1 { font-size: 1.25rem; margin: 0 0 4px; }
-header.top p { margin: 0; color: var(--muted); }
-nav.toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; padding: 0; list-style: none; }
-nav.toc a { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px;
-  color: inherit; text-decoration: none; background: var(--panel); font-size: .9rem; }
-section.change { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-  padding: 20px; margin-top: 20px; }
+.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+header.top h1 { font-size: 1.25rem; margin: 0; }
+header.top p.summary { margin: 4px 0 0; color: var(--muted); }
+nav.toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
+nav.toc a { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: inherit; text-decoration: none; background: var(--panel); font-size: .9rem; }
+section.change, section.coverage { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-top: 20px; }
 .head { display: grid; grid-template-columns: 1fr minmax(160px, 240px); gap: 16px; align-items: start; }
-.head h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.head h2, .coverage h2 { margin: 0 0 4px; font-size: 1.15rem; }
 .head p.line { margin: 0; font-size: 1.05rem; }
-.where { margin: 0; }
+.coverage ul { margin: 8px 0 0; padding-left: 20px; }
+.coverage li + li { margin-top: 4px; }
+figure { margin: 0; }
 .where figcaption { font-size: .8rem; color: var(--muted); margin-top: 4px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
-figure { margin: 0; }
 .pair figcaption { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
-.side { font-weight: 700; font-size: .8rem; letter-spacing: .06em; text-transform: uppercase;
-  padding: 2px 10px; border-radius: 6px; }
+.side { font-weight: 700; font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; padding: 2px 10px; border-radius: 6px; }
 .side.before { background: var(--before-bg); color: var(--before); }
 .side.after { background: var(--after-bg); color: var(--after); }
 .state { font-size: .85rem; color: var(--muted); }
-.shot { display: block; width: 100%; height: auto; border-radius: 8px; border: 2px solid var(--line); background: #fff; }
+.shot, .map { display: block; width: 100%; height: auto; border-radius: 8px; border: 2px solid var(--line); background: #fff; }
 .shot.before { border-color: color-mix(in srgb, var(--before) 45%, transparent); }
 .shot.after { border-color: color-mix(in srgb, var(--after) 45%, transparent); }
-svg .dim { fill: var(--dim); }
-svg .ring { fill: none; stroke: var(--ring); stroke-width: 3; vector-effect: non-scaling-stroke; }
-.where svg.shot { border-width: 1px; }
-details.css { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
-details.css > summary { cursor: pointer; font-weight: 600; color: var(--muted); width: fit-content; }
-details.css > summary:hover { color: var(--ink); }
-.css-body { margin-top: 12px; overflow-x: auto; }
+.map { border-width: 1px; }
+.map .dim { fill: var(--dim); }
+.map .ring { fill: none; stroke: var(--ring); stroke-width: 3; vector-effect: non-scaling-stroke; }
+details.more { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+details.more + details.more { margin-top: 0; border-top: 0; }
+details.more > summary { cursor: pointer; font-weight: 600; color: var(--muted); width: fit-content; }
+details.more > summary:hover { color: var(--ink); }
+summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.more-body { margin-top: 12px; overflow-x: auto; }
 .selector { margin: 0 0 8px; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 table { border-collapse: collapse; width: 100%; margin-bottom: 12px; font-size: .9rem; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
@@ -56,20 +77,18 @@ th { color: var(--muted); font-weight: 600; }
 tr.follower td { color: var(--muted); font-size: .85rem; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
 small { color: var(--muted); }
-.sw { display: inline-block; width: .9em; height: .9em; border-radius: 3px; margin-right: 6px;
-  vertical-align: -1px; border: 1px solid rgb(0 0 0 / .15); }
+.sw { display: inline-block; width: .9em; height: .9em; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid rgb(127 127 127 / .5); }
 .paths summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 .paths ol { margin: 6px 0 0; padding-left: 20px; font-size: .8rem; overflow-wrap: anywhere; }
-.banner { margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; font-size: .9rem;
-  background: var(--before-bg); color: var(--ink); border: 1px solid color-mix(in srgb, var(--before) 35%, transparent); }
-details.run-details { margin-top: 32px; }
-details.run-details > summary { cursor: pointer; color: var(--muted); font-weight: 600; width: fit-content; }
+.banner { margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; font-size: .9rem; background: var(--before-bg); color: var(--ink); border: 1px solid color-mix(in srgb, var(--before) 35%, transparent); }
+details.run-details { margin-top: 32px; border-top: 0; }
+.run-details td { font-size: .85rem; overflow-wrap: anywhere; }
 footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 @media (max-width: 720px) {
   .head { grid-template-columns: 1fr; }
   .where { max-width: 320px; }
   .pair { grid-template-columns: 1fr; gap: 12px; }
-  section.change { padding: 16px; }
+  section.change, section.coverage { padding: 16px; }
 }
 </style>
 </head>
@@ -77,127 +96,109 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 <main>
 <header class="top">
   <p class="banner" role="note"><strong>Design preview, not shipped.</strong> Built from real fixture captures. It does not certify these changes.</p>
-  <h1>StyleProof report</h1>
-  <p>3 changes to review on <strong>index</strong> at 1280px wide.</p>
-  <nav class="toc" aria-label="Changes"><a href="#card-title">Card titles</a><a href="#card">Product cards</a><a href="#btn">Add to basket buttons</a></nav>
+  <div class="topbar"><h1>StyleProof report</h1><div class="theme" role="group" aria-label="Colour theme"><button type="button" data-set-theme="auto" aria-pressed="false">Auto</button><button type="button" data-set-theme="light" aria-pressed="false">Light</button><button type="button" data-set-theme="dark" aria-pressed="false">Dark</button></div></div>
+  <p class="summary">3 changes to review on index at 1280px wide: 9 elements, 4 changed CSS rules.</p>
+  <nav class="toc" aria-label="Changes"><a href="#card-titles">Card titles</a><a href="#product-cards">Product cards</a><a href="#add-to-basket-buttons">Add to basket buttons</a></nav>
 </header>
-<section class="change" id="card-title">
-  <div class="head"><div><h2>Card titles</h2><p class="line">The titles on all 3 product cards (Lamp, Chair, Rug) change from dark indigo to dark red.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 titles highlighted" class="shot after">
-  <defs><mask id="mn18s6x"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="449" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="865" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/s1-colour-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mn18s6x)"/>
-  <rect class="ring" x="33" y="172" width="382" height="46" rx="6"/><rect class="ring" x="449" y="172" width="382" height="46" rx="6"/><rect class="ring" x="865" y="172" width="382" height="46" rx="6"/>
-</svg>
-  <figcaption>Where: 3 titles on the page</figcaption></figure></div>
+<section class="change" id="card-titles">
+  <div class="head">
+    <div><h2>Card titles</h2><p class="line">The titles on all 3 product cards (Lamp, Chair, Rug) change from dark indigo to dark red.</p></div>
+    <figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 titles highlighted" class="map">
+  <defs><mask id="mask-Where-on-the-page-3-titles-highlighted"><rect width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="449" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="865" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
+  <image href="shots/s1-colour-rest.png" width="1280" height="800"/>
+  <rect class="dim" width="1280" height="800" mask="url(#mask-Where-on-the-page-3-titles-highlighted)"/><rect class="ring" x="33" y="172" width="382" height="46" rx="6"/><rect class="ring" x="449" y="172" width="382" height="46" rx="6"/><rect class="ring" x="865" y="172" width="382" height="46" rx="6"/>
+</svg><figcaption>Where: 3 titles on the page</figcaption></figure>
+  </div>
   <div class="pair">
-  <figure><figcaption><span class="side before">Before</span></figcaption>
-    <img class="shot before" src="shots/clean/main-rest-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first card title"></figure>
-  <figure><figcaption><span class="side after">After</span></figcaption>
-    <img class="shot after" src="shots/clean/s1-colour-rest-crop-12-151-424x179.png" width="424" height="179" alt="After: the first card title"></figure>
+  <figure><figcaption><span class="side before">Before</span></figcaption><img class="shot before" src="shots/clean/main-rest-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first card title"></figure>
+  <figure><figcaption><span class="side after">After</span></figcaption><img class="shot after" src="shots/clean/s1-colour-rest-crop-12-151-424x179.png" width="424" height="179" alt="After: the first card title"></figure>
 </div>
-  <details class="css">
-  <summary>Show the CSS</summary>
-  <div class="css-body">
+  <details class="more css"><summary>Show the CSS</summary><div class="more-body">
     <p class="selector"><code>h2.card-title</code> · 3 elements · changed rule <code>.card-title</code> in <code>/styles.css</code></p>
-    <table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr>
-  <td><code>color</code></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr>
-  <td><code>border-color</code><small> (8 longhands)</small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>caret-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>column-rule-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>outline-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>row-rule-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>text-decoration-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>text-emphasis-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>-webkit-text-fill-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower">
-  <td><code>-webkit-text-stroke-color</code><small> follows <code>color</code></small></td>
-  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td>
-  <td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr></tbody></table>
+    <table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr><td><code>color</code></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr><td><code>border-color</code> <small>(8 longhands)</small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>caret-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>column-rule-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>outline-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>row-rule-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>text-decoration-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>text-emphasis-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>-webkit-text-fill-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr><tr class="follower"><td><code>-webkit-text-stroke-color</code> <small>follows <code>color</code></small></td>
+  <td><i class="sw" style="background:rgb(30, 60, 120)"></i><code>#1e3c78</code></td><td><i class="sw" style="background:rgb(150, 30, 60)"></i><code>#961e3c</code></td></tr></tbody></table>
     <details class="paths"><summary>Element paths</summary><ol><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(1) &gt; h2:nth-child(1)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(2) &gt; h2:nth-child(1)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(3) &gt; h2:nth-child(1)</code></li></ol></details>
-  </div>
-</details>
+  </div></details>
+  <details class="more pages"><summary>Show the whole page</summary><div class="more-body"><div class="pair full">
+  <figure><figcaption><span class="side before">Before</span><span class="state">whole page</span></figcaption><img class="shot before" loading="lazy" src="shots/main-rest.png" width="1280" height="800" alt="Before: the whole index page"></figure>
+  <figure><figcaption><span class="side after">After</span><span class="state">whole page</span></figcaption><img class="shot after" loading="lazy" src="shots/s1-colour-rest.png" width="1280" height="800" alt="After: the whole index page"></figure>
+</div></div></details>
 </section>
-<section class="change" id="card">
-  <div class="head"><div><h2>Product cards</h2><p class="line">All 3 product cards get more space inside, so their content moves in from the edge and each card grows 16px taller.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 cards highlighted" class="shot after">
-  <defs><mask id="mixgurb"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="432" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="848" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/s2-spacing-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mixgurb)"/>
-  <rect class="ring" x="16" y="155" width="416" height="171" rx="6"/><rect class="ring" x="432" y="155" width="416" height="171" rx="6"/><rect class="ring" x="848" y="155" width="416" height="171" rx="6"/>
-</svg>
-  <figcaption>Where: 3 cards on the page</figcaption></figure></div>
+<section class="change" id="product-cards">
+  <div class="head">
+    <div><h2>Product cards</h2><p class="line">All 3 product cards get more space inside, so their content moves in from the edge and each card grows 16px taller.</p></div>
+    <figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 cards highlighted" class="map">
+  <defs><mask id="mask-Where-on-the-page-3-cards-highlighted"><rect width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="432" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="848" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
+  <image href="shots/s2-spacing-rest.png" width="1280" height="800"/>
+  <rect class="dim" width="1280" height="800" mask="url(#mask-Where-on-the-page-3-cards-highlighted)"/><rect class="ring" x="16" y="155" width="416" height="171" rx="6"/><rect class="ring" x="432" y="155" width="416" height="171" rx="6"/><rect class="ring" x="848" y="155" width="416" height="171" rx="6"/>
+</svg><figcaption>Where: 3 cards on the page</figcaption></figure>
+  </div>
   <div class="pair">
-  <figure><figcaption><span class="side before">Before</span></figcaption>
-    <img class="shot before" src="shots/clean/main-rest-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first product card"></figure>
-  <figure><figcaption><span class="side after">After</span></figcaption>
-    <img class="shot after" src="shots/clean/s2-spacing-rest-crop-12-151-424x179.png" width="424" height="179" alt="After: the first product card"></figure>
+  <figure><figcaption><span class="side before">Before</span></figcaption><img class="shot before" src="shots/clean/main-rest-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first product card"></figure>
+  <figure><figcaption><span class="side after">After</span></figcaption><img class="shot after" src="shots/clean/s2-spacing-rest-crop-12-151-424x179.png" width="424" height="179" alt="After: the first product card"></figure>
 </div>
-  <details class="css">
-  <summary>Show the CSS</summary>
-  <div class="css-body">
+  <details class="more css"><summary>Show the CSS</summary><div class="more-body">
     <p class="selector"><code>article.card</code> · 3 elements · changed rule <code>.card</code> in <code>/styles.css</code></p>
-    <table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr>
-  <td><code>padding</code><small> (8 longhands)</small></td>
-  <td><code>16px</code></td>
-  <td><code>24px</code></td></tr></tbody></table>
+    <table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr><td><code>padding</code> <small>(8 longhands)</small></td>
+  <td><code>16px</code></td><td><code>24px</code></td></tr></tbody></table>
     <details class="paths"><summary>Element paths</summary><ol><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(1)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(2)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(3)</code></li></ol></details>
-  </div>
-</details>
+  </div></details>
+  <details class="more pages"><summary>Show the whole page</summary><div class="more-body"><div class="pair full">
+  <figure><figcaption><span class="side before">Before</span><span class="state">whole page</span></figcaption><img class="shot before" loading="lazy" src="shots/main-rest.png" width="1280" height="800" alt="Before: the whole index page"></figure>
+  <figure><figcaption><span class="side after">After</span><span class="state">whole page</span></figcaption><img class="shot after" loading="lazy" src="shots/s2-spacing-rest.png" width="1280" height="800" alt="After: the whole index page"></figure>
+</div></div></details>
 </section>
-<section class="change" id="btn">
-  <div class="head"><div><h2>Add to basket buttons</h2><p class="line">On all 3 cards, hovering turns the button red instead of blue and the keyboard focus ring turns green instead of amber. The resting button is unchanged.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 buttons highlighted" class="shot after">
-  <defs><mask id="m6p5jda"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="449" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="865" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/s3-hover-focus-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m6p5jda)"/>
-  <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/><rect class="ring" x="449" y="246" width="126" height="47" rx="6"/><rect class="ring" x="865" y="246" width="126" height="47" rx="6"/>
-</svg>
-  <figcaption>Where: 3 buttons on the page</figcaption></figure></div>
+<section class="change" id="add-to-basket-buttons">
+  <div class="head">
+    <div><h2>Add to basket buttons</h2><p class="line">On all 3 cards, hovering turns the button red instead of blue and the keyboard focus ring turns green instead of amber. The resting button is unchanged.</p></div>
+    <figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 buttons highlighted" class="map">
+  <defs><mask id="mask-Where-on-the-page-3-buttons-highlighted"><rect width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="449" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="865" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
+  <image href="shots/s3-hover-focus-rest.png" width="1280" height="800"/>
+  <rect class="dim" width="1280" height="800" mask="url(#mask-Where-on-the-page-3-buttons-highlighted)"/><rect class="ring" x="33" y="246" width="126" height="47" rx="6"/><rect class="ring" x="449" y="246" width="126" height="47" rx="6"/><rect class="ring" x="865" y="246" width="126" height="47" rx="6"/>
+</svg><figcaption>Where: 3 buttons on the page</figcaption></figure>
+  </div>
   <div class="pair">
-  <figure><figcaption><span class="side before">Before</span><span class="state">while hovered</span></figcaption>
-    <img class="shot before" src="shots/clean/main-hover-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first Add to basket button while hovered"></figure>
-  <figure><figcaption><span class="side after">After</span><span class="state">while hovered</span></figcaption>
-    <img class="shot after" src="shots/clean/s3-hover-focus-hover-crop-12-151-424x179.png" width="424" height="179" alt="After: the first Add to basket button while hovered"></figure>
+  <figure><figcaption><span class="side before">Before</span><span class="state">while hovered</span></figcaption><img class="shot before" src="shots/clean/main-hover-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first Add to basket button while hovered"></figure>
+  <figure><figcaption><span class="side after">After</span><span class="state">while hovered</span></figcaption><img class="shot after" src="shots/clean/s3-hover-focus-hover-crop-12-151-424x179.png" width="424" height="179" alt="After: the first Add to basket button while hovered"></figure>
 </div><div class="pair">
-  <figure><figcaption><span class="side before">Before</span><span class="state">while focused</span></figcaption>
-    <img class="shot before" src="shots/clean/main-focus-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first Add to basket button while focused"></figure>
-  <figure><figcaption><span class="side after">After</span><span class="state">while focused</span></figcaption>
-    <img class="shot after" src="shots/clean/s3-hover-focus-focus-crop-12-151-424x179.png" width="424" height="179" alt="After: the first Add to basket button while focused"></figure>
+  <figure><figcaption><span class="side before">Before</span><span class="state">while focused</span></figcaption><img class="shot before" src="shots/clean/main-focus-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first Add to basket button while focused"></figure>
+  <figure><figcaption><span class="side after">After</span><span class="state">while focused</span></figcaption><img class="shot after" src="shots/clean/s3-hover-focus-focus-crop-12-151-424x179.png" width="424" height="179" alt="After: the first Add to basket button while focused"></figure>
 </div>
-  <details class="css">
-  <summary>Show the CSS</summary>
-  <div class="css-body">
+  <details class="more css"><summary>Show the CSS</summary><div class="more-body">
     <p class="selector"><code>button.btn</code> · 3 elements · changed rules <code>.btn:focus-visible</code>, <code>.btn:hover</code> in <code>/styles.css</code></p>
-    <table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr>
-  <td><code>:hover background-color</code></td>
-  <td><i class="sw" style="background:rgb(30, 70, 170)"></i><code>#1e46aa</code></td>
-  <td><i class="sw" style="background:rgb(200, 40, 40)"></i><code>#c82828</code></td></tr><tr>
-  <td><code>:focus outline-color</code></td>
-  <td><i class="sw" style="background:rgb(250, 160, 0)"></i><code>#faa000</code></td>
-  <td><i class="sw" style="background:rgb(0, 160, 80)"></i><code>#00a050</code></td></tr></tbody></table>
+    <table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr><td><code>:hover background-color</code></td>
+  <td><i class="sw" style="background:rgb(30, 70, 170)"></i><code>#1e46aa</code></td><td><i class="sw" style="background:rgb(200, 40, 40)"></i><code>#c82828</code></td></tr><tr><td><code>:focus outline-color</code></td>
+  <td><i class="sw" style="background:rgb(250, 160, 0)"></i><code>#faa000</code></td><td><i class="sw" style="background:rgb(0, 160, 80)"></i><code>#00a050</code></td></tr></tbody></table>
     <details class="paths"><summary>Element paths</summary><ol><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(1) &gt; button:nth-child(3)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(2) &gt; button:nth-child(3)</code></li><li><code>body &gt; main:nth-child(2) &gt; section:nth-child(2) &gt; article:nth-child(3) &gt; button:nth-child(3)</code></li></ol></details>
-  </div>
-</details>
+  </div></details>
+  <details class="more pages"><summary>Show the whole page</summary><div class="more-body"><div class="pair full">
+  <figure><figcaption><span class="side before">Before</span><span class="state">whole page while hovered</span></figcaption><img class="shot before" loading="lazy" src="shots/main-hover.png" width="1280" height="800" alt="Before: the whole index page while hovered"></figure>
+  <figure><figcaption><span class="side after">After</span><span class="state">whole page while hovered</span></figcaption><img class="shot after" loading="lazy" src="shots/s3-hover-focus-hover.png" width="1280" height="800" alt="After: the whole index page while hovered"></figure>
+</div><div class="pair full">
+  <figure><figcaption><span class="side before">Before</span><span class="state">whole page while focused</span></figcaption><img class="shot before" loading="lazy" src="shots/main-focus.png" width="1280" height="800" alt="Before: the whole index page while focused"></figure>
+  <figure><figcaption><span class="side after">After</span><span class="state">whole page while focused</span></figcaption><img class="shot after" loading="lazy" src="shots/s3-hover-focus-focus.png" width="1280" height="800" alt="After: the whole index page while focused"></figure>
+</div></div></details>
 </section>
-<details class="run-details"><summary>Technical run details</summary>
-  <div class="css-body"><table><thead><tr><th>Run</th><th>Check</th><th>Status</th><th>Recorded reason</th></tr></thead><tbody><tr><td>s1-colour</td><td>reach <code>J1</code> (not-built)</td><td><code>unknown</code></td><td>changed stylesheets no capture served: StyleProof does not yet join the pull request's changed stylesheets with the sheets captures served, so a lazy route's or code-split chunk's changed CSS is not listed here</td></tr><tr><td>s1-colour</td><td>reach <code>J2</code> (not-built)</td><td><code>unmeasured</code></td><td>script execution is not joined to changed lines yet; navigation-window coverage includes transient loading code</td></tr><tr><td>s1-colour</td><td>reach <code>J3</code> (not-built)</td><td><code>unmeasured</code></td><td>class-list deltas are not recorded yet</td></tr><tr><td>s2-spacing</td><td>reach <code>J1</code> (not-built)</td><td><code>unknown</code></td><td>changed stylesheets no capture served: StyleProof does not yet join the pull request's changed stylesheets with the sheets captures served, so a lazy route's or code-split chunk's changed CSS is not listed here</td></tr><tr><td>s2-spacing</td><td>reach <code>J2</code> (not-built)</td><td><code>unmeasured</code></td><td>script execution is not joined to changed lines yet; navigation-window coverage includes transient loading code</td></tr><tr><td>s2-spacing</td><td>reach <code>J3</code> (not-built)</td><td><code>unmeasured</code></td><td>class-list deltas are not recorded yet</td></tr><tr><td>s3-hover-focus</td><td>reach <code>J1</code> (not-built)</td><td><code>unknown</code></td><td>changed stylesheets no capture served: StyleProof does not yet join the pull request's changed stylesheets with the sheets captures served, so a lazy route's or code-split chunk's changed CSS is not listed here</td></tr><tr><td>s3-hover-focus</td><td>reach <code>J2</code> (not-built)</td><td><code>unmeasured</code></td><td>script execution is not joined to changed lines yet; navigation-window coverage includes transient loading code</td></tr><tr><td>s3-hover-focus</td><td>reach <code>J3</code> (not-built)</td><td><code>unmeasured</code></td><td>class-list deltas are not recorded yet</td></tr></tbody></table></div>
-</details>
-<footer>Throwaway design preview. Each section is one real fixture pull request (S1 colour, S2 spacing, S3 hover and focus) compared with the fixture app's main branch; screenshots, element boxes and CSS values come from those captures and their report.json.</footer>
+<section class="coverage" aria-labelledby="coverage-title">
+  <h2 id="coverage-title">What was captured</h2>
+  <ul>
+    <li>The <strong>index</strong> page at 1280px wide, at rest and in 6 forced states: <code>:hover</code>, <code>:focus</code>, <code>:active</code>, <code>:checked</code>, <code>:disabled</code>, <code>:placeholder-shown</code>.</li>
+    <li>4 changed CSS rules in <code>/styles.css</code>, each matched by elements on the captured page: <a href="#card-titles"><code>.card-title</code></a>, <a href="#product-cards"><code>.card</code></a>, <a href="#add-to-basket-buttons"><code>.btn:focus-visible</code></a>, <a href="#add-to-basket-buttons"><code>.btn:hover</code></a>.</li>
+  </ul>
+</section>
+<details class="more run-details"><summary>Technical run details</summary><div class="more-body">
+  <table><thead><tr><th>Run</th><th>Check</th><th>Status</th><th>Recorded detail</th></tr></thead><tbody><tr><td>s1-colour</td><td>gate mode</td><td><code>certify</code></td><td></td></tr><tr><td>s1-colour</td><td>source binding</td><td><code>unverified</code></td><td>compatibility <code>matched</code>; observed before <code>e73f7e48ba81</code>, after <code>2664bb9ef7df</code></td></tr><tr><td>s1-colour</td><td>evidence digests</td><td><code>sha256</code></td><td>before <code>014b6e15eb30d7b9…</code>, after <code>88521e5d9a19f2f0…</code></td></tr><tr><td>s1-colour</td><td>reach <code>J1</code> (not-built)</td><td><code>unknown</code></td><td>changed stylesheets no capture served: StyleProof does not yet join the pull request's changed stylesheets with the sheets captures served, so a lazy route's or code-split chunk's changed CSS is not listed here</td></tr><tr><td>s1-colour</td><td>reach <code>J2</code> (not-built)</td><td><code>unmeasured</code></td><td>script execution is not joined to changed lines yet; navigation-window coverage includes transient loading code</td></tr><tr><td>s1-colour</td><td>reach <code>J3</code> (not-built)</td><td><code>unmeasured</code></td><td>class-list deltas are not recorded yet</td></tr><tr><td>s2-spacing</td><td>gate mode</td><td><code>certify</code></td><td></td></tr><tr><td>s2-spacing</td><td>source binding</td><td><code>unverified</code></td><td>compatibility <code>matched</code>; observed before <code>e73f7e48ba81</code>, after <code>cd9411e599fc</code></td></tr><tr><td>s2-spacing</td><td>evidence digests</td><td><code>sha256</code></td><td>before <code>014b6e15eb30d7b9…</code>, after <code>a0b7477a0a75cc37…</code></td></tr><tr><td>s2-spacing</td><td>reach <code>J1</code> (not-built)</td><td><code>unknown</code></td><td>changed stylesheets no capture served: StyleProof does not yet join the pull request's changed stylesheets with the sheets captures served, so a lazy route's or code-split chunk's changed CSS is not listed here</td></tr><tr><td>s2-spacing</td><td>reach <code>J2</code> (not-built)</td><td><code>unmeasured</code></td><td>script execution is not joined to changed lines yet; navigation-window coverage includes transient loading code</td></tr><tr><td>s2-spacing</td><td>reach <code>J3</code> (not-built)</td><td><code>unmeasured</code></td><td>class-list deltas are not recorded yet</td></tr><tr><td>s3-hover-focus</td><td>gate mode</td><td><code>certify</code></td><td></td></tr><tr><td>s3-hover-focus</td><td>source binding</td><td><code>unverified</code></td><td>compatibility <code>matched</code>; observed before <code>e73f7e48ba81</code>, after <code>ae06a6bb30ba</code></td></tr><tr><td>s3-hover-focus</td><td>evidence digests</td><td><code>sha256</code></td><td>before <code>014b6e15eb30d7b9…</code>, after <code>c1ade5eb395aeace…</code></td></tr><tr><td>s3-hover-focus</td><td>reach <code>J1</code> (not-built)</td><td><code>unknown</code></td><td>changed stylesheets no capture served: StyleProof does not yet join the pull request's changed stylesheets with the sheets captures served, so a lazy route's or code-split chunk's changed CSS is not listed here</td></tr><tr><td>s3-hover-focus</td><td>reach <code>J2</code> (not-built)</td><td><code>unmeasured</code></td><td>script execution is not joined to changed lines yet; navigation-window coverage includes transient loading code</td></tr><tr><td>s3-hover-focus</td><td>reach <code>J3</code> (not-built)</td><td><code>unmeasured</code></td><td>class-list deltas are not recorded yet</td></tr></tbody></table>
+</div></details>
+<footer>Throwaway design preview. Each change section is one real fixture pull request (S1 colour, S2 spacing, S3 hover and focus) compared with the fixture app's main branch; screenshots, element boxes and CSS values come from those captures and their report.json. The same report as a GitHub PR comment: <a href="github-comment.html">github-comment.html</a>.</footer>
 </main>
 </body>
 </html>

@@ -1,66 +1,94 @@
-[
-  {
-    "crop": "shots/clean/main-rest-crop-12-151-424x179.png",
-    "source": "shots/main-rest.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  },
-  {
-    "crop": "shots/clean/s1-colour-rest-crop-12-151-424x179.png",
-    "source": "shots/s1-colour-rest.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  },
-  {
-    "crop": "shots/clean/main-rest-crop-12-151-424x179.png",
-    "source": "shots/main-rest.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  },
-  {
-    "crop": "shots/clean/s2-spacing-rest-crop-12-151-424x179.png",
-    "source": "shots/s2-spacing-rest.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  },
-  {
-    "crop": "shots/clean/main-hover-crop-12-151-424x179.png",
-    "source": "shots/main-hover.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  },
-  {
-    "crop": "shots/clean/s3-hover-focus-hover-crop-12-151-424x179.png",
-    "source": "shots/s3-hover-focus-hover.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  },
-  {
-    "crop": "shots/clean/main-focus-crop-12-151-424x179.png",
-    "source": "shots/main-focus.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  },
-  {
-    "crop": "shots/clean/s3-hover-focus-focus-crop-12-151-424x179.png",
-    "source": "shots/s3-hover-focus-focus.png",
-    "x": 12,
-    "y": 151,
-    "w": 424,
-    "h": 179
-  }
-]
+{
+  "crops": [
+    {
+      "crop": "shots/clean/main-rest-crop-12-151-424x179.png",
+      "source": "shots/main-rest.png",
+      "x": 12,
+      "y": 151,
+      "w": 424,
+      "h": 179
+    },
+    {
+      "crop": "shots/clean/s1-colour-rest-crop-12-151-424x179.png",
+      "source": "shots/s1-colour-rest.png",
+      "x": 12,
+      "y": 151,
+      "w": 424,
+      "h": 179
+    },
+    {
+      "crop": "shots/clean/s2-spacing-rest-crop-12-151-424x179.png",
+      "source": "shots/s2-spacing-rest.png",
+      "x": 12,
+      "y": 151,
+      "w": 424,
+      "h": 179
+    },
+    {
+      "crop": "shots/clean/main-hover-crop-12-151-424x179.png",
+      "source": "shots/main-hover.png",
+      "x": 12,
+      "y": 151,
+      "w": 424,
+      "h": 179
+    },
+    {
+      "crop": "shots/clean/s3-hover-focus-hover-crop-12-151-424x179.png",
+      "source": "shots/s3-hover-focus-hover.png",
+      "x": 12,
+      "y": 151,
+      "w": 424,
+      "h": 179
+    },
+    {
+      "crop": "shots/clean/main-focus-crop-12-151-424x179.png",
+      "source": "shots/main-focus.png",
+      "x": 12,
+      "y": 151,
+      "w": 424,
+      "h": 179
+    },
+    {
+      "crop": "shots/clean/s3-hover-focus-focus-crop-12-151-424x179.png",
+      "source": "shots/s3-hover-focus-focus.png",
+      "x": 12,
+      "y": 151,
+      "w": 424,
+      "h": 179
+    }
+  ],
+  "fullPages": [
+    {
+      "shot": "shots/main-rest.png",
+      "original": "maps/main/index@1280.png"
+    },
+    {
+      "shot": "shots/s1-colour-rest.png",
+      "original": "maps/s1-colour/index@1280.png"
+    },
+    {
+      "shot": "shots/s2-spacing-rest.png",
+      "original": "maps/s2-spacing/index@1280.png"
+    },
+    {
+      "shot": "shots/main-hover.png",
+      "original": "maps/main/index@1280.hover.png"
+    },
+    {
+      "shot": "shots/s3-hover-focus-hover.png",
+      "original": "maps/s3-hover-focus/index@1280.hover.png"
+    },
+    {
+      "shot": "shots/main-focus.png",
+      "original": "maps/main/index@1280.focus.png"
+    },
+    {
+      "shot": "shots/s3-hover-focus-focus.png",
+      "original": "maps/s3-hover-focus/index@1280.focus.png"
+    },
+    {
+      "shot": "shots/s3-hover-focus-rest.png",
+      "original": "maps/s3-hover-focus/index@1280.png"
+    }
+  ]
+}

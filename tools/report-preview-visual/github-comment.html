@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR comment preview</title>
+<script>
+(() => {
+  const root = document.documentElement;
+  const fromUrl = new URLSearchParams(location.search).get('theme');
+  let saved = null;
+  try { saved = localStorage.getItem('styleproof-preview-theme'); } catch {}
+  const apply = (theme) => {
+    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme; else delete root.dataset.theme;
+    document.querySelectorAll('[data-set-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.setTheme === (theme || 'auto'))));
+  };
+  apply(fromUrl || saved || 'auto');
+  addEventListener('DOMContentLoaded', () => {
+    apply(root.dataset.theme || 'auto');
+    document.querySelectorAll('[data-set-theme]').forEach((b) => b.addEventListener('click', () => {
+      apply(b.dataset.setTheme);
+      try { localStorage.setItem('styleproof-preview-theme', b.dataset.setTheme); } catch {}
+    }));
+  });
+})();
+</script>
+<style>
+
+:root { color-scheme: light; --bg: #f6f8fa; --panel: #ffffff; --ink: #1f2328; --muted: #59636e; --line: #d1d9e0; --subtle: #f6f8fa; --code-bg: rgb(129 139 152 / .12); --link: #0969da; --focus: #0969da; --note: #0969da; --sim-bg: #fff8c5; --sim-line: #d4a72c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; --bg: #010409; --panel: #0d1117; --ink: #f0f6fc; --muted: #9198a1; --line: #3d444d; --subtle: #151b23; --code-bg: rgb(101 108 118 / .2); --link: #4493f8; --focus: #4493f8; --note: #4493f8; --sim-bg: #2b2111; --sim-line: #9e6a03; } }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #010409; --panel: #0d1117; --ink: #f0f6fc; --muted: #9198a1; --line: #3d444d; --subtle: #151b23; --code-bg: rgb(101 108 118 / .2); --link: #4493f8; --focus: #4493f8; --note: #4493f8; --sim-bg: #2b2111; --sim-line: #9e6a03; }
+
+.theme { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.theme button { font: inherit; font-size: .85rem; padding: 4px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.theme button + button { border-left: 1px solid var(--line); }
+.theme button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.theme button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+main { max-width: 1280px; margin: 0 auto; padding: 24px 16px 64px; }
+.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+h1.page { font-size: 1.25rem; margin: 0; }
+.sim { margin: 12px 0 20px; padding: 12px 16px; border: 1px solid var(--sim-line); background: var(--sim-bg); border-radius: 6px; }
+.sim strong { display: block; margin-bottom: 4px; }
+.sim ul { margin: 0; padding-left: 20px; }
+.panes { display: grid; grid-template-columns: minmax(0, 760px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.pane-title { font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
+.comment { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.comment-head { padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--subtle); border-radius: 6px 6px 0 0; color: var(--muted); }
+.markdown-body { padding: 16px; overflow-wrap: break-word; }
+.markdown-body > :first-child { margin-top: 0; }
+.markdown-body h2 { font-size: 1.5em; font-weight: 600; margin: 24px 0 16px; padding-bottom: .3em; border-bottom: 1px solid var(--line); }
+.markdown-body h3 { font-size: 1.25em; font-weight: 600; margin: 24px 0 16px; }
+.markdown-body p, .markdown-body table, .markdown-body details, .markdown-body .gh-alert { margin: 0 0 16px; }
+.markdown-body table { display: block; width: max-content; max-width: 100%; overflow: auto; border-spacing: 0; border-collapse: collapse; }
+.markdown-body th, .markdown-body td { padding: 6px 13px; border: 1px solid var(--line); }
+.markdown-body th { font-weight: 600; }
+.markdown-body tr:nth-child(2n) { background: var(--subtle); }
+.markdown-body img { max-width: 100%; box-sizing: content-box; vertical-align: middle; }
+.markdown-body code { padding: .2em .4em; font-size: 85%; background: var(--code-bg); border-radius: 6px; font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+.gh-swatch { display: inline-block; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; border: 1px solid var(--line); }
+.markdown-body hr { height: .25em; margin: 24px 0; padding: 0; border: 0; background: var(--line); }
+.markdown-body summary { cursor: pointer; }
+.markdown-body details[open] > summary { margin-bottom: 16px; }
+.markdown-body sub { font-size: 75%; }
+.gh-alert { padding: 8px 16px; border-left: .25em solid var(--note); }
+.gh-alert p { margin: 0; }
+.gh-alert-title { color: var(--note); font-weight: 500; margin-bottom: 4px !important; }
+summary:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+pre.source { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); max-height: 80vh; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.checks { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+@media (max-width: 900px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+<div class="topbar"><h1 class="page">How the report would look as a GitHub PR comment</h1><div class="theme" role="group" aria-label="Colour theme"><button type="button" data-set-theme="auto" aria-pressed="false">Auto</button><button type="button" data-set-theme="light" aria-pressed="false">Light</button><button type="button" data-set-theme="dark" aria-pressed="false">Dark</button></div></div>
+<div class="sim" role="note"><strong>Local simulation, not GitHub.</strong><ul><li>Rendered on this machine by a small renderer written for this preview, with styles that approximate GitHub. It is not GitHub’s renderer: fonts, spacing and the exact sanitiser will differ. Nothing was posted to GitHub.</li><li>Image and link paths are relative to this folder. A real comment needs absolute URLs to committed or uploaded files.</li><li>GitHub strips CSS, so before and after cannot stack on a phone: they stay side by side in a two-column table. This simulation shrinks the images to fit a narrow screen; GitHub’s own phone layout was not checked and may scroll the table sideways instead.</li><li>GitHub draws a colour swatch after a HEX code in backticks in issue and pull request comments. Here that swatch is imitated.</li><li>The Action’s hidden receipt markers (head commit, run id) are left out: these three fixture runs have no single pull request head or Action run.</li></ul></div>
+<div class="panes">
+  <section aria-labelledby="rendered-title">
+    <p class="pane-title" id="rendered-title">Rendered (simulated)</p>
+    <div class="comment"><div class="comment-head">Bot comment on the pull request (simulated)</div>
+      <div class="markdown-body"><h2>🗺️ StyleProof report</h2>
+<div class="gh-alert gh-alert-note"><p class="gh-alert-title">Note</p><p><strong>Design preview, not shipped.</strong> Built from real fixture captures. It does not certify these changes.</p></div>
+<p><strong>3 changes to review</strong> on <code>index</code> at 1280px wide: 9 elements, 4 changed CSS rules.</p>
+<h3>Card titles</h3>
+<p>The titles on all 3 product cards (Lamp, Chair, Rug) change from dark indigo to dark red.</p>
+<p><img src="shots/overview/card-titles.png" width="320" alt="Where on the page: 3 titles highlighted"><br><sub>Where: 3 titles on the page</sub></p>
+<table><thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td><img src="shots/clean/main-rest-crop-12-151-424x179.png" width="340" alt="Before: the first card title"></td><td><img src="shots/clean/s1-colour-rest-crop-12-151-424x179.png" width="340" alt="After: the first card title"></td></tr></tbody></table>
+<details>
+<summary>Show the CSS</summary>
+<p><code>h2.card-title</code> · 3 elements · changed rule <code>.card-title</code> in <code>/styles.css</code></p>
+<table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr><td><code>color</code></td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>border-color</code> (8 longhands)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>caret-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>column-rule-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>outline-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>row-rule-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>text-decoration-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>text-emphasis-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>-webkit-text-fill-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr><tr><td><code>-webkit-text-stroke-color</code> (follows <code>color</code>)</td><td><code>#1e3c78<span class="gh-swatch" style="background:#1e3c78"></span></code></td><td><code>#961e3c<span class="gh-swatch" style="background:#961e3c"></span></code></td></tr></tbody></table>
+</details>
+<h3>Product cards</h3>
+<p>All 3 product cards get more space inside, so their content moves in from the edge and each card grows 16px taller.</p>
+<p><img src="shots/overview/product-cards.png" width="320" alt="Where on the page: 3 cards highlighted"><br><sub>Where: 3 cards on the page</sub></p>
+<table><thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td><img src="shots/clean/main-rest-crop-12-151-424x179.png" width="340" alt="Before: the first product card"></td><td><img src="shots/clean/s2-spacing-rest-crop-12-151-424x179.png" width="340" alt="After: the first product card"></td></tr></tbody></table>
+<details>
+<summary>Show the CSS</summary>
+<p><code>article.card</code> · 3 elements · changed rule <code>.card</code> in <code>/styles.css</code></p>
+<table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr><td><code>padding</code> (8 longhands)</td><td><code>16px</code></td><td><code>24px</code></td></tr></tbody></table>
+</details>
+<h3>Add to basket buttons</h3>
+<p>On all 3 cards, hovering turns the button red instead of blue and the keyboard focus ring turns green instead of amber. The resting button is unchanged.</p>
+<p><img src="shots/overview/add-to-basket-buttons.png" width="320" alt="Where on the page: 3 buttons highlighted"><br><sub>Where: 3 buttons on the page</sub></p>
+<p><strong>While hovered</strong></p>
+<table><thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td><img src="shots/clean/main-hover-crop-12-151-424x179.png" width="340" alt="Before: the first Add to basket button while hovered"></td><td><img src="shots/clean/s3-hover-focus-hover-crop-12-151-424x179.png" width="340" alt="After: the first Add to basket button while hovered"></td></tr></tbody></table>
+<p><strong>While focused</strong></p>
+<table><thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td><img src="shots/clean/main-focus-crop-12-151-424x179.png" width="340" alt="Before: the first Add to basket button while focused"></td><td><img src="shots/clean/s3-hover-focus-focus-crop-12-151-424x179.png" width="340" alt="After: the first Add to basket button while focused"></td></tr></tbody></table>
+<details>
+<summary>Show the CSS</summary>
+<p><code>button.btn</code> · 3 elements · changed rules <code>.btn:focus-visible</code>, <code>.btn:hover</code> in <code>/styles.css</code></p>
+<table><thead><tr><th>Property</th><th>Before</th><th>After</th></tr></thead><tbody><tr><td><code>:hover background-color</code></td><td><code>#1e46aa<span class="gh-swatch" style="background:#1e46aa"></span></code></td><td><code>#c82828<span class="gh-swatch" style="background:#c82828"></span></code></td></tr><tr><td><code>:focus outline-color</code></td><td><code>#faa000<span class="gh-swatch" style="background:#faa000"></span></code></td><td><code>#00a050<span class="gh-swatch" style="background:#00a050"></span></code></td></tr></tbody></table>
+</details>
+<hr>
+<p><a href="index.html"><strong>Open the full visual report →</strong></a></p>
+<p><em>Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. Review them; to accept, rebuild the map with <code>styleproof-map</code> and rerun the report.</em></p></div></div>
+  </section>
+  <section aria-labelledby="source-title">
+    <p class="pane-title" id="source-title">Markdown source: <a href="github-comment.md">github-comment.md</a></p>
+    <pre class="source"><code>## 🗺️ StyleProof report
+
+&gt; [!NOTE]
+&gt; **Design preview, not shipped.** Built from real fixture captures. It does not certify these changes.
+
+**3 changes to review** on `index` at 1280px wide: 9 elements, 4 changed CSS rules.
+
+### Card titles
+
+The titles on all 3 product cards (Lamp, Chair, Rug) change from dark indigo to dark red.
+
+&lt;img src=&quot;shots/overview/card-titles.png&quot; width=&quot;320&quot; alt=&quot;Where on the page: 3 titles highlighted&quot;&gt;&lt;br&gt;&lt;sub&gt;Where: 3 titles on the page&lt;/sub&gt;
+
+| Before | After |
+| --- | --- |
+| &lt;img src=&quot;shots/clean/main-rest-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;Before: the first card title&quot;&gt; | &lt;img src=&quot;shots/clean/s1-colour-rest-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;After: the first card title&quot;&gt; |
+
+&lt;details&gt;
+&lt;summary&gt;Show the CSS&lt;/summary&gt;
+
+`h2.card-title` · 3 elements · changed rule `.card-title` in `/styles.css`
+
+| Property | Before | After |
+| --- | --- | --- |
+| `color` | `#1e3c78` | `#961e3c` |
+| `border-color` (8 longhands) | `#1e3c78` | `#961e3c` |
+| `caret-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+| `column-rule-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+| `outline-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+| `row-rule-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+| `text-decoration-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+| `text-emphasis-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+| `-webkit-text-fill-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+| `-webkit-text-stroke-color` (follows `color`) | `#1e3c78` | `#961e3c` |
+
+&lt;/details&gt;
+
+### Product cards
+
+All 3 product cards get more space inside, so their content moves in from the edge and each card grows 16px taller.
+
+&lt;img src=&quot;shots/overview/product-cards.png&quot; width=&quot;320&quot; alt=&quot;Where on the page: 3 cards highlighted&quot;&gt;&lt;br&gt;&lt;sub&gt;Where: 3 cards on the page&lt;/sub&gt;
+
+| Before | After |
+| --- | --- |
+| &lt;img src=&quot;shots/clean/main-rest-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;Before: the first product card&quot;&gt; | &lt;img src=&quot;shots/clean/s2-spacing-rest-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;After: the first product card&quot;&gt; |
+
+&lt;details&gt;
+&lt;summary&gt;Show the CSS&lt;/summary&gt;
+
+`article.card` · 3 elements · changed rule `.card` in `/styles.css`
+
+| Property | Before | After |
+| --- | --- | --- |
+| `padding` (8 longhands) | `16px` | `24px` |
+
+&lt;/details&gt;
+
+### Add to basket buttons
+
+On all 3 cards, hovering turns the button red instead of blue and the keyboard focus ring turns green instead of amber. The resting button is unchanged.
+
+&lt;img src=&quot;shots/overview/add-to-basket-buttons.png&quot; width=&quot;320&quot; alt=&quot;Where on the page: 3 buttons highlighted&quot;&gt;&lt;br&gt;&lt;sub&gt;Where: 3 buttons on the page&lt;/sub&gt;
+
+**While hovered**
+
+| Before | After |
+| --- | --- |
+| &lt;img src=&quot;shots/clean/main-hover-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;Before: the first Add to basket button while hovered&quot;&gt; | &lt;img src=&quot;shots/clean/s3-hover-focus-hover-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;After: the first Add to basket button while hovered&quot;&gt; |
+
+**While focused**
+
+| Before | After |
+| --- | --- |
+| &lt;img src=&quot;shots/clean/main-focus-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;Before: the first Add to basket button while focused&quot;&gt; | &lt;img src=&quot;shots/clean/s3-hover-focus-focus-crop-12-151-424x179.png&quot; width=&quot;340&quot; alt=&quot;After: the first Add to basket button while focused&quot;&gt; |
+
+&lt;details&gt;
+&lt;summary&gt;Show the CSS&lt;/summary&gt;
+
+`button.btn` · 3 elements · changed rules `.btn:focus-visible`, `.btn:hover` in `/styles.css`
+
+| Property | Before | After |
+| --- | --- | --- |
+| `:hover background-color` | `#1e46aa` | `#c82828` |
+| `:focus outline-color` | `#faa000` | `#00a050` |
+
+&lt;/details&gt;
+
+---
+
+[**Open the full visual report →**](index.html)
+
+_Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. Review them; to accept, rebuild the map with `styleproof-map` and rerun the report._
+</code></pre>
+    <p class="checks">3,833 of 65,536 characters. HTML used: &lt;img&gt; ×11, &lt;br&gt; ×3, &lt;sub&gt; ×3, &lt;details&gt; ×3, &lt;summary&gt; ×3. No style, class, SVG or script.</p>
+  </section>
+</div>
+</main>
+</body>
+</html>
