@@ -255,6 +255,19 @@ const tokens = (light, dark) => `
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; ${dark} } }
 :root[data-theme="dark"] { color-scheme: dark; ${dark} }`;
 
+
+// Guard: run diagnostics never enter the report. The build fails rather than write a report
+// that contains the old run-details block or its boilerplate.
+const REPORT_FORBIDDEN = [
+  /Technical run details/i, /run-details/i, /source binding/i, /\bunverified\b/i, /not[- ]built/i,
+  /does not yet join/i, /\bunmeasured\b/i, /evidence digests?/i, /gate mode/i, /product-state/i,
+  /\bidentity\b/i, /\bunproven\b/i, /diagnostic/i, /Change Reach incomplete/i, /under investigation/i,
+];
+function assertClean(name, text) {
+  const hits = REPORT_FORBIDDEN.filter((re) => re.test(text)).map(String);
+  if (hits.length) throw new Error(`${name} contains forbidden run-diagnostic text: ${hits.join(', ')}`);
+}
+
 // ---------------------------------------------------------------- browser report
 
 function frame(image, rects, label) {
@@ -328,20 +341,6 @@ function coverageSection() {
 </section>`;
 }
 
-function runDetails() {
-  const rows = runs.flatMap(({ name, report }) => [
-    `<tr><td>${escape(name)}</td><td>gate mode</td><td><code>${escape(report.gateMode)}</code></td><td></td></tr>`,
-    `<tr><td>${escape(name)}</td><td>source binding</td><td><code>${escape(report.sourceBinding.status)}</code></td><td>compatibility <code>${escape(report.sourceBinding.compatibility)}</code>; observed before <code>${escape(report.sourceBinding.before.observed.slice(0, 12))}</code>, after <code>${escape(report.sourceBinding.after.observed.slice(0, 12))}</code></td></tr>`,
-    `<tr><td>${escape(name)}</td><td>evidence digests</td><td><code>${escape(report.evidenceBinding.before.algorithm)}</code></td><td>before <code>${escape(report.evidenceBinding.before.digest.slice(0, 16))}…</code>, after <code>${escape(report.evidenceBinding.after.digest.slice(0, 16))}…</code></td></tr>`,
-    ...report.reach.gaps.map(
-      (g) => `<tr><td>${escape(name)}</td><td>reach <code>${escape(g.join)}</code> (${escape(g.kind)})</td><td><code>${escape(g.status)}</code></td><td>${escape(g.reason)}</td></tr>`,
-    ),
-  ]);
-  return `<details class="more run-details"><summary>Technical run details</summary><div class="more-body">
-  <table><thead><tr><th>Run</th><th>Check</th><th>Status</th><th>Recorded detail</th></tr></thead><tbody>${rows.join('')}</tbody></table>
-</div></details>`;
-}
-
 const browserHtml = `<!doctype html>
 <html lang="en">
 <head>
@@ -401,8 +400,6 @@ small { color: var(--muted); }
 .paths summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 .paths ol { margin: 6px 0 0; padding-left: 20px; font-size: .8rem; overflow-wrap: anywhere; }
 .banner { margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; font-size: .9rem; background: var(--before-bg); color: var(--ink); border: 1px solid color-mix(in srgb, var(--before) 35%, transparent); }
-details.run-details { margin-top: 32px; border-top: 0; }
-.run-details td { font-size: .85rem; overflow-wrap: anywhere; }
 footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 @media (max-width: 720px) {
   .head { grid-template-columns: 1fr; }
@@ -422,12 +419,12 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 </header>
 ${sections.map(browserSection).join('\n')}
 ${coverageSection()}
-${runDetails()}
 <footer>Throwaway design preview. Each change section is one real fixture pull request (S1 colour, S2 spacing, S3 hover and focus) compared with the fixture app's main branch; screenshots, element boxes and CSS values come from those captures and their report.json. The same report as a GitHub PR comment: <a href="github-comment.html">github-comment.html</a>.</footer>
 </main>
 </body>
 </html>
 `;
+assertClean('index.html', browserHtml);
 fs.writeFileSync(path.join(here, 'index.html'), browserHtml);
 
 // ---------------------------------------------------------------- GitHub comment Markdown
@@ -484,6 +481,7 @@ const markdown = [
   '',
   ...(gateModes.length === 1 && gateModes[0] === 'certify' ? [CERTIFY_CHANGED, ''] : []),
 ].join('\n');
+assertClean('github-comment.md', markdown);
 fs.writeFileSync(path.join(here, 'github-comment.md'), markdown);
 
 // Check the Markdown against GitHub's documented limits before simulating it.
@@ -670,19 +668,31 @@ pre.source { margin: 0; padding: 12px; border: 1px solid var(--line); border-rad
 </body>
 </html>
 `;
+assertClean('github-comment.html', githubHtml);
 fs.writeFileSync(path.join(here, 'github-comment.html'), githubHtml);
 
 // ---------------------------------------------------------------- developer files
 
+// Raw run evidence lives ONLY here, outside the report. The report never shows it.
 const notes = [
   '# Developer notes (not part of the report)',
   '',
-  'Raw `comparability` entries from each fixture report.json. Every run records the',
-  'product-state flag below; it is a suspected StyleProof bug under diagnosis in a separate',
-  'thread, so neither the browser report nor the PR comment shows it.',
+  'Raw run evidence from each fixture report.json. None of it is shown in index.html or the',
+  'PR comment; the build refuses to write a report containing it (see REPORT_FORBIDDEN).',
+  'The product-state comparability flag is a suspected StyleProof bug under diagnosis in a',
+  'separate thread.',
   '',
-  ...runs.map(({ name, report }) => `- \`${name}\`: \`${JSON.stringify(report.comparability)}\``),
-  '',
+  ...runs.flatMap(({ name, report }) => [
+    `## ${name}`,
+    '',
+    `- gateMode: \`${report.gateMode}\``,
+    `- comparability: \`${JSON.stringify(report.comparability)}\``,
+    `- sourceBinding: \`${JSON.stringify(report.sourceBinding)}\``,
+    `- evidenceBinding: \`${JSON.stringify(report.evidenceBinding)}\``,
+    `- reach.complete: \`${report.reach.complete}\``,
+    ...report.reach.gaps.map((g) => `- reach gap: \`${JSON.stringify(g)}\``),
+    '',
+  ]),
 ];
 fs.writeFileSync(path.join(here, 'DEVELOPER-NOTES.md'), notes.join('\n'));
 fs.writeFileSync(
