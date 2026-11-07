@@ -39,9 +39,9 @@ figure { margin: 0; }
 .side.before { background: var(--before-bg); color: var(--before); }
 .side.after { background: var(--after-bg); color: var(--after); }
 .state { font-size: .85rem; color: var(--muted); }
-svg.shot { display: block; width: 100%; height: auto; border-radius: 8px; border: 2px solid var(--line); background: #fff; }
-svg.shot.before { border-color: color-mix(in srgb, var(--before) 45%, transparent); }
-svg.shot.after { border-color: color-mix(in srgb, var(--after) 45%, transparent); }
+.shot { display: block; width: 100%; height: auto; border-radius: 8px; border: 2px solid var(--line); background: #fff; }
+.shot.before { border-color: color-mix(in srgb, var(--before) 45%, transparent); }
+.shot.after { border-color: color-mix(in srgb, var(--after) 45%, transparent); }
 svg .dim { fill: var(--dim); }
 svg .ring { fill: none; stroke: var(--ring); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .where svg.shot { border-width: 1px; }
@@ -83,27 +83,17 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 </header>
 <section class="change" id="card-title">
   <div class="head"><div><h2>Card titles</h2><p class="line">The titles on all 3 product cards (Lamp, Chair, Rug) change from dark indigo to dark red.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 titles highlighted" class="shot after">
-  <defs><mask id="m7nfvdo"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="449" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="865" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mn18s6x"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="449" y="172" width="382" height="46" rx="6" fill="#000"/><rect x="865" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s1-colour-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m7nfvdo)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mn18s6x)"/>
   <rect class="ring" x="33" y="172" width="382" height="46" rx="6"/><rect class="ring" x="449" y="172" width="382" height="46" rx="6"/><rect class="ring" x="865" y="172" width="382" height="46" rx="6"/>
 </svg>
   <figcaption>Where: 3 titles on the page</figcaption></figure></div>
   <div class="pair">
   <figure><figcaption><span class="side before">Before</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first card title" class="shot before">
-  <defs><mask id="mtng7by"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/main-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mtng7by)"/>
-  <rect class="ring" x="33" y="172" width="382" height="46" rx="6"/>
-</svg></figure>
+    <img class="shot before" src="shots/clean/main-rest-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first card title"></figure>
   <figure><figcaption><span class="side after">After</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="After: the first card title" class="shot after">
-  <defs><mask id="m9mnk8r"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="172" width="382" height="46" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/s1-colour-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m9mnk8r)"/>
-  <rect class="ring" x="33" y="172" width="382" height="46" rx="6"/>
-</svg></figure>
+    <img class="shot after" src="shots/clean/s1-colour-rest-crop-12-151-424x179.png" width="424" height="179" alt="After: the first card title"></figure>
 </div>
   <details class="css">
   <summary>Show the CSS</summary>
@@ -146,27 +136,17 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 </section>
 <section class="change" id="card">
   <div class="head"><div><h2>Product cards</h2><p class="line">All 3 product cards get more space inside, so their content moves in from the edge and each card grows 16px taller.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 cards highlighted" class="shot after">
-  <defs><mask id="m0r38me"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="432" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="848" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="mixgurb"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="432" y="155" width="416" height="171" rx="6" fill="#000"/><rect x="848" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s2-spacing-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m0r38me)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mixgurb)"/>
   <rect class="ring" x="16" y="155" width="416" height="171" rx="6"/><rect class="ring" x="432" y="155" width="416" height="171" rx="6"/><rect class="ring" x="848" y="155" width="416" height="171" rx="6"/>
 </svg>
   <figcaption>Where: 3 cards on the page</figcaption></figure></div>
   <div class="pair">
   <figure><figcaption><span class="side before">Before</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first product card" class="shot before">
-  <defs><mask id="m84wvps"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="155" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/main-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m84wvps)"/>
-  <rect class="ring" x="16" y="155" width="416" height="155" rx="6"/>
-</svg></figure>
+    <img class="shot before" src="shots/clean/main-rest-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first product card"></figure>
   <figure><figcaption><span class="side after">After</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="After: the first product card" class="shot after">
-  <defs><mask id="msdoi2r"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="16" y="155" width="416" height="171" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/s2-spacing-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#msdoi2r)"/>
-  <rect class="ring" x="16" y="155" width="416" height="171" rx="6"/>
-</svg></figure>
+    <img class="shot after" src="shots/clean/s2-spacing-rest-crop-12-151-424x179.png" width="424" height="179" alt="After: the first product card"></figure>
 </div>
   <details class="css">
   <summary>Show the CSS</summary>
@@ -182,42 +162,22 @@ footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
 </section>
 <section class="change" id="btn">
   <div class="head"><div><h2>Add to basket buttons</h2><p class="line">On all 3 cards, hovering turns the button red instead of blue and the keyboard focus ring turns green instead of amber. The resting button is unchanged.</p></div><figure class="where"><svg viewBox="0 0 1280 340" role="img" aria-label="Where on the page: 3 buttons highlighted" class="shot after">
-  <defs><mask id="m7zqfgo"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="449" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="865" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
+  <defs><mask id="m6p5jda"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="449" y="246" width="126" height="47" rx="6" fill="#000"/><rect x="865" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
   <image href="shots/s3-hover-focus-rest.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m7zqfgo)"/>
+  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m6p5jda)"/>
   <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/><rect class="ring" x="449" y="246" width="126" height="47" rx="6"/><rect class="ring" x="865" y="246" width="126" height="47" rx="6"/>
 </svg>
   <figcaption>Where: 3 buttons on the page</figcaption></figure></div>
   <div class="pair">
   <figure><figcaption><span class="side before">Before</span><span class="state">while hovered</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first Add to basket button while hovered" class="shot before">
-  <defs><mask id="mta87op"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/main-hover.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mta87op)"/>
-  <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
-</svg></figure>
+    <img class="shot before" src="shots/clean/main-hover-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first Add to basket button while hovered"></figure>
   <figure><figcaption><span class="side after">After</span><span class="state">while hovered</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="After: the first Add to basket button while hovered" class="shot after">
-  <defs><mask id="mgzw05k"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/s3-hover-focus-hover.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#mgzw05k)"/>
-  <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
-</svg></figure>
+    <img class="shot after" src="shots/clean/s3-hover-focus-hover-crop-12-151-424x179.png" width="424" height="179" alt="After: the first Add to basket button while hovered"></figure>
 </div><div class="pair">
   <figure><figcaption><span class="side before">Before</span><span class="state">while focused</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="Before: the first Add to basket button while focused" class="shot before">
-  <defs><mask id="m59o9jy"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/main-focus.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m59o9jy)"/>
-  <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
-</svg></figure>
+    <img class="shot before" src="shots/clean/main-focus-crop-12-151-424x179.png" width="424" height="179" alt="Before: the first Add to basket button while focused"></figure>
   <figure><figcaption><span class="side after">After</span><span class="state">while focused</span></figcaption>
-    <svg viewBox="12 151 424 179" role="img" aria-label="After: the first Add to basket button while focused" class="shot after">
-  <defs><mask id="m0yl5a3"><rect x="0" y="0" width="1280" height="800" fill="#fff"/><rect x="33" y="246" width="126" height="47" rx="6" fill="#000"/></mask></defs>
-  <image href="shots/s3-hover-focus-focus.png" x="0" y="0" width="1280" height="800"/>
-  <rect class="dim" x="0" y="0" width="1280" height="800" mask="url(#m0yl5a3)"/>
-  <rect class="ring" x="33" y="246" width="126" height="47" rx="6"/>
-</svg></figure>
+    <img class="shot after" src="shots/clean/s3-hover-focus-focus-crop-12-151-424x179.png" width="424" height="179" alt="After: the first Add to basket button while focused"></figure>
 </div>
   <details class="css">
   <summary>Show the CSS</summary>

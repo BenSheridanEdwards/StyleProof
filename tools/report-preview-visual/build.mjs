@@ -13,6 +13,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+// pngjs comes from any StyleProof checkout with dependencies installed
+// (PNGJS_FROM=<checkout>/package.json); a worktree without node_modules can borrow one.
+const { PNG } = createRequire(process.env.PNGJS_FROM || import.meta.url)('pngjs');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = process.argv[2];
@@ -91,13 +96,30 @@ function frame(image, rects, view, { label, tone }) {
 </svg>`;
 }
 
-function pair({ beforeImage, afterImage, beforeRects, afterRects, state, what }) {
+// Before/after images are PLAIN crops of the original capture: copied pixel rows, no
+// boxes, dimming or outlines, so the reader sees only the app's own styling.
+// Location boxes live only in the small overview map.
+fs.mkdirSync(path.join(here, 'shots', 'clean'), { recursive: true });
+function cleanCrop(fullShot) {
+  const source = PNG.sync.read(fs.readFileSync(path.join(here, fullShot)));
+  const crop = new PNG({ width: CROP.w, height: CROP.h });
+  PNG.bitblt(source, crop, CROP.x, CROP.y, CROP.w, CROP.h, 0, 0);
+  const out = `shots/clean/${path.basename(fullShot, '.png')}-crop-${CROP.x}-${CROP.y}-${CROP.w}x${CROP.h}.png`;
+  fs.writeFileSync(path.join(here, out), PNG.sync.write(crop));
+  cropSources.push({ crop: out, source: fullShot, ...CROP });
+  return out;
+}
+const cropSources = [];
+
+function pair({ beforeImage, afterImage, state, what }) {
   const tag = state ? `<span class="state">while ${state === 'hover' ? 'hovered' : 'focused'}</span>` : '';
+  const img = (file, side) =>
+    `<img class="shot ${side}" src="${cleanCrop(file)}" width="${CROP.w}" height="${CROP.h}" alt="${side === 'before' ? 'Before' : 'After'}: ${escape(what)}">`;
   return `<div class="pair">
   <figure><figcaption><span class="side before">Before</span>${tag}</figcaption>
-    ${frame(beforeImage, beforeRects, CROP, { label: `Before: ${what}`, tone: 'before' })}</figure>
+    ${img(beforeImage, 'before')}</figure>
   <figure><figcaption><span class="side after">After</span>${tag}</figcaption>
-    ${frame(afterImage, afterRects, CROP, { label: `After: ${what}`, tone: 'after' })}</figure>
+    ${img(afterImage, 'after')}</figure>
 </div>`;
 }
 
@@ -274,9 +296,9 @@ figure { margin: 0; }
 .side.before { background: var(--before-bg); color: var(--before); }
 .side.after { background: var(--after-bg); color: var(--after); }
 .state { font-size: .85rem; color: var(--muted); }
-svg.shot { display: block; width: 100%; height: auto; border-radius: 8px; border: 2px solid var(--line); background: #fff; }
-svg.shot.before { border-color: color-mix(in srgb, var(--before) 45%, transparent); }
-svg.shot.after { border-color: color-mix(in srgb, var(--after) 45%, transparent); }
+.shot { display: block; width: 100%; height: auto; border-radius: 8px; border: 2px solid var(--line); background: #fff; }
+.shot.before { border-color: color-mix(in srgb, var(--before) 45%, transparent); }
+.shot.after { border-color: color-mix(in srgb, var(--after) 45%, transparent); }
 svg .dim { fill: var(--dim); }
 svg .ring { fill: none; stroke: var(--ring); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .where svg.shot { border-width: 1px; }
@@ -345,4 +367,5 @@ const notes = [
   '',
 ];
 fs.writeFileSync(path.join(here, 'DEVELOPER-NOTES.md'), notes.join('\n'));
+fs.writeFileSync(path.join(here, 'shots', 'clean', 'sources.json'), JSON.stringify(cropSources, null, 2) + '\n');
 console.log(`wrote ${path.join(here, 'index.html')} with ${sections.length} sections`);
