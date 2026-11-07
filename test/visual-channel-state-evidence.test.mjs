@@ -31,22 +31,28 @@ function map(rest, state, pseudo = '') {
 }
 for (const pseudo of ['', '::before'])
   for (const side of ['base', 'head'])
-    test(`unknown ${side} resting evidence never becomes a ${pseudo || 'element'} state finding`, () => {
+    test(`known effective ${pseudo || 'element'} state values compare despite unknown ${side} rest`, () => {
       const unknown = map('unknown', 'b', pseudo),
         known = map('a', undefined, pseudo);
       const [before, after] = side === 'base' ? [unknown, known] : [known, unknown];
       after.states.body.hover['body' + pseudo].color = 'blue';
       const changes = diffStyleMaps(before, after).flatMap((f) => f.props ?? []);
-      assert.deepEqual(
-        changes.map((p) => p.prop),
-        ['color'],
-      );
+      assert.deepEqual(changes.map((p) => p.prop).sort(), ['color', prop].sort());
       const fixture = pairFixture({ surface: 'home@800', before, after });
       try {
         assert.match(fs.readFileSync(generateStyleMapReport(fixture).reportMdPath, 'utf8'), /unknown.*not compared/);
       } finally {
         rmTmp(fixture.root);
       }
+    });
+
+for (const pseudo of ['', '::before'])
+  for (const side of ['base', 'head'])
+    test(`an absent ${pseudo || 'element'} state delta with unknown ${side} rest is not comparable`, () => {
+      const unknown = map('unknown', undefined, pseudo),
+        known = map('a', 'b', pseudo);
+      const pair = side === 'base' ? [unknown, known] : [known, unknown];
+      assert.deepEqual(diffStyleMaps(...pair), []);
     });
 
 test('a missing state delta resolves to its known resting body for channel comparisons', () => {
@@ -59,12 +65,24 @@ test('a hover-only name without a resting entry still detects a real body edit',
   assert.equal(diffStyleMaps(map(undefined, 'a'), map(undefined, 'b')).flatMap((f) => f.props ?? []).length, 1);
 });
 
-test('an unloaded resting image also prevents a fabricated state source finding', () => {
+test('known state image sources compare independently of an unloaded resting image', () => {
   const before = map(undefined, undefined);
   before.elements.body.style = { 'img currentSrc': '' };
   before.states.body.hover.body = { 'img currentSrc': '/a.png' };
   const after = structuredClone(before);
   after.elements.body.style['img currentSrc'] = '/loaded.png';
   after.states.body.hover.body['img currentSrc'] = '/b.png';
+  assert.deepEqual(
+    diffStyleMaps(before, after).flatMap((finding) => finding.props ?? []),
+    [{ prop: 'img currentSrc', before: '/a.png', after: '/b.png' }],
+  );
+});
+
+test('an absent state image source falls back to its unloaded resting image and is not compared', () => {
+  const before = map(undefined, undefined),
+    after = map(undefined, undefined);
+  before.elements.body.style = { 'img currentSrc': '' };
+  after.elements.body.style = { 'img currentSrc': '/loaded.png' };
+  after.states.body.hover.body = { color: 'red', 'img currentSrc': '/b.png' };
   assert.deepEqual(diffStyleMaps(before, after), []);
 });

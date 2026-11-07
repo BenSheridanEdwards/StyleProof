@@ -43,8 +43,6 @@ export function compareChannelValues(
       '(state no longer changes it)',
     ].includes(value);
   if (!proven) return { status: 'not-compared', reason: unavailableReason };
-  if ([restingA, restingB].some((value) => value !== undefined && !known(value)))
-    return { status: 'not-compared', reason: 'resting channel evidence unknown or unavailable' };
   const before = valueA ?? restingA,
     after = valueB ?? restingB;
   if (!known(before) || !known(after))

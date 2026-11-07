@@ -63,8 +63,7 @@ test('generated channel confidence pairs obey the same rule at every property la
               const result = diff.diffStyleMapsWithEvidence(before, after);
               const effectiveA = sa ?? ra,
                 effectiveB = sb ?? rb;
-              const restUnknown = (v) => v !== undefined && !known(v);
-              const comparable = known(effectiveA) && known(effectiveB) && !restUnknown(ra) && !restUnknown(rb);
+              const comparable = known(effectiveA) && known(effectiveB);
               const restPresent = ra !== undefined || rb !== undefined;
               const statePresent = restPresent || sa !== undefined || sb !== undefined;
               const stateChanges = result.findings.filter((f) => f.kind === 'state').flatMap((f) => f.props);
@@ -110,7 +109,10 @@ test('a missing hover edit has a counted, non-certifying report explanation', ()
   for (const kind of ['unknown', 'incomplete', 'volatile']) {
     const before = map(keyframe, 'A', 'A'),
       after = map(keyframe, 'A', 'B');
-    if (kind === 'unknown') before.elements.body.style[keyframe] = unknown;
+    if (kind === 'unknown') {
+      before.elements.body.style[keyframe] = unknown;
+      before.states.body.hover.body[keyframe] = unknown;
+    }
     if (kind === 'incomplete') {
       before.statesSkipped = true;
       after.statesSkipped = true;
@@ -220,7 +222,7 @@ test('both CLIs retain channel limits and cannot exit clean for unknown evidence
         assert.ok(fs.existsSync(jsonPath), result.stdout + result.stderr);
         const receipt = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
         assert.equal(result.status, 1, mode + result.stdout + result.stderr);
-        assert.equal(receipt.visualChannels.notCompared, skipped ? 0 : 2);
+        assert.equal(receipt.visualChannels.notCompared, skipped ? 0 : 1);
         assert.equal(receipt.statesUncertified, skipped ? 1 : 0);
         assert.match(result.stdout + result.stderr, /not compared|uncertified|not certified/i);
         if (mode === 'diff') assert.equal(receipt.certifiesFully, false);

@@ -15,7 +15,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   hashed data URIs keep storage bounded. Signed-source credentials are removed;
   unloaded/blob images and legacy maps have counted comparison limits. Effective
   state values require known evidence on both sides; skipped/unknown layers are
-  explicitly uncertified. Matched
+  explicitly uncertified. `styleproof-diff` and `styleproof-report` exit 1 on
+  incomplete channel evidence even with zero findings, for opted-in captures,
+  including comparisons where only one side opted in. Comparisons of maps without
+  channels are unaffected. Matched
   changed font faces get surface-specific `--pixels` advice. Defaults, J1 reach
   classification and dependencies stay unchanged.
 

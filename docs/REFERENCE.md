@@ -1492,8 +1492,10 @@ mutations. Current time, progress and sampled rendered values are not stored.
 
 Channel comparison uses confidence-aware effective values at every element, pseudo
 and forced-state target. A missing state delta falls back to that target's resting
-value. Both effective values must be known, and neither resting value may be
-unknown. Missing evidence, unknown models, unloaded/blob image sources, unproven
+value. A finding occurs exactly when both effective values are known and comparable
+and differ. Unknown rest does not veto a present known state value. An absent state
+delta still inherits that side's resting value and confidence. Missing evidence,
+unknown models, unloaded/blob image sources, unproven
 capture, volatile targets and incomplete state sweeps are never changes or clean
 channel evidence. `diffStyleMapsWithEvidence` returns findings plus the counted
 `visualChannels.notCompared` limits; directory results and report.json retain the
@@ -1501,6 +1503,10 @@ locations and reasons. The report names the affected layers as not certified,
 including when both maps skipped the forced-state sweep. Known equal values count
 as compared, with no finding. Confidence differences still fail the strict
 self-check; skipping a diff is not a determinism proof.
+
+`styleproof-diff` and `styleproof-report` exit 1 on incomplete channel evidence,
+even with zero findings. This applies to opted-in captures, including comparisons
+where only one side opted in. Comparisons of maps without channels are unaffected.
 
 A read-only CDP matched-rule check verifies the engine's source against the CSSOM
 winner. The CSSOM name/layer index respects applying media/supports, normal cascade
