@@ -1,3 +1,4 @@
+import { evaluateCapture } from './capture/execution-hold.js';
 import type { CDPSession, Page } from '@playwright/test';
 import { collectMediaTexts } from './breakpoints.js';
 import { warn } from './capture/shared.js';
@@ -61,7 +62,7 @@ export async function applyMediaState(page: Page, declaration?: MediaState, sess
 
   let startingMedia = startingPageMedia.get(page);
   if (!startingMedia) {
-    startingMedia = await page.evaluate(() => ({
+    startingMedia = await evaluateCapture(page, () => ({
       colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
       media: matchMedia('print').matches ? 'print' : 'screen',
       forcedColors: matchMedia('(forced-colors: active)').matches ? 'active' : 'none',
@@ -115,7 +116,7 @@ export async function warnUndeclaredMediaStates(
   const surface = JSON.stringify([scope, options.metadata?.surfaceKey]);
   if (inspectedMediaSurfaces.has(surface)) return;
   inspectedMediaSurfaces.add(surface);
-  const { mediaTexts } = await page.evaluate(collectMediaTexts);
+  const { mediaTexts } = await evaluateCapture(page, collectMediaTexts);
   const features = mediaStateFeatures(mediaTexts);
 
   if (!features.length) return;

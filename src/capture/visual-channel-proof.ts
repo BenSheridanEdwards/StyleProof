@@ -1,3 +1,4 @@
+import { evaluateCapture } from './execution-hold.js';
 import type { CDPSession, Page } from '@playwright/test';
 import {
   canonicalEngineKeyframes,
@@ -23,7 +24,8 @@ import {
 } from './visual-channel-boundaries.js';
 
 export async function installVisualChannelValues(page: Page): Promise<void> {
-  await page.evaluate(
+  await evaluateCapture(
+    page,
     captureExpression(`window.__spChannelValues = {
     motionInProgress: (${motionInProgress.toString()}),
     fixedMediaSize: (${fixedMediaSize.toString()}),
@@ -61,7 +63,8 @@ async function installImageTypes(page: Page, client: CDPSession): Promise<void> 
   for (const [url, mime] of types) {
     observed.set(url, observed.get(url) === true || mayBeSvg('', mime));
   }
-  await page.evaluate(
+  await evaluateCapture(
+    page,
     captureExpression(`window.__spChannelImageTypes = new Map(${JSON.stringify([...observed])}); void 0;`),
   );
 }
@@ -72,14 +75,15 @@ export async function prepareInitialVisualChannelInputs(page: Page): Promise<voi
     const catalog = await openCatalog(page);
     await installImageTypes(page, catalog.client);
     const read = await readVisualChannelBoundaries(page);
-    await page.evaluate(
+    await evaluateCapture(
+      page,
       captureExpression(`window.__spReadInitialChannelInputs(${JSON.stringify(read.roots)}); void 0;`),
     );
     await read.catalog.client.send('Runtime.evaluate', { expression: captureExpression('void 0;') });
     if (!(await verifyVisualChannelBoundaries(page, read)))
       throw new Error('author boundaries changed during initial read');
   } catch {
-    await page.evaluate(captureExpression('window.__spReadInitialChannelInputs(); void 0;'));
+    await evaluateCapture(page, captureExpression('window.__spReadInitialChannelInputs(); void 0;'));
   }
 }
 
@@ -149,7 +153,8 @@ export async function prepareVisualChannelSources(page: Page, unfreeze = false):
     const catalog = await openCatalog(page);
     await installImageTypes(page, catalog.client);
     read = await readVisualChannelBoundaries(page);
-    await page.evaluate(
+    await evaluateCapture(
+      page,
       captureExpression(`window.__spBeginChannelProof(${unfreeze}, ${JSON.stringify(read.roots)}); void 0;`),
     );
     begun = true;
@@ -159,8 +164,9 @@ export async function prepareVisualChannelSources(page: Page, unfreeze = false):
     // Missing or changing boundary/source evidence remains unknown.
   } finally {
     // No CDP must still lift the freeze before the ordinary motion read.
-    if (!begun) await page.evaluate(captureExpression(`window.__spBeginChannelProof(${unfreeze}); void 0;`));
-    await page.evaluate(
+    if (!begun) await evaluateCapture(page, captureExpression(`window.__spBeginChannelProof(${unfreeze}); void 0;`));
+    await evaluateCapture(
+      page,
       captureExpression(
         `window.__spFinishChannelProof(${verified}, ${JSON.stringify([...(read?.catalog.sheets.values() ?? [])])}); void 0;`,
       ),

@@ -1,16 +1,17 @@
+import { evaluateCapture, holdPageExecution, type ReleasePageExecution } from './capture/execution-hold.js';
 // Computed-style capture: the browser's final resolved value for every CSS longhand
 // on every element, keyed by DOM structure (never class names) so a class rewrite
 // stays comparable. Public entry; the machinery lives under src/capture/.
 import type { Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { releaseVisualChannelSources } from './capture/visual-channel-boundaries.js';
+import { openCatalog, releaseVisualChannelSources } from './capture/visual-channel-boundaries.js';
 import {
   installVisualChannelValues,
   prepareInitialVisualChannelInputs,
   prepareVisualChannelSources,
 } from './capture/visual-channel-proof.js';
 import { installVisualChannels, type VisualChannelWindow } from './capture/visual-channels.js';
-import { finalizeVisualChannels, isChannelProperty } from './visual-channels.js';
+import { comparableVisualChannels, finalizeVisualChannels, isChannelProperty } from './visual-channels.js';
 import { classifyInventory, collectNavAffordances, type NavigableItem } from './inventory.js';
 import { restoreDeclaredMediaState } from './media-states.js';
 import { GENERATED_ID_SOURCES } from './generated-id.js';
@@ -189,7 +190,7 @@ async function stabilizePage(
 
   const snap = async (): Promise<string[] | null> => {
     const startedAt = realNow();
-    const changed = await page.evaluate(capturePageChanges, { key, args });
+    const changed = await evaluateCapture(page, capturePageChanges, { key, args });
     snapMs = Math.min(snapMs, realNow() - startedAt);
 
     return changed;
@@ -390,17 +391,15 @@ type SettledRead = {
 /** Every read after the settle, with motion frozen: base map, overlays, states, tokens, inventory. */
 async function readSettledPage(page: Page, read: SettledRead): Promise<StyleMap> {
   const { options, skipSel, volatile } = read;
-  await assertRequiredVisibleState(page, options.requiredVisibleState);
-
   const base =
     (!options.captureComponent && !options.captureReach && read.settled) ||
-    (await page.evaluate(capturePage, { ...read.args, captureComponent: options.captureComponent ?? false }));
+    (await evaluateCapture(page, capturePage, { ...read.args, captureComponent: options.captureComponent ?? false }));
 
   for (const p of Object.keys(base.elements)) if (isUnder(p, volatile)) delete base.elements[p];
   // Full-page geometry for report crops and visible-structure gating.
   const screenshotHeight = await alignRectsToFullPageGeometry(page, base.elements);
   const overlays = (
-    await page.evaluate(detectOverlayCandidates, { skipSel, captureText: options.captureText ?? true })
+    await evaluateCapture(page, detectOverlayCandidates, { skipSel, captureText: options.captureText ?? true })
   ).filter((o) => base.elements[o.path]);
   warnUntraversed(base.shadowHosts, base.sameOriginFrames);
   mergeMotion(base.elements, read.motion);
@@ -410,51 +409,124 @@ async function readSettledPage(page: Page, read: SettledRead): Promise<StyleMap>
   const shadowRoots = options.captureReach ? await captureAuthorShadowRoots(page) : undefined;
   // Chromium clears print emulation when the forced-state reader detaches its CDP session.
   await restoreDeclaredMediaState(page, options.metadata);
-  const tokens = await page.evaluate(capturePageTokens);
+  const tokens = await evaluateCapture(page, capturePageTokens);
   const inventory: NavigableItem[] = options.inventory
-    ? classifyInventory(await page.evaluate(collectNavAffordances))
+    ? classifyInventory(await evaluateCapture(page, collectNavAffordances))
     : [];
-  await assertRequiredVisibleState(page, options.requiredVisibleState);
-  const viewport = page.viewportSize();
   return {
     ...(options.metadata ? { metadata: options.metadata } : {}),
-    ...(viewport
-      ? {
-          viewport: {
-            ...viewport,
-            ...(base.scrollX || base.scrollY ? { scrollX: base.scrollX, scrollY: base.scrollY } : {}),
-            documentHeight: base.documentHeight,
-            screenshotHeight,
-          },
-        }
-      : {}),
+    ...captureViewport(page, base, screenshotHeight),
     defaults: base.defaults,
     elements: base.elements,
-    states,
-    stateLayers,
-    ...(stateLayerOmissions ? { stateLayerOmissions } : {}),
-    ...(stateTargets ? { stateTargets } : {}),
-    ...(stateComputedValueStyle ? { stateComputedValueStyle } : {}),
-    ...(statesSkipped ? { statesSkipped: true } : {}),
+    ...captureStateProperties({
+      states,
+      stateLayers,
+      stateLayerOmissions,
+      stateTargets,
+      statesSkipped,
+      stateComputedValueStyle,
+    }),
     ...(volatile.length ? { volatile } : {}),
-    ...(options.captureReach
-      ? {
-          classPresence: {
-            version: 2 as const,
-            ignored: !!options.ignore?.length || base.ignored,
-            shadowHosts: Math.max(base.shadowHosts, shadowRoots ?? 0),
-            frames: base.frames,
-            outsideBody: base.outsideBody,
-            documentBoundsVerified: true as const,
-            ...(shadowRoots !== undefined ? { shadowRootsVerified: true as const } : {}),
-          },
-        }
-      : {}),
+    ...captureClassPresence(options, base, shadowRoots),
+    ...captureDiagnostics(read, overlays, tokens, inventory),
+  };
+}
+
+function captureViewport(page: Page, base: PageCapture, screenshotHeight: number): Pick<StyleMap, 'viewport'> {
+  const viewport = page.viewportSize();
+  if (!viewport) return {};
+  return {
+    viewport: {
+      ...viewport,
+      ...(base.scrollX || base.scrollY ? { scrollX: base.scrollX, scrollY: base.scrollY } : {}),
+      documentHeight: base.documentHeight,
+      screenshotHeight,
+    },
+  };
+}
+
+function captureStateProperties(
+  state: Awaited<ReturnType<typeof captureStateLayer>>,
+): Pick<
+  StyleMap,
+  'states' | 'stateLayers' | 'stateLayerOmissions' | 'stateTargets' | 'stateComputedValueStyle' | 'statesSkipped'
+> {
+  return {
+    states: state.states,
+    stateLayers: state.stateLayers,
+    ...(state.stateLayerOmissions ? { stateLayerOmissions: state.stateLayerOmissions } : {}),
+    ...(state.stateTargets ? { stateTargets: state.stateTargets } : {}),
+    ...(state.stateComputedValueStyle ? { stateComputedValueStyle: state.stateComputedValueStyle } : {}),
+    ...(state.statesSkipped ? { statesSkipped: true } : {}),
+  };
+}
+
+function captureClassPresence(
+  options: CaptureOptions,
+  base: PageCapture,
+  shadowRoots?: number,
+): Pick<StyleMap, 'classPresence'> {
+  if (!options.captureReach) return {};
+  return {
+    classPresence: {
+      version: 2,
+      ignored: !!options.ignore?.length || base.ignored,
+      shadowHosts: Math.max(base.shadowHosts, shadowRoots ?? 0),
+      frames: base.frames,
+      outsideBody: base.outsideBody,
+      documentBoundsVerified: true,
+      ...(shadowRoots !== undefined ? { shadowRootsVerified: true as const } : {}),
+    },
+  };
+}
+
+function captureDiagnostics(
+  read: SettledRead,
+  overlays: NonNullable<StyleMap['overlays']>,
+  tokens: Record<string, string>,
+  inventory: NavigableItem[],
+): Pick<StyleMap, 'liveCandidates' | 'overlays' | 'tokens' | 'inventory'> {
+  return {
     ...(read.liveCandidates.length ? { liveCandidates: read.liveCandidates } : {}),
     ...(overlays.length ? { overlays } : {}),
     ...(Object.keys(tokens).length ? { tokens } : {}),
     ...(inventory.length ? { inventory } : {}),
   };
+}
+
+/** Own the synchronous capture interval; browser interactions and async checks stay outside. */
+async function withPageExecutionHold(
+  page: Page,
+  options: CaptureOptions,
+  readWindow: () => Promise<StyleMap>,
+): Promise<StyleMap> {
+  await assertRequiredVisibleState(page, options.requiredVisibleState);
+  let releaseExecution: ReleasePageExecution | undefined;
+  if (options.captureVisualChannels && !options.captureReach && !options.scriptReach) {
+    // CSS.enable may need renderer tasks; initialize the source session before pausing.
+    await openCatalog(page).catch(() => undefined);
+    releaseExecution = await holdPageExecution(page);
+    if (!releaseExecution.established)
+      warn('styleproof: execution hold unavailable; capture continues with unproven channel evidence.');
+  } else if (options.captureVisualChannels) {
+    warn(
+      'styleproof: execution hold is not integrated with captureReach or scriptReach; using the existing capture path.',
+    );
+  }
+  let result: StyleMap;
+  let complete = true;
+  try {
+    result = await readWindow();
+  } finally {
+    if (releaseExecution) complete = await releaseExecution();
+  }
+  if (!complete) {
+    warn('styleproof: execution hold was not complete; channel evidence is not certified.');
+    result = comparableVisualChannels(result, false);
+    result.visualChannels = { version: 1, keyframes: {} };
+  }
+  await assertRequiredVisibleState(page, options.requiredVisibleState);
+  return result;
 }
 
 /** Recipe captures retain the interaction already driven by their action. */
@@ -465,19 +537,19 @@ async function resetAmbientInteraction(page: Page, options: CaptureOptions): Pro
     options.metadata?.variantKind === 'state-recipe' ? options.metadata.stateRecipe?.action : undefined;
 
   if (recipeAction !== 'hover') {
-    await page.evaluate(installHoverSink);
+    await evaluateCapture(page, installHoverSink);
     await page.mouse.move(0, 0);
   }
 
   if (recipeAction !== 'focus' && recipeAction !== 'press') {
     // SAFETY: only the optional blur method is used; null and elements without it are skipped.
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    await evaluateCapture(page, () => (document.activeElement as HTMLElement | null)?.blur?.());
   }
 }
 
 async function prepareMotionRead(page: Page, channels: boolean): Promise<void> {
   if (channels) await prepareVisualChannelSources(page, true);
-  else await page.evaluate(unfreezeMotion, true);
+  else await evaluateCapture(page, unfreezeMotion, true);
 }
 
 /**
@@ -505,16 +577,16 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
 
     await resetAmbientInteraction(page, options);
 
-    await page.evaluate(injectPathOf, GENERATED_ID_SOURCES);
+    await evaluateCapture(page, injectPathOf, GENERATED_ID_SOURCES);
     if (options.captureVisualChannels) await installVisualChannelValues(page);
-    await page.evaluate(installVisualChannels, {
+    await evaluateCapture(page, installVisualChannels, {
       enabled: options.captureVisualChannels === true,
       retainInputs: options.stabilize === false,
     });
     if (options.captureVisualChannels && options.stabilize === false) await prepareInitialVisualChannelInputs(page);
     // Freeze motion BEFORE settling. JS animation libraries honour prefers-reduced-motion.
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.evaluate(freezeMotion, FREEZE_CSS);
+    await evaluateCapture(page, freezeMotion, FREEZE_CSS);
 
     options.onPhase?.('settle');
 
@@ -528,53 +600,59 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
     options.onPhase?.('capture');
     await assertRequiredVisibleState(page, options.requiredVisibleState);
     // Live-region candidates are diagnostics only: stable status/alert UI is still captured.
-    const liveCandidates = await page.evaluate(detectLiveCandidates, { skipSel });
+    const liveCandidates = await evaluateCapture(page, detectLiveCandidates, { skipSel });
 
-    // Motion longhands are read on the SETTLED DOM with the freeze lifted (an element that
-    // mounts during the settle must be seen), then the freeze is re-applied for every other read.
-    await prepareMotionRead(page, options.captureVisualChannels === true);
-    const motion = (
-      await page.evaluate(capturePage, {
+    const result = await withPageExecutionHold(page, options, async () => {
+      // Motion longhands are read on the SETTLED DOM with the freeze lifted (an element that
+      // mounts during the settle must be seen), then the freeze is re-applied for every other read.
+      await prepareMotionRead(page, options.captureVisualChannels === true);
+      const motion = (
+        await evaluateCapture(page, capturePage, {
+          skipSel,
+          motionOnly: true,
+          captureText: false,
+          pseudoReferences: PSEUDO_REFERENCES,
+        })
+      ).elements;
+      // Removed again below so a page reused without a reload (SPA go(), self-check) starts unfrozen.
+      await evaluateCapture(page, freezeMotion, FREEZE_CSS);
+      // The identical freeze restores the polls' non-motion end state; mergeMotion supplies
+      // declared motion separately, so lifting the freeze for that read does not invalidate it.
+      // Rule usage starts after the settle, so a rule matched only while the page was still
+      // changing is not recorded as reached; starting it records every rule the settled page matches.
+      reach = options.captureReach ? (options.servedRules ?? (await trackServedRules(page))) : undefined;
+      await reach?.start();
+
+      await options.scriptReach?.beginMapRead?.();
+      const map = await readSettledPage(page, {
+        options,
+        limits,
+        ignore,
         skipSel,
-        motionOnly: true,
-        captureText: false,
-        pseudoReferences: PSEUDO_REFERENCES,
-      })
-    ).elements;
-    // Removed again below so a page reused without a reload (SPA go(), self-check) starts unfrozen.
-    await page.evaluate(freezeMotion, FREEZE_CSS);
-    // The identical freeze restores the polls' non-motion end state; mergeMotion supplies
-    // declared motion separately, so lifting the freeze for that read does not invalidate it.
-    // Rule usage starts after the settle, so a rule matched only while the page was still
-    // changing is not recorded as reached; starting it records every rule the settled page matches.
-    reach = options.captureReach ? (options.servedRules ?? (await trackServedRules(page))) : undefined;
-    await reach?.start();
+        args,
+        settled: options.captureVisualChannels ? undefined : settled,
+        volatile,
+        liveCandidates,
+        motion,
+      });
 
-    await options.scriptReach?.beginMapRead?.();
-    const map = await readSettledPage(page, {
-      options,
-      limits,
-      ignore,
-      skipSel,
-      args,
-      settled,
-      volatile,
-      liveCandidates,
-      motion,
+      if (inFlightAtTimeout) {
+        map.metadata = { ...map.metadata, settleTimedOutWithRequestsInFlight: inFlightAtTimeout };
+      }
+      // Matches outside the compared elements do not count as reached (#993).
+      const result = reach ? { ...map, reach: await reach.stop([FREEZE_CSS], Object.keys(map.elements), map) } : map;
+      if (options.captureVisualChannels) {
+        const bodies = await evaluateCapture(
+          page,
+          () => (window as Window & VisualChannelWindow).__spChannelBodies ?? [],
+        );
+        finalizeVisualChannels(result, bodies);
+      }
+      await attachScriptReach(result, options);
+      // Validate before returning, outside best-effort cleanup: a page can replace its adopted sheets.
+      await evaluateCapture(page, unfreezeMotion, true);
+      return result;
     });
-
-    if (inFlightAtTimeout) {
-      map.metadata = { ...map.metadata, settleTimedOutWithRequestsInFlight: inFlightAtTimeout };
-    }
-    // Matches outside the compared elements do not count as reached (#993).
-    const result = reach ? { ...map, reach: await reach.stop([FREEZE_CSS], Object.keys(map.elements), map) } : map;
-    if (options.captureVisualChannels) {
-      const bodies = await page.evaluate(() => (window as Window & VisualChannelWindow).__spChannelBodies ?? []);
-      finalizeVisualChannels(result, bodies);
-    }
-    await attachScriptReach(result, options);
-    // Validate before returning, outside best-effort cleanup: a page can replace its adopted sheets.
-    await page.evaluate(unfreezeMotion, true);
     captureSucceeded = true;
     return result;
   } finally {
@@ -586,6 +664,6 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
       if (captureSucceeded) throw error;
     });
     // Best-effort: the page may already be closing on a throw path.
-    await page.evaluate(unfreezeMotion, false).catch(() => {});
+    await evaluateCapture(page, unfreezeMotion, false).catch(() => {});
   }
 }

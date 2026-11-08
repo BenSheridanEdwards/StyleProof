@@ -1,3 +1,4 @@
+import { evaluateCapture } from './execution-hold.js';
 /** Expand overflow scrollers so Playwright `fullPage` covers below-the-fold content. */
 import type { Page } from '@playwright/test';
 
@@ -170,24 +171,24 @@ export async function alignRectsToFullPageGeometry(
   elements: Record<string, { rect?: DocRect; screenshotRect?: DocRect }>,
 ): Promise<number> {
   try {
-    const expanded = await page.evaluate(expandInnerScrollContainers);
-    const { rects, screenshotHeight } = await page.evaluate(measureExpandedRects, expanded > 0);
+    const expanded = await evaluateCapture(page, expandInnerScrollContainers);
+    const { rects, screenshotHeight } = await evaluateCapture(page, measureExpandedRects, expanded > 0);
     for (const [p, entry] of Object.entries(elements)) {
       const rect = rects[p];
       if (entry.rect && rect) entry.screenshotRect = rect;
     }
     return screenshotHeight;
   } finally {
-    await page.evaluate(restoreInnerScrollContainers).catch(() => undefined);
+    await evaluateCapture(page, restoreInnerScrollContainers).catch(() => undefined);
   }
 }
 
 /** Full-page screenshot that includes content inside nested overflow scrollers. */
 export async function captureFullPageScreenshot(page: Page, path: string): Promise<void> {
   try {
-    await page.evaluate(expandInnerScrollContainers);
+    await evaluateCapture(page, expandInnerScrollContainers);
     await page.screenshot({ path, fullPage: true, animations: 'disabled' });
   } finally {
-    await page.evaluate(restoreInnerScrollContainers).catch(() => undefined);
+    await evaluateCapture(page, restoreInnerScrollContainers).catch(() => undefined);
   }
 }

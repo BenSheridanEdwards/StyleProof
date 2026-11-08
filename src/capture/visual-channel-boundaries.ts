@@ -1,3 +1,4 @@
+import { evaluateCapture } from './execution-hold.js';
 import type { CDPSession, Page } from '@playwright/test';
 import { captureExpression } from './script-evaluation.js';
 import { registerStyleProofSession } from './script-coverage-ownership.js';
@@ -287,7 +288,8 @@ export async function releaseVisualChannelSources(page: Page): Promise<void> {
   catalogs.delete(page);
   await state?.client.detach().catch(() => {});
   if (state)
-    await page
-      .evaluate(captureExpression('window.__spChannelRoots?.clear(); window.__spChannelImageTypes?.clear(); void 0;'))
-      .catch(() => {});
+    await evaluateCapture(
+      page,
+      captureExpression('window.__spChannelRoots?.clear(); window.__spChannelImageTypes?.clear(); void 0;'),
+    ).catch(() => {});
 }

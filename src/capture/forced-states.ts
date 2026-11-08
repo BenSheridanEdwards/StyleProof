@@ -1,3 +1,4 @@
+import { evaluateCapture } from './execution-hold.js';
 // Forced interactive and form pseudo-classes via CDP: no real mouse or focus is involved, and
 // parent-state descendant rules still apply.
 import { prepareVisualChannelSources } from './visual-channel-proof.js';
@@ -94,7 +95,7 @@ async function withForcedStateSession<T>(
     await client.send('DOM.enable');
     await client.send('CSS.enable');
     session.rootNodeId = (await client.send('DOM.getDocument')).root.nodeId;
-    session.marked = await page.evaluate(markInteractiveElements, {
+    session.marked = await evaluateCapture(page, markInteractiveElements, {
       selector: INTERACTIVE,
       skipSel,
       attr: STATE_ID_ATTR,
@@ -105,7 +106,7 @@ async function withForcedStateSession<T>(
       await stateBatch([...session.applied].map((target) => forcePseudoState(session, target, [])));
     } finally {
       await cleanup?.();
-      await page.evaluate(clearInteractiveMarks, STATE_ID_ATTR).catch(() => undefined);
+      await evaluateCapture(page, clearInteractiveMarks, STATE_ID_ATTR).catch(() => undefined);
       await client.detach().catch(() => undefined);
     }
   }
@@ -650,7 +651,7 @@ async function resolveReadScope(
   includeFormStates = true,
 ): Promise<{ legacy: ForcedStateReadScope; form: ForcedStateReadScope }> {
   if (limits.forcedStateScope !== 'stylesheet') return { legacy: 'document', form: 'document' };
-  const analysis = await page.evaluate(analyzeForcedStateScope, includeFormStates);
+  const analysis = await evaluateCapture(page, analyzeForcedStateScope, includeFormStates);
   const readKind = analysis.legacy && analysis.legacy.scope !== 'document' ? 'form-state' : 'forced-state';
   if (analysis.scope === 'document')
     warn(
@@ -797,8 +798,8 @@ export async function captureForcedStates(
       }
     },
     async () => {
-      await page.evaluate(clearStateBaseline, baselineKey).catch(() => undefined);
-      await page.evaluate(clearStateBaseline, snapshotKey).catch(() => undefined);
+      await evaluateCapture(page, clearStateBaseline, baselineKey).catch(() => undefined);
+      await evaluateCapture(page, clearStateBaseline, snapshotKey).catch(() => undefined);
     },
   );
 
