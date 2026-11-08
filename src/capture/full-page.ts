@@ -1,5 +1,6 @@
 /** Expand overflow scrollers so Playwright `fullPage` covers below-the-fold content. */
 import type { Page } from '@playwright/test';
+import { captureVirtualClockScreenshot, recordVirtualClockScreenshot } from './virtual-clock.js';
 
 type StyleShot = {
   el: HTMLElement;
@@ -172,6 +173,7 @@ export async function alignRectsToFullPageGeometry(
   try {
     const expanded = await page.evaluate(expandInnerScrollContainers);
     const { rects, screenshotHeight } = await page.evaluate(measureExpandedRects, expanded > 0);
+    await recordVirtualClockScreenshot(page);
     for (const [p, entry] of Object.entries(elements)) {
       const rect = rects[p];
       if (entry.rect && rect) entry.screenshotRect = rect;
@@ -184,6 +186,7 @@ export async function alignRectsToFullPageGeometry(
 
 /** Full-page screenshot that includes content inside nested overflow scrollers. */
 export async function captureFullPageScreenshot(page: Page, path: string): Promise<void> {
+  if (await captureVirtualClockScreenshot(page, path)) return;
   try {
     await page.evaluate(expandInnerScrollContainers);
     await page.screenshot({ path, fullPage: true, animations: 'disabled' });

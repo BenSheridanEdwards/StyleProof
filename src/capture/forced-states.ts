@@ -1,6 +1,7 @@
 // Forced interactive and form pseudo-classes via CDP: no real mouse or focus is involved, and
 // parent-state descendant rules still apply.
 import { prepareVisualChannelSources } from './visual-channel-proof.js';
+import { advanceVirtualClock, alignVirtualClockFrame } from './virtual-clock.js';
 import { captureExpression } from './script-evaluation.js';
 import type { CDPSession, Page } from '@playwright/test';
 import filesystem from 'node:fs';
@@ -99,6 +100,7 @@ async function withForcedStateSession<T>(
       skipSel,
       attr: STATE_ID_ATTR,
     });
+    await advanceVirtualClock(page);
     return await work(session);
   } finally {
     try {
@@ -182,6 +184,7 @@ async function snapStateScopeInSession(
   visualChannels = false,
   page?: Page,
 ): Promise<SessionScopeResult> {
+  if (page) await alignVirtualClockFrame(page);
   if (visualChannels && page) await prepareVisualChannelSources(page);
   const snapshot = `window[${codeLiteral(snapshotKey)}](${codeLiteral(args)})`;
   // Keep force -> liveness -> style flush -> snapshot on the same CDP session.

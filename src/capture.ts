@@ -2,6 +2,12 @@
 // on every element, keyed by DOM structure (never class names) so a class rewrite
 // stays comparable. Public entry; the machinery lives under src/capture/.
 import type { Page } from '@playwright/test';
+import {
+  alignVirtualClockFrame,
+  beginVirtualClockCapture,
+  finishVirtualClockCapture,
+  stopVirtualClockPump,
+} from './capture/virtual-clock.js';
 import { randomUUID } from 'node:crypto';
 import { releaseVisualChannelSources } from './capture/visual-channel-boundaries.js';
 import {
@@ -391,9 +397,10 @@ type SettledRead = {
 async function readSettledPage(page: Page, read: SettledRead): Promise<StyleMap> {
   const { options, skipSel, volatile } = read;
   await assertRequiredVisibleState(page, options.requiredVisibleState);
+  await alignVirtualClockFrame(page);
 
   const base =
-    (!options.captureComponent && !options.captureReach && read.settled) ||
+    (!options.captureVisualChannels && !options.captureComponent && !options.captureReach && read.settled) ||
     (await page.evaluate(capturePage, { ...read.args, captureComponent: options.captureComponent ?? false }));
 
   for (const p of Object.keys(base.elements)) if (isUnder(p, volatile)) delete base.elements[p];
@@ -489,6 +496,7 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
   let reach: Awaited<ReturnType<typeof trackServedRules>> | undefined;
   let captureSucceeded = false;
   try {
+    await stopVirtualClockPump(page);
     const ignore = [...FRAMEWORK_IGNORE, ...(options.ignore ?? [])];
     const skipSel = skipSelector(ignore);
     const captureText = options.captureText ?? true;
@@ -529,6 +537,9 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
     await assertRequiredVisibleState(page, options.requiredVisibleState);
     // Live-region candidates are diagnostics only: stable status/alert UI is still captured.
     const liveCandidates = await page.evaluate(detectLiveCandidates, { skipSel });
+
+    if (options.captureVisualChannels) await beginVirtualClockCapture(page);
+    await alignVirtualClockFrame(page);
 
     // Motion longhands are read on the SETTLED DOM with the freeze lifted (an element that
     // mounts during the settle must be seen), then the freeze is re-applied for every other read.
@@ -578,14 +589,18 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
     captureSucceeded = true;
     return result;
   } finally {
-    await releaseVisualChannelSources(page);
-    // A caller-armed tracker outlives this capture (self-check, popups); one armed here does not.
-    if (reach && !options.servedRules) await reach.dispose();
-    // Strict after a successful read; on a throw path the original error must surface instead.
-    await restoreDeclaredMediaState(page, options.metadata).catch((error: unknown) => {
-      if (captureSucceeded) throw error;
-    });
-    // Best-effort: the page may already be closing on a throw path.
-    await page.evaluate(unfreezeMotion, false).catch(() => {});
+    try {
+      await releaseVisualChannelSources(page);
+      // A caller-armed tracker outlives this capture (self-check, popups); one armed here does not.
+      if (reach && !options.servedRules) await reach.dispose();
+      // Strict after a successful read; on a throw path the original error must surface instead.
+      await restoreDeclaredMediaState(page, options.metadata).catch((error: unknown) => {
+        if (captureSucceeded) throw error;
+      });
+      // Best-effort: the page may already be closing on a throw path.
+      await page.evaluate(unfreezeMotion, false).catch(() => {});
+    } finally {
+      finishVirtualClockCapture(page);
+    }
   }
 }
