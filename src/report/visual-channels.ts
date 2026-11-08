@@ -44,7 +44,8 @@ function countedChannelEvidenceLines(evidence?: ChannelEvidence): string[] {
     );
     const counts = new Map<string, number>();
     for (const limit of evidence.limits) {
-      const key = `${limit.state ? `:${limit.state}` : 'rest'} ${limit.prop}: ${limit.reason}`;
+      const scope = limit.path === '(capture)' ? 'capture' : limit.state ? `:${limit.state}` : 'rest';
+      const key = `${scope} ${limit.prop}: ${limit.reason}`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     for (const [reason, count] of counts) lines.push(`- ${codeValue(reason)} — ${count} value(s) not compared.`);
@@ -62,8 +63,8 @@ export function visualChannelEvidenceLines(ctx: RenderCtx, evidence?: ChannelEvi
     .sort()) {
     const before = ctx.load(ctx.beforeDir, surface);
     const after = ctx.load(ctx.afterDir, surface);
-    const beforeEnabled = before.visualChannels?.version === 1;
-    const afterEnabled = after.visualChannels?.version === 1;
+    const beforeEnabled = !!before.visualChannels;
+    const afterEnabled = !!after.visualChannels;
     if (beforeEnabled !== afterEnabled) {
       legacy++;
     } else if (beforeEnabled && afterEnabled) {

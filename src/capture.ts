@@ -523,7 +523,7 @@ async function withPageExecutionHold(
   if (!complete) {
     warn('styleproof: execution hold was not complete; channel evidence is not certified.');
     result = comparableVisualChannels(result, false);
-    result.visualChannels = { version: 1, keyframes: {} };
+    result.visualChannels = { keyframes: {} };
   }
   await assertRequiredVisibleState(page, options.requiredVisibleState);
   return result;

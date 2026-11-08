@@ -742,7 +742,7 @@ function diffStyleMapsWithStateLayers(
     channelsProven: channelsCompared,
   };
   recordExcludedChannels(context);
-  return [
+  const findings = [
     ...sortedUnionKeys(before.elements, after.elements)
       .filter(live)
       .flatMap((elementPath) => elementFindings(elementPath, context)),
@@ -751,6 +751,19 @@ function diffStyleMapsWithStateLayers(
       .filter(live)
       .flatMap((elementPath) => stateFindings(elementPath, context)),
   ];
+  if (
+    channelEvidence &&
+    !channelEvidence.notCompared &&
+    [before, after].some((map) => map.visualChannels && map.visualChannels.version !== 1)
+  ) {
+    channelEvidence.notCompared++;
+    channelEvidence.limits.push({
+      path: '(capture)',
+      prop: 'visual channels',
+      reason: 'channel capture not proven on both sides',
+    });
+  }
+  return findings;
 }
 
 function indexDir(dir: string): Record<string, string> {
