@@ -21,6 +21,19 @@ async function bounded<Result>(operation: Promise<Result>, milliseconds: number)
   }
 }
 
+/** Route caller-owned synchronous evaluations too, without changing their callbacks. */
+function installEvaluationBridge(page: Page): () => boolean {
+  const originalEvaluate = page.evaluate;
+  const bridge = ((callback: string | ((argument: unknown) => unknown), argument?: unknown) =>
+    evaluateCapture(page, callback, argument)) as Page['evaluate'];
+  page.evaluate = bridge;
+  return () => {
+    if (page.evaluate !== bridge) return false;
+    page.evaluate = originalEvaluate;
+    return true;
+  };
+}
+
 /** A separate debugger owner; page tasks remain queued until the returned release runs. */
 export async function holdPageExecution(page: Page): Promise<ReleasePageExecution> {
   let client: CDPSession | undefined;
@@ -29,11 +42,13 @@ export async function holdPageExecution(page: Page): Promise<ReleasePageExecutio
   let releasing = false;
   let releaseOperation: Promise<boolean> | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
+  let restoreEvaluation: (() => boolean) | undefined;
   const release = Object.assign(
     (): Promise<boolean> => {
       releaseOperation ??= (async () => {
         releasing = true;
         clearTimeout(expiry);
+        if (restoreEvaluation && !restoreEvaluation()) intact = false;
         executionSessions.delete(page);
         try {
           if (client) await bounded(client.send('Debugger.resume'), ESTABLISH_TIMEOUT_MILLISECONDS);
@@ -64,6 +79,7 @@ export async function holdPageExecution(page: Page): Promise<ReleasePageExecutio
     await bounded(paused, ESTABLISH_TIMEOUT_MILLISECONDS);
     established = true;
     executionSessions.set(page, client);
+    restoreEvaluation = installEvaluationBridge(page);
     expiry = setTimeout(() => {
       intact = false;
       void release();

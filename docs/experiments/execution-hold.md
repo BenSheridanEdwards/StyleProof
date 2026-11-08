@@ -8,7 +8,9 @@ visual channels are enabled. Its window starts before the settled motion/resting
 read and ends after the forced-state sweep, channel finalisation and freeze
 cleanup. Settling, visibility locators, mouse movement and screenshots remain
 outside that window. Capture callbacks use synchronous raw protocol evaluation
-while held; the existing proofs and strict self-check are unchanged. Interrupted
+while held; caller-owned synchronous `page.evaluate` calls use the same transport.
+The original evaluator is restored on release. Async callbacks cannot settle in
+the hold. The existing proofs and strict self-check are unchanged. Interrupted
 or unavailable holds use the existing unknown-channel representation and counted
 report limits without adding a persisted field. Reach-enabled captures retain the
 old path with an explicit warning: debugger ownership integration is unfinished.

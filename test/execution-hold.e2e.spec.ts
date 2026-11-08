@@ -33,3 +33,20 @@ test('synchronous capture reads work while page tasks wait and resume after rele
   await page.evaluate(() => document.dispatchEvent(new Event('execution-hold-probe')));
   expect(await page.evaluate('window.executionHoldProbe.events')).toBe(1);
 });
+
+test('native synchronous evaluations share the hold transport and restore afterward', async ({ page }) => {
+  const originalEvaluate = page.evaluate;
+  const release = await holdPageExecution(page);
+  try {
+    expect(release.established).toBe(true);
+    expect(
+      await Promise.race([
+        page.evaluate((value: number) => value + 1, 41),
+        new Promise<string>((resolve) => setTimeout(() => resolve('blocked until resume'), 1_000)),
+      ]),
+    ).toBe(42);
+  } finally {
+    await release();
+  }
+  expect(page.evaluate).toBe(originalEvaluate);
+});
