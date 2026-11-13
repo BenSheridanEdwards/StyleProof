@@ -7,6 +7,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- Document the #1330 rename-in-place limit when equal-length renames and shifts have indistinguishable captured positions; pairing behaviour is unchanged.
+
 - Action comment footers name the remedy for their mode without repeating baseline details.
 
 - Two renamed sibling labels no longer read as one element removed and one added. The content-shift

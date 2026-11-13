@@ -21,6 +21,8 @@
 
 ## Done
 
+- Document #1330 rename-in-place limit; pin existing reading with a green test. Thread: current one-shot docs-1330; PR: pending (local-only, no push).
+
 - 2026-11-10: merged [pull request #1323](https://github.com/BenSheridanEdwards/StyleProof/pull/1323) (`tasks.md` and the task-tracking rule) at 18:02 Europe/London (01253bd9).
 - 2026-11-10: merged [pull request #1260](https://github.com/BenSheridanEdwards/StyleProof/pull/1260).
 - 2026-11-10: merged [pull request #1310](https://github.com/BenSheridanEdwards/StyleProof/pull/1310).
