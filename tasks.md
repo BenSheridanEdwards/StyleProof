@@ -21,6 +21,8 @@
 
 ## Done
 
+- Fixed #1309 form baseline interception by CDP marker; targeted red→green and shared harness tests. Current one-shot T3 thread (link unavailable); no PR requested. Targeted tests: 2 passed; shared harness: 89 passed.
+
 - 2026-11-10: merged [pull request #1323](https://github.com/BenSheridanEdwards/StyleProof/pull/1323) (`tasks.md` and the task-tracking rule) at 18:02 Europe/London (01253bd9).
 - 2026-11-10: merged [pull request #1260](https://github.com/BenSheridanEdwards/StyleProof/pull/1260).
 - 2026-11-10: merged [pull request #1310](https://github.com/BenSheridanEdwards/StyleProof/pull/1310).
