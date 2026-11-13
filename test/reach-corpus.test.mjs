@@ -267,3 +267,18 @@ test('J3 class vocabulary reads ledger keys', async () => {
 test('reach corpus probe rejects unmocked imports', () => {
   assert.throws(() => runCorpusProbe('unmocked-import'), /corpus probe: unmocked import \.\/finding-match\.mjs/);
 });
+
+test('corpus classifier receipts drive reach CLI diagnostics', () => {
+  const result = runCorpusProbe('complete');
+  const child = spawnSync(process.execPath, ['bin/styleproof.mjs', 'reach', '--json'], {
+    input: JSON.stringify(result.receipt),
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const output = JSON.parse(child.stdout);
+  assert.ok(output.units.length);
+  for (const unit of output.units) {
+    assert.ok(unit.guardingCondition);
+    assert.deepEqual(unit.enclosingSurfaces, ['home']);
+  }
+});

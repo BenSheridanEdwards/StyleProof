@@ -132,3 +132,13 @@ section.
 
 Feeds `styleproof-diff` (the gate); `styleproof-surfaces` owns the `expected`
 registry this proves against.
+
+### Remediate reach receipts
+
+Run `styleproof reach --json receipt.json` on the corpus/classifier receipt.
+For every unit whose status is not `reached`, inspect `guardingCondition`
+and `enclosingSurfaces`. Add a surface that enters that branch (for example
+`?fault=1` or `?status=bad`), or sets the named media query's viewport or
+colour scheme. Capture again and rerun the deterministic gate. An
+`acknowledgement` is ledger evidence, not proof that a surface reached the
+unit; keep unresolved unknown or unmeasured evidence visible.

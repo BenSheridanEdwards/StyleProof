@@ -36,6 +36,12 @@ const CORPUS_PATH = path.join(ROOT, 'bench', 'reach-corpus.json');
 const RESULTS_PATH = path.join(ROOT, 'bench', 'reach-corpus.results.json');
 const corpus = JSON.parse(fs.readFileSync(CORPUS_PATH, 'utf8'));
 const FIXTURE = path.join(ROOT, corpus.fixture);
+const sourceEvidence = Object.fromEntries(
+  [...new Set(corpus.cases.flatMap((c) => c.edit.map((e) => e.file)))].map((file) => [
+    file,
+    fs.readFileSync(path.join(FIXTURE, file), 'utf8'),
+  ]),
+);
 const CHECK = process.argv.includes('--check');
 const SIDES = ['base', 'head'];
 
@@ -235,6 +241,13 @@ for (const [scenario, surfaceIds] of Object.entries(corpus.scenarios)) {
       }),
       reach: mine.length ? worst(mine) : 'no changed unit',
       ...(js && { joins: js.joins }),
+      evidence: mine.map((unit) => ({
+        ...unit,
+        text: unit.text ?? unit.key,
+        file: unit.kind === 'js' ? 'app.jsx' : 'styles.css',
+        source: sourceEvidence[unit.kind === 'js' ? 'app.jsx' : 'styles.css'],
+        surfaces: surfaceIds,
+      })),
       units: mine.map(
         (u) =>
           `${u.key}: ${u.status}${u.why ? ` (${u.why})` : ''}${u.classUnits?.length ? `; J3: ${u.classUnits.map((c) => `${c.side}:${c.range.start.line}:${c.range.start.column} ${c.token} ${c.status}`).join(', ')}` : ''}`,
