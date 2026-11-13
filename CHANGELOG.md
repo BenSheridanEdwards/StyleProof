@@ -7,6 +7,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- report.md, report.html and the PR comment say gate outcomes in plain words instead of trust-state codes or the `base-capture-failed=false` flag. The codes stay in report.json, commit statuses and Action outputs.
+
 - Action comment footers name the remedy for their mode without repeating baseline details.
 
 - Two renamed sibling labels no longer read as one element removed and one added. The content-shift
