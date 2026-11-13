@@ -955,11 +955,11 @@ for (const [scenario, labels] of [
           ]),
         ),
       });
-    const before = links(['One', 'Two', 'Three', 'Four', 'Final']);
+    const before = links(['One', 'Seventh', 'Three', 'Four', 'Final']);
     const after = links(labels);
     const target = 'body > nav:nth-child(1) > a:nth-child(3)';
-    after.elements[target].text = 'Six';
-    after.elements[target].ownTextLength = 3;
+    after.elements[target].text = 'Changed';
+    after.elements[target].ownTextLength = 7;
     after.elements[target].style = KEPT_STYLE;
     assert.deepEqual(certifiedRestyles(before, after), [[target, ['color']]]);
   });
