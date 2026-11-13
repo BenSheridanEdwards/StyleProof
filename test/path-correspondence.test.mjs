@@ -940,3 +940,27 @@ test('renamed labels of equal length with a styled active item certify no restyl
   after.elements[item(5)].style = ACTIVE_STYLE;
   assert.deepEqual(certifiedRestyles(before, after), []);
 });
+
+for (const [scenario, labels] of [
+  ['insertion and removal', ['New', 'One', 'Renamed', 'Three', 'Four']],
+  ['reorder', ['Three', 'One', 'Renamed', 'Four', 'Final']],
+]) {
+  test(`${scenario} with an equal-length rename preserves a shifted label restyle`, () => {
+    const links = (texts) =>
+      makeMap({
+        elements: Object.fromEntries(
+          texts.map((text, index) => [
+            `body > nav:nth-child(1) > a:nth-child(${index + 1})`,
+            { tag: 'a', cls: 'label', text, ownTextLength: text.length, style: DEFAULT_STYLE },
+          ]),
+        ),
+      });
+    const before = links(['One', 'Two', 'Three', 'Four', 'Final']);
+    const after = links(labels);
+    const target = 'body > nav:nth-child(1) > a:nth-child(3)';
+    after.elements[target].text = 'Six';
+    after.elements[target].ownTextLength = 3;
+    after.elements[target].style = KEPT_STYLE;
+    assert.deepEqual(certifiedRestyles(before, after), [[target, ['color']]]);
+  });
+}
