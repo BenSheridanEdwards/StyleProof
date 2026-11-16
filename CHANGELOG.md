@@ -7,6 +7,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- **BREAKING:** Reports now use the visual-first layout by default. See Migration step 6.
+
 - Refs #1006: reach reports list acknowledged ranges with reasons and stale keys with pruning and replacement instructions; report JSON publishes both groups.
 
 - Refs #1006: invalidate reach acknowledgements after declaration edits and print stale-key pruning instructions at the armed gate. `styleproof reach --json` now exits 1 when the acknowledgement audit fails, and its printed `audit.passed` field matches that exit. It exits 0 when the audit passes and 2 for bad input. Keyless units appear in `audit.unacknowledgeable` to explain why the run is held.
@@ -245,6 +247,21 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    content-addressed) now produce a style finding for every affected image. Add an
    `ignore` selector for those images, or make their URLs stable across builds.
    Edits inside a referenced `@keyframes` block now fail the gate too.
+
+6. **The report defaults to the visual-first layout.** Pass `layout: 'legacy'` to
+   keep the previous layout. Consumers of `styleproof-report` JSON: region crops
+   now live on `images.before` / `images.after` and `stateImages[state].before` /
+   `.after`; `composite`, `annotated` and `zoom` are gone and nothing is drawn on
+   the crops. A region whose crop a limit left out has `cropOmitted: 'budget'` or
+   `cropOmitted: 'max-crops'`; `visualEvidence: 'not-rendered'` now means only that
+   the element is not visible in the capture. Read highlight boxes from `where[]`
+   (`{ image, side, boxes }`, `boxes` as `[x, y, width, height]` in page pixels).
+   Expect one region per change section (elements that share a label and the same
+   change), not one per overlapping crop area, so counts can differ. For a forced
+   state that restyles another element, `paths` names the restyled element; the
+   driver is named in report.md. `zoomBelow` and `foldDetailsAt` are accepted and
+   ignored under the default layout. Tools that parse report.md should read
+   report.json instead.
 
 ### Changed
 
