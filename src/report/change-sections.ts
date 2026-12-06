@@ -14,7 +14,7 @@ import { codeValue, escapeHtmlAttribute } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
 import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
-import { sectionNoun, type SectionSubject, sectionTitle } from './section-title.js';
+import { sectionNoun, sectionText, type SectionSubject, sectionTitle, shortText } from './section-title.js';
 import { screenshotRectOf } from './geometry.js';
 
 export const SURFACE_SUBJECT = '(surface)';
@@ -263,23 +263,23 @@ export function buildChangeSections(
       const selector = prettyLabel(paths[0], entry?.cls ?? '');
       const own = paths.flatMap((p) => bySubject.get(p)!);
       const page = maps[1].elements[paths[0]] ? maps[1] : maps[0];
-      const sameSelectorCount = Object.entries(page.elements).filter(
-        ([p, e]) => prettyLabel(p, e.cls) === selector,
-      ).length;
       const subject = {
         tag: entry?.tag ?? '',
         cls: entry?.cls ?? '',
         path: paths[0],
         texts: paths.map((p) => entryOf(maps, p)?.text ?? ''),
         count: paths.length,
-        sameSelectorCount: Math.max(sameSelectorCount, paths.length),
       };
+      const text = sectionText(subject);
+      const sameSelectorCount = Object.entries(page.elements).filter(
+        ([p, e]) => prettyLabel(p, e.cls) === selector && (!text || shortText(e.text ?? '') === text),
+      ).length;
       const states = STATE_LAYER_NAMES.filter((state) => own.some((f) => f.kind === 'state' && f.state === state));
       return {
-        title: sectionTitle(subject),
+        title: sectionTitle({ ...subject, sameSelectorCount }),
         selector,
         paths,
-        sameSelectorCount: subject.sameSelectorCount,
+        sameSelectorCount: Math.max(sameSelectorCount, paths.length),
         findings: own,
         states: [...(own.some((f) => f.kind !== 'state') ? (['rest'] as const) : []), ...states],
       };
@@ -377,7 +377,7 @@ type SectionInput = {
   box: Box | null;
   details: string[];
   cropsAllowed?: boolean;
-  alsoInView?: (windows: [Box, Box]) => string | undefined;
+  alsoInView?: (windows: [Box, Box], state: PairState) => string | undefined;
 };
 function sectionId(registry: SectionRegistry, title: string): string {
   const slug =
@@ -521,7 +521,7 @@ function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
     rectsB: [],
     what: `${frame.what}${state === 'rest' ? '' : ` in :${state}`}`,
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
-    alsoInView: input.alsoInView,
+    alsoInView: (windows) => input.alsoInView?.(windows, state),
   })!;
   if (frame.member && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(frame.what)}.</sub>`);
   return { ...pair, what: frame.what };
