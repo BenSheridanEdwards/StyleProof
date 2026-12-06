@@ -6,7 +6,7 @@ import { writeBudgetedPair, cropGapReason } from './crop-budget.js';
 import type { PNG } from 'pngjs';
 import type { RenderCtx } from './shared.js';
 import { hasExposedChangedEntry, screenshotPair, formatSurfaceWithContext } from './shared.js';
-import { renderCropPair, cropNote, type CropImages, type PairSize } from './crop-pair.js';
+import { renderCropPair, cropNote, cropWindow, type CropImages, type PairSize } from './crop-pair.js';
 import { sectionLine, withoutColorEchoes, type StateProp, type StateDriver, STATE_WORDS } from './change-line.js';
 import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
 import { paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
@@ -443,6 +443,30 @@ export function finishSections(ctx: RenderCtx, md: ReportMarkdown): void {
     return index === null ? line : encodeSectionMeta(ctx.sections!.metas[index]);
   });
 }
+function firstVisibleMember(input: SectionInput, pngs: [PNG, PNG]) {
+  const [before, after] = input.maps;
+  const members = new Set(input.section.paths);
+  // Captures record elements in document order. Use base order for members absent on head.
+  return [...Object.keys(after.elements), ...Object.keys(before.elements)].find(
+    (path) => members.has(path) && hasExposedChangedEntry(before, after, [path], pngs),
+  );
+}
+
+function sectionFrame(ctx: RenderCtx, input: SectionInput, box: Box, pngs: [PNG, PNG]) {
+  const { section, maps, alsoInView } = input;
+  const noun = section.title.toLowerCase().replace(/s$/, '');
+  if (section.paths.length <= 1) return { box, what: `the ${noun}`, alsoInView };
+  const what = `the first ${noun}`;
+  if (cropWindow(ctx, box, pngs[0], pngs[1]).h >= box.h - 2 * ctx.padBy) return { box, what, alsoInView };
+  const member = firstVisibleMember(input, pngs);
+  if (!member) return { box, what, alsoInView };
+  const frame = unionVisibleBoxes(
+    paddedRect(maps[0].elements[member], ctx.padBy),
+    paddedRect(maps[1].elements[member], ctx.padBy),
+  );
+  return { box: frame ?? box, what: member === section.paths[0] ? what : `the first visible ${noun}` };
+}
+
 function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
   const pngs = state === 'rest' ? input.pngs : screenshotPair(ctx, input.surface, `.${state}`);
   const { section, maps, box } = input;
@@ -455,18 +479,21 @@ function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
   if (!box || !pngs[0] || !pngs[1] || !hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs)) {
     return { md: ['', cropNote(box, pngs[0], pngs[1]) ?? ''], images: {} as CropImages };
   }
-  return renderCropPair(ctx, {
+  const [pngA, pngB] = pngs;
+  const frame = sectionFrame(ctx, input, box, [pngA, pngB]);
+  const pair = renderCropPair(ctx, {
     surface: input.surface,
     suffix: String(++input.seq.crop),
-    box,
-    pngA: pngs[0],
-    pngB: pngs[1],
+    box: frame.box,
+    pngA,
+    pngB,
     rectsA: [],
     rectsB: [],
-    what: `${section.paths.length > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}${state === 'rest' ? '' : ` in :${state}`}`,
+    what: `${frame.what}${state === 'rest' ? '' : ` in :${state}`}`,
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
-    alsoInView: input.alsoInView,
+    alsoInView: frame.alsoInView,
   })!;
+  return { ...pair, what: frame.what };
 }
 type SectionPairs = {
   meta: import('./section-meta.js').SectionMetaPair[];
@@ -533,7 +560,7 @@ function sectionPairs(ctx: RenderCtx, input: SectionInput) {
         after: pair.images.after,
         width: pair.size.w,
         height: pair.size.h,
-        what: `${input.section.paths.length > 1 ? 'the first' : 'the'} ${input.section.title.toLowerCase().replace(/s$/, '')}`,
+        what: pair.what,
         ...(pair.size.base ? { baseWidth: pair.size.base.w, baseHeight: pair.size.base.h } : {}),
       });
   }
