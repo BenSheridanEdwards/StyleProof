@@ -339,7 +339,7 @@ function regionImages(stateOnly: boolean, resting: CropImages, states: Record<st
 }
 
 function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
-  const section = buildChangeSections(a.g.findings ?? findings, [a.mapA, a.mapB])[0];
+  const section = buildChangeSections(a.g.findings ?? findings, [a.mapA, a.mapB], true)[0];
   const rendered = renderChangeSection(a.ctx, {
     section,
     cropsAllowed: a.cropsAllowed,
@@ -504,7 +504,7 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   }
   let groups =
     ctx.layout === 'visual-first'
-      ? buildChangeSections(findings, [mapA, mapB]).map((section) => ({
+      ? buildChangeSections(findings, [mapA, mapB], true).map((section) => ({
           ...collapseGroups(
             section.paths.map((p) => ({
               paths: [p],
@@ -593,7 +593,7 @@ export function sectionSummary(
   for (const cg of groups) {
     // A group with only folded size/position rows renders one block.
     const sections = cg.rep.findings.length
-      ? buildChangeSections(cg.rep.findings, presentationMaps(ctx, cg.rep.sd.surface))
+      ? buildChangeSections(cg.rep.findings, presentationMaps(ctx, cg.rep.sd.surface), ctx.layout === 'visual-first')
       : [];
     sectionCount += Math.max(1, sections.length);
     // A state layer captured on one side is a change to review, but not an element.
