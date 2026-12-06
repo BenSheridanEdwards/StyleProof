@@ -256,7 +256,7 @@ function whereFigure(meta: SectionMeta, index: number, alt: string, caption: str
   );
 }
 function pairBlock(pair: SectionMeta['pairs'][number], lazy = false, label = stateWords(pair.state)) {
-  const tag = label ? `<span class="state">${escapeHtml(label)}</span>` : '';
+  const tag = label ? ` <span class="state">${escapeHtml(label)}</span>` : '';
   const loading = lazy ? ' loading="lazy"' : '';
   const side = (name: 'before' | 'after', src: string) => {
     const [w, h] =
@@ -270,7 +270,7 @@ function pairBlock(pair: SectionMeta['pairs'][number], lazy = false, label = sta
 }
 function pagePairBlock(page: SectionMetaPage): string {
   const label = `whole page ${stateWords(page.state)}`.trim();
-  const tag = `<span class="state">${escapeHtml(label)}</span>`;
+  const tag = ` <span class="state">${escapeHtml(label)}</span>`;
   const side = (name: 'before' | 'after', src: string, width: number, height: number) =>
     safeCrop(src)
       ? `<figure><figcaption><span class="side ${name}">${name === 'before' ? 'Before' : 'After'}</span>${tag}</figcaption>` +
