@@ -380,7 +380,9 @@ async function trackedLedger(sheets, opts = {}) {
       }
       if (command === 'CSS.getStyleSheetText') {
         opts.onRead?.();
-        return sheets.find((s) => s.styleSheetId === params.styleSheetId);
+        const sheet = sheets.find((s) => s.styleSheetId === params.styleSheetId);
+        if (sheet.invalidId) throw new Error('No style sheet with given id found');
+        return sheet;
       }
       if (command === 'CSS.stopRuleUsageTracking') {
         return {
@@ -487,21 +489,40 @@ test('author shadow sheets duplicating document sheets remain ambiguous', async 
   assert.equal(ledger.unknown, 'ambiguous identical stylesheets');
 });
 
+test('the ledger counts unreadable active stylesheets and drops invalid IDs for removed sheets', async () => {
+  const ledger = await trackedLedger(
+    [
+      { styleSheetId: 'removed-link', ownerNode: 7, invalidId: true },
+      { styleSheetId: 'active-link', ownerNode: 8, invalidId: true },
+      { styleSheetId: 'removed-constructed', isConstructed: true, invalidId: true },
+      { styleSheetId: 'active-constructed', isConstructed: true, invalidId: true },
+      { styleSheetId: 'readable', text: '.a { color: red; }' },
+    ],
+    { document: { adoptedStyleSheets: ['active-constructed'], children: [{ backendNodeId: 8 }] } },
+  );
+  assert.equal(ledger.unreadable, 2);
+  assert.deepEqual(
+    ledger.rules.map((rule) => rule.key),
+    ['.a'],
+  );
+});
+
 test('reach self-check rejects ledger drift and missing evidence with unchanged styles', () => {
   const reach = { sheets: ['inline'], rules: [{ sheet: 0, key: '.a', hash: 'abc', used: true }] };
   const first = { elements: [], reach };
   assert.doesNotThrow(() => assertDeterministicReach(first, structuredClone(first), 'home'));
-  for (const changed of [
-    undefined,
-    { ...reach, rules: [{ ...reach.rules[0], used: undefined }] },
-    { ...reach, rules: [{ ...reach.rules[0], used: undefined, outside: true }] },
-    { ...reach, rules: [{ ...reach.rules[0], hash: 'def' }] },
-    { ...reach, sheets: ['constructed'] },
-    { ...reach, unreadable: 1 },
+  for (const [changed, reason] of [
+    [undefined, /ledger missing/],
+    [{ ...reach, rules: [{ ...reach.rules[0], used: undefined }] }, /match evidence changed for \.a/],
+    [{ ...reach, rules: [{ ...reach.rules[0], used: undefined, outside: true }] }, /match evidence changed for \.a/],
+    [{ ...reach, rules: [{ ...reach.rules[0], hash: 'def' }] }, /rule content .* changed for \.a/],
+    [{ ...reach, sheets: ['constructed'] }, /served stylesheet list changed/],
+    [{ ...reach, unreadable: 1 }, /unreadable stylesheet count changed \(0 → 1\)/],
   ]) {
     assert.throws(
       () => assertDeterministicReach(first, { elements: [], reach: changed }, 'home'),
-      /self-check failed: home is non-deterministic.*reach/,
+      (error) =>
+        /self-check failed: home is non-deterministic.*reach/.test(error.message) && reason.test(error.message),
     );
   }
   assert.throws(() => assertDeterministicReach({ elements: [] }, { elements: [] }, 'home'), /reach.*missing/);

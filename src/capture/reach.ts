@@ -899,17 +899,32 @@ async function readSheets(
   client: CDPSession,
   headers: Iterable<SheetHeader>,
   ownCss: readonly string[],
-  browserOwned: ReadonlySet<number>,
+  owners: ReturnType<typeof stylesheetOwners>,
+  mainFrame: string,
 ): Promise<{ read: ReadSheet[]; unreadable: number }> {
   const read: ReadSheet[] = [];
   let unreadable = 0;
   for (const header of headers) {
     if (header.origin !== 'regular') continue;
-    if (header.ownerNode !== undefined && browserOwned.has(header.ownerNode)) continue;
+    if (header.ownerNode !== undefined && owners.browser.has(header.ownerNode)) continue;
     const text = await client
       .send('CSS.getStyleSheetText', { styleSheetId: header.styleSheetId })
       .then((r) => r.text)
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // Chromium can invalidate a sheet on navigation without emitting styleSheetRemoved.
+        // Keep read failures for live owners and frames the DOM snapshot cannot verify.
+        if (
+          error instanceof Error &&
+          error.message.endsWith('No style sheet with given id found') &&
+          header.frameId === mainFrame &&
+          (header.ownerNode
+            ? !owners.present.has(header.ownerNode)
+            : header.isConstructed && owners.adopted.size > 0 && !owners.adopted.has(header.styleSheetId))
+        )
+          return null;
+        return undefined;
+      });
+    if (text === null) continue;
     const label = sheetLabel(header);
     // Chromium keeps a linked sheet's text only when the CSS domain was enabled before it loaded.
     if (text === undefined || (!text && label !== 'inline' && label !== 'constructed')) unreadable++;
@@ -927,23 +942,30 @@ type DocumentNode = {
   nodeName?: string;
   attributes?: string[];
   backendNodeId?: number;
+  adoptedStyleSheets?: string[];
   children?: DocumentNode[];
   shadowRoots?: DocumentNode[];
   shadowRootType?: string;
   contentDocument?: DocumentNode;
 };
 
-function userAgentOwned(root: DocumentNode): Set<number> {
-  const owned = new Set<number>();
+function stylesheetOwners(root: DocumentNode): { present: Set<number>; browser: Set<number>; adopted: Set<string> } {
+  const present = new Set<number>();
+  const browser = new Set<number>();
+  const adopted = new Set<string>();
   const visit = (node: DocumentNode, inside: boolean): void => {
-    const browser = inside || node.shadowRootType === 'user-agent';
-    if (browser && node.backendNodeId !== undefined) owned.add(node.backendNodeId);
-    node.children?.forEach((child) => visit(child, browser));
-    node.shadowRoots?.forEach((child) => visit(child, browser));
-    if (node.contentDocument) visit(node.contentDocument, browser);
+    const inBrowserTree = inside || node.shadowRootType === 'user-agent';
+    if (node.backendNodeId !== undefined) {
+      present.add(node.backendNodeId);
+      if (inBrowserTree) browser.add(node.backendNodeId);
+    }
+    node.adoptedStyleSheets?.forEach((sheet) => adopted.add(sheet));
+    node.children?.forEach((child) => visit(child, inBrowserTree));
+    node.shadowRoots?.forEach((child) => visit(child, inBrowserTree));
+    if (node.contentDocument) visit(node.contentDocument, inBrowserTree);
   };
   visit(root, false);
-  return owned;
+  return { present, browser, adopted };
 }
 
 function hasShadowRoot(node: DocumentNode): boolean {
@@ -1060,9 +1082,15 @@ export async function trackServedRules(
 
     const readLedger = async (): Promise<ServedRules> => {
       const { root } = await client.send('DOM.getDocument', { depth: -1, pierce: true });
-      const { read, unreadable } = await readSheets(client, [...sheets.values()], ownCss, userAgentOwned(root));
-      read.forEach((sheet) => guardAmbiguousURLs(sheet.text));
       const { frameTree } = await client.send('Page.getFrameTree');
+      const { read, unreadable } = await readSheets(
+        client,
+        [...sheets.values()],
+        ownCss,
+        stylesheetOwners(root),
+        frameTree.frame.id,
+      );
+      read.forEach((sheet) => guardAmbiguousURLs(sheet.text));
       const shadow = hasShadowRoot(root);
       const rules: ServedRule[] = [];
       const probes: (string | null)[] = [];
