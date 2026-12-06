@@ -6,6 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { captureSurface, detectSurfaceWidths } from '../dist/runner/surface-capture.js';
 
+import { capturePopupSurfaces } from '../dist/runner/popups.js';
+import { expandSurfaceVariants } from '../dist/runner/variants.js';
+import { stateRecipeGo } from '../dist/state-recipes.js';
+import { UndrainedSurfaceTimeoutError } from '../dist/surface-progress.js';
+
 const VIEWPORT = { width: 1280, height: 720 };
 const REPLAY_URL = '**/api/**';
 
@@ -282,4 +287,101 @@ test('failed detection finalizes its recording before the next load', async (t) 
     JSON.parse(fs.readFileSync(path.join(settings.outDir, 'widget@auto-1280x720.har'), 'utf8')).log.entries,
     [],
   );
+});
+
+const recipe = { action: 'route', stateKey: 'unavailable', urlPattern: '**/status', status: 503 };
+
+function routeFixture(page) {
+  const handlers = new Map();
+  page.mouse = { move: async () => {} };
+  page.route = async (url, handler) => {
+    handlers.set(url, handler);
+  };
+  page.unroute = async (url, handler) => {
+    if (!handler || handler === handlers.get(url)) handlers.delete(url);
+  };
+  return async () => {
+    const handler = handlers.get(recipe.urlPattern);
+    if (!handler) return 202;
+    handlers.delete(recipe.urlPattern);
+    let status;
+    await handler({
+      fulfill: async (response) => {
+        status = response.status;
+      },
+    });
+    return status;
+  };
+}
+
+test('breakpoint detection leaves a fresh response after either recipe declaration', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const requestStatus = routeFixture(page);
+  const [, declared, explicit] = expandSurfaceVariants({
+    ...surface,
+    variants: [{ key: 'explicit', go: stateRecipeGo(recipe) }],
+    stateRecipes: [recipe],
+  });
+  for (const expanded of [explicit, declared]) {
+    await detectSurfaceWidths(page, expanded, settings, VIEWPORT);
+    assert.equal(await requestStatus(), 202, expanded.key);
+  }
+});
+
+test('fatal shared-page timeout survives a recipe teardown failure', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  routeFixture(page);
+  const [, expanded] = expandSurfaceVariants({
+    ...surface,
+    go: () => new Promise(() => {}),
+    stateRecipes: [recipe],
+  });
+  const unroute = page.unroute;
+  page.unroute = async (url, handler) => {
+    if (handler) throw new Error('driver teardown failed');
+    await unroute(url);
+  };
+  await assert.rejects(
+    captureSurface(page, expanded, 720, { ...settings, surfaceTimeoutMs: 10 }, { index: 1, total: 1 }, undefined, {
+      pageIsShared: true,
+    }),
+    (error) => {
+      assert.match(error.message, /shared page could not be reused/);
+      return error instanceof UndrainedSurfaceTimeoutError;
+    },
+  );
+});
+
+test('an Escape-triggered request gets the fresh response during popup reset', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const requestStatus = routeFixture(page);
+  const [, expanded] = expandSurfaceVariants({ ...surface, stateRecipes: [recipe] });
+  page.evaluate = async (_snapshot, args) =>
+    args.relocatePath
+      ? { keys: [], found: false }
+      : { keys: [], candidates: [{ index: 0, path: 'button', label: 'Open' }] };
+  const responses = [];
+  page.keyboard = {
+    press: async () => {
+      responses.push(await requestStatus());
+    },
+  };
+  await capturePopupSurfaces(page, expanded, VIEWPORT, { ...settings, popups: true });
+  assert.deepEqual(responses, [202]);
+});
+
+test('declared recipe route registration reports only action and key', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const [, expanded] = expandSurfaceVariants({ ...surface, stateRecipes: [recipe] });
+  page.route = async (url) => {
+    if (url === recipe.urlPattern) throw new Error('driver registration failed');
+  };
+  await assert.rejects(detectSurfaceWidths(page, expanded, settings, VIEWPORT), {
+    message: 'state recipe failed (route key=unavailable)',
+  });
+});
+
+test('reference limits its preservation claim to recipe cleanup', () => {
+  const reference = fs.readFileSync(new URL('../docs/REFERENCE.md', import.meta.url), 'utf8');
+  assert.ok(reference.includes('Recipe cleanup removes only its own handler'));
 });

@@ -24,7 +24,12 @@ import {
 } from '../map-store.js';
 import { applyMediaState, restoreDeclaredMediaState, warnUndeclaredMediaStates } from '../media-states.js';
 import { realNow } from '../spec-clock.js';
-import { formatSurfaceHeartbeat, runWithSurfaceTimeout, type CapturePhase } from '../surface-progress.js';
+import {
+  formatSurfaceHeartbeat,
+  runWithSurfaceTimeout,
+  UndrainedSurfaceTimeoutError,
+  type CapturePhase,
+} from '../surface-progress.js';
 import { captureArtifactStem } from '../surface-keys.js';
 import { recordLoadHar } from './har-recording.js';
 import { capturePopupSurfaces } from './popups.js';
@@ -198,6 +203,21 @@ export async function captureSurface(
   let selfCheckMs: number | undefined;
   let stop = async (): Promise<void> => {};
 
+  const teardown = async (): Promise<void> => {
+    try {
+      await declared.cleanup?.(page);
+    } finally {
+      requests.dispose();
+      residue.dispose();
+      await servedRules?.dispose();
+      // Screenshot and rule-tracking CDP sessions can clear Chromium's print emulation on detach.
+      // Best-effort on cleanup: a closed page must not replace the capture's own error or skip unrouting.
+      await restoreDeclaredMediaState(page, declared.metadata).catch(() => undefined);
+      await stop();
+      await page.unroute(s.replayUrl);
+    }
+  };
+  let fatalTimeout = false;
   try {
     const inputs = await pinInputs(page, `${declared.key}@${width}.har`, s);
 
@@ -270,19 +290,14 @@ export async function captureSurface(
     );
     // Popup discovery runs OUTSIDE the per-surface window; each interaction is bounded by `popups.timeoutMs`.
     await capturePopupSurfaces(page, surface, { width, height }, s);
+  } catch (error) {
+    fatalTimeout = error instanceof UndrainedSurfaceTimeoutError;
+    throw error;
   } finally {
-    try {
-      await declared.cleanup?.(page);
-    } finally {
-      requests.dispose();
-      residue.dispose();
-      await servedRules?.dispose();
-      // Screenshot and rule-tracking CDP sessions can clear Chromium's print emulation on detach.
-      // Best-effort on cleanup: a closed page must not replace the capture's own error or skip unrouting.
-      await restoreDeclaredMediaState(page, declared.metadata).catch(() => undefined);
-      await stop();
-      await page.unroute(s.replayUrl);
-    }
+    await teardown().catch((error: unknown) => {
+      if (!fatalTimeout) throw error;
+      warn(`styleproof: teardown failed for ${captureKey} after a fatal timeout`);
+    });
   }
 }
 

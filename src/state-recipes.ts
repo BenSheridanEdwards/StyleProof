@@ -434,12 +434,33 @@ async function driveInteraction(page: Page, recipe: InteractionStateRecipe): Pro
   return liveLabel;
 }
 
-/** Install a validated route recipe and retain the exact handler for capture-scoped cleanup. */
-export async function installStateRecipeRoute(page: Page, recipe: RouteStateRecipe): Promise<() => Promise<void>> {
+const pendingRecipeRoutes = new WeakMap<Page, Set<() => Promise<void>>>();
+
+/** Remove only recipe handlers still waiting for their one matching request. */
+export async function cleanupStateRecipeRoutes(page: Page): Promise<void> {
+  await Promise.all([...(pendingRecipeRoutes.get(page) ?? [])].map((dispose) => dispose()));
+}
+
+/** Install a validated route recipe and retain its exact handler until it is consumed or removed. */
+export async function installStateRecipeRoute(page: Page, recipe: RouteStateRecipe): Promise<void> {
+  const pending = pendingRecipeRoutes.get(page) ?? new Set<() => Promise<void>>();
+  pendingRecipeRoutes.set(page, pending);
   const fulfill = { status: recipe.status, body: '', contentType: 'text/plain' };
-  const handler = (route: Route): Promise<void> => route.fulfill(fulfill);
-  await page.route(recipe.urlPattern, handler, { times: 1 });
-  return () => page.unroute(recipe.urlPattern, handler);
+  const handler = (route: Route): Promise<void> => {
+    pending.delete(dispose);
+    return route.fulfill(fulfill);
+  };
+  const dispose = async (): Promise<void> => {
+    await page.unroute(recipe.urlPattern, handler);
+    pending.delete(dispose);
+  };
+  pending.add(dispose);
+  try {
+    await page.route(recipe.urlPattern, handler, { times: 1 });
+  } catch {
+    pending.delete(dispose);
+    throw new StateRecipeError(`state recipe failed (route key=${deriveValidatedStateRecipeKey(recipe)})`);
+  }
 }
 
 /**

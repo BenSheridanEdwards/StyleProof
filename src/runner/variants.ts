@@ -1,10 +1,10 @@
 import { validateProductStateIdentity } from '../capture.js';
-import type { Page } from '@playwright/test';
 import type { CaptureMetadata } from '../capture/types.js';
 import { applyMediaState, validateMediaStates } from '../media-states.js';
 import {
   applyStateRecipe,
   classifyStateRecipe,
+  cleanupStateRecipeRoutes,
   installStateRecipeRoute,
   parseStateRecipes,
   stateRecipeKey,
@@ -48,6 +48,7 @@ function expandOne(
   return {
     ...inherited(surface, variant),
     key: `${surface.key}-${variant.key}`,
+    cleanup: cleanupStateRecipeRoutes,
     go: async (page) => {
       await variant.setup?.(page);
       await surface.go(page);
@@ -78,32 +79,24 @@ function expandStateRecipe(surface: Surface, recipe: StateRecipe): ExpandedSurfa
   const stateKey = stateRecipeKey(recipe);
   const productState = validateProductStateIdentity(surface.productState);
   const isRoute = recipe.action === 'route';
-  const cleanups = new WeakMap<Page, () => Promise<void>>();
-  const cleanup = async (page: Page): Promise<void> => {
-    const dispose = cleanups.get(page);
-    if (dispose) {
-      await dispose();
-      cleanups.delete(page);
-    }
-  };
   return {
     ...inherited(surface),
     key: `${surface.key}-${stateKey}`,
     // Route recipes install their network outcome BEFORE the parent navigates; interaction
     // recipes start from the parent baseline.
-    cleanup,
+    cleanup: cleanupStateRecipeRoutes,
     go: async (page) => {
-      await cleanup(page);
+      await cleanupStateRecipeRoutes(page);
       try {
         if (recipe.action === 'route') {
-          cleanups.set(page, await installStateRecipeRoute(page, recipe));
+          await installStateRecipeRoute(page, recipe);
           // Park the pointer so route-state setup cannot inherit a sticky hover from navigation.
           await page.mouse.move(-1, -1);
         }
         await surface.go(page);
         if (!isRoute) await applyStateRecipe(page, recipe);
       } catch (error) {
-        await cleanup(page);
+        await cleanupStateRecipeRoutes(page);
         throw error;
       }
     },
@@ -133,6 +126,7 @@ export function expandSurfaceVariants(surface: Surface): ExpandedSurface[] {
   const productState = validateProductStateIdentity(rawProductState);
   const baseSurface: ExpandedSurface = {
     ...base,
+    cleanup: cleanupStateRecipeRoutes,
     metadata: { surfaceKey: surface.key, ...(productState ? { productState } : {}) },
   };
   const mediaStates = validateMediaStates(surface.mediaStates);

@@ -836,8 +836,11 @@ Rules for this slice:
   before, during, and after map extraction. Disappearance fails with state key
   and phase only; the observation selector and rendered copy are never persisted
   or echoed.
-- `route` recipes install one empty-body error response only. Unconsumed handlers are removed after capture and breakpoint detection, and before self-check or popup reopens; unrelated consumer handlers are preserved. No request values,
-  inline payloads, arbitrary headers, or success fixtures enter the recipe. Use a
+- `route` recipes install one empty-body error response only. Unconsumed handlers
+  are removed after capture and breakpoint detection, and before self-check or
+  popup reopens. Recipe cleanup removes only its own handler. Capture and
+  breakpoint detection also clear all handlers on the replay URL glob. No request
+  values, inline payloads, arbitrary headers, or success fixtures enter the recipe. Use a
   consumer-owned `liveStates.setup` fixture for loaded/empty payload states.
 - Expanded keys participate in `assertUniqueExpandedKeys` alongside variants and
   live states (collision messages name origins without selectors/secrets).

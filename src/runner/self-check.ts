@@ -212,6 +212,7 @@ export async function assertDeterministic(
     : undefined;
   let again: StyleMap;
   try {
+    await surface.cleanup?.(page);
     await surface.go(page);
     again = await captureStyleMap(page, {
       scriptReach,
