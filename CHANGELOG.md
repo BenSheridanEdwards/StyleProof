@@ -11,6 +11,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Visual-first reports and PR comments show a single change count in the summary.
 - `styleproof setup`'s generated capture specs show a commented `productState` example and point to the comparability contract, so a new adopter can clear the product-state warning.
 - Visual-first report crops frame the first visible changed member when a group is too tall to fit, and the Where map still marks every member.
+- When a group cannot fit in one crop, the visual-first report names and frames the first visible changed member, framing Before and After separately when needed. The Where map still marks every member.
 
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
 - `styleproof-map` can start the pre-map variant crawl on Windows when Node refuses a direct `.cmd` spawn (EINVAL); it falls back to the bundled bin (#1414).
