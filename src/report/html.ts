@@ -206,12 +206,14 @@ function renderBlocks(lines: string[], imageBlock?: BlockReader): string[] {
   return out;
 }
 
+const CROP_SUFFIX = /(?:^|\/)crops\/([^/\\\s"<>]+\.png)$/;
+
 function readCropDataUrl(src: string, outDir: string, maxBytes: number): string | null {
-  const target = src.match(/(?:^|\/)crops\/([^/]+\.png)$/);
+  const target = src.match(CROP_SUFFIX);
   if (!target) return null;
   const filename = path.join(outDir, 'crops', target[1]);
-  if (!fs.existsSync(filename)) return null;
-  if ((fs.statSync(filename).size * 4) / 3 > maxBytes) return null;
+  const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
+  if (!stat?.isFile() || (stat.size * 4) / 3 > maxBytes) return null;
   return `data:image/png;base64,${fs.readFileSync(filename).toString('base64')}`;
 }
 
@@ -222,7 +224,8 @@ const decodeAttribute = (value: string) =>
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
 const attr = (value: string | number) => escapeHtml(String(value));
-const safeCrop = (src: string) => /^(?:crops\/[^/"<>\s]+\.png|https?:\/\/[^"<>\s]+)$/.test(src) && isSafeUrl(src);
+const safeCrop = (src: string) =>
+  /^[^"<>\s\\]+$/.test(src) && isSafeUrl(src) && (CROP_SUFFIX.test(src) || /^https?:\/\//.test(src));
 
 // Accept only the image attributes emitted by the report's crop and Where map writers.
 const GENERATED_IMAGE = /^<img src="([^"<>]+)" width="(?:320|340)" alt="[^"<>]*">$/;
@@ -242,8 +245,10 @@ const visualImageBlock: BlockReader = (lines, i) => {
   if (lines[i] !== '| Before | After |' || lines[i + 1] !== '| --- | --- |') return null;
   const pair = lines[i + 2]?.match(/^\| (<img [^|]*) \| (<img [^|]*) \|$/);
   if (!pair || !pair.slice(1).every(isGeneratedImage)) return null;
+  const side = (label: string, image: string) =>
+    `<figure><figcaption><span class="side">${label}</span></figcaption>${image.replace('<img ', '<img class="shot" ')}</figure>`;
   return {
-    html: `<table class="table-scroll" role="table"><thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td>${pair[1]}</td><td>${pair[2]}</td></tr></tbody></table>`,
+    html: `<div class="pair">${side('Before', pair[1])}${side('After', pair[2])}</div>`,
     next: i + 3,
   };
 };
@@ -482,6 +487,14 @@ const LIGHT =
 const DARK =
   '--bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038; --link: #8ab4ff; --focus: #8ab4ff; --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --ring: #e0119d; --dim: rgb(255 255 255 / .5);';
 
+const EVIDENCE_STYLE = `
+.head, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+figure { margin: 0; }
+.shot, .map { width: 100%; height: auto; }
+.side { font-weight: bold; }
+@media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
+img { max-width: 100%; }
+`;
 const STYLE = `
 :root { color-scheme: light; ${LIGHT} }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; ${DARK} } }
@@ -503,14 +516,8 @@ nav.toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
 nav.toc a { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: inherit; text-decoration: none; background: var(--panel); font-size: .9rem; }
 nav.toc a:focus-visible { outline: 2px solid var(--focus); }
 section.change, section.coverage { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-top: 20px; }
-.head, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-figure { margin: 0; }
-.shot, .map { width: 100%; height: auto; }
-.side { font-weight: bold; }
-.more { margin-top: 16px; }
+${EVIDENCE_STYLE}.more { margin-top: 16px; }
 .sw { display: inline-block; width: 1em; height: 1em; margin-right: 6px; }
-@media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
-img { max-width: 100%; }
 .table-scroll { display: block; inline-size: max-content; max-inline-size: 100%; overflow-x: auto; }
 .table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .table-scroll code { overflow-wrap: break-word; }
@@ -580,9 +587,11 @@ function embedVisual(page: string, outDir: string, maxBytes: number): string {
   return page;
 }
 
-function compactVisual(page: string, body: string, maxBytes: number): string {
+function compactVisual(page: string, lines: string[], maxBytes: number): string {
   if (Buffer.byteLength(page) <= maxBytes) return page;
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><title>StyleProof report</title><main>${body}</main></html>`;
+  const body = renderBlocks(lines, visualImageBlock).join('\n');
+  const evidenceStyle = body.includes('class="pair"') ? `<style>${EVIDENCE_STYLE}</style>` : '';
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>StyleProof report</title>${evidenceStyle}<main>${body}</main></html>`;
 }
 
 function pageHtml(body: string): string {
@@ -611,7 +620,8 @@ export function renderReportHtml(
 ): string {
   const maxBytes = options?.maxBytes ?? 2_000_000;
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('HTML byte budget must be a positive integer');
-  const body = renderBlocks(markdown.split('\n')).join('\n');
+  const lines = markdown.split('\n');
+  const body = renderBlocks(lines).join('\n');
   let page = `<!doctype html>
 <html lang="en">
 <head>
@@ -656,8 +666,8 @@ ${body}
 </html>
 `;
   const visual = /<!-- styleproof-(?:section |captured )/.test(markdown) || options?.layout === 'visual-first';
-  if (visual) page = pageHtml(renderPage(markdown.split('\n')));
-  if (visual && options) return embedVisual(compactVisual(page, body, maxBytes), options.outDir, maxBytes);
+  if (visual) page = pageHtml(renderPage(lines));
+  if (visual && options) return embedVisual(compactVisual(page, lines, maxBytes), options.outDir, maxBytes);
   if (!options) return page;
   const images = [...page.matchAll(/<img src="([^"]*)" alt="([^"]*)" loading="lazy">/g)];
   const captions = images.map((image) => `<span>${image[2]} (image omitted)</span>`);

@@ -946,20 +946,41 @@ const tonePair = (surface, before, after) =>
     afterPng: solidPng(500, 240, [59, 130, 246]),
   });
 
-for (const change of ['visible addition', 'text change']) {
-  test(`visual-first artifact embeds the Where map and crop pair for a ${change}`, (t) => {
+for (const { name, change = 'text change', options, omitted, responsive } of [
+  { name: 'visible addition', change: 'visible addition' },
+  { name: 'text change' },
+  { name: 'compact HTML', options: { htmlMaxBytes: 6000 } },
+  { name: 'tight HTML budget', options: { htmlMaxBytes: 2500 }, omitted: true },
+  { name: 'relative image base URL', options: { imageBaseUrl: './assets' } },
+  { name: 'responsive layout', responsive: true },
+]) {
+  test(`visual-first artifact shows crop evidence with ${name}`, (t) => {
     const body = { tag: 'body', rect: [0, 0, 500, 240] };
     const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
     const before = change === 'text change' ? { body, 'body > button': button } : { body };
     const after = { body, 'body > button': { ...button, text: 'Submit' } };
     const dirs = tonePair('home@500', makeMap({ elements: before }), makeMap({ elements: after }));
     t.after(() => rmTmp(dirs.root));
-    const result = vfReport(dirs, { zoomBelow: 0 });
+    const result = vfReport(dirs, { zoomBelow: 0, ...options });
     const markdown = fs.readFileSync(result.reportMdPath, 'utf8');
     const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
-    const references = markdown.match(/<img /g) ?? [];
-    assert.equal(references.length, 3, 'Markdown shows a Where map and a before/after pair');
-    assert.equal((html.match(/<img [^>]*src="data:image\/png;base64,/g) ?? []).length, references.length);
+    if (responsive) {
+      assert.match(html, /<div class="pair"><figure><figcaption>.*?Before.*?<img .*?<figcaption>.*?After.*?<img /);
+      assert.match(html, /@media \(max-width: 720px\) \{ \.head, \.pair \{ grid-template-columns: 1fr;/);
+    } else if (omitted) {
+      assert.match(html, /role="alert">[1-3] images omitted/);
+    } else {
+      const files = [...markdown.matchAll(/<img src="[^"]*?crops\/([^"]+)"/g)].map(([, file]) => file);
+      assert.equal(files.length, 3, 'Markdown shows a Where map and a before/after pair');
+      assert.match(files[1], /-before\.png$/);
+      assert.match(files[2], /-after\.png$/);
+      const payloads = [...html.matchAll(/<img [^>]*src="data:image\/png;base64,([^"]+)"/g)];
+      assert.equal(payloads.length, 3, 'HTML embeds all three crops');
+      for (const [index, file] of files.entries()) {
+        assert.equal(payloads[index][1], fs.readFileSync(path.join(dirs.outDir, 'crops', file), 'base64'), file);
+      }
+    }
+    if (options?.htmlMaxBytes) assert.ok(Buffer.byteLength(html) <= options.htmlMaxBytes);
     assert.doesNotMatch(html, /&lt;img/);
   });
 }
