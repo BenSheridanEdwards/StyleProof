@@ -12,7 +12,7 @@ import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './wher
 import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
 import { codeValue, escapeHtmlAttribute } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
-import { layer, type Finding, type PropChange } from '../diff.js';
+import { restingStyleLayer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, sectionText, type SectionSubject, sectionTitle, shortText } from './section-title.js';
 import { screenshotRectOf } from './geometry.js';
@@ -724,7 +724,7 @@ const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
 function restingStyle(map: StyleMap, other: StyleMap, target: string, pseudo?: string) {
   const entry = map.elements[target];
   if (!entry) return {};
-  const [overrides, defaults] = layer(map, other, entry, pseudo ?? null);
+  const [overrides, defaults] = restingStyleLayer(map, other, entry, pseudo ?? null);
   return { ...defaults, ...overrides };
 }
 
