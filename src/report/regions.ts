@@ -247,17 +247,18 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
   const entries = [...marked.before.map((p) => mapA.elements[p]), ...marked.after.map((p) => mapB.elements[p])];
   const changedNames = [...new Set(entries.filter((e): e is ElementEntry => !!e).map(shortElementName))].slice(0, 3);
   const changedLabel = changedNames.length ? ` — changed: ${changedNames.map(codeValue).join(', ')}` : '';
+  const box = visible(g.before) && visible(g.after) ? union(g.before, g.after) : region;
   return renderCropPair(a.ctx, {
     surface: cg.rep.sd.surface,
     suffix: String(a.seq.crop),
     // The SAME page rectangle on both sides, so the reviewer compares like-for-like.
-    box: visible(g.before) && visible(g.after) ? union(g.before, g.after) : region,
+    box,
     pngA,
     pngB,
     rectsA: rectsOf(marked.before, mapA),
     rectsB: rectsOf(marked.after, mapB),
     labels: state ? { left: `base :${state}`, right: `head :${state}` } : undefined,
-    alsoInView: (windows) => foreignChangeCaption(a, windows),
+    alsoInView: (windows) => foreignChangeCaption(a, windows, state ?? 'rest'),
     captions: {
       annotated: `magenta boxes mark each change${changedLabel}`,
       zoom: (factor) => `magnified ${factor}× — change too small to see at 1:1${changedLabel}`,
@@ -266,21 +267,26 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
 }
 
 /** Name other sections whose changed pixels share this crop window. */
-function foreignChangeCaption(a: RegionArgs, windows: [Box, Box]): string | undefined {
+function foreignChangeCaption(a: RegionArgs, windows: [Box, Box], state: string): string | undefined {
   const names = a.groups
     .filter((other) => other !== a.g)
-    .flatMap((other) =>
-      (other.findings ?? []).flatMap((finding) => {
-        const subject = subjectPath(finding);
-        const entry = a.mapB.elements[subject] ?? a.mapA.elements[subject];
+    .flatMap((other) => {
+      const findings = (other.findings ?? []).filter((f) => (f.kind === 'state' ? f.state : 'rest') === state);
+      const counts = new Map<string, number>();
+      for (const path of new Set(findings.map(subjectPath))) {
         const inView = [a.mapA, a.mapB].some((map, side) => {
-          const rect = screenshotRectOf(map.elements[subject]);
+          const rect = screenshotRectOf(map.elements[path]);
           return rect && intersects(windows[side], rectToBox(rect));
         });
-        if (!entry || !inView) return [];
-        return [`${codeValue(shortElementName(entry))} (${other.title ?? 'another section'})`];
-      }),
-    );
+        const entry = a.mapB.elements[path] ?? a.mapA.elements[path];
+        if (!inView || !entry) continue;
+        const name = shortElementName(entry);
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      return [...counts].map(
+        ([name, count]) => `${codeValue(name)}${count > 1 ? ` ×${count}` : ''} (${other.title ?? 'another section'})`,
+      );
+    });
   return names.length ? `Also in view: ${names.join(', ')}` : undefined;
 }
 
@@ -360,8 +366,8 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     pngs: a.pngs,
     seq: a.seq,
     box: a.region,
-    details: a.changes(findings.filter((f) => !a.cg.rep.findings.includes(f))).details,
-    alsoInView: (windows) => foreignChangeCaption(a, windows),
+    details: a.changes(findings.filter((f) => f.kind !== 'state' && !a.cg.rep.findings.includes(f))).details,
+    alsoInView: (windows, state) => foreignChangeCaption(a, windows, state),
     otherChanges: a.groups.filter((other) => other !== a.g).flatMap((other) => (other.findings ?? []).map(subjectPath)),
   });
   return {

@@ -17,6 +17,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - Visual-first reports label border colours as following text colour in Show the CSS when they match the text colour and the border stays undrawn at rest and in every captured interaction state on both sides.
 - Visual-first HTML reports embed the Where maps and before/after crops for structure and content changes.
+- Visual-first report crops frame the first visible changed member when a group is too tall to fit, and the Where map still marks every member.
+- When a group cannot fit in one crop, the visual-first report names and frames the first visible changed member, framing Before and After separately when needed. The Where map still marks every member.
+- Visual-first reports list undrawn border colours that track text colour under `color` in Show the CSS.
+- Visual-first reports group matching elements in crop captions, show changes for the crop's state, and count text-named buttons and links by their matching text.
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
 - `styleproof-map` can start the pre-map variant crawl on Windows when Node refuses a direct `.cmd` spawn (EINVAL); it falls back to the bundled bin (#1414).
 - An unreadable source map in a server V8 coverage file no longer discards later scripts in that file (#1415).
@@ -24,31 +28,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `styleproof-init --mode review-gate` or `--mode certify` no longer writes `blocking: 'advisory'` into a new `styleproof.config.ts`, so the announced gate holds (#1412).
 - Map-store checkout of a partial clone now uses the bounded, never-prompting git path, so a stall fails after `gitTimeoutMs` and can be retried as infra (#1410).
 - Crawl class coverage now keeps escaped CSS class names (`md:flex`, `w-1/2`) in the defined vocabulary and ignores dotted text inside attribute selectors (#1409).
-
 - Refs #1006: reach reports list acknowledged ranges with reasons and stale keys with pruning and replacement instructions; report JSON publishes both groups.
-
 - Refs #1006: invalidate reach acknowledgements after declaration edits and print stale-key pruning instructions at the armed gate. `styleproof reach --json` now exits 1 when the acknowledgement audit fails, and its printed `audit.passed` field matches that exit. It exits 0 when the audit passes and 2 for bad input. Keyless units appear in `audit.unacknowledgeable` to explain why the run is held.
-
 - Capture keyframe bodies from imported and adopted stylesheets. Cross-origin sheets, including cross-origin `@import`, still give no body. Shadow-root stylesheets remain out of scope.
-
 - **BREAKING:** The PR gate now fails when an image's chosen source changes: a different
   path or query string (including build-ID or cache-busting query strings), or a different
   cross-origin URL (including CDN host changes). Same-origin sources are recorded as
   path + query, so comparing hosts with the same image path and query does not fail.
   Capture also records referenced keyframe bodies; recommend `--pixels` for reached font-face changes.
   See Migration step 5.
-
 - **BREAKING:** When a side's served-CSS record is missing, old or unreadable, `reach` in report.json and
   the report API result now omits `counts`, and omits `rules` when none could be listed, instead of
   publishing zero counts that read as "no changed CSS". It keeps `ledger`, `complete: false` and the named
   gap with its fix. The report.md summary line says "not every changed rule could be listed" instead of
   zero rule counts. The `styleproof-diff --json` gate receipt keeps its counts. See Migration step 4.
 - report.md, report.html and the PR comment say gate outcomes in plain words instead of trust-state codes or the `base-capture-failed=false` flag. The codes stay in report.json, commit statuses and Action outputs.
-
 - Document the #1330 rename-in-place limit when equal-length renames and shifts have indistinguishable captured positions; pairing behaviour is unchanged.
-
 - Action comment footers name the remedy for their mode without repeating baseline details.
-
 - Two renamed sibling labels no longer read as one element removed and one added. The content-shift
   pairing matched an old and a new label of the same text length as one shifted element. With own
   text captured (`captureText`), such a pairing is now dropped when it reads as a rename in place:
@@ -119,7 +115,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   Omission facts remain opt-in, preserving default capture output. Plain `{ class: 'economy' }`
   properties remain explicit for Vue h() props, a documented data-object/type/name ambiguity;
   aliases and data flow remain unsupported. The corpus checks base removals too (#1001).
-
 - Change Reach counts forced `:checked`, `:disabled`, and `:placeholder-shown` matches
   on compared elements when the capture recorded the layer and a compared owner.
   Exact form-state probes remain available with layer metadata present, including inside
@@ -189,7 +184,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   Bounded re-check exhaustion clears the box and requires fresh sign-off. Reconciliation
   edits the live comment's existing approval controls without full-body environment values.
   The residual read-to-write window remains because GitHub has no compare-and-set (#1296).
-
 - Capture and CI browser installation prefer the project's Playwright over a global copy on PATH (#1259).
 - Config-loading children suppress Node's generated-config module-type and type-stripping
   warnings in CommonJS projects while preserving other warnings and user `NODE_OPTIONS` (#1258).
@@ -299,33 +293,24 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   Report budgets prioritize style findings and bound J2 units, gaps and path lists
   with explicit omission counts. J2 stays warn-only under both levels; execution
   alone never proves rendering, and corpus J3 prototypes never corroborate it.
-
 - Opt-in `captureScriptReach` stores navigation-window V8 block evidence at original-source anchors, content hashes and project-relative keys. Missing maps/shared coverage stay unmeasured; read failures and self-check drift become unknown. Evidence notes name expression-evaluation and throwing-expression residuals. Absolute bundler paths are root-validated/redacted, app-only mapping and script counts have deterministic caps, and Playwright injected scripts are excluded; no git-diff join or verdict change is included (#999).
-
 - Report CI queue and execution time per run attempt with `scripts/ci-stat.mjs` (#1124).
-
 - Opt-in `compare --capture-base` captures missing bases in temporary detached worktrees (#1152).
   During base install/capture, compare ignores SIGINT/SIGTERM and follows the child; Ctrl-C (process-group SIGINT/SIGTERM) exits 130/143 after cleanup. Compare-only SIGTERM is ignored, so container/systemd stops that signal only PID 1 wait for the child or escalate to SIGKILL. Interrupts at other moments, SIGHUP, SIGKILL or crashes can leave `<repo>/.worktrees/styleproof-base-*`; the next `--capture-base` removes only hour-old, current-user scratch dirs with confirmed dead owners. The nested base checkout can inherit head root files through Node module resolution, postcss/browserslist config or pnpm workspace detection when the base lacks its own. The flag rejects two explicit directories.
 
 ### Fixed
 
 - HTML report tables scroll in their own boxes on narrow screens, with scroll-edge shadows, natural code wrapping and native overflow-only keyboard focus in Chromium and Firefox. (#1285)
-
 - Show the selected Playwright config path in capture validation errors instead of the deleted temporary wrapper.
-
 - Render generated property line breaks in HTML reports instead of showing literal `<br>` text (#1286).
-
 - Bind carried-forward approvals to the reviewed diff and trust state (#1262). Approvals recorded before upgrading do not carry forward to a re-run; tick again once. Repositories that copied `example/styleproof-approve.yml` or pin the reusable approve workflow separately from the Action must update it with the Action, or re-runs after a tick will not keep the approval.
-
 - Keep failed or unfinished StyleProof runs blocked when the approval box is unticked and ticked again, preserving existing failure diagnostics while revoking old receipts during in-flight re-runs (#1261).
-
 - Load TypeScript config in CommonJS projects as ESM (#1248). On Node 22.13.0,
   a config whose own body starts running and then throws is evaluated only once,
   without misleading TypeScript loader advice.
 - Permit runtime-compatible mixed spec/ad-hoc design comparisons as diagnostics; refuse mixed-pair trusted-SHA certification while preserving strict checks and certification for two ad-hoc or two spec bundles (#1244).
 - `./node_modules/.bin/styleproof capture` now finds project Playwright when
   `node_modules/.bin` is absent from PATH (#1247).
-
 - Ignore unrelated JSON files in capture directories when comparing and reporting (#1245).
   Maps saved with `saveStyleMap` without `<key>@<width>.json[.gz]` names are now ignored.
 - **BREAKING (#1246):** Config discovery stops at unsafe POSIX parents and searches only the start folder in Windows non-git projects. Previously loaded configs no longer load in these cases:
@@ -333,7 +318,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - Umask-0000 / world-writable checkouts run from a subfolder: run from the folder that holds the config, or remove world-write permission.
   - Windows non-git projects run from a subfolder: run from the folder that holds the config.
   - Any parent owned by another non-root user: run from the folder that holds the config, or correct ownership.
-
 - Change Reach no longer claims every changed served CSS rule matched (0) when no served rule changed. Strip, section and summary name changed stylesheets no capture served as not checked under both levels; `changeReach: 'gate'` does not hold them until the #934 join exists. ADR 0009 corrected (#1240).
 - Change Reach records served-rule reader failures as ledger unknown instead of failing the capture (#1239).
 - Config discovery reports searched package roots with consistent real paths and deduplicates symlink aliases (#1236).
@@ -342,18 +326,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Change Reach resolves font families set through custom properties by unioning all candidate values, with conservative guards for substitutions that can join family names (#1224).
 - Change Reach reads `@font-face` and `@keyframes` names from literal `font` shorthands and from `font`/`animation` values with functions or comments; `var()` in `animation` values, `env()`, `attr()`, `ident()`, `--name()` custom functions and escapes still fail closed (#1224).
 - Match Change Reach `@font-face` family references ASCII case-insensitively, so a changed face used by a rendered rule with a differently cased family is reported `blind-channel`, not `never-rendered` (#1225).
-
 - **BREAKING (#1223):** Change Reach leaves browser-owned stylesheets (user-agent shadow `<style>`, for example inside `<details>`) out of the served-rule ledger, so pages with two or more `<details>` elements now capture. Pages with a `<details>` element no longer list that browser sheet in `reach.sheets` or its `:host` rules in `reach.rules`; recapture their bases after upgrading.
-
 - **BREAKING (#1215):** the destructive-action guard also checks a normalized copy of every label source (format and default-ignorable characters stripped, NFKC, middle dots as separators), and digits or underscores now delimit action words, so labels such as Sign + U+2062 + in, De + soft hyphen + lete, fullwidth Ｄｅｌｅｔｅ, `Remove3`, `3Remove` and `_Delete` are unsafe. The new boundaries apply to every source, including `name` attributes, so snake_case names such as `send_email` are unsafe too. `We’re starting` stays clickable. Previously clicked controls may now produce unsafe skips; acknowledge them with a reasoned `incompleteUiExclude`.
-
 - **BREAKING (#1217):** the destructive-action guard also reads open shadow roots, CSS `::before`/`::after` generated text (including mixed content with preserved word boundaries, independent alt text and strings, `attr()` values or fallbacks, `counters()`/`symbols()` strings and custom quotes), `aria-labelledby` targets inside labels and labels of form-associated custom elements. A control whose subtree, label targets and open shadow trees together exceed 200 elements fails closed. Closed shadow roots remain unreadable.
-
 - Seed CI dependency and Playwright browser caches only on default-branch pushes; pull requests restore without saving (#1211).
 - Shard unit coverage across three runners with an 80% merged line-hit floor; retain the local unsharded 40% floor. Separate thresholds preserve comparable headroom because Node's unsharded range merge under-counts covered lines (#1210).
-
 - **BREAKING (#1212):** discovery and live interaction recipes check every label source independently, including hidden text, associated label elements, referenced labels, values and image descriptions, plus space-joined text nodes and descendant label references. Safety checks fail closed above 100 attribute-bearing descendants or 20000 characters in any source. Previously clicked controls may now produce unsafe skips or recipe refusals. Forms and selects retain their single-label check. Re-capture bases if popup numbering changes; acknowledge crawl skips with a reasoned `incompleteUiExclude`.
-
 - **BREAKING (#1143):** discovery refuses submits and side-effect verbs. Recipe labels/stateKeys such as `saved`, `submitted`, `cancel-dialog`, and `Confirm modal` throw `StateRecipeError`; rename them to describe fixture state. Crawl records `unsafe-control` skips for submits and Save/Cancel/Send/Confirm; acknowledge exit 6 with a reasoned `incompleteUiExclude`. Popup capture refuses side-effect labels; re-capture the base to align renumbered `popup-XX` IDs.
 - **BREAKING (#1206):** discovery and state recipes also refuse Tick, Merge, Sign in/up, Log in, hyphenated Sign-out/Log-out, Authorize, Restart, Reboot, Recover and Restore labels (with inflections); crawls that clicked them now record `unsafe-control` skips (exit 6 unless acknowledged in `incompleteUiExclude`), and recipe labels/stateKeys using them throw `StateRecipeError`. Refresh stays clickable. A login wall whose button reads Sign in or Log in now also records a `destructive-label` skip, so a blind crawl that used to exit 5 (incomplete-auth) exits 6 unless the surface is in `incompleteUiExclude`.
 - **BREAKING (#1208):** the side-effect guard now treats Unicode hyphens and dashes, non-breaking and zero-width spaces, underscores and spaced hyphens between words as separators (so `Sign‑in` and `Log–in` are refused), and also refuses Log on/Logon, Signing in/Logging in, Untick, Unmerge, Re-start and Re-store; crawls that clicked these now record `unsafe-control` skips (exit 6 unless acknowledged in `incompleteUiExclude`) and recipe labels/stateKeys using them throw `StateRecipeError`.

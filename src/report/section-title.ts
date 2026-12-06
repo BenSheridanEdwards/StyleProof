@@ -11,7 +11,7 @@ export type SectionSubject = {
   texts: string[];
   /** Changed elements in the section. */
   count: number;
-  /** Elements on the captured page with the same selector label. */
+  /** Elements with the same selector label and, for text-derived nouns, the same short text. */
   sameSelectorCount: number;
 };
 
@@ -58,7 +58,7 @@ const leafTag = (subject: Pick<SectionSubject, 'tag' | 'path'>): string =>
   (subject.tag || (subject.path.split('>').pop() ?? '').trim().replace(/[:.].*$/, '') || 'element').toLowerCase();
 
 /** Short captured text, escaped: it is page content and reaches report.md and the PR comment. */
-const shortText = (text: string): string | null => {
+export const shortText = (text: string): string | null => {
   const t = text.replace(/\s+/g, ' ').trim();
   return t && t.length <= MAX_TEXT ? escapeInlineMarkdown(t) : null;
 };
@@ -67,6 +67,12 @@ const shortText = (text: string): string | null => {
 function sharedText(texts: string[]): string | null {
   const cleaned = texts.map(shortText);
   return cleaned.length > 0 && cleaned.every((t) => t !== null && t === cleaned[0]) ? cleaned[0] : null;
+}
+
+/** The shared text used to name a button or link section. */
+export function sectionText(subject: Pick<SectionSubject, 'tag' | 'path' | 'texts'>): string | null {
+  const tag = leafTag(subject);
+  return tag === 'button' || tag === 'a' ? sharedText(subject.texts) : null;
 }
 
 /** Plural of the last word: "card title" → "card titles", "entry" → "entries". */
@@ -85,7 +91,7 @@ export function plural(noun: string): string {
 export function sectionNoun(subject: Pick<SectionSubject, 'tag' | 'cls' | 'path' | 'texts'>): string {
   const tag = leafTag(subject);
   const tagNoun = TAG_NOUNS[tag] ?? 'element';
-  const text = tag === 'button' || tag === 'a' ? sharedText(subject.texts) : null;
+  const text = sectionText(subject);
   if (text) return `${text} ${tagNoun}`;
   const first = (subject.cls.split(/\s+/)[0] ?? '').trim().toLowerCase();
   if (/^[a-z][a-z0-9-]*$/.test(first) && !TERSE_CLASSES.has(first)) {
