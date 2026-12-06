@@ -1,97 +1,128 @@
 # Tasks
 
-## Completed
+## North-star audit, 6 Dec 2026
 
-- Slice 33: visual-first wide tables contained at 390px in light/dark; typecheck, 13 focused browser and 34 unit tests pass; local one-shot thread, no PR.
+Run for real on a small Vite app (two pages, hover and focus states, one breakpoint) with the
+released `styleproof@9.0.0` and a packed build of `main` at `ca670a5b7`: setup, capture, compare and
+report, then certify and completeness checks. The head change set one custom property (`--brand`, blue
+to purple), button padding, and a link `:hover` colour. Each gap names the north-star statement it
+breaks. Ordered by what a user meets first.
 
-- Slice 28 review fix: preserve visual-first reach acknowledgements; TypeScript and 42 focused tests pass; current one-shot thread link unavailable; [PR #1392](https://github.com/BenSheridanEdwards/StyleProof/pull/1392).
+**Holds on `main`**
 
-- Slice 25: visual-first opening order and cannot-certify/advisory line; focused checks pass, local one-shot, no PR.
+- Deterministic: two captures of one commit give byte-identical maps; compare exits 0.
+- Complete: a surface in `expected` that the nav no longer links fails the capture (exit 1).
+- Actionable (CLI): compare names the element and the exact property (`.hero-title font-size 40px → 41px`).
+- Certify: with `expected` declared and source-bound SHAs, a no-visual refactor exits 0 and a 1px font change exits 1.
+- Light and dark: the visual-first HTML has the Auto / Light / Dark switch and follows the system theme.
+- Clean evidence: visual-first crops are unedited; only the small Where map rings the changed elements.
+
+**Gaps, in order**
+
+1. **9.0.0 is what users install.** Fixed bugs still reach users, e.g. `styleproof setup --mode review-gate`
+   writes `blocking: 'advisory'` (reproduced on 9.0.0; issue #1412, fixed on `main` by pull request #1425).
+   Fix: release 10.0.0.
+2. **The report users get is the legacy layout** ("What the report contains"). On `main`, visual-first
+   is an internal library option; the CLI rejects `--layout` and the Action posts the legacy report.
+   Fix: [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423).
+3. **Visual-first summary contradicts itself** ("Summary first"). The headline says `9 changes to review`,
+   the next line says `2 distinct changes (20 computed-style difference(s) …)`.
+4. **One change gets one section per page** ("One change = one section"). When a change is identical on
+   two pages but the pages' other findings differ, it repeats once per page: here the logo and nav-link
+   changes each get two sections, and the primary-button change is split into "Get started button" and
+   "Choose buttons". The headline counts the sections (9), not the changes.
+5. **Phantom border-colour finding** ("Actionable", "`currentColor` followers"). A link with no border
+   reports `border-color` as its own change and the sentence says "changes border colour"; it only
+   follows `color`.
+6. **Visual-first section defects** ("Clean evidence", "CSS behind Show the CSS"): state sections show
+   both the legacy "Show all N property changes" table and "Show the CSS"; one section has two
+   "Show the CSS" toggles; the HTML label reads "Beforewhile hovered"; "Also in view" gives the two
+   different nav links (Home, Pricing) the same indistinguishable label `a.nav-link (Nav links)`;
+   "1 of 2 Get started buttons" when the page has one.
+7. **The PR comment drops some sections** ("The PR comment carries every change section", ADR 0011).
+   Sections for an added or removed element and for a removed page are left out of the comment even
+   far below its character budget; the comment parser keeps only marked change sections and new
+   surfaces (`src/report-comment.ts`). `docs/report-delivery-contract.md` still says the comment carries
+   no crops or per-element tables, which matches neither ADR 0011 nor the visual-first comment; it
+   needs to say which contract applies to each layout and storage mode. The Action's job summary also
+   keeps `<img src="crops/…">` tags that cannot resolve on the run page.
+8. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
+   README sample need regenerating after gap 2.
+9. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
+   `captureReach: true`, which `styleproof setup` does not turn on, so a fresh setup never shows it.
+   Turning it on is not enough yet: on the audit app, `captureReach: true` fails the self-check on every
+   surface ("served CSS reach evidence changed or is missing") on every run, and the capture is discarded.
+10. **Setup does not help an adopter declare product state** ("Product-state warning"). The warning is
+    right when identity is unproven, but the generated crawl spec has no `productState` placeholder or
+    pointer, so a new adopter's paired captures stay unproven until they find
+    `docs/product-state-comparability.md` themselves.
+11. **Review-gate approval is unproven on a hosted run** ("Two modes"). This repository's live dogfood
+    runs in advisory mode, and no recorded run shows a reviewer's tick turning the `StyleProof` status
+    green. Needs a consumer repository run with `require-approval: true`.
 
 ## Queued
 
-- Refresh [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315) after visual-first merges: move `[Unreleased]` into `[10.0.0]` and fix the date.
-- File the follow-up issues: QA3-02, QA3-03, RV5-06, RV5-08, QA11-01; the [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing `--version` flag; visual-first QA15-02, QA15-03 and the large-page render slowdown; artifact-storage items 1 to 4 plus the `png.ts` crop size after 10.0.0.
+- Gap 4 and the rest of gap 6 (state sections with two tables or two "Show the CSS" toggles): after
+  the gap 5 fix lands (they share its code).
+- Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
+  `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
+  well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
+  shows what the PR comment carries, not the whole report; update the demo freshness test
+  (`test/demo-report.test.mjs`), whose CSS-only check edits a literal only the legacy HTML has; then
+  regenerate the demo and README report.
+- Release 10.0.0 (replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
+  Before the release pull request merges (merging the version bump publishes): visual-first is the
+  default on `main`; `[Unreleased]` moves into a dated `[10.0.0]` section; `npm pack` of the release
+  head installs in a fresh project outside the repository and passes a real capture, compare and
+  report; if a gate file changes, `enforcement-approval` is signed off as `BenSheridanEdwards` on the
+  release head (ADR 0008; the Chief of Staff gives it for Ben only when the change keeps or tightens a check). After publishing:
+  install `styleproof@10.0.0` from npm in a fresh folder and rerun this audit.
+- File the follow-up issues: QA3-02, QA3-03, RV5-06, RV5-08, QA11-01; the
+  [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
+  `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
+  crop size after 10.0.0. Already filed: the large-page render slowdown (#1329), artifact storage (#1418).
+- Triage the other open pull requests: #1429, #1430, #1431, #1432, #1433, #1434.
+- [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the release commit.
 - [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording, after 10.0.0.
 - [Issue #1319](https://github.com/BenSheridanEdwards/StyleProof/issues/1319): GitHub ignores `.gitattributes` `merge=union` for `CHANGELOG.md`.
 
 ## In progress
 
-- Slice 27: Change Reach warn lines; one-shot local build, no PR.
-
-- Slice 31: change-card metadata and rendering; focused checks passed, hooks-on commit pending; one-shot thread link unavailable; no PR requested.
-
-- Slice 30: visual-first HTML header and theme; in progress; thread link unavailable; no PR requested.
-
-- Slice 29: hidden section and captured metadata; in progress; thread link unavailable; no PR requested.
-
-- Slice 24: visual-first summary line in progress; one-shot thread link unavailable; no PR requested.
-
-- Slice 22: remaining state-attribution oracle cases; one-shot thread link unavailable; no PR requested.
-
-- Slice 21: state attribution oracle and QA18-02 start of its test (rejects "the first opt" / "the opt" beside a ×N clause); one-shot thread link unavailable; no PR requested.
-
-- #1379: collapse identical visual-first CSS owner blocks; regression red (2 background rows versus 1), then green; build and 51 focused tests pass; full suite owned by orchestrator; one-shot thread link unavailable; no PR requested.
-
-- Slice 20: remaining QA14–QA19 owner-truth cases (21 new; QA14-05 mixed-pseudo and both QA16-01 already on main via #1376/#1377); 50 focused tests pass; a mutation that drops ×N is rejected by QA14-01 two-pairs and three existing ×N cases; one-shot thread link unavailable; no PR requested.
-
-- #1375: group echo-only owner differences; regression tests red then green, build and 29 focused tests pass; full suite owned by orchestrator; one-shot thread link unavailable; no PR requested.
-
-- Slice 19: owner-truth harness implemented; 24 focused tests pass; first-owner mutation rejected by five cases; fallow --fix unsupported by installed CLI; one-shot thread link unavailable; no PR requested.
-
-- Slice 18: forced-state layers and resting values; surface helper extracted, build and 16 focused tests pass; one-shot thread link unavailable; no PR requested.
-
-- Slice 15: crop-limit receipts and opening line in progress; one-shot thread link unavailable; no PR requested.
-- Slice 16: state owner sections in progress; one-shot thread link unavailable; no PR requested.
-
-- Slice 13: resting Show the CSS table in progress; one-shot thread link unavailable; no PR requested.
-
-- Refs #1006: PR B acknowledgement report output implemented for [pull request #1366](https://github.com/BenSheridanEdwards/StyleProof/pull/1366); typecheck and 49 focused tests passed; one-shot thread link unavailable; full verification owned by orchestrator.
-
-- Slice 12: resting change sentences implemented; focused verification complete; current one-shot thread link unavailable; no PR requested.
-
-- Refs #1006: PR #1364 review fix validated (80 focused tests passed) (one-shot thread link unavailable): align CLI audit JSON with exit status.
-- Refs #1006: PR A range-content acknowledgement gate implementation and focused validation; one-shot thread link unavailable; no PR requested.
-
-- Refs #1361: crop overlap regression and visual-first isolation; current one-shot thread link unavailable; no PR requested.
-
-- Slice 11: review follow-up in progress for [pull request #1362](https://github.com/BenSheridanEdwards/StyleProof/pull/1362); merged-frame heading regression; full verification owned by orchestrator; current thread link unavailable.
-
-- Reach CLI derived remediation: three focused CLI tests pass after red baseline; hooks-on commits; full suite owned by orchestrator; current one-shot thread (link unavailable); no PR requested.
-
-- Slice 10: Where map module implemented; focused tests red then green (2/2); full verification owned by orchestrator; current one-shot thread (link unavailable); no PR requested.
-
-- Slice 9: folded-row ownership and crop framing implemented; focused checks complete; full verification owned by orchestrator; current one-shot thread (link unavailable); no PR requested.
-
-- Slice 8: group identical visual-first changes; implementation and focused checks complete; full verification owned by orchestrator; current one-shot thread (link unavailable); no PR requested.
-
-- Address coverage union review for [PR #1355](https://github.com/BenSheridanEdwards/StyleProof/pull/1355); current one-shot thread (link unavailable).
-
-- #1348: collect keyframes once and include imported/adopted sheets; one-shot build, no PR requested.
-- Slice 7: pair scaling and written sizes, branch `feat/report-pair-scale`; current build thread; no PR requested.
-
-- Visual-first report (branch `feat/report-visual-first`), round 18 QA passed on c4c33265, review next. T3 thread 78b3b986 (parent), T3 thread 2f8b53f8 (builder). No pull request yet; it opens unmerged for Ben's crop check.
-- Narrower veto fix for label-rename pairing. Mini thread 0dffec52 (`thread:project:cdcc779a-c17f-4d69-996f-c3904aff19ff:0dffec52-7358-410f-b7e5-b93d80033603`). [Pull request #1322](https://github.com/BenSheridanEdwards/StyleProof/pull/1322).
+- Record the 6 Dec audit and the north star's three open report decisions
+  ([ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md));
+  [pull request #1435](https://github.com/BenSheridanEdwards/StyleProof/pull/1435); no T3 thread.
+- [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
+  blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
+  structure and content images; report.json loses why a hidden element has no crop) plus CLI, test and
+  doc fixes on the branch. Then the crop check.
+- Gap 3: [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438).
+- Gap 5: branch `fix/report-undrawn-border-follows-color`.
+- Gap 6, the indistinguishable "Also in view" names and "1 of 2" count: branch
+  `fix/report-section-names-and-counts`.
+- Gap 7 and the job summary images: branch `fix/report-comment-every-section`.
+- #1423 blockers: branches `fix/report-grouped-crop-frames-a-member`, `fix/report-html-embeds-structure-images`
+  and `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
+- Gap 9, the self-check failure: branch `fix/capture-reach-self-check`. Turning `captureReach` on in
+  setup follows once it merges.
+- Gap 10: branch `feat/setup-product-state-example` (the generated specs show a commented `productState`
+  example; crawl specs already accept the option).
 
 ## Waiting
 
-- Refs #1004: address B2 and F1 review regressions on [PR #1357](https://github.com/BenSheridanEdwards/StyleProof/pull/1357); focused validation in progress. Current thread link unavailable.
-
-- Inherited V8 coverage fix tested locally; CI coverage floor pending for [PR #1349](https://github.com/BenSheridanEdwards/StyleProof/pull/1349); current T3 task (thread link unavailable).
-
-- [Pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315), the 10.0.0 release, held until visual-first merges and a pack-and-install smoke test plus a real capture, diff and report pass; Ben ticks enforcement himself.
-- [Pull request #1267](https://github.com/BenSheridanEdwards/StyleProof/pull/1267) and [pull request #1269](https://github.com/BenSheridanEdwards/StyleProof/pull/1269), the continuous integration enforcement pull requests, deferred until after 10.0.0.
-- Drafts [pull request #1299](https://github.com/BenSheridanEdwards/StyleProof/pull/1299), [pull request #1297](https://github.com/BenSheridanEdwards/StyleProof/pull/1297), [pull request #1288](https://github.com/BenSheridanEdwards/StyleProof/pull/1288), [pull request #1290](https://github.com/BenSheridanEdwards/StyleProof/pull/1290) and [pull request #1285](https://github.com/BenSheridanEdwards/StyleProof/pull/1285), on hold.
 - Change Reach clock-control investigation, parked.
 
 ## Done
 
-- Issue #1374: mixed host clauses name ::before; three regression assertions confirmed red, build and 26 focused tests pass; full suite owned by orchestrator; one-shot thread link unavailable; no PR requested.
+- 2026-12-06: merged [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437):
+  visual-first HTML captions read "Before while hovered" instead of "Beforewhile hovered" (gap 6, caption
+  part; main 5c5e70db4).
 
-- Refs #1004: PR 1b guard sites; focused tests, Fallow, receipt check and remedy mutation passed. Local hooks-on commit; unpushed, no PR requested. Current one-shot thread link unavailable.
+- 2026-12-06: merged [pull request #1436](https://github.com/BenSheridanEdwards/StyleProof/pull/1436):
+  cross-spawn 7.1.2, so `pnpm audit --audit-level=high` passes again in CI (main 2e60927b3).
 
-- #1004 PR 1: built the amended Fallow cut on `feat/reach-guard`; 22 corpus pairs (14 declared, 8 complete), 386 counted lines; verify, E2E, bench check, mutation proof and Fallow passed. Local commit only; PR 1b and PR 2 unstarted. Thread link unavailable; no PR requested.
-
+- 2026-12-06: earlier slice and review entries (visual-first Slices 7 to 34, #1004 and #1006 work,
+  #1348, #1361, #1374, #1375, #1379) landed through pull requests up to #1426 or were closed; their
+  notes are in this file's git history. Drafts #1285, #1288, #1290, #1297 and #1299 are closed or merged.
 - 2026-11-10: merged [pull request #1323](https://github.com/BenSheridanEdwards/StyleProof/pull/1323) (`tasks.md` and the task-tracking rule) at 18:02 Europe/London (01253bd9).
 - 2026-11-10: merged [pull request #1260](https://github.com/BenSheridanEdwards/StyleProof/pull/1260).
 - 2026-11-10: merged [pull request #1310](https://github.com/BenSheridanEdwards/StyleProof/pull/1310).
@@ -102,19 +133,3 @@
 - 2026-11-10: merged [pull request #1318](https://github.com/BenSheridanEdwards/StyleProof/pull/1318) (identity fix).
 - 2026-11-10: merged [pull request #1321](https://github.com/BenSheridanEdwards/StyleProof/pull/1321) by BenSheridanEdwards at 16:50 Europe/London (8e038b61).
 - 2026-11-10: closed [pull request #1320](https://github.com/BenSheridanEdwards/StyleProof/pull/1320) (retention default change).
-
-- [x] Fix Slice 8 driven-state and parent-child region findings (PR #1356; current T3 build thread).
-
-- In progress: Slice 14 render visual-first change sections; focused verification in this build thread.
-
-- In progress: Slice 17 owner clauses (current build thread; no PR).
-
-- Done: Slice 23 live visual-first and attribution E2E port; both focused Chromium scenarios pass (current T3 thread; no PR requested).
-
-- In progress: Slice 32 hostile section data, compact HTML and image budgets (current T3 thread; no PR).
-
-- Completed: Slice 26 — keep provenance, coverage and digest in report.json only (current T3 thread; no PR requested).
-
-- Completed: Slice 28 Reach gate line and gated visual-first details (current T3 build thread; no PR requested).
-
-- Completed locally: Slice 34 — port PR comment change sections; current T3 thread, no PR (requested local commit only).
