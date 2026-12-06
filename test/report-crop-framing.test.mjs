@@ -4,12 +4,58 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import { generateStyleMapReport } from '../dist/report.js';
-import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
+import { makeMap, mkTmp, pairFixture, rmTmp, solidPng, writeCapture } from './helpers.mjs';
 
 // QA1-05: a small changed element is framed on its enclosing card, so the crop does not
 // cut the card's text in half, and the crop is still an untouched rectangle of the capture.
 const card = 'body > main:nth-child(1) > article:nth-child(1)';
 const title = `${card} > h2:nth-child(1)`;
+
+test('a tall group shows the whole first changed card and maps both cards', (t) => {
+  const boxes = [
+    [24, 80, 100, 40],
+    [24, 3010, 100, 30],
+  ];
+  const map = (red) =>
+    makeMap({
+      elements: Object.fromEntries(
+        boxes.map((rect, index) => [
+          `body > article:nth-child(${index + 1})`,
+          { tag: 'article', cls: 'card', rect, style: { 'background-color': `rgb(${red}, 0, 0)` } },
+        ]),
+      ),
+    });
+  const screenshot = (red) => {
+    const png = PNG.sync.read(solidPng(320, 3200));
+    for (const [x, y, width, height] of boxes) {
+      for (let row = y; row < y + height; row++) {
+        for (let col = x; col < x + width; col++) {
+          png.data.set([red, 0, 0, 255], (row * png.width + col) * 4);
+        }
+      }
+    }
+    return PNG.sync.write(png);
+  };
+  const fixture = pairFixture({
+    surface: 'shop@320',
+    before: map(30),
+    after: map(150),
+    beforePng: screenshot(30),
+    afterPng: screenshot(150),
+  });
+  t.after(() => rmTmp(fixture.root));
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  assert.equal(regions.length, 1);
+  assert.deepEqual(regions[0].where[0].boxes, boxes);
+  const before = fs.readFileSync(path.join(fixture.outDir, regions[0].images.before));
+  const after = fs.readFileSync(path.join(fixture.outDir, regions[0].images.after));
+  const crop = PNG.sync.read(after);
+  const redPixels = crop.data.filter((value, index) => index % 4 === 0 && value === 150);
+  assert.equal(redPixels.length, 4000, 'crop contains all 100 × 40 pixels of the first card');
+  assert.notDeepEqual(before, after);
+  assert.match(fs.readFileSync(result.reportMdPath, 'utf8'), /alt="After: the first card"/);
+});
 
 function capture(seed) {
   const png = new PNG({ width: 1280, height: 600 });
