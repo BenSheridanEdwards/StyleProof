@@ -36,32 +36,39 @@ breaks. Ordered by what a user meets first.
    follows `color`.
 6. **Visual-first section defects** ("Clean evidence", "CSS behind Show the CSS"): state sections show
    both the legacy "Show all N property changes" table and "Show the CSS"; one section has two
-   "Show the CSS" toggles; the HTML label reads "Beforewhile hovered"; "Also in view" lists one
-   element twice; "1 of 2 Get started buttons" when the page has one.
-7. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
+   "Show the CSS" toggles; the HTML label reads "Beforewhile hovered"; "Also in view" gives the two
+   different nav links (Home, Pricing) the same indistinguishable label `a.nav-link (Nav links)`;
+   "1 of 2 Get started buttons" when the page has one.
+7. **The PR comment drops some sections** ("The PR comment carries every change section", ADR 0011).
+   Sections for an added or removed element and for a removed page are left out of the comment even
+   far below its character budget; the comment parser keeps only marked change sections and new
+   surfaces (`src/report-comment.ts`).
+8. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
    README sample need regenerating after gap 2.
-8. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
+9. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
    `captureReach: true`, which `styleproof setup` does not turn on, so a fresh setup never shows it.
    Turning it on is not enough yet: on the audit app, `captureReach: true` fails the self-check on every
    surface ("served CSS reach evidence changed or is missing") on every run, and the capture is discarded.
-9. **Setup does not help an adopter declare product state** ("Product-state warning"). The warning is
-   right when identity is unproven, but the generated crawl spec has no `productState` placeholder or
-   pointer, so a new adopter's paired captures stay unproven until they find
-   `docs/product-state-comparability.md` themselves.
-10. **Review-gate approval is unproven on a hosted run** ("Two modes"). This repository's live dogfood
+10. **Setup does not help an adopter declare product state** ("Product-state warning"). The warning is
+    right when identity is unproven, but the generated crawl spec has no `productState` placeholder or
+    pointer, so a new adopter's paired captures stay unproven until they find
+    `docs/product-state-comparability.md` themselves.
+11. **Review-gate approval is unproven on a hosted run** ("Two modes"). This repository's live dogfood
     runs in advisory mode, and no recorded run shows a reviewer's tick turning the `StyleProof` status
     green. Needs a consumer repository run with `require-approval: true`.
 
 ## Queued
 
-- Gaps 3 to 6: one small pull request each, after #1423.
-- Gap 7: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
-  `scripts/live-readme-report.mjs`, then regenerate the demo and README report.
+- Gaps 4, 6 and 7: small pull requests, after the gap 5 fix lands (they share its code).
+- Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
+  `scripts/live-readme-report.mjs`, and make the README generator rewrite `<img src="crops/…">` paths
+  as well as Markdown `(crops/…)` links, then regenerate the demo and README report.
 - Release 10.0.0 (replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
   Before the release pull request merges (merging the version bump publishes): visual-first is the
   default on `main`; `[Unreleased]` moves into a dated `[10.0.0]` section; `npm pack` of the release
   head installs in a fresh project outside the repository and passes a real capture, compare and
-  report; the Chief of Staff ticks `enforcement-approval` if a gate file changes. After publishing:
+  report; if a gate file changes, `enforcement-approval` is signed off as `BenSheridanEdwards` on the
+  release head (ADR 0008; the Chief of Staff gives it for Ben only when the change keeps or tightens a check). After publishing:
   install `styleproof@10.0.0` from npm in a fresh folder and rerun this audit.
 - File the follow-up issues: QA3-02, QA3-03, RV5-06, RV5-08, QA11-01; the
   [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
@@ -75,14 +82,15 @@ breaks. Ordered by what a user meets first.
 ## In progress
 
 - Record the 6 Dec audit and the north star's three open report decisions
-  ([ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md)); branch `docs/north-star-audit-2026-12`.
+  ([ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md));
+  [pull request #1435](https://github.com/BenSheridanEdwards/StyleProof/pull/1435); no T3 thread.
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
   structure and content images; report.json loses why a hidden element has no crop) plus CLI, test and
   doc fixes on the branch. Then the crop check.
 - Gap 3: branch `fix/report-one-summary-count`. Gap 5: branch `fix/report-undrawn-border-follows-color`.
 - #1423 blockers: branches `fix/report-grouped-crop-frames-a-member` and `fix/report-html-embeds-structure-images`.
-- Gap 8: branch `fix/capture-reach-self-check`, debugging why `captureReach: true` fails the self-check.
+- Gap 9: branch `fix/capture-reach-self-check`, debugging why `captureReach: true` fails the self-check.
 
 ## Waiting
 

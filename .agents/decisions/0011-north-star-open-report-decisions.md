@@ -30,7 +30,10 @@ as unfinished work.
    is the full artifact: the same sections plus the theme switch and whole-page views. A comment has a
    content budget (`COMMENT_SUMMARY_MAX_CHARS`, 50,000 characters in `src/report-comment.ts`): when the
    sections do not fit, the comment carries those that do and closes with a line naming how many more
-   changes are in the full report. That is the one case where the comment does not carry every section.
+   changes are in the full report. That budget is the one intended exception. On 6 Dec 2026 the
+   renderer falls short of this decision: sections for added or removed elements and for removed pages
+   are dropped from the comment even far below the budget (gap 7 in `tasks.md`). The decision stands;
+   the renderer is to be fixed to meet it.
 
 ## Consequences
 
