@@ -324,7 +324,7 @@ function summaryLines(input: HeadlineInput, visualFirst: boolean): string[] {
     ...missingSurfaceSummaryLines(missing, baseline.surfaceFailures, visualFirst),
     ...undeclaredOnBaseLines(baseline.undeclaredOnBase ?? [], baseline.sha),
   ];
-  if (changeGroups.length > 0) {
+  if (!visualFirst && changeGroups.length > 0) {
     (md.length > 0 && md[md.length - 1] !== '' ? [''] : []).forEach((appended) => md.push(appended));
     md.push(
       distinctChangeLine(

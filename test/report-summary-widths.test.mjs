@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateStructuralStyleMapReportForTesting as generateReport } from '../dist/report.js';
+import { reportCommentSummary } from '../dist/report-comment.js';
 import { makeMap, mkTmp, rmTmp, solidPng, writeCapture } from './helpers.mjs';
 
 for (const [widths, expected] of [
@@ -175,3 +176,55 @@ for (const [name, before, after, expected] of [
     assert.doesNotMatch(summary, /\b0 (elements?|changed CSS rules?)\b/);
   });
 }
+
+function renderTwoChangeGroups(t, layout) {
+  const root = mkTmp('styleproof-summary-count-');
+  t.after(() => rmTmp(root));
+  const beforeDir = path.join(root, 'before');
+  const afterDir = path.join(root, 'after');
+  for (const [dir, changed] of [
+    [beforeDir, false],
+    [afterDir, true],
+  ]) {
+    const map = makeMap({
+      elements: {
+        'body > h1': {
+          tag: 'h1',
+          rect: [20, 20, 200, 40],
+          style: { color: changed ? 'rgb(200, 0, 0)' : 'rgb(0, 0, 0)' },
+        },
+        'body > p': {
+          tag: 'p',
+          rect: [20, 100, 200, 40],
+          style: { 'background-color': changed ? 'rgb(0, 0, 200)' : 'rgb(255, 255, 255)' },
+        },
+      },
+    });
+    const { 'body > h1': heading, 'body > p': paragraph } = map.elements;
+    writeCapture(dir, 'home@900', makeMap({ elements: { 'body > h1': heading } }), solidPng(900, 300));
+    writeCapture(dir, 'about@900', makeMap({ elements: { 'body > p': paragraph } }), solidPng(900, 300));
+  }
+  return generateReport({ layout, beforeDir, afterDir, outDir: path.join(root, 'report') });
+}
+
+test('visual-first summary has one change count across Markdown, HTML and the PR comment', (t) => {
+  const result = renderTwoChangeGroups(t, 'visual-first');
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  const html = fs.readFileSync(result.reportHtmlPath, 'utf8');
+  const comment = reportCommentSummary(md, { imageBase: '' });
+  for (const output of [md, html, comment]) {
+    assert.match(output, /2 changes to review/);
+    assert.doesNotMatch(output, /\d+ distinct changes?/);
+  }
+});
+
+test('legacy summaries keep the distinct-changes line', (t) => {
+  for (const layout of [undefined, 'legacy']) {
+    const result = renderTwoChangeGroups(t, layout);
+    const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    assert.match(
+      md,
+      /^\*\*2 distinct changes\*\* \(2 computed-style difference\(s\)\) in 2 changed surface bases with an existing baseline\.$/m,
+    );
+  }
+});

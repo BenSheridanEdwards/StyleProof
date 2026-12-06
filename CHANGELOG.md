@@ -8,6 +8,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 - Visual-first HTML report captions now separate Before and After from hover and whole-page labels.
+- Visual-first reports and PR comments show a single change count in the summary.
+
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
 - `styleproof-map` can start the pre-map variant crawl on Windows when Node refuses a direct `.cmd` spawn (EINVAL); it falls back to the bundled bin (#1414).
 - An unreadable source map in a server V8 coverage file no longer discards later scripts in that file (#1415).
