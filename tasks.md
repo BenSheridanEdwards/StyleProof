@@ -97,20 +97,25 @@ breaks. Ordered by what a user meets first.
   doc fixes on the branch. Then the crop check.
 - Gap 3: [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438).
 - Gap 5: branch `fix/report-undrawn-border-follows-color`.
-- Gap 6, the run-together HTML caption: [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437).
-  Gap 6, the indistinguishable "Also in view" names and "1 of 2" count: branch
+- Gap 6, the indistinguishable "Also in view" names and "1 of 2" count: branch
   `fix/report-section-names-and-counts`.
 - Gap 7 and the job summary images: branch `fix/report-comment-every-section`.
 - #1423 blockers: branches `fix/report-grouped-crop-frames-a-member`, `fix/report-html-embeds-structure-images`
   and `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
 - Gap 9, the self-check failure: branch `fix/capture-reach-self-check`. Turning `captureReach` on in
   setup follows once it merges.
+- Gap 10: branch `feat/setup-product-state-example` (the generated specs show a commented `productState`
+  example; crawl specs already accept the option).
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-06: merged [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437):
+  visual-first HTML captions read "Before while hovered" instead of "Beforewhile hovered" (gap 6, caption
+  part; main 5c5e70db4).
 
 - 2026-12-06: merged [pull request #1436](https://github.com/BenSheridanEdwards/StyleProof/pull/1436):
   cross-spawn 7.1.2, so `pnpm audit --audit-level=high` passes again in CI (main 2e60927b3).
