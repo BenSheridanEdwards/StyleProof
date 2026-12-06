@@ -339,17 +339,19 @@ test('unsupported escaped and substituted dependencies fail with unknown reach',
 });
 
 async function trackedLedger(sheets, opts = {}) {
-  let added;
+  const listeners = new Map();
+  let currentSheets = sheets;
+  const addSheets = (active) => {
+    for (const sheet of active) {
+      listeners.get('CSS.styleSheetAdded')({
+        header: { origin: 'regular', isInline: true, sourceURL: '', frameId: 'main', ...sheet },
+      });
+    }
+  };
   const client = {
-    on: (event, listener) => {
-      if (event === 'CSS.styleSheetAdded') added = listener;
-    },
+    on: (event, listener) => listeners.set(event, listener),
     send: async (command, params) => {
-      if (command === 'CSS.enable') {
-        for (const sheet of sheets) {
-          added({ header: { origin: 'regular', isInline: true, sourceURL: '', frameId: 'main', ...sheet } });
-        }
-      }
+      if (command === 'CSS.enable') addSheets(currentSheets);
       if (command === 'CSS.getMatchedStylesForNode') {
         if (opts.registrationFails) throw new Error('registrations unavailable');
         return { cssPropertyRegistrations: opts.registrations ?? [], cssPropertyRules: opts.propertyRules ?? [] };
@@ -380,13 +382,13 @@ async function trackedLedger(sheets, opts = {}) {
       }
       if (command === 'CSS.getStyleSheetText') {
         opts.onRead?.();
-        const sheet = sheets.find((s) => s.styleSheetId === params.styleSheetId);
-        if (sheet.invalidId) throw new Error('No style sheet with given id found');
+        const sheet = currentSheets.find((s) => s.styleSheetId === params.styleSheetId);
+        if (!sheet || sheet.invalidId) throw new Error('No style sheet with given id found');
         return sheet;
       }
       if (command === 'CSS.stopRuleUsageTracking') {
         return {
-          ruleUsage: sheets.flatMap((s) =>
+          ruleUsage: currentSheets.flatMap((s) =>
             s.used ? [{ styleSheetId: s.styleSheetId, used: true, startOffset: 0, endOffset: s.text.length }] : [],
           ),
         };
@@ -407,7 +409,14 @@ async function trackedLedger(sheets, opts = {}) {
   });
   try {
     await tracker.start();
-    return await tracker.stop([], opts.compared ?? ['html']);
+    const first = await tracker.stop([], opts.compared ?? ['html']);
+    if (!opts.afterNavigation) return first;
+    listeners.get('Page.frameNavigated')?.({ frame: { id: 'main', loaderId: 'next' } });
+    currentSheets = opts.afterNavigation;
+    addSheets(currentSheets);
+    await tracker.start();
+    const again = await tracker.stop([], opts.compared ?? ['html']);
+    return [first, again];
   } finally {
     await tracker.dispose();
   }
@@ -489,23 +498,54 @@ test('author shadow sheets duplicating document sheets remain ambiguous', async 
   assert.equal(ledger.unknown, 'ambiguous identical stylesheets');
 });
 
-test('the ledger counts unreadable active stylesheets and drops invalid IDs for removed sheets', async () => {
-  const ledger = await trackedLedger(
-    [
-      { styleSheetId: 'removed-link', ownerNode: 7, invalidId: true },
-      { styleSheetId: 'active-link', ownerNode: 8, invalidId: true },
-      { styleSheetId: 'removed-constructed', isConstructed: true, invalidId: true },
-      { styleSheetId: 'active-constructed', isConstructed: true, invalidId: true },
-      { styleSheetId: 'readable', text: '.a { color: red; }' },
-    ],
-    { document: { adoptedStyleSheets: ['active-constructed'], children: [{ backendNodeId: 8 }] } },
-  );
-  assert.equal(ledger.unreadable, 2);
-  assert.deepEqual(
-    ledger.rules.map((rule) => rule.key),
-    ['.a'],
-  );
+for (const [name, sheet, unreadable] of [
+  ['removed link', { styleSheetId: 'removed-link', ownerNode: 7 }, 0],
+  ['active link', { styleSheetId: 'active-link', ownerNode: 8 }, 1],
+  ['removed constructed sheet', { styleSheetId: 'removed-constructed', isConstructed: true }, 0],
+  ['active constructed sheet', { styleSheetId: 'active-constructed', isConstructed: true }, 1],
+  [
+    'active import',
+    { styleSheetId: 'active-import', isInline: false, sourceURL: 'https://example.test/import.css' },
+    1,
+  ],
+]) {
+  test(`the ledger counts ${unreadable} unreadable stylesheets for an invalid ${name}`, async () => {
+    const ledger = await trackedLedger(
+      [
+        { ...sheet, invalidId: true },
+        { styleSheetId: 'readable', text: '.a { color: red; }' },
+      ],
+      { document: { adoptedStyleSheets: ['active-constructed'], children: [{ backendNodeId: 8 }] } },
+    );
+    assert.equal(ledger.unreadable ?? 0, unreadable);
+    assert.deepEqual(
+      ledger.rules.map((rule) => rule.key),
+      ['.a'],
+    );
+  });
+}
+
+test('identical imports on consecutive documents pass the reach self-check', async () => {
+  const imported = { isInline: false, sourceURL: 'https://example.test/import.css', text: '.a { color: red; }' };
+  const [first, again] = await trackedLedger([{ ...imported, styleSheetId: 'previous' }], {
+    afterNavigation: [{ ...imported, styleSheetId: 'current' }],
+  });
+  assert.deepEqual(first.sheets, ['/import.css']);
+  assert.doesNotThrow(() => assertDeterministicReach({ reach: first }, { reach: again }, 'home'));
 });
+
+for (const [before, after, reason] of [
+  [['.a', '.b'], ['.new', '.a', '.b'], /rule added.*\.new/],
+  [['.new', '.a', '.b'], ['.a', '.b'], /rule removed.*\.new/],
+]) {
+  test(`reach self-check identifies ${reason.source}`, () => {
+    const capture = (keys) => ({
+      elements: [],
+      reach: { sheets: ['inline'], rules: keys.map((key) => ({ sheet: 0, key, hash: 'abc' })) },
+    });
+    assert.throws(() => assertDeterministicReach(capture(before), capture(after), 'home'), reason);
+  });
+}
 
 test('reach self-check rejects ledger drift and missing evidence with unchanged styles', () => {
   const reach = { sheets: ['inline'], rules: [{ sheet: 0, key: '.a', hash: 'abc', used: true }] };

@@ -129,9 +129,15 @@ function reachDifference(first?: ServedRules, again?: ServedRules): string {
   if (first.unreadable !== again.unreadable)
     return `unreadable stylesheet count changed (${first.unreadable ?? 0} → ${again.unreadable ?? 0})`;
   if (!isDeepStrictEqual(first.sheets, again.sheets)) return 'served stylesheet list changed';
-  const index = first.rules.findIndex((rule, offset) => !isDeepStrictEqual(rule, again.rules[offset]));
-  const rule = index === -1 ? again.rules[first.rules.length] : first.rules[index];
-  return rule ? `rule content or match evidence changed for ${rule.key}` : 'ledger metadata changed';
+  const firstByKey = new Map(first.rules.map((rule) => [rule.key, rule]));
+  const againByKey = new Map(again.rules.map((rule) => [rule.key, rule]));
+  const added = again.rules.find((rule) => !firstByKey.has(rule.key));
+  if (added) return `rule added: ${added.key}`;
+  const removed = first.rules.find((rule) => !againByKey.has(rule.key));
+  if (removed) return `rule removed: ${removed.key}`;
+  const changed = again.rules.find((rule) => !isDeepStrictEqual(firstByKey.get(rule.key), rule));
+  if (changed) return `rule content or match evidence changed for ${changed.key}`;
+  return isDeepStrictEqual(first.rules, again.rules) ? 'ledger metadata changed' : 'served rule order changed';
 }
 
 /** Enabled reach evidence must be present and agree, even when computed styles agree. */

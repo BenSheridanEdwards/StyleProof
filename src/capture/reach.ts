@@ -1053,8 +1053,15 @@ export async function trackServedRules(
   const sheets = new Map<string, SheetHeader>();
   client.on('CSS.styleSheetAdded', ({ header }) => sheets.set(header.styleSheetId, header));
   client.on('CSS.styleSheetRemoved', ({ styleSheetId }) => sheets.delete(styleSheetId));
+  client.on('Page.frameNavigated', ({ frame }) => {
+    // The frame keeps its ID across documents, and Chromium may omit CSS.styleSheetRemoved.
+    for (const [id, header] of sheets) {
+      if (header.frameId === frame.id) sheets.delete(id);
+    }
+  });
   const dispose = (): Promise<void> => client.detach().catch(() => undefined);
   try {
+    await client.send('Page.enable');
     await client.send('DOM.enable');
     await client.send('CSS.enable');
     // Armed before navigation, a caller may need this session to carry state across process swaps.
