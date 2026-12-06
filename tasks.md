@@ -4,8 +4,9 @@
 
 Run for real on a small Vite app (two pages, hover and focus states, one breakpoint) with the
 released `styleproof@9.0.0` and a packed build of `main` at `ca670a5b7`: setup, capture, compare and
-report, then certify and completeness checks. Each gap names the north-star statement it breaks.
-Ordered by what a user meets first.
+report, then certify and completeness checks. The head change set one custom property (`--brand`, blue
+to purple), button padding, and a link `:hover` colour. Each gap names the north-star statement it
+breaks. Ordered by what a user meets first.
 
 **Holds on `main`**
 
@@ -19,15 +20,17 @@ Ordered by what a user meets first.
 **Gaps, in order**
 
 1. **9.0.0 is what users install.** Fixed bugs still reach users, e.g. `styleproof setup --mode review-gate`
-   writes `blocking: 'advisory'` (reproduced on 9.0.0; fixed on `main` by #1412). Fix: release 10.0.0.
+   writes `blocking: 'advisory'` (reproduced on 9.0.0; issue #1412, fixed on `main` by pull request #1425).
+   Fix: release 10.0.0.
 2. **The report users get is the legacy layout** ("What the report contains"). On `main`, visual-first
    is an internal library option; the CLI rejects `--layout` and the Action posts the legacy report.
    Fix: [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423).
 3. **Visual-first summary contradicts itself** ("Summary first"). The headline says `9 changes to review`,
    the next line says `2 distinct changes (20 computed-style difference(s) …)`.
-4. **One change gets one section per page** ("One change = one section"). The logo and nav-link changes
-   are identical on both pages and each gets two sections; the primary-button change is split into
-   "Get started button" and "Choose buttons". The headline counts the sections (9), not the changes.
+4. **One change gets one section per page** ("One change = one section"). When a change is identical on
+   two pages but the pages' other findings differ, it repeats once per page: here the logo and nav-link
+   changes each get two sections, and the primary-button change is split into "Get started button" and
+   "Choose buttons". The headline counts the sections (9), not the changes.
 5. **Phantom border-colour finding** ("Actionable", "`currentColor` followers"). A link with no border
    reports `border-color` as its own change and the sentence says "changes border colour"; it only
    follows `color`.
@@ -37,20 +40,31 @@ Ordered by what a user meets first.
    element twice; "1 of 2 Get started buttons" when the page has one.
 7. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
    README sample need regenerating after gap 2.
-8. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules") unless Change
-   Reach source maps are on. Related: #1002, [pull request #1429](https://github.com/BenSheridanEdwards/StyleProof/pull/1429).
-9. **A fresh setup never proves product state** ("Product-state warning"). The generated crawl spec
-   declares no `productState`, so every first report carries the unproven warning.
-10. **Review-gate approval is not proven on a consumer repository** ("Two modes"). It is proven only
-    by this repository's own dogfood workflows.
+8. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
+   `captureReach: true`, which `styleproof setup` does not turn on, so a fresh setup never shows it.
+9. **Setup does not help an adopter declare product state** ("Product-state warning"). The warning is
+   right when identity is unproven, but the generated crawl spec has no `productState` placeholder or
+   pointer, so a new adopter's paired captures stay unproven until they find
+   `docs/product-state-comparability.md` themselves.
+10. **Review-gate approval is unproven on a hosted run** ("Two modes"). This repository's live dogfood
+    runs in advisory mode, and no recorded run shows a reviewer's tick turning the `StyleProof` status
+    green. Needs a consumer repository run with `require-approval: true`.
 
 ## Queued
 
 - Gaps 3 to 6: one small pull request each, after #1423.
-- Gap 7: regenerate the demo and README report after #1423 merges.
-- Release 10.0.0: a fresh release pull request from `main` replaces
-  [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315), then a fresh install
-  outside the repository passes this audit.
+- Gap 7: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
+  `scripts/live-readme-report.mjs`, then regenerate the demo and README report.
+- Release 10.0.0 (replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
+  Before the release pull request merges (merging the version bump publishes): visual-first is the
+  default on `main`; `[Unreleased]` moves into a dated `[10.0.0]` section; `npm pack` of the release
+  head installs in a fresh project outside the repository and passes a real capture, compare and
+  report; the Chief of Staff ticks `enforcement-approval` if a gate file changes. After publishing:
+  install `styleproof@10.0.0` from npm in a fresh folder and rerun this audit.
+- File the follow-up issues: QA3-02, QA3-03, RV5-06, RV5-08, QA11-01; the
+  [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
+  `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
+  crop size after 10.0.0. Already filed: the large-page render slowdown (#1329), artifact storage (#1418).
 - Triage the other open pull requests: #1429, #1430, #1431, #1432, #1433, #1434.
 - [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the release commit.
 - [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording, after 10.0.0.
@@ -60,7 +74,13 @@ Ordered by what a user meets first.
 
 - Record the 6 Dec audit and the north star's three open report decisions
   ([ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md)); branch `docs/north-star-audit-2026-12`.
-- [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): independent review, then the crop check.
+- [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
+  blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
+  structure and content images; report.json loses why a hidden element has no crop) plus CLI, test and
+  doc fixes on the branch. Then the crop check.
+- Gap 3: branch `fix/report-one-summary-count`. Gap 5: branch `fix/report-undrawn-border-follows-color`.
+- #1423 blockers: branches `fix/report-grouped-crop-frames-a-member` and `fix/report-html-embeds-structure-images`.
+- Dependency audit: branch `build/deps-patch-cross-spawn-minimatch` (cross-spawn 7.1.2; CI audit fails on `main`).
 
 ## Waiting
 

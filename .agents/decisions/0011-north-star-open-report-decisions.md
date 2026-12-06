@@ -27,7 +27,10 @@ as unfinished work.
    reviewer finds the change from the Where map, which rings the changed elements.
 3. **The PR comment stays and carries every change section.** It is where the reviewer decides and
    where the **Approve all changes** checkbox lives, which needs no new GitHub API. The HTML report
-   is the full artifact: the same sections plus the theme switch and whole-page views.
+   is the full artifact: the same sections plus the theme switch and whole-page views. A comment has a
+   content budget (`COMMENT_SUMMARY_MAX_CHARS`, 50,000 characters in `src/report-comment.ts`): when the
+   sections do not fit, the comment carries those that do and closes with a line naming how many more
+   changes are in the full report. That is the one case where the comment does not carry every section.
 
 ## Consequences
 
