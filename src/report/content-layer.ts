@@ -1,3 +1,4 @@
+import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { cropGapReason } from './crop-budget.js';
 import type { PNG } from 'pngjs';
 import { captureKeysIn, isUnder, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
@@ -363,17 +364,26 @@ function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurfa
   // remapped base geometry, structural inventory against the raw base map.
   const comparableMapA = correspondContentShiftedPaths(rawMapA, mapB);
   const [pngA, pngB] = screenshotPair(ctx, surface);
-  const md: string[] = ['', `### \`${safeKey(surface)}\` · ${changes.length} content/structure change(s)`];
-  const cropMark = ctx.layout === 'visual-first' ? '| <img ' : '![';
-  for (const c of changes) {
+  const heading = `### \`${safeKey(surface)}\` · ${changes.length} content/structure change(s)`;
+  const visual = ctx.layout === 'visual-first';
+  const cropMark = visual ? '| <img ' : '![';
+  const sections = changes.map((c) => {
     const mapA = c.kind === 'text' ? comparableMapA : rawMapA;
     const sides = pngA && pngB ? { ctx, mapA, mapB, pngA, pngB } : null;
     const cropLines = surfaceCropLines(ctx, sides, surface, c, `content-${seq + 1}`, seq - firstSeq);
     if (cropLines.some((line) => line.startsWith(cropMark))) seq++;
-    md.push('', `**${codeValue(prettyLabel(c.path, c.cls))}**`, '');
-    changeLines(ctx, c).forEach((appended) => md.push(appended));
-    cropLines.forEach((appended) => md.push(appended));
-  }
+    return [`**${codeValue(prettyLabel(c.path, c.cls))}**`, '', ...changeLines(ctx, c), ...cropLines];
+  });
+  const md = visual
+    ? sections.flatMap((lines, index) => [
+        '',
+        TEXT_SECTION_START,
+        ...(index === 0 ? [heading, ''] : []),
+        ...lines,
+        '',
+        SECTION_END,
+      ])
+    : ['', heading, ...sections.flatMap((lines) => ['', ...lines])];
   return { md, seq };
 }
 
@@ -496,9 +506,9 @@ export function renderChromeStructureSection(
     ...chrome.flatMap((entry, seq) => {
       const lines = chromeStructureLines(ctx, entry, seq);
       if (ctx.layout !== 'visual-first') return lines;
-      const out: string[] = [];
-      appendSayingNotesOnce(out, lines, said);
-      return out;
+      const out = ['', TEXT_SECTION_START];
+      appendSayingNotesOnce(out, lines.slice(1), said);
+      return [...out, '', SECTION_END];
     }),
   ];
 }

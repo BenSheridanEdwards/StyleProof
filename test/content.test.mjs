@@ -1029,8 +1029,10 @@ test('visual-first style sections precede content sections', () => {
     });
   const dirs = tonePair('mixed@500', map('red', 'Old'), map('blue', 'New'));
   const md = fs.readFileSync(vfReport(dirs).reportMdPath, 'utf8');
-  assert.ok(md.indexOf('<!-- styleproof-section') >= 0);
-  assert.ok(md.indexOf('## 📝 Content') > md.lastIndexOf('<!-- styleproof-section'));
+  // Style sections carry encoded metadata; content sections use the plain `text` marker.
+  const styleMarks = Array.from(md.matchAll(/<!-- styleproof-section (?!text -->)/g), (m) => m.index);
+  assert.ok(styleMarks.length > 0);
+  assert.ok(md.indexOf('## 📝 Content') > styleMarks.at(-1));
   rmTmp(dirs.root);
 });
 

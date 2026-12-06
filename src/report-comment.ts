@@ -1,4 +1,11 @@
-import { isSectionMetaLine, PAIR_ROW, SECTION_END, STATE_LABEL, WHERE_LINE } from './report/section-meta.js';
+import {
+  isSectionMetaLine,
+  PAIR_ROW,
+  SECTION_END,
+  STATE_LABEL,
+  TEXT_SECTION_START,
+  WHERE_LINE,
+} from './report/section-meta.js';
 
 /**
  * The PR comment's report content: report.md's summary plus every change section (name,
@@ -40,15 +47,18 @@ const sectionTitle = (title: string): string => title.replace(NEW_SURFACE_MARKER
 
 /** True when this heading opens a change section or a new-surface section. */
 function isCommentSection(lines: string[], i: number): boolean {
-  if (isNewSurfaceHeading(lines[i])) return true;
+  if (lines[i] === TEXT_SECTION_START || isNewSurfaceHeading(lines[i])) return true;
+  if (!lines[i].startsWith('### ')) return false;
   const data = lines.slice(i + 1).find((l) => l.trim()) ?? '';
-  return lines[i].startsWith('### ') && isSectionMetaLine(data);
+  return isSectionMetaLine(data);
 }
 
 /** Change sections end at their closer; new-surface sections have no closer, so they end at the next heading. */
 function sectionEnd(lines: string[], i: number): number {
   if (isNewSurfaceHeading(lines[i])) {
-    const next = lines.findIndex((l, j) => j > i && (l.startsWith('### ') || HEAD_END.test(l)));
+    const next = lines.findIndex(
+      (l, j) => j > i && (l === TEXT_SECTION_START || l.startsWith('### ') || HEAD_END.test(l)),
+    );
     return next < 0 ? lines.length : next;
   }
   const end = lines.indexOf(SECTION_END, i);
@@ -63,7 +73,8 @@ function parse(lines: string[]): { top: string[]; sections: Section[] } {
   for (let i = Math.max(start, 0); start >= 0 && i < lines.length; i++) {
     if (!isCommentSection(lines, i)) continue;
     const end = sectionEnd(lines, i);
-    sections.push({ title: sectionTitle(lines[i]), body: lines.slice(i + 1, end) });
+    const title = lines[i] === TEXT_SECTION_START ? i + 1 : i;
+    sections.push({ title: sectionTitle(lines[title]), body: lines.slice(title + 1, end) });
     i = end === lines.length || lines[end] === SECTION_END ? end : end - 1;
   }
   return { top, sections };
@@ -286,11 +297,11 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const stripped = withoutHtmlComments([section.title, ...section.body]);
   const title = (stripped[0] ?? '').trimEnd();
   const body = stripped.slice(1);
-  const newSurface = /· new surface$/.test(title);
+  const oneSidedSurface = /· (?:new surface|REMOVED surface 🗑️|baseline repair needed ⚠️)$/.test(title);
   const keepUnverified = Boolean(images && keepImages && !imageBase);
   let text = body.join('\n');
   if (!keepUnverified) {
-    if (images && imageBase) text = rebaseRecognisedImages(text, imageBase, newSurface);
+    if (images && imageBase) text = rebaseRecognisedImages(text, imageBase, oneSidedSurface);
     text = dropForeignImages(text, imageBase);
   }
   const mapped = mapSectionLines(text.split('\n'), images, imageBase, keepUnverified);

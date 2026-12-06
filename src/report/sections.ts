@@ -10,6 +10,7 @@ import { chromeSpanLabel, safeKey, surfaceBase } from '../change-groups.js';
 import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
+import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { renderArtifactHtml } from './html.js';
 import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
@@ -144,6 +145,10 @@ function renderOneSided(
     );
   }
   if (ctx.layout !== 'visual-first') md.push('', text.note(key));
+  else if (status !== 'new') {
+    md.splice(1, 0, TEXT_SECTION_START);
+    md.push('', SECTION_END);
+  }
   return { md, json };
 }
 

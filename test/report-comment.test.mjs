@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting, generateStyleMapReport } from '../dist/report.js';
 import { reportCommentSummary, COMMENT_SUMMARY_MAX_CHARS } from '../dist/report-comment.js';
 import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 
@@ -571,4 +571,67 @@ test('comment receipts and approval boxes cannot be rebuilt', () => {
   assert.match(reportCommentSummary(titleMd, {}), /^### x$/m);
   assert.match(reportCommentSummary(titleMd, {}), /body of the new surface/);
   assert.match(reportCommentSummary(cases[0][1], {}), /Visible before\./);
+});
+
+function mixedReport(t) {
+  const root = mkTmp('styleproof-comment-mixed-');
+  t.after(() => rmTmp(root));
+  const beforeDir = path.join(root, 'before');
+  const afterDir = path.join(root, 'after');
+  for (const [head, dir] of [
+    [false, beforeDir],
+    [true, afterDir],
+  ]) {
+    writeCapture(
+      dir,
+      'shop@1280',
+      makeMap({
+        elements: {
+          'body > h2': { tag: 'h2', cls: 'headline', style: { color: head ? 'blue' : 'red' }, rect: [10, 10, 100, 30] },
+          'body > p': {
+            tag: 'p',
+            cls: 'intro',
+            text: head ? 'Browse the shop' : 'Welcome to the shop',
+            rect: [10, 50, 200, 30],
+          },
+          ...(head ? { 'body > button': { tag: 'button', cls: 'cta', rect: [10, 90, 80, 30] } } : {}),
+        },
+      }),
+    );
+  }
+  writeCapture(beforeDir, 'archive@1280', makeMap());
+  const result = generateStructuralStyleMapReportForTesting({
+    beforeDir,
+    afterDir,
+    outDir: path.join(root, 'out'),
+    layout: 'visual-first',
+    includeContent: true,
+  });
+  return fs.readFileSync(result.reportMdPath, 'utf8');
+}
+
+test('mixed visual-first comments carry all four changes in report order', (t) => {
+  const markdown = mixedReport(t);
+  const changes = ['### `archive@1280` · REMOVED surface', '### Headline', '`button.cta`', 'Browse the shop'];
+  const ordered = changes.toSorted((a, b) => markdown.indexOf(a) - markdown.indexOf(b));
+  assert.ok(
+    ordered.every((change) => markdown.includes(change)),
+    markdown,
+  );
+  const comment = reportCommentSummary(markdown);
+  assert.deepEqual(
+    ordered.filter((change) => comment.includes(change)).toSorted((a, b) => comment.indexOf(a) - comment.indexOf(b)),
+    ordered,
+  );
+});
+
+test('mixed visual-first comments count all omitted changes', (t) => {
+  const markdown = mixedReport(t);
+  const maxChars = markdown.indexOf('## Changes') + 200;
+  const comment = reportCommentSummary(markdown, { maxChars });
+  assert.match(comment, /### `archive@1280` · REMOVED surface/);
+  // The report lists the addition both as a visual change and in the structure inventory.
+  assert.match(markdown, /^### Cta$/m);
+  assert.match(comment, /4 more changes are listed in the full report/);
+  assert.ok(comment.length <= maxChars);
 });
