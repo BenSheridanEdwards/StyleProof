@@ -133,11 +133,7 @@ export function withoutColorEchoes<T extends StateProp>(props: T[]): T[] {
       p === color ||
       p.painted ||
       p.pseudo !== color.pseudo ||
-      !(
-        CURRENTCOLOR_FOLLOWERS.includes(p.prop) ||
-        p.prop === 'border-color' ||
-        /^border-(top|right|bottom|left)-color$/.test(p.prop)
-      ) ||
+      !CURRENTCOLOR_FOLLOWERS.includes(p.prop) ||
       p.before !== color.before ||
       p.after !== color.after,
   );
@@ -206,11 +202,12 @@ export function sectionLine(
   section: ChangeSection,
   maps: [StyleMap, StyleMap],
   states?: Array<StateSource & { props: StateProp[]; driver?: StateDriver }>,
+  summarizeRest: (finding: Extract<Finding, { kind: 'style' }>) => PropChange[] = (f) => summarizeProps(f.props),
 ): string {
   const entry = (p: string) => maps[1].elements[p] ?? maps[0].elements[p];
   const first = section.findings.filter((f) => f.path === section.paths[0] && f.kind !== 'state');
   const rest = first.flatMap((f) =>
-    f.kind === 'style' ? summarizeProps(f.props).map((p) => ({ ...p, ...(f.pseudo ? { pseudo: f.pseudo } : {}) })) : [],
+    f.kind === 'style' ? summarizeRest(f).map((p) => ({ ...p, ...(f.pseudo ? { pseudo: f.pseudo } : {}) })) : [],
   );
   const dom = first.find((f): f is Extract<Finding, { kind: 'dom' }> => f.kind === 'dom');
   const sizes = section.paths.map((p) => {
