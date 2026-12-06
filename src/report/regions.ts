@@ -11,7 +11,13 @@ import {
   surfaceBase,
   surfaceWidth,
 } from '../change-groups.js';
-import { SURFACE_SUBJECT, buildChangeSections, cssDetailLines, renderChangeSection } from './change-sections.js';
+import {
+  SURFACE_SUBJECT,
+  borderPresentation,
+  buildChangeSections,
+  cssDetailLines,
+  renderChangeSection,
+} from './change-sections.js';
 import { annotationPaths } from './annotation-paths.js';
 import { claimSpacing, siblingSpacingChanges, spacingLines, type SiblingSpacingChange } from './sibling-spacing.js';
 import {
@@ -166,7 +172,10 @@ export function groupBySignature(ctx: RenderCtx, prepared: PreparedSurface[]): C
 
   const signatures = prepared.map((p) => ({ surface: p.sd.surface, findings: p.findings, folded: p.folded }));
 
-  return groupByWidth(signatures).map((g) => {
+  return groupByWidth(
+    signatures,
+    ctx.layout === 'visual-first' ? (p) => borderPresentation(presentationMaps(ctx, p.surface), p.findings) : undefined,
+  ).map((g) => {
     const members = g.surfaces.map((s) => bySurface.get(s)!);
     const rep = members.reduce((best, p) => (isBetterRepresentative(score(p), score(best)) ? p : best));
 
@@ -348,7 +357,7 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     pngs: a.pngs,
     seq: a.seq,
     box: a.region,
-    details: a.changes(findings.filter((f) => f.kind === 'state' || !a.cg.rep.findings.includes(f))).details,
+    details: a.changes(findings.filter((f) => f.kind !== 'state' && !a.cg.rep.findings.includes(f))).details,
     alsoInView: a.pngs[0] && a.pngs[1] ? foreignChangeCaption(a, a.pngs[0], a.pngs[1]) : undefined,
   });
   return {
