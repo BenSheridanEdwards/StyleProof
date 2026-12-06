@@ -11,26 +11,54 @@ import { makeMap, mkTmp, pairFixture, rmTmp, solidPng, writeCapture } from './he
 const card = 'body > main:nth-child(1) > article:nth-child(1)';
 const title = `${card} > h2:nth-child(1)`;
 
-test('a tall group shows the whole first changed card and maps both cards', (t) => {
-  const boxes = [
-    [24, 80, 100, 40],
-    [24, 3010, 100, 30],
-  ];
-  const map = (red) =>
+const tallGroup = [
+  [24, 80, 100, 40],
+  [24, 3010, 100, 30],
+];
+
+function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button = false } = {}) {
+  const map = (red, boxes) =>
     makeMap({
-      elements: Object.fromEntries(
-        boxes.map((rect, index) => [
-          `body > article:nth-child(${index + 1})`,
-          { tag: 'article', cls: 'card', rect, style: { 'background-color': `rgb(${red}, 0, 0)` } },
-        ]),
-      ),
+      elements: {
+        ...Object.fromEntries(
+          boxes.map((rect, index) => [
+            `body > article:nth-child(${index + 1})`,
+            {
+              tag: 'article',
+              cls: 'card',
+              rect,
+              style: {
+                'background-color': `rgb(${red}, 0, 0)`,
+                visibility: hiddenFirst && index === 0 ? 'hidden' : 'visible',
+              },
+            },
+          ]),
+        ),
+        ...(button
+          ? {
+              'body > button:nth-child(3)': {
+                tag: 'button',
+                cls: 'cta',
+                rect: [24, 124, 40, 20],
+                style: { color: `rgb(0, ${red}, 0)` },
+              },
+              'body > button:nth-child(4)': {
+                tag: 'button',
+                cls: 'footer',
+                rect: [24, 1550, 40, 20],
+                style: { color: `rgb(0, 0, ${red})` },
+              },
+            }
+          : {}),
+      },
     });
-  const screenshot = (red) => {
-    const png = PNG.sync.read(solidPng(320, 3200));
-    for (const [x, y, width, height] of boxes) {
+  const screenshot = (red, boxes) => {
+    const png = PNG.sync.read(solidPng(320, 5200));
+    for (const [index, [x, y, width, height]] of boxes.entries()) {
+      if (hiddenFirst && index === 0) continue;
       for (let row = y; row < y + height; row++) {
         for (let col = x; col < x + width; col++) {
-          png.data.set([red, 0, 0, 255], (row * png.width + col) * 4);
+          png.data.set([red, index, 0, 255], (row * png.width + col) * 4);
         }
       }
     }
@@ -38,23 +66,72 @@ test('a tall group shows the whole first changed card and maps both cards', (t) 
   };
   const fixture = pairFixture({
     surface: 'shop@320',
-    before: map(30),
-    after: map(150),
-    beforePng: screenshot(30),
-    afterPng: screenshot(150),
+    before: map(30, beforeBoxes),
+    after: map(150, afterBoxes),
+    beforePng: screenshot(30, beforeBoxes),
+    afterPng: screenshot(150, afterBoxes),
   });
   t.after(() => rmTmp(fixture.root));
   const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
-  assert.equal(regions.length, 1);
-  assert.deepEqual(regions[0].where[0].boxes, boxes);
-  const before = fs.readFileSync(path.join(fixture.outDir, regions[0].images.before));
-  const after = fs.readFileSync(path.join(fixture.outDir, regions[0].images.after));
-  const crop = PNG.sync.read(after);
-  const redPixels = crop.data.filter((value, index) => index % 4 === 0 && value === 150);
-  assert.equal(redPixels.length, 4000, 'crop contains all 100 × 40 pixels of the first card');
-  assert.notDeepEqual(before, after);
-  assert.match(fs.readFileSync(result.reportMdPath, 'utf8'), /alt="After: the first card"/);
+  const group = regions.find((region) => region.paths.length === 2);
+  const pixels = (side, red) => {
+    const crop = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
+    return crop.data.filter(
+      (value, index) => index % 4 === 0 && value === red && crop.data[index + 1] === Number(hiddenFirst),
+    ).length;
+  };
+  return {
+    counts: [pixels('before', 30), pixels('after', 150)],
+    boxes: group.where[0].boxes,
+    html: fs.readFileSync(path.join(fixture.outDir, 'report.html'), 'utf8'),
+    section: fs
+      .readFileSync(result.reportMdPath, 'utf8')
+      .split(/^### /m)
+      .find((part) => part.startsWith('Cards')),
+  };
+}
+
+test('a tall group shows the whole first changed card and maps both cards', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup);
+  assert.deepEqual(report.boxes, tallGroup);
+  assert.deepEqual(report.counts, [4000, 4000]);
+});
+
+test('a card that moves beyond one crop window is visible on both sides', (t) => {
+  const last = [24, 5000, 100, 30];
+  const report = groupedReport(t, [tallGroup[0], last], [[24, 2400, 100, 40], last]);
+  assert.deepEqual(report.counts, [4000, 4000]);
+});
+
+test('a group tall only before still frames the first card on both sides', (t) => {
+  const report = groupedReport(
+    t,
+    [tallGroup[0], [24, 5080, 100, 30]],
+    [
+      [24, 2400, 100, 40],
+      [24, 2490, 100, 30],
+    ],
+  );
+  assert.deepEqual(report.counts, [4000, 4000]);
+});
+
+test('the visible caption and both alt texts identify the first visible card', (t) => {
+  const boxes = [...tallGroup].reverse();
+  const report = groupedReport(t, boxes, boxes, { hiddenFirst: true });
+  assert.deepEqual(report.counts, [4000, 4000]);
+  assert.match(report.section, /^.*<sub>.*the first visible card.*<\/sub>.*$/m);
+  assert.match(report.section, /alt="Before: the first visible card"/);
+  assert.match(report.section, /alt="After: the first visible card"/);
+  assert.match(report.html, /<sub>Showing the first visible card\.<\/sub>/);
+});
+
+test('the member crop lists the nearby changed button in Also in view', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { button: true });
+  assert.deepEqual(report.counts, [4000, 4000]);
+  assert.match(report.section, /Also in view:.*button\.cta/);
+  assert.doesNotMatch(report.section, /Also in view:.*button\.footer/);
+  assert.match(report.html, /Also in view:.*button\.cta/);
 });
 
 function capture(seed) {

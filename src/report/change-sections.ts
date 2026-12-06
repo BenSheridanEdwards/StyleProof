@@ -9,8 +9,8 @@ import { hasExposedChangedEntry, screenshotPair, formatSurfaceWithContext } from
 import { renderCropPair, cropNote, cropWindow, type CropImages, type PairSize } from './crop-pair.js';
 import { sectionLine, withoutColorEchoes, type StateProp, type StateDriver, STATE_WORDS } from './change-line.js';
 import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
-import { paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
-import { codeValue } from '../code-span.js';
+import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
+import { codeValue, escapeHtmlAttribute } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
 import type { Finding, PropChange } from '../diff.js';
 import { prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
@@ -356,7 +356,7 @@ type SectionInput = {
   box: Box | null;
   details: string[];
   cropsAllowed?: boolean;
-  alsoInView?: string;
+  alsoInView?: (windows: [Box, Box]) => string | undefined;
 };
 function sectionId(registry: SectionRegistry, title: string): string {
   const slug =
@@ -453,18 +453,26 @@ function firstVisibleMember(input: SectionInput, pngs: [PNG, PNG]) {
 }
 
 function sectionFrame(ctx: RenderCtx, input: SectionInput, box: Box, pngs: [PNG, PNG]) {
-  const { section, maps, alsoInView } = input;
+  const { section, maps } = input;
   const noun = section.title.toLowerCase().replace(/s$/, '');
-  if (section.paths.length <= 1) return { box, what: `the ${noun}`, alsoInView };
+  if (section.paths.length <= 1) return { box, what: `the ${noun}` };
   const what = `the first ${noun}`;
-  if (cropWindow(ctx, box, pngs[0], pngs[1]).h >= box.h - 2 * ctx.padBy) return { box, what, alsoInView };
+  const fits = (frame: Box) => {
+    const { w, h } = cropWindow(ctx, frame, pngs[0], pngs[1]);
+    return w >= frame.w - 2 * ctx.padBy && h >= frame.h - 2 * ctx.padBy;
+  };
+  const group = maps
+    .flatMap((map) => section.paths.map((path) => paddedRect(map.elements[path], 0)))
+    .reduce<Box>((frame, member) => unionVisibleBoxes(frame, member) ?? frame, pad(box, -ctx.padBy));
+  const groupFrame = pad(group, ctx.padBy);
+  if (fits(groupFrame)) return { box: groupFrame, what };
   const member = firstVisibleMember(input, pngs);
-  if (!member) return { box, what, alsoInView };
-  const frame = unionVisibleBoxes(
-    paddedRect(maps[0].elements[member], ctx.padBy),
-    paddedRect(maps[1].elements[member], ctx.padBy),
-  );
-  return { box: frame ?? box, what: member === section.paths[0] ? what : `the first visible ${noun}` };
+  if (!member) return { box, what };
+  const before = paddedRect(maps[0].elements[member], ctx.padBy);
+  const after = paddedRect(maps[1].elements[member], ctx.padBy);
+  const frame = unionVisibleBoxes(before, after) ?? box;
+  const sideBoxes: [Box, Box] | undefined = before && after && !fits(frame) ? [before, after] : undefined;
+  return { box: frame, sideBoxes, what: `the first visible ${noun}`, member };
 }
 
 function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
@@ -485,14 +493,16 @@ function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
     surface: input.surface,
     suffix: String(++input.seq.crop),
     box: frame.box,
+    sideBoxes: frame.sideBoxes,
     pngA,
     pngB,
     rectsA: [],
     rectsB: [],
     what: `${frame.what}${state === 'rest' ? '' : ` in :${state}`}`,
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
-    alsoInView: frame.alsoInView,
+    alsoInView: input.alsoInView,
   })!;
+  if (frame.member && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(frame.what)}.</sub>`);
   return { ...pair, what: frame.what };
 }
 type SectionPairs = {
