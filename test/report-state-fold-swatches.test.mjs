@@ -22,6 +22,12 @@ for (const [name, options] of [
   ['undrawn border', { follows: true }],
   ['undrawn pseudo-element border', { pseudo: true, follows: true }],
   ['grouped links with different border visibility', { mixed: true }],
+  ['browser-default border', { defaults: true }],
+  ['border drawn at mobile width', { mobile: true }],
+  ['drawn borders driven by different controls', { hover: true, owners: true }],
+  ['added hover rule', { hover: true, added: true, follows: true }],
+  ['removed independent hover rule', { hover: true, removed: true }],
+  ['single visual-first hover table', { hover: true, singleTable: true }],
   ['drawn border', { drawn: true }],
   ['independent border colour', { independent: true }],
   ['undrawn hover border', { hover: true, follows: true }],
@@ -33,6 +39,9 @@ for (const [name, options] of [
     const beforeDir = path.join(root, 'before');
     const afterDir = path.join(root, 'after');
     const target = 'body > a';
+    const second = 'body > a:nth-child(2)';
+    const open = 'body > button:nth-child(3)';
+    const close = 'body > button:nth-child(4)';
     for (const dir of [beforeDir, afterDir]) {
       const before = dir === beforeDir;
       const color = before ? 'rgb(37, 99, 235)' : 'rgb(124, 58, 237)';
@@ -49,15 +58,35 @@ for (const [name, options] of [
       }
       const painted = { 'border-top-style': 'solid', 'border-top-width': '1px' };
       const border = options.drawn && !before ? painted : {};
-      const style = options.hover ? drawing : { ...drawing, ...changes, ...border };
+      const style = options.hover ? drawing : { ...(options.defaults ? {} : drawing), ...changes, ...border };
+      const resting = { ...drawing, color: 'rgb(0, 0, 0)' };
+      for (const prop of Object.keys(changes).filter((prop) => prop !== 'color')) {
+        resting[prop] = options.removed ? 'rgb(0, 128, 0)' : resting.color;
+      }
+      if (options.removed) delete resting.color;
+      const hover =
+        (options.added && before) || (options.removed && !before) ? {} : { [target]: { ...changes, ...border } };
       const map = makeMap({
+        ...(options.defaults
+          ? { defaults: { a: { ...drawing, 'border-top-width': '2px', 'border-top-style': 'outset' } } }
+          : {}),
+        ...(options.removed ? { defaults: { a: { color: 'rgb(0, 0, 0)' } } } : {}),
         elements: {
           [target]: {
             tag: 'a',
             cls: 'nav-link',
             rect: [20, 20, 100, 20],
-            ...(options.pseudo ? { style: {}, pseudo: { '::before': style } } : { style }),
+            ...(options.pseudo
+              ? { style: {}, pseudo: { '::before': style } }
+              : { style: options.added || options.removed ? resting : style }),
           },
+          ...(options.owners
+            ? {
+                [second]: { tag: 'a', cls: 'nav-link', rect: [20, 50, 100, 20], style: drawing },
+                [open]: { tag: 'button', cls: 'toggle', text: 'Open', rect: [20, 80, 100, 20] },
+                [close]: { tag: 'button', cls: 'toggle', text: 'Close', rect: [20, 110, 100, 20] },
+              }
+            : {}),
           ...(options.mixed
             ? {
                 'body > a:nth-child(2)': {
@@ -69,17 +98,54 @@ for (const [name, options] of [
               }
             : {}),
         },
-        ...(options.hover ? { states: { [target]: { hover: { [target]: { ...changes, ...border } } } } } : {}),
+        ...(options.hover
+          ? {
+              states: options.owners
+                ? {
+                    [open]: { hover: { [target]: { ...changes, ...painted } } },
+                    [close]: { hover: { [second]: { ...changes, ...painted } } },
+                  }
+                : { [target]: { hover } },
+            }
+          : {}),
       });
+      if (options.mobile) {
+        writeCapture(dir, 'home@1280', map, solidPng(1280, 180));
+        map.elements[target].style = { ...style, ...painted };
+      }
       writeCapture(dir, 'home@390', map, solidPng(390, 180));
     }
-    const result = generateReport({ beforeDir, afterDir, outDir: path.join(root, 'report'), layout: 'visual-first' });
+    const result = generateReport({
+      beforeDir,
+      afterDir,
+      outDir: path.join(root, 'report'),
+      layout: 'visual-first',
+      foldDetailsAt: 0,
+    });
     const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    if (options.singleTable) {
+      assert.match(md, /Show the CSS/);
+      assert.doesNotMatch(md, /Show all \d+ property changes/);
+      const legacy = generateReport({ beforeDir, afterDir, outDir: path.join(root, 'legacy'), foldDetailsAt: 0 });
+      assert.match(fs.readFileSync(legacy.reportMdPath, 'utf8'), /Show all \d+ property changes/);
+      return;
+    }
+    if (options.owners) {
+      const sentences = md.split('\n').filter((line) => /border colour/.test(line));
+      assert.equal(sentences.length, 2, sentences.join('\n'));
+      assert.match(sentences[0], /Open button/);
+      assert.match(sentences[1], /Close button/);
+      return;
+    }
     if (options.mixed) {
       const sentences = md.split('\n').filter((line) => /changes .*text colour/.test(line));
       assert.equal(sentences.length, 2);
       assert.doesNotMatch(sentences[0], /border colour/);
       assert.match(sentences[1], /border colour/);
+      return;
+    }
+    if (options.mobile) {
+      assert.match(md, /^.*border colour.*text colour.*$|^.*text colour.*border colour.*$/m);
       return;
     }
     const section = md.split(/^### Nav link\b/m)[1]?.split(/^### /m)[0] ?? '';
@@ -94,7 +160,7 @@ for (const [name, options] of [
       assert.doesNotMatch(sentence, /border colour/);
       assert.match(row[1], /follows `color`/);
     } else {
-      assert.match(sentence, /border colour/);
+      if (!options.removed) assert.match(sentence, /border colour/);
       assert.doesNotMatch(row[1], /follows/);
     }
   });

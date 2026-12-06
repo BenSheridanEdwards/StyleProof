@@ -9,7 +9,13 @@ const G = ['rgb(20, 120, 60)', 'rgb(160, 40, 40)'];
 const W = ['rgb(255, 255, 255)', 'rgb(40, 40, 120)'];
 const at = (tag, n) => `body > ${tag}:nth-child(${n})`;
 const opt = (n) => ({ tag: 'input', cls: 'opt', rect: [20, 20 + n * 40, 20, 20] });
-const label = (n) => ({ tag: 'label', cls: 'opt-label', text: `Option ${n}`, rect: [60, 20 + n * 40, 100, 20] });
+const label = (n) => ({
+  tag: 'label',
+  cls: 'opt-label',
+  text: `Option ${n}`,
+  style: Object.fromEntries(['top', 'right', 'bottom', 'left'].map((side) => [`border-${side}-style`, 'none'])),
+  rect: [60, 20 + n * 40, 100, 20],
+});
 const border = (value) =>
   Object.fromEntries(['top', 'right', 'bottom', 'left'].map((side) => [`border-${side}-color`, value]));
 

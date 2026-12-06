@@ -85,7 +85,8 @@ for (const layout of ['visual-first', 'legacy']) {
       try {
         const result = report({ ...fixture, layout, padBy: 0 });
         const md = fs.readFileSync(result.reportMdPath, 'utf8');
-        assert.equal((md.match(/\| `color` \|/g) ?? []).length, 1, md);
+        const colorRow = driven && layout === 'visual-first' ? /\| `:checked color` \|/g : /\| `color` \|/g;
+        assert.equal((md.match(colorRow) ?? []).length, 1, md);
         if (driven) {
           assert.match(md, /:checked/);
           if (layout === 'visual-first') assert.match(md, /### Label/);

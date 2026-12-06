@@ -12,8 +12,8 @@ import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './wher
 import { paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
 import { codeValue } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
-import type { Finding, PropChange } from '../diff.js';
-import { prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
+import { layer, type Finding, type PropChange } from '../diff.js';
+import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, type SectionSubject, sectionTitle } from './section-title.js';
 import { screenshotRectOf } from './geometry.js';
 
@@ -190,6 +190,9 @@ function changeSignature(findings: Finding[], summarize?: PropertySummary): stri
         f.kind === 'state' && subjectPath(f) !== f.path ? 'driven' : '',
         propsOf(f).map((p) => [p.prop, p.before, p.after]),
         f.kind === 'dom' ? undefined : summarize?.(f).find((p) => p.prop === 'color')?.followOns,
+        summarize && isStateFinding(f) && !ownState(f) && summarize(f).some((p) => BORDER_COLOR.test(p.prop))
+          ? f.path
+          : '',
       ])
       .map((row) => JSON.stringify(row))
       .sort(),
@@ -679,36 +682,74 @@ function ownerNames(sources: StateSource[], findings: StateFinding[], maps: [Sty
 
 const BORDER_COLOR = /^border(?:-(?:top|right|bottom|left|(?:block|inline)-(?:start|end)))?-color$/;
 
+const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
+
+function restingStyle(map: StyleMap, other: StyleMap, target: string, pseudo?: string) {
+  const entry = map.elements[target];
+  if (!entry) return {};
+  const [overrides, defaults] = layer(map, other, entry, pseudo ?? null);
+  return { ...defaults, ...overrides };
+}
+
 function borderDrawn(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { kind: 'dom' }>): boolean {
-  const pseudo = pseudoOf(finding);
-  const target = subjectPath(finding);
-  return maps.some((map) => {
-    const entry = map.elements[target];
-    const rest = pseudo ? entry?.pseudo?.[pseudo] : entry?.style;
+  return maps.some((map, side) => {
+    const rest = restingStyle(map, maps[1 - side], subjectPath(finding), pseudoOf(finding));
     const forced = isStateFinding(finding) ? map.states?.[finding.path]?.[finding.state]?.[finding.sub] : undefined;
-    return ['top', 'right', 'bottom', 'left'].some((side) => {
+    return BORDER_SIDES.some((side) => {
       const style = `border-${side}-style`;
       const width = `border-${side}-width`;
-      return (
-        !['none', 'hidden', undefined].includes(forced?.[style] ?? rest?.[style]) &&
-        (forced?.[width] ?? rest?.[width]) !== '0px'
-      );
+      return !['none', 'hidden'].includes(forced?.[style] ?? rest[style]) && (forced?.[width] ?? rest[width]) !== '0px';
     });
   });
 }
 
+function hasBorderColor(finding: Finding): finding is Exclude<Finding, { kind: 'dom' }> {
+  return finding.kind !== 'dom' && finding.props.some((prop) => BORDER_COLOR.test(prop.prop));
+}
+
+/** Surface groups share a representative only when their border rows agree. */
+export function borderPresentation(maps: [StyleMap, StyleMap], findings: Finding[]): string {
+  const summarize = visualPropertySummary(maps);
+  return JSON.stringify(
+    findings
+      .filter(hasBorderColor)
+      .map((f) =>
+        JSON.stringify([
+          f.path,
+          subjectPath(f),
+          pseudoOf(f),
+          isStateFinding(f) ? f.state : '',
+          summarize(f).filter((p) => p.prop === 'color' || BORDER_COLOR.test(p.prop)),
+        ]),
+      )
+      .sort(),
+  );
+}
+
 function visualPropertySummary(maps: [StyleMap, StyleMap]) {
   return (finding: Exclude<Finding, { kind: 'dom' }>, props = finding.props) => {
-    const drawn = borderDrawn(maps, finding);
+    const drawn = hasBorderColor(finding) && borderDrawn(maps, finding);
     const target = subjectPath(finding);
     const pseudo = pseudoOf(finding);
+    const follows = (prop: PropChange, color: PropChange) =>
+      ([0, 1] as const).every((side) => {
+        const value = resting(maps, target, side, prop, pseudo);
+        return !isNonValue(value) && value === resting(maps, target, side, color, pseudo);
+      });
+    const followers = new Set(
+      props
+        .filter(
+          (prop) =>
+            BORDER_COLOR.test(prop.prop) && props.some((color) => color.prop === 'color' && follows(prop, color)),
+        )
+        .map((prop) => prop.prop),
+    );
     return summarizePropsWithFollowOns(
       props,
-      (prop, color) =>
+      (prop) =>
         !drawn &&
-        BORDER_COLOR.test(prop.prop) &&
-        resting(maps, target, 0, prop, pseudo) === resting(maps, target, 0, color, pseudo) &&
-        resting(maps, target, 1, prop, pseudo) === resting(maps, target, 1, color, pseudo),
+        (followers.has(prop.prop) ||
+          (prop.prop === 'border-color' && BORDER_SIDES.every((side) => followers.has(`border-${side}-color`)))),
     );
   };
 }
@@ -773,8 +814,7 @@ function sourceDriver(
 function resting(maps: [StyleMap, StyleMap], target: string, side: 0 | 1, prop: PropChange, pseudo?: string): string {
   const value = side === 0 ? prop.before : prop.after;
   if (value !== (side === 0 ? '(state does not change it)' : '(state no longer changes it)')) return value;
-  const entry = maps[side].elements[target];
-  return (pseudo ? entry?.pseudo?.[pseudo]?.[prop.prop] : entry?.style?.[prop.prop]) ?? value;
+  return restingStyle(maps[side], maps[1 - side], target, pseudo)[prop.prop] ?? value;
 }
 
 function stated(maps: [StyleMap, StyleMap], target: string, changes: StateFinding[]) {

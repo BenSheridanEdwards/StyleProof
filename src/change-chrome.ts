@@ -11,10 +11,13 @@ export type SurfaceFindings = { surface: string; findings: Finding[]; folded?: F
 export type SignatureGroup = { surfaces: string[]; rep: SurfaceFindings; findings: Finding[] };
 
 /** Group surfaces by signature, keeping the widest surface as the representative. */
-export function groupBySignature(prepared: SurfaceFindings[]): SignatureGroup[] {
+export function groupBySignature(
+  prepared: SurfaceFindings[],
+  presentation?: (surface: SurfaceFindings) => string,
+): SignatureGroup[] {
   const bySig = new Map<string, SignatureGroup>();
   for (const p of prepared) {
-    const sig = JSON.stringify([signatureOf(p.findings), signatureOf(p.folded ?? [])]);
+    const sig = JSON.stringify([signatureOf(p.findings), signatureOf(p.folded ?? []), presentation?.(p)]);
     const existing = bySig.get(sig);
     if (!existing) {
       bySig.set(sig, { surfaces: [p.surface], rep: p, findings: p.findings });
