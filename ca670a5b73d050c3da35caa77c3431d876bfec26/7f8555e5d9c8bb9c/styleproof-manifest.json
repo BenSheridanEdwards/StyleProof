@@ -15,7 +15,7 @@
   "specHash": "bc8ddc1fce08137d86daa6c99a865024e28dc72dcd354b2565e49d57572af957",
   "harnessHash": "72aa137c2ab49fe2b4e9c2c706d251166e9c6ad6da13cef55350ad01a70b00cd",
   "lockfile": "pnpm-lock.yaml",
-  "lockfileHash": "33a52269b2f173e40ab20d4e8bcf8979205d669304963fd41a5c6a1f33288f43",
+  "lockfileHash": "d2a986358563e5bcb4b973d1d7c6d4a2a063ddd63bf0c507ad10f6be028814a8",
   "playwrightVersion": "1.61.1",
   "browserVersion": "149.0.7827.55",
   "platform": "linux",
@@ -24,5 +24,5 @@
   "screenshots": true,
   "har": false,
   "compatibilityKey": "7f8555e5d9c8bb9c",
-  "createdAt": "2026-12-06T20:40:11.326Z"
+  "createdAt": "2026-12-06T21:00:01.075Z"
 }
