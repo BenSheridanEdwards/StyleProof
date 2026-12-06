@@ -42,6 +42,8 @@ breaks. Ordered by what a user meets first.
    README sample need regenerating after gap 2.
 8. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
    `captureReach: true`, which `styleproof setup` does not turn on, so a fresh setup never shows it.
+   Turning it on is not enough yet: on the audit app, `captureReach: true` fails the self-check on every
+   surface ("served CSS reach evidence changed or is missing") on every run, and the capture is discarded.
 9. **Setup does not help an adopter declare product state** ("Product-state warning"). The warning is
    right when identity is unproven, but the generated crawl spec has no `productState` placeholder or
    pointer, so a new adopter's paired captures stay unproven until they find
@@ -80,13 +82,16 @@ breaks. Ordered by what a user meets first.
   doc fixes on the branch. Then the crop check.
 - Gap 3: branch `fix/report-one-summary-count`. Gap 5: branch `fix/report-undrawn-border-follows-color`.
 - #1423 blockers: branches `fix/report-grouped-crop-frames-a-member` and `fix/report-html-embeds-structure-images`.
-- Dependency audit: branch `build/deps-patch-cross-spawn-minimatch` (cross-spawn 7.1.2; CI audit fails on `main`).
+- Gap 8: branch `fix/capture-reach-self-check`, debugging why `captureReach: true` fails the self-check.
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-06: merged [pull request #1436](https://github.com/BenSheridanEdwards/StyleProof/pull/1436):
+  cross-spawn 7.1.2, so `pnpm audit --audit-level=high` passes again in CI (main 2e60927b3).
 
 - 2026-12-06: earlier slice and review entries (visual-first Slices 7 to 34, #1004 and #1006 work,
   #1348, #1361, #1374, #1375, #1379) landed through pull requests up to #1426 or were closed; their
