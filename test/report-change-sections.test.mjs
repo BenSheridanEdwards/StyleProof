@@ -19,6 +19,7 @@ test('visual-first sections describe the elements changed in each crop', async (
           text: 'Acme',
           rect: [20, 20, 80, 24],
           style: { opacity: changed ? '0.8' : '1' },
+          pseudo: { '::before': { color: changed ? '#ff0000' : '#000000' } },
         },
         ...Object.fromEntries(nav.map((p, i) => [p, { tag: 'a', cls: 'nav-link', rect: [110 + i * 60, 20, 55, 24] }])),
         'body > button:nth-child(4)': {
@@ -33,12 +34,19 @@ test('visual-first sections describe the elements changed in each crop', async (
           cls: 'btn',
           text: 'Learn more',
           rect: [120, 55, 90, 24],
-          style: { padding: '8px' },
+          pseudo: { '::before': { color: changed ? '#ff0000' : '#0000ff' } },
         },
       },
-      states: Object.fromEntries(
-        [logo, ...nav].map((p) => [p, { hover: { [p]: { color: changed ? '#ff0000' : '#000000' } } }]),
-      ),
+      states: {
+        ...Object.fromEntries(
+          [logo, ...nav].map((p) => [p, { hover: { [p]: { color: changed ? '#ff0000' : '#000000' } } }]),
+        ),
+        ...(!changed && {
+          [nav[0]]: {
+            hover: { [nav[0]]: { color: '#000000' }, 'body > button:nth-child(5)::before': { color: '#ff0000' } },
+          },
+        }),
+      },
     });
   const png = solidPng(400, 200);
   const fixture = pairFixture({
@@ -52,19 +60,38 @@ test('visual-first sections describe the elements changed in each crop', async (
     for (const dir of [fixture.beforeDir, fixture.afterDir]) {
       fs.writeFileSync(path.join(dir, 'home@400.hover.png'), png);
     }
-    const result = report({ ...fixture, layout: 'visual-first', padBy: 100 });
+    const result = report({ ...fixture, layout: 'visual-first', pad: 100 });
     const md = fs.readFileSync(result.reportMdPath, 'utf8');
     const section = (title) => md.split('\n### ').find((part) => part.startsWith(`${title}\n`)) ?? '';
     const captions = (part) => part.match(/^Also in view:.*$/gm) ?? [];
-    await t.test('other sections name the logo once per crop', () => {
-      for (const title of ['Get started button', 'Nav links']) {
-        assert.deepEqual(captions(section(title)), ['Also in view: `a.logo` (Acme link)']);
-      }
+    await t.test('two resting logo findings produce one caption entry', () => {
+      const [rest] = section('Get started button').split('**While hovered**');
+      assert.equal(
+        captions(rest)
+          .join('')
+          .match(/Acme link/g)?.length,
+        1,
+      );
     });
-    await t.test('the logo caption groups nav links only in the hover crop', () => {
+    await t.test('hover retains visible resting changes', () => {
+      const [, hover] = section('Acme link').split('**While hovered**');
+      assert.match(captions(hover ?? '').join(''), /Get started button/);
+      assert.match(captions(hover ?? '').join(''), /`a.nav-link` ×2 \(Nav links\)/);
+    });
+    await t.test('hover excludes equal effective colors', () => {
       const [rest, hover] = section('Acme link').split('**While hovered**');
-      assert.deepEqual(captions(rest), ['Also in view: `button.btn` (Get started button)']);
-      assert.deepEqual(captions(hover ?? ''), ['Also in view: `a.nav-link` ×2 (Nav links)']);
+      assert.match(captions(rest).join(''), /Learn more button/);
+      assert.doesNotMatch(captions(hover ?? '').join(''), /Learn more button/);
+    });
+    await t.test('HTML keeps each caption after its image pair', () => {
+      const html = fs.readFileSync(result.reportHtmlPath, 'utf8');
+      const card = html.match(/<h2>Acme link<\/h2>[\s\S]*?<\/section>/)?.[0] ?? '';
+      assert.deepEqual(card.match(/<div class="pair">|Also in view:/g)?.slice(0, 4), [
+        '<div class="pair">',
+        'Also in view:',
+        '<div class="pair">',
+        'Also in view:',
+      ]);
     });
     await t.test('the button line counts labels that match its text', () => {
       assert.equal(
@@ -214,6 +241,33 @@ test('crop limit names all merged sections', () => {
     const legacy = headings('legacy', 1);
     assert.equal(legacy.length, 1);
     assert.match(legacy[0], /### .*`button.cta` · 3 elements restyled/);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a crop caption excludes elements whose padding alone overlaps the crop', () => {
+  const map = (color) =>
+    makeMap({
+      elements: {
+        'div.main-card': { cls: 'main-card', rect: [0, 20, 236, 24], style: { color } },
+        'div.side-card': { cls: 'side-card', rect: [265, 20, 70, 24], style: { color } },
+      },
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map('#000000'),
+    after: map('#ff0000'),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    const result = report({ ...fixture, layout: 'visual-first', pad: 12, minWidth: 260 });
+    const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    const main = md.split('### Main card')[1]?.split('### ')[0] ?? '';
+    assert.match(main, /\| Before \| After \|/);
+    assert.doesNotMatch(main, /Also in view:.*Side card/);
   } finally {
     rmTmp(fixture.root);
   }

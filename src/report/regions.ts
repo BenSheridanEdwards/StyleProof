@@ -1,7 +1,8 @@
 import { andList, sectionLine } from './change-line.js';
 import type { PNG } from 'pngjs';
 import { STATE_LAYER_NAMES, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
-import type { DiffCounts, Finding } from '../diff.js';
+import { restingStyleLayer, type DiffCounts, type Finding } from '../diff.js';
+import { styleValuesEqual } from '../canonicalize.js';
 import { tokenIndex, type DescribeCtx } from '../describe.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
 import {
@@ -266,12 +267,45 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
   })!;
 }
 
+/** The layer screenshot forces this state on all applicable owners. */
+function stateOverrides(map: StyleMap, state: string) {
+  const overrides = new Map<string, Record<string, string>>();
+  if (state === 'rest') return overrides;
+  for (const layers of Object.values(map.states ?? {})) {
+    for (const [target, props] of Object.entries(layers[state] ?? {})) {
+      overrides.set(target, { ...overrides.get(target), ...props });
+    }
+  }
+  return overrides;
+}
+
+type CaptionSide = { map: StyleMap; overrides: ReturnType<typeof stateOverrides> };
+
+function differsInCrop(finding: Finding, state: string, before: CaptionSide, after: CaptionSide): boolean {
+  if (finding.kind === 'dom') return true;
+  if (finding.kind === 'state' && finding.state !== state) return false;
+  const path = subjectPath(finding);
+  const target = finding.kind === 'state' ? finding.sub : path + (finding.pseudo ?? '');
+  const pseudo = target.slice(path.length) || null;
+  const valueOn = (side: CaptionSide, other: CaptionSide, prop: string) => {
+    const entry = side.map.elements[path];
+    if (!entry) return '(gone)';
+    const [props, defaults] = restingStyleLayer(side.map, other.map, entry, pseudo);
+    return side.overrides.get(target)?.[prop] ?? props[prop] ?? defaults[prop] ?? '(unset)';
+  };
+  return finding.props.some(
+    ({ prop }) => !styleValuesEqual(valueOn(before, after, prop), valueOn(after, before, prop)),
+  );
+}
+
 /** Name other sections whose changed pixels share this crop window. */
 function foreignChangeCaption(a: RegionArgs, windows: [Box, Box], state: string): string | undefined {
+  const before = { map: a.mapA, overrides: stateOverrides(a.mapA, state) };
+  const after = { map: a.mapB, overrides: stateOverrides(a.mapB, state) };
   const names = a.groups
     .filter((other) => other !== a.g)
     .flatMap((other) => {
-      const findings = (other.findings ?? []).filter((f) => (f.kind === 'state' ? f.state : 'rest') === state);
+      const findings = (other.findings ?? []).filter((f) => differsInCrop(f, state, before, after));
       const counts = new Map<string, number>();
       for (const path of new Set(findings.map(subjectPath))) {
         const inView = [a.mapA, a.mapB].some((map, side) => {

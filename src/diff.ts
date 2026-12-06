@@ -292,7 +292,7 @@ type Element = StyleMap['elements'][string];
 /** Rebuild each layer's pruning references: generated pseudos use host inheritance,
  *  their own currentcolor, and UA defaults. A missing pseudo default can come from
  *  the other map before falling back to tag defaults for older maps. */
-export function layer(
+export function restingStyleLayer(
   map: StyleMap,
   other: StyleMap,
   e: Element,
@@ -330,7 +330,7 @@ function oneSidedFindings(p: string, ea: Element | undefined, eb: Element | unde
   ];
   if (ea || !eb) return findings;
   for (const pseudo of [null, ...Object.keys(eb.pseudo ?? {})]) {
-    const [propsB, pdefsB] = layer(b, b, eb, pseudo);
+    const [propsB, pdefsB] = restingStyleLayer(b, b, eb, pseudo);
     const props = diffProps({}, propsB, {}, pdefsB, '(unset)', '(unset)');
     if (props.length) findings.push({ kind: 'style', path: p, cls: eb.cls, pseudo, props });
   }
@@ -357,8 +357,8 @@ function pairedFindings(p: string, a: StyleMap, b: StyleMap, ea: Element, eb: El
   const findings: Finding[] = [];
   const hostSizeDeltas = new Map<string, number>();
   for (const pseudo of [null, ...unionKeys(ea.pseudo ?? {}, eb.pseudo ?? {})]) {
-    const [propsA, pdefsA] = layer(a, b, ea, pseudo);
-    const [propsB, pdefsB] = layer(b, a, eb, pseudo);
+    const [propsA, pdefsA] = restingStyleLayer(a, b, ea, pseudo);
+    const [propsB, pdefsB] = restingStyleLayer(b, a, eb, pseudo);
     const rawProps = diffProps(propsA, propsB, pdefsA, pdefsB, '(unset)', '(unset)');
     const restingProps = pseudo ? rawProps : dropUsedValueOnlyProps(rawProps, ea, eb);
 
