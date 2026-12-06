@@ -96,6 +96,8 @@ const SURFACES: Surface[] = ROUTES.filter((r) => !r.dynamic).map((r) => ({
     await settle(page);
   },
   ignore: [], // e.g. ['.live-feed', '.ad-slot'] for nondeterministic regions
+  // Use the same fixture or seed on base and head to make the pair certifiable (see docs/product-state-comparability.md).
+  //   productState: { id: 'demo', revision: 'v1' },
   // No widths → StyleProof detects your @media breakpoints from the loaded CSS and
   // sweeps one viewport per band. Pass an explicit array (e.g. 1280, 768, 390) to pin them (or to
   // cover a JS-only matchMedia breakpoint that has no CSS @media rule).
@@ -143,6 +145,8 @@ defineCrawlCapture({
   // (privacy / huge live text surfaces); library default is also true (#772).
   captureText: true,
   ignore: [], // e.g. ['.live-feed', '.ad-slot'] for nondeterministic regions
+  // Use the same fixture or seed on base and head to make the pair certifiable (see docs/product-state-comparability.md).
+  //   productState: { id: 'demo', revision: 'v1' },
   dir: process.env.STYLEMAP_DIR,
   // A single-route SPA whose views are ?tab= / client-routed? Keep only those:
   //   match: /\\?tab=/,
