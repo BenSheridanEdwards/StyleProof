@@ -5,12 +5,50 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { renderArtifactHtml, renderReportHtml } from '../dist/report/html.js';
+import { encodeSectionMeta } from '../dist/report/section-meta.js';
 import { writeReportArtifacts } from '../dist/report/sections.js';
 import { createCropBudget } from '../dist/report/crop-budget.js';
 import { assessReachMaps, reachSectionLines } from '../dist/report/reach.js';
 import { makeMap, solidPng } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+test('visual-first report captions separate the side from its state label', () => {
+  const pair = { before: 'crops/base.png', after: 'crops/head.png', width: 10, height: 10, what: 'button' };
+  const html = renderReportHtml(
+    [
+      '## 🗺️ StyleProof report',
+      '',
+      '### Example change',
+      '',
+      encodeSectionMeta({
+        v: 1,
+        id: 'example',
+        paths: [],
+        more: 0,
+        pairs: [
+          { ...pair, state: 'hover' },
+          { ...pair, state: 'rest' },
+        ],
+        where: [],
+        pages: [{ ...pair, state: 'rest' }],
+      }),
+      '',
+      'A change.',
+      '',
+      '<!-- styleproof-section-end -->',
+    ].join('\n'),
+  );
+  const captions = Array.from(html.matchAll(/<figcaption>(.*?)<\/figcaption>/g), ([, caption]) => caption);
+  assert.deepEqual(captions, [
+    '<span class="side before">Before</span> <span class="state">while hovered</span>',
+    '<span class="side after">After</span> <span class="state">while hovered</span>',
+    '<span class="side before">Before</span>',
+    '<span class="side after">After</span>',
+    '<span class="side before">Before</span> <span class="state">whole page</span>',
+    '<span class="side after">After</span> <span class="state">whole page</span>',
+  ]);
+});
 
 test('HTML tables keep semantics without repeated property labels or explicit tab stops', () => {
   const tables = [
