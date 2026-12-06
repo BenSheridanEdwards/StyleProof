@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { captureKeyFromMapFile, loadStyleMap } from './capture/map-io.js';
 import { STATE_LAYER_NAMES } from './capture/forced-states.js';
-import { affectedSurfaces, classifyStyleChange, type AffectedSurfaces } from './affected-surfaces.js';
+import { affectedSurfaces, classifyStyleChange, isCssModule, type AffectedSurfaces } from './affected-surfaces.js';
 import { resolveStyleProofConfigPath } from './config.js';
 import { isMapFile } from './map-store.js';
 import type { AffectedConfig } from './config/schema.js';
@@ -356,12 +356,37 @@ export function tryComputeAffectedVerdict(options: {
 
   const readFile = (p: string) => fs.readFileSync(path.resolve(options.root, p), 'utf8');
   try {
-    const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-    const culprit =
-      verdict === 'all' ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all') : undefined;
-    const reason = culprit ? `${culprit} could not be proven local (global/config/unreadable)` : '';
-    return { surfaces, verdict, reason };
+    const unboundedModule = findUnboundedModule(changedFiles, options.root, [options.baseSha, options.headSha]);
+    return {
+      surfaces,
+      ...computeCaptureVerdict({ changedFiles, surfaces, graph, files, readFile }, unboundedModule),
+    };
   } catch (error) {
     return { surfaces, verdict: null, reason: `affectedSurfaces failed: ${(error as Error).message}` };
   }
+}
+
+function findUnboundedModule(files: string[], root: string, revisions: string[]): string | undefined {
+  const readRevision = (revision: string) => (file: string) => {
+    const blob = spawnSync('git', ['cat-file', 'blob', `${revision}:./${file}`], { cwd: root, encoding: 'utf8' });
+    if (blob.status !== 0) throw new Error('CSS Module blob unreadable');
+    return blob.stdout;
+  };
+  const readers = revisions.map(readRevision);
+  return files.filter(isCssModule).find((file) => readers.some((read) => classifyStyleChange(file, read) === 'all'));
+}
+
+function computeCaptureVerdict(
+  input: Parameters<typeof affectedSurfaces>[0],
+  unboundedModule: string | undefined,
+): Pick<AffectedVerdictAttempt, 'verdict' | 'reason'> {
+  if (unboundedModule) {
+    return { verdict: 'all', reason: `${unboundedModule} could not be proven local in base and head` };
+  }
+  const verdict = affectedSurfaces(input);
+  const culprit =
+    verdict === 'all'
+      ? [...input.changedFiles].find((file) => classifyStyleChange(file, input.readFile) === 'all')
+      : undefined;
+  return { verdict, reason: culprit ? `${culprit} could not be proven local (global/config/unreadable)` : '' };
 }

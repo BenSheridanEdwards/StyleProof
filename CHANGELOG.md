@@ -12,6 +12,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `styleproof setup`'s generated capture specs show a commented `productState` example and point to the comparability contract, so a new adopter can clear the product-state warning.
 - Selective remap re-captures non-importing surfaces for global selectors in CSS Modules, including selectors following URL or quoted content. Ambiguous style syntax fails closed (#1413).
 - Selective remap re-captures non-importing surfaces for global selectors in CSS Modules, including selectors following URL or quoted content. Unresolved Sass interpolation and ambiguous style syntax fail closed (#1413).
+- Selective remap reuses maps for non-importing surfaces only when changed CSS Modules are provably scoped in both base and head, including selectors nested in conditional rules (#1413).
 
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
 - `styleproof-map` can start the pre-map variant crawl on Windows when Node refuses a direct `.cmd` spawn (EINVAL); it falls back to the bundled bin (#1414).
@@ -20,7 +21,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `styleproof-init --mode review-gate` or `--mode certify` no longer writes `blocking: 'advisory'` into a new `styleproof.config.ts`, so the announced gate holds (#1412).
 - Map-store checkout of a partial clone now uses the bounded, never-prompting git path, so a stall fails after `gitTimeoutMs` and can be retried as infra (#1410).
 - Crawl class coverage now keeps escaped CSS class names (`md:flex`, `w-1/2`) in the defined vocabulary and ignores dotted text inside attribute selectors (#1409).
-- A CSS Module that contains an unscoped element or attribute selector is now classified as `all` for selective remap, so non-importing surfaces are recaptured (#1413).
 
 - Refs #1006: reach reports list acknowledged ranges with reasons and stale keys with pruning and replacement instructions; report JSON publishes both groups.
 

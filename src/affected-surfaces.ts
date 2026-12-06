@@ -55,7 +55,7 @@ const isConfig = (f: string) =>
   /(?:^|\/)(?:tailwind|postcss|theme|tokens?|panda|uno)\.config\.[cm]?[jt]s$/.test(f) ||
   /(?:^|\/)theme\.[cm]?[jt]s$/.test(f);
 const isStyleSheet = (f: string) => /\.(css|scss|sass|less|styl)$/.test(f);
-const isCssModule = (f: string) => /\.module\.(css|scss|sass|less|styl)$/.test(f);
+export const isCssModule = (f: string) => /\.module\.(css|scss|sass|less|styl)$/.test(f);
 const isCode = (f: string) => /\.[cm]?[jt]sx?$/.test(f);
 // Conventional wrappers can render around pages without an import from a page: Next
 // (`layout`, `template`, `_app`, `_document`), SPA `App` and its `main` mount, Remix /
@@ -71,8 +71,18 @@ const isWrapper = (f: string) => WRAPPERS.some((wrapper) => wrapper.test(f));
 // A single-file component's `<style>` can be global (unscoped Vue, Svelte `:global`, Astro `is:global`).
 const isSfc = (f: string) => /\.(vue|svelte|astro)$/.test(f);
 
+// Quoted URLs can have comments after the string. An ambiguous URL opening
+// stays visible so it cannot conceal a subsequent rule during tokenization.
 const STYLE_MODULE_TOKENS =
-  /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\r\n\f])*"|'(?:\\[\s\S]|[^'\\\r\n\f])*'|url\((?:\\[\s\S]|"(?:\\[\s\S]|[^"\\\r\n\f])*"|'(?:\\[\s\S]|[^'\\\r\n\f])*'|[^)"'\\])*\)|\/\/[^\r\n]*/gi;
+  /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\r\n\f])*"|'(?:\\[\s\S]|[^'\\\r\n\f])*'|\burl\(\s*(?:(?:"(?:\\[\s\S]|[^"\\\r\n\f])*"|'(?:\\[\s\S]|[^'\\\r\n\f])*')(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/)*|(?:\\[\s\S]|\/(?!\*)|[^()\s"'\\/])*\s*)\)|\/\/[^\r\n]*/gi;
+const STYLE_GROUP = /^@(?:media|supports|container|layer)(?=\s|\(|$)/i;
+
+function unboundedStyleHeader(header: string, delimiter: string): boolean {
+  if (header.includes('@')) {
+    return delimiter !== '{' || !STYLE_GROUP.test(header) || header.indexOf('@', 1) !== -1;
+  }
+  return delimiter === '{' && header.split(',').some((selector) => !/^[.#][\w-]/.test(selector.trim()));
+}
 
 // A CSS Module escapes its hashed scope via `:global`, cross-module `composes … from`,
 // genuinely global selectors, or any Sass/CSS load.
@@ -90,9 +100,11 @@ function moduleEscapes(src: string, file: string): boolean {
     return ' ';
   });
   // Escaped syntax and unparsed directives cannot prove the import-only bound.
-  if (uncertain || /["'\\@]/.test(uncommented) || uncommented.includes('/*')) return true;
-  for (const rule of uncommented.matchAll(/(?:^|[{};])([^{};]*)\{/g)) {
-    if (rule[1].split(',').some((selector) => !/^[.#][\w-]/.test(selector.trim()))) return true;
+  if (uncertain || /["'\\]|\/\*|\burl\(/i.test(uncommented)) return true;
+  // Consume only the ending delimiter so the next header starts immediately
+  // after it, including the first rule inside any style or group block.
+  for (const [, header, delimiter] of uncommented.matchAll(/([^{};]*)([{};]|$)/g)) {
+    if (unboundedStyleHeader(header.trim(), delimiter)) return true;
   }
   return false;
 }

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +21,70 @@ import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 import { STATE_LAYER_NAMES } from '../dist/capture/forced-states.js';
 
 const ALL = ['dashboard', 'home', 'pricing'];
+
+const localCard = '.card { color: blue }';
+const commentedUrl = `background: url("a" /* user's logo */)`;
+const localGroups =
+  '@media (min-width: 800px) { @supports (display: grid) { @container (width > 20px) { @layer components { .card { color: red } } } } }';
+
+for (const [name, base, head, recaptureCount, extension = 'css'] of [
+  ['first nested selector', localCard, '.card { h1:not(&) { color: red } }', 2],
+  ['root Less mixin', localCard, '.type() { h1 { color: red } } .type();', 2, 'less'],
+  ['quotes in URL comments', localCard, `.card { ${commentedUrl} } h1 { color: red } .title { ${commentedUrl} }`, 2],
+  ['removed global selector', localCard + ' h1 { color: red }', localCard, 2],
+  ['missing base module', null, localCard, 2],
+  ['local conditional groups', localCard, localGroups, 1],
+]) {
+  test(`CI capture plan for CSS Modules: ${name}`, () => {
+    const root = mkTmp();
+    const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+    const file = `Card.module.${extension}`;
+    const surfaces = { Home: 'Home.tsx', About: 'About.tsx' };
+    const write = (name, content) => fs.writeFileSync(path.join(root, name), content);
+    const commit = () => {
+      git('add', '.');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+      return git('rev-parse', 'HEAD');
+    };
+    try {
+      git('init', '-q');
+      write('Home.tsx', '');
+      write('About.tsx', '');
+      write(
+        'graph.json',
+        JSON.stringify({
+          modules: [
+            { source: 'Home.tsx', dependencies: [{ resolved: file }] },
+            { source: 'About.tsx' },
+            { source: file },
+          ],
+        }),
+      );
+      if (base !== null) write(file, base);
+      const baseSha = commit();
+      write(file, head);
+      const headSha = commit();
+      const { verdict } = tryComputeAffectedVerdict({
+        root,
+        baseSha,
+        headSha,
+        configDir: root,
+        affected: { graph: 'graph.json', surfaces },
+      });
+      const log = formatSelectiveRemapPlan(
+        decideSelectiveRemap({
+          verdict,
+          optIn: true,
+          basePresent: true,
+          allSurfaces: Object.keys(surfaces),
+        }),
+      );
+      assert.match(log, recaptureCount === 2 ? /re-capture all 2/ : /re-capture 1.*reuse 1/);
+    } finally {
+      rmTmp(root);
+    }
+  });
+}
 
 // ── resolveSelectiveRemapOptIn ───────────────────────────────────────────────
 
