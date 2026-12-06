@@ -5,7 +5,87 @@ import path from 'node:path';
 import { sectionTitle } from '../dist/report/section-title.js';
 
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
-import { makeMap, pairFixture, solidPng, rmTmp } from './helpers.mjs';
+import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
+
+for (const screenshots of [true, false]) {
+  test(`visual-first JSON explains missing crops when ${screenshots ? 'an element is hidden' : 'screenshots are absent'}`, () => {
+    const map = (color) =>
+      makeMap({
+        elements: {
+          button: {
+            tag: 'button',
+            ...(screenshots ? {} : { rect: [20, 20, 100, 30] }),
+            style: { color, display: screenshots ? 'none' : 'block' },
+          },
+        },
+      });
+    const png = screenshots ? solidPng(400, 300) : null;
+    const fixture = pairFixture({
+      surface: 'home@1280',
+      before: map('#000000'),
+      after: map('#ff0000'),
+      beforePng: png,
+      afterPng: png,
+    });
+    try {
+      const surface = (layout) =>
+        JSON.parse(fs.readFileSync(report({ ...fixture, layout }).reportJsonPath, 'utf8')).surfaces[0];
+      const hiddenReason =
+        'The changed element is not visible in the captured page (it is outside the screenshot canvas, hidden at this breakpoint, or background content behind an active modal), so a before/after crop would be misleading.';
+      const legacy = surface('legacy');
+      if (screenshots) {
+        assert.equal(legacy.visualEvidence, 'not-rendered');
+        assert.equal(legacy.reason, hiddenReason);
+        assert.deepEqual(legacy.regions, []);
+      } else {
+        assert.deepEqual(legacy.regions[0].images, {});
+        assert.equal(legacy.regions[0].reason, undefined);
+      }
+      const region = surface('visual-first').regions[0];
+      assert.deepEqual(region.images, {});
+      assert.equal(
+        region.reason,
+        screenshots
+          ? hiddenReason
+          : 'No screenshots in these capture sets (run captures with `screenshots: true` for side-by-side crops).',
+      );
+      if (screenshots) assert.equal(region.visualEvidence, 'not-rendered');
+    } finally {
+      rmTmp(fixture.root);
+    }
+  });
+}
+
+for (const screenshots of [false, true]) {
+  test(`each Save section names its own page once ${screenshots ? 'with' : 'without'} screenshots`, () => {
+    const map = (style) =>
+      makeMap({ elements: { button: { tag: 'button', text: 'Save', rect: [20, 20, 100, 30], style } } });
+    const before = map({ color: '#000000', padding: '8px' });
+    const png = screenshots ? solidPng(400, 300) : null;
+    const fixture = pairFixture({
+      surface: 'home@1280',
+      before,
+      after: map({ color: '#ff0000', padding: '8px' }),
+      beforePng: png,
+      afterPng: png,
+    });
+    try {
+      writeCapture(fixture.beforeDir, 'pricing@768', before, png);
+      writeCapture(fixture.afterDir, 'pricing@768', map({ color: '#000000', padding: '16px' }), png);
+      const md = fs.readFileSync(report({ ...fixture, layout: 'visual-first' }).reportMdPath, 'utf8');
+      const sections = md.split(/^### Save button$/m).slice(1);
+      assert.equal(sections.length, 2, md);
+      for (const section of sections) {
+        const visible = section.replace(/<img [^>]*>/g, '');
+        assert.deepEqual(visible.match(/(?:home|pricing) @ \d+/g) ?? [], [
+          section.includes('| `color` |') ? 'home @ 1280' : 'pricing @ 768',
+        ]);
+      }
+    } finally {
+      rmTmp(fixture.root);
+    }
+  });
+}
 
 test('visual-first sections describe the elements changed in each crop', async (t) => {
   const logo = 'body > a:nth-child(1)';

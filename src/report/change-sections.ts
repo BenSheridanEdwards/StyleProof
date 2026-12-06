@@ -12,7 +12,14 @@ import {
   formatSurfaceWithContext,
   stateLocationMap,
 } from './shared.js';
-import { renderCropPair, cropNote, cropWindow, type CropImages, type PairSize } from './crop-pair.js';
+import {
+  renderCropPair,
+  cropNote,
+  cropWindow,
+  MISLEADING_CROP_REASON,
+  type CropImages,
+  type PairSize,
+} from './crop-pair.js';
 import { sectionLine, withoutColorEchoes, type StateProp, type StateDriver, STATE_WORDS } from './change-line.js';
 import { pageBoxes, writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
 import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
@@ -638,15 +645,26 @@ function statePair(
   ctx: RenderCtx,
   input: SectionInput,
   state: PairState,
-): { md: string[]; images: CropImages; size?: PairSize; what?: string; omitted?: boolean } {
+): {
+  md: string[];
+  images: CropImages;
+  size?: PairSize;
+  what?: string;
+  omitted?: boolean;
+  evidence?: CropEvidence;
+} {
   const pngs = state === 'rest' ? input.pngs : screenshotPair(ctx, input.surface, `.${state}`);
   const [pngA, pngB] = pngs;
   if (!pngA || !pngB) {
-    const note =
+    const reason =
       state === 'rest'
-        ? cropNote(input.box, pngA, pngB)
-        : `_No :${state} screenshot in these capture sets (re-capture to compare both sides in :${state})._`;
-    return { md: ['', note ?? ''], images: {} as CropImages };
+        ? (cropNote(input.box, pngA, pngB) ?? '').slice(1, -1)
+        : `No :${state} screenshot in these capture sets (re-capture to compare both sides in :${state}).`;
+    return {
+      md: ['', reason ? `_${reason}_` : ''],
+      images: {} as CropImages,
+      ...(reason ? { evidence: { reason } } : {}),
+    };
   }
   return renderStatePair(ctx, input, state, [pngA, pngB]);
 }
@@ -657,7 +675,9 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
   const frame = sectionFrame(ctx, input, pngs, state);
   const cropBox = frame?.box ?? box;
   if (!cropBox || (!frame && !hasExposedChangedEntry(input.maps[0], input.maps[1], section.paths, pngs))) {
-    return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages };
+    // Both screenshots exist, so no changed element shows in them: a crop would mislead.
+    const evidence: CropEvidence = { visualEvidence: 'not-rendered', reason: MISLEADING_CROP_REASON };
+    return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages, evidence };
   }
   const what = frame
     ? `one changed ${section.noun}`
@@ -685,7 +705,11 @@ type SectionPairs = {
   stateImages: Record<string, CropImages>;
   omitted: false | 'budget' | 'max-crops';
   size?: PairSize;
+  evidence?: CropEvidence;
 };
+
+/** Why a section has no crop, kept in report.json (`visualEvidence` only when the pair would mislead). */
+type CropEvidence = { visualEvidence?: 'not-rendered'; reason: string };
 
 /** Fill the resting or state image slots from one pair. */
 function applyPairImages(out: SectionPairs, state: PairState, pair: { images: CropImages; size?: PairSize }) {
@@ -733,6 +757,7 @@ function sectionPairs(ctx: RenderCtx, input: SectionInput) {
   }
   for (const state of input.section.states) {
     const pair = statePair(ctx, input, state);
+    if ('evidence' in pair) out.evidence ??= pair.evidence;
     if (ctx.layout === 'visual-first' && state !== 'rest') out.md.push('', `**While ${STATE_WORDS[state]}**`);
     appendPairMarkdown(ctx, input, out, pair);
     applyPairImages(out, state, pair);
@@ -777,7 +802,7 @@ function sectionWhereMaps(ctx: RenderCtx, input: SectionInput, shown: boolean): 
     return map ? [map] : [];
   });
 }
-function renderSurfaceLayerSection(ctx: RenderCtx, input: SectionInput) {
+function renderSurfaceLayerSection(ctx: RenderCtx, input: SectionInput, page: string) {
   const { section } = input;
   const pairs = sectionPairs(ctx, { ...input, section: { ...section, paths: [], states: [] } });
   const ref = registerSection(ctx, section);
@@ -786,6 +811,8 @@ function renderSurfaceLayerSection(ctx: RenderCtx, input: SectionInput) {
       '',
       '### Interaction states not compared',
       ...(ref ? [ref] : []),
+      '',
+      `On ${page}`,
       '',
       stateLayerLine(section.findings),
       ...pairs.md,
@@ -804,11 +831,13 @@ function renderSurfaceLayerSection(ctx: RenderCtx, input: SectionInput) {
 
 export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
   const { section, maps } = input;
+  const page = formatSurfaceWithContext(input.surface, maps[0], maps[1]);
   if (ctx.layout === 'visual-first' && section.paths[0] === SURFACE_SUBJECT)
-    return renderSurfaceLayerSection(ctx, input);
+    return renderSurfaceLayerSection(ctx, input, page);
   const summarize = ctx.layout === 'visual-first' ? visualPropertySummary(maps) : undefined;
   const paths = section.paths;
   const pairs = sectionPairs(ctx, input);
+  const shown = Boolean(pairs.images.after || Object.values(pairs.stateImages).some((p) => p.after));
   const where = sectionWhereMaps(ctx, input, Boolean(pairs.images.after));
   const ref = registerSection(ctx, section, input, pairs, where);
   const boxes = (side: 0 | 1) =>
@@ -820,10 +849,9 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       ...(ref ? [ref] : []),
       '',
       sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
-      ...where.flatMap((map) => [
-        '',
-        whereMapLine(ctx, map, section.title, formatSurfaceWithContext(input.surface, maps[0], maps[1])),
-      ]),
+      ...(where.length || !summarize
+        ? where.flatMap((map) => ['', whereMapLine(ctx, map, section.title, page)])
+        : ['', `On ${page}`]),
       ...pairs.md,
       ...cssDetailLines(section.findings, summarize),
       ...input.details,
@@ -843,7 +871,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       ...(pairs.size ? { size: pairs.size } : {}),
       ...(Object.keys(pairs.stateImages).length ? { stateImages: pairs.stateImages } : {}),
       ...(where.length ? { where: where.map(whereReceipt) } : {}),
-      ...(pairs.omitted ? { cropOmitted: pairs.omitted } : {}),
+      ...(pairs.omitted ? { cropOmitted: pairs.omitted } : summarize && !shown ? pairs.evidence : {}),
     },
   };
 }

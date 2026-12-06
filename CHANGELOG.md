@@ -19,6 +19,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Capture self-checks with `captureReach` discard stale Chromium stylesheet handles after navigation and identify real reach differences.
 - When a group cannot fit in one crop, the visual-first report frames one visible changed member and says so, framing Before and After separately when needed. The Where map still marks every member.
 - Selective remap now re-captures every surface when a CSS Module changes, because its rules can style elements outside the files that import it. A pull request that touches any `.module.*` stylesheet now takes as long to capture as a full run; code and colocated CSS-in-JS changes that stay local to their importers can still be captured selectively (#1413).
+- Visual-first reports explain missing crops in `report.json` and identify the page in sections without a Where map.
 
 - Visual-first reports label border colours as following text colour in Show the CSS when they match the text colour and the border stays undrawn at rest and in every captured interaction state on both sides.
 - Visual-first HTML reports embed the Where maps and before/after crops for structure and content changes.
