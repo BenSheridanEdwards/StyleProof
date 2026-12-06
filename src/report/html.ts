@@ -195,10 +195,10 @@ const blockReaders: BlockReader[] = [
   },
 ];
 
-function renderBlocks(lines: string[]): string[] {
+function renderBlocks(lines: string[], imageBlock?: BlockReader): string[] {
   const out: string[] = [];
   for (let i = 0; i < lines.length;) {
-    const block = blockReaders.map((read) => read(lines, i)).find((b) => b !== null);
+    const block = imageBlock?.(lines, i) ?? blockReaders.map((read) => read(lines, i)).find((b) => b !== null);
     if (!block) throw new Error('unreachable: the paragraph reader accepts every line');
     if (block.html) out.push(block.html);
     i = block.next;
@@ -223,6 +223,31 @@ const decodeAttribute = (value: string) =>
     .replace(/&amp;/g, '&');
 const attr = (value: string | number) => escapeHtml(String(value));
 const safeCrop = (src: string) => /^(?:crops\/[^/"<>\s]+\.png|https?:\/\/[^"<>\s]+)$/.test(src) && isSafeUrl(src);
+
+// Accept only the image attributes emitted by the report's crop and Where map writers.
+const GENERATED_IMAGE = /^<img src="([^"<>]+)" width="(?:320|340)" alt="[^"<>]*">$/;
+const isGeneratedImage = (tag: string) => {
+  const match = tag.match(GENERATED_IMAGE);
+  return match !== null && safeCrop(decodeAttribute(match[1]));
+};
+
+const visualImageBlock: BlockReader = (lines, i) => {
+  const where = lines[i].match(WHERE_LINE);
+  if (where && isGeneratedImage(where[1])) {
+    return {
+      html: `<figure class="where">${where[1]}<figcaption>${inline(where[2])}</figcaption></figure>`,
+      next: i + 1,
+    };
+  }
+  if (lines[i] !== '| Before | After |' || lines[i + 1] !== '| --- | --- |') return null;
+  const pair = lines[i + 2]?.match(/^\| (<img [^|]*) \| (<img [^|]*) \|$/);
+  if (!pair || !pair.slice(1).every(isGeneratedImage)) return null;
+  return {
+    html: `<table class="table-scroll" role="table"><thead><tr><th>Before</th><th>After</th></tr></thead><tbody><tr><td>${pair[1]}</td><td>${pair[2]}</td></tr></tbody></table>`,
+    next: i + 3,
+  };
+};
+
 const stateWords = (state: string) =>
   state === 'rest' ? '' : STATE_WORDS[state] ? `while ${STATE_WORDS[state]}` : `in :${state}`;
 function whereFigure(meta: SectionMeta, index: number, alt: string, caption: string): string {
@@ -402,7 +427,7 @@ function pageBody(lines: string[], start: number, notes: string[]): PageBody {
   const body: PageBody = { html: [], cards: [], captured: null };
   let generic = [...notes];
   const flush = () => {
-    if (generic.length) body.html.push(renderBlocks(generic).join('\n'));
+    if (generic.length) body.html.push(renderBlocks(generic, visualImageBlock).join('\n'));
     generic = [];
   };
   for (let i = start; i < lines.length; i++) {

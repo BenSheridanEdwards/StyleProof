@@ -946,6 +946,24 @@ const tonePair = (surface, before, after) =>
     afterPng: solidPng(500, 240, [59, 130, 246]),
   });
 
+for (const change of ['visible addition', 'text change']) {
+  test(`visual-first artifact embeds the Where map and crop pair for a ${change}`, (t) => {
+    const body = { tag: 'body', rect: [0, 0, 500, 240] };
+    const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
+    const before = change === 'text change' ? { body, 'body > button': button } : { body };
+    const after = { body, 'body > button': { ...button, text: 'Submit' } };
+    const dirs = tonePair('home@500', makeMap({ elements: before }), makeMap({ elements: after }));
+    t.after(() => rmTmp(dirs.root));
+    const result = vfReport(dirs, { zoomBelow: 0 });
+    const markdown = fs.readFileSync(result.reportMdPath, 'utf8');
+    const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
+    const references = markdown.match(/<img /g) ?? [];
+    assert.equal(references.length, 3, 'Markdown shows a Where map and a before/after pair');
+    assert.equal((html.match(/<img [^>]*src="data:image\/png;base64,/g) ?? []).length, references.length);
+    assert.doesNotMatch(html, /&lt;img/);
+  });
+}
+
 test('visual-first content uses clean pairs and Where maps with one cap summary', () => {
   const map = (prefix) =>
     makeMap({
