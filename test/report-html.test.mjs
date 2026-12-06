@@ -39,17 +39,14 @@ test('visual-first report captions separate the side from its state label', () =
       '<!-- styleproof-section-end -->',
     ].join('\n'),
   );
-  const captions = Array.from(html.matchAll(/<figcaption>(.*?)<\/figcaption>/g), ([, caption]) =>
-    caption.replace(/<[^>]*>/g, ''),
-  );
-  assert.doesNotMatch(captions.join('\n'), /Before(while|whole)/);
+  const captions = Array.from(html.matchAll(/<figcaption>(.*?)<\/figcaption>/g), ([, caption]) => caption);
   assert.deepEqual(captions, [
-    'Before while hovered',
-    'After while hovered',
-    'Before',
-    'After',
-    'Before whole page',
-    'After whole page',
+    '<span class="side before">Before</span> <span class="state">while hovered</span>',
+    '<span class="side after">After</span> <span class="state">while hovered</span>',
+    '<span class="side before">Before</span>',
+    '<span class="side after">After</span>',
+    '<span class="side before">Before</span> <span class="state">whole page</span>',
+    '<span class="side after">After</span> <span class="state">whole page</span>',
   ]);
 });
 
