@@ -30,10 +30,17 @@ as unfinished work.
    is the full artifact: the same sections plus the theme switch and whole-page views. A comment has a
    content budget (`COMMENT_SUMMARY_MAX_CHARS`, 50,000 characters in `src/report-comment.ts`): when the
    sections do not fit, the comment carries those that do and closes with a line naming how many more
-   changes are in the full report. That budget is the one intended exception. On 6 Dec 2026 the
-   renderer falls short of this decision: sections for added or removed elements and for removed pages
-   are dropped from the comment even far below the budget (gap 7 in `tasks.md`). The decision stands;
-   the renderer is to be fixed to meet it.
+   changes are in the full report. That budget is the one intended exception. The full report has a
+   budget of its own: `report.md`, which also feeds `report.html`, stops writing full sections at
+   `maxReportBytes` (default 400,000 bytes, `DEFAULT_MAX_REPORT_BYTES` in `src/report/sections.ts`),
+   because GitHub does not render Markdown past about 512 KB. Past it, the remaining sections become
+   one-line summaries and then a count, and the compare's diff output keeps every row. So on a very
+   large change set the complete detail is in the diff output, not in the comment or the HTML. On 6
+   Dec 2026 the renderer falls short of this decision: sections for added or removed elements and for
+   removed pages are dropped from the comment even far below the budget, and
+   `docs/report-delivery-contract.md` still says the comment carries no crops or per-element tables
+   (gap 7 in `tasks.md`). The decision stands; the renderer and that contract are to be brought in
+   line with it.
 
 ## Consequences
 

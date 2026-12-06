@@ -42,7 +42,10 @@ breaks. Ordered by what a user meets first.
 7. **The PR comment drops some sections** ("The PR comment carries every change section", ADR 0011).
    Sections for an added or removed element and for a removed page are left out of the comment even
    far below its character budget; the comment parser keeps only marked change sections and new
-   surfaces (`src/report-comment.ts`).
+   surfaces (`src/report-comment.ts`). `docs/report-delivery-contract.md` still says the comment carries
+   no crops or per-element tables, which matches neither ADR 0011 nor the visual-first comment; it
+   needs to say which contract applies to each layout and storage mode. The Action's job summary also
+   keeps `<img src="crops/…">` tags that cannot resolve on the run page.
 8. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
    README sample need regenerating after gap 2.
 9. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
@@ -59,10 +62,14 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gaps 4, 6 and 7: small pull requests, after the gap 5 fix lands (they share its code).
+- Gap 4 and the rest of gap 6 (state sections with two tables or two "Show the CSS" toggles): after
+  the gap 5 fix lands (they share its code).
 - Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
-  `scripts/live-readme-report.mjs`, and make the README generator rewrite `<img src="crops/…">` paths
-  as well as Markdown `(crops/…)` links, then regenerate the demo and README report.
+  `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
+  well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
+  shows what the PR comment carries, not the whole report; update the demo freshness test
+  (`test/demo-report.test.mjs`), whose CSS-only check edits a literal only the legacy HTML has; then
+  regenerate the demo and README report.
 - Release 10.0.0 (replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
   Before the release pull request merges (merging the version bump publishes): visual-first is the
   default on `main`; `[Unreleased]` moves into a dated `[10.0.0]` section; `npm pack` of the release
@@ -88,9 +95,16 @@ breaks. Ordered by what a user meets first.
   blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
   structure and content images; report.json loses why a hidden element has no crop) plus CLI, test and
   doc fixes on the branch. Then the crop check.
-- Gap 3: branch `fix/report-one-summary-count`. Gap 5: branch `fix/report-undrawn-border-follows-color`.
-- #1423 blockers: branches `fix/report-grouped-crop-frames-a-member` and `fix/report-html-embeds-structure-images`.
-- Gap 9: branch `fix/capture-reach-self-check`, debugging why `captureReach: true` fails the self-check.
+- Gap 3: [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438).
+- Gap 5: branch `fix/report-undrawn-border-follows-color`.
+- Gap 6, the run-together HTML caption: [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437).
+  Gap 6, the indistinguishable "Also in view" names and "1 of 2" count: branch
+  `fix/report-section-names-and-counts`.
+- Gap 7 and the job summary images: branch `fix/report-comment-every-section`.
+- #1423 blockers: branches `fix/report-grouped-crop-frames-a-member`, `fix/report-html-embeds-structure-images`
+  and `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
+- Gap 9, the self-check failure: branch `fix/capture-reach-self-check`. Turning `captureReach` on in
+  setup follows once it merges.
 
 ## Waiting
 
