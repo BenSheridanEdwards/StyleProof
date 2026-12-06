@@ -133,7 +133,7 @@ export { MIGRATION_GALLERY_LABELS, type MigrationGallery } from './report/migrat
  */
 
 export type ReportOptions = {
-  /** @internal Not public API: not in the docs, the CLI or the Action */
+  /** Report layout. Defaults to 'visual-first'; choose 'legacy' for the previous crop and detail format. */
   layout?: ReportLayout;
   /** @internal Tests only: `false` keeps every visual-first section on its own page, unfolded. */
   foldPages?: boolean;

@@ -2182,10 +2182,11 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 | `--out <dir>`              | `styleproof-report` | Output directory.                                                                                                                            |
 | `--image-base-url <url>`   | relative            | Prefix for image URLs in `report.md`.                                                                                                        |
 | `--pad <px>`               | `12`                | Padding around changed rects when cropping.                                                                                                  |
-| `--max-crops <n>`          | `8`                 | Max crop regions per surface before collapsing.                                                                                              |
+| `--layout <layout>`        | `visual-first`      | Report layout, either `visual-first` or `legacy`.                                                                                            |
+| `--max-crops <n>`          | `8`                 | Legacy layout only. Max crop regions per surface before collapsing.                                                                          |
 | `--max-crop-files <n>`     | `60`                | Whole-report crop file ceiling; non-negative safe integer, `0` disables crops. Budget omissions are named; findings stay listed and counted. |
 | `--max-crop-bytes <bytes>` | `5000000`           | Hard whole-report crop byte ceiling; non-negative safe integer, `0` disables crops.                                                          |
-| `--fold-details-at <n>`    | `0`                 | Row count at which a crop's property tables fold under a `<details>` toggle; `0` always folds, `Infinity` never folds.                       |
+| `--fold-details-at <n>`    | `0`                 | Legacy layout only. Row count at which a crop's property tables fold under a `<details>` toggle; `0` always folds, `Infinity` never folds.   |
 | `--min-width <px>`         | `320`               | Minimum crop width, for context.                                                                                                             |
 | `--min-height <px>`        | `180`               | Minimum crop height, for context.                                                                                                            |
 | `--include-layout-noise`   | off                 | Keep size/position-derived longhands (`height`, `width`, `transform-origin`, `top`, …) that a reflow changes up the whole ancestor chain.    |

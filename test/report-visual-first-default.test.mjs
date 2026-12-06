@@ -2,16 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { generateStyleMapReport } from '../dist/report.js';
-import { generateStructuralStyleMapReportForTesting } from '../dist/report.js';
 import { makeMap, solidPng, pairFixture, rmTmp } from './helpers.mjs';
 
-function caretPair() {
+function caretPair({ hover = false } = {}) {
+  const target = 'body > span:nth-child(1)';
   const caret = (color) =>
     makeMap({
       elements: {
         body: { tag: 'body', cls: '', rect: [0, 0, 1280, 800], style: {} },
-        'body > span:nth-child(1)': { tag: 'span', cls: 'caret', rect: [40, 40, 12, 16], style: { color } },
+        [target]: { tag: 'span', cls: 'caret', rect: [40, 40, 12, 16], style: { color } },
       },
+      ...(hover ? { states: { [target]: { hover: { [target]: { 'background-color': color } } } } } : {}),
     });
   return pairFixture({
     surface: 'home@1280',
@@ -53,28 +54,28 @@ test('layout: legacy still writes the previous default crops and wording', () =>
   }
 });
 
-test('zoomBelow and foldDetailsAt are ignored on the default layout', () => {
-  const { beforeDir, afterDir, outDir, root } = caretPair();
+test('zoomBelow and foldDetailsAt affect legacy reports only', () => {
+  const { beforeDir, afterDir, outDir, root } = caretPair({ hover: true });
+  const render = (suffix, options) => {
+    const result = generateStyleMapReport({ beforeDir, afterDir, outDir: outDir + suffix, ...options });
+    return {
+      markdown: fs.readFileSync(result.reportMdPath, 'utf8'),
+      regions: JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0].regions,
+    };
+  };
   try {
-    const a = generateStructuralStyleMapReportForTesting({
-      beforeDir,
-      afterDir,
-      outDir,
-      zoomBelow: 64,
-      foldDetailsAt: Infinity,
-    });
-    const b = generateStructuralStyleMapReportForTesting({
-      beforeDir,
-      afterDir,
-      outDir: outDir + '-b',
-      zoomBelow: 0,
-      foldDetailsAt: 0,
-    });
-    assert.equal(fs.readFileSync(a.reportMdPath, 'utf8'), fs.readFileSync(b.reportMdPath, 'utf8'));
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(a.reportJsonPath, 'utf8')).surfaces[0].regions,
-      JSON.parse(fs.readFileSync(b.reportJsonPath, 'utf8')).surfaces[0].regions,
-    );
+    const zoomAndFold = { zoomBelow: 64, foldDetailsAt: 0 };
+    const noZoomOrFold = { zoomBelow: 0, foldDetailsAt: Infinity };
+    const legacy = render('-legacy', { layout: 'legacy', ...zoomAndFold });
+    const legacyUnfolded = render('-legacy-unfolded', { layout: 'legacy', ...noZoomOrFold });
+    assert.match(legacy.regions[0].images.zoom, /-zoom\.png$/);
+    assert.equal(legacyUnfolded.regions[0].images.zoom, undefined);
+    assert.match(legacy.markdown, /<summary>[^<]*propert/i);
+    assert.doesNotMatch(legacyUnfolded.markdown, /<summary>[^<]*propert/i);
+    const visualFirst = render('-default', zoomAndFold);
+    assert.match(visualFirst.markdown, /hover/i);
+    assert.equal(visualFirst.regions[0].images.zoom, undefined);
+    assert.deepEqual(visualFirst, render('-default-unfolded', noZoomOrFold));
   } finally {
     rmTmp(root);
   }

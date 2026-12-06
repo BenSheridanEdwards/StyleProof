@@ -50,6 +50,10 @@ const cli = defineCli({
 });
 
 const { opts, args } = cli.parse();
+if (opts.layout !== undefined && opts.layout !== 'visual-first' && opts.layout !== 'legacy') {
+  console.error('--layout must be visual-first or legacy');
+  process.exit(2);
+}
 const inputs = resolveCompareInputs(NAME, {
   opts,
   args,
@@ -108,7 +112,7 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
     minHeight: numeric('min-height'),
     includeLayoutNoise: Boolean(opts['include-layout-noise']),
     includeContent,
-    layout: opts.layout === 'legacy' || opts.layout === 'visual-first' ? opts.layout : undefined,
+    layout: opts.layout,
     requireStateIdentity: inputs.requireStateIdentity,
     changeReach: inputs.changeReach,
     diagnostic: binding.status !== 'bound',

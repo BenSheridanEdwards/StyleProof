@@ -1995,6 +1995,16 @@ test('report accepts a single base ref and uses cached maps', () => {
 
 // -------------------------------------------------------------- styleproof-report
 
+test('report CLI rejects an invalid layout without writing a report', (t) => {
+  const { root, A, B } = identicalPair();
+  t.after(() => rmTmp(root));
+  const out = path.join(root, 'out');
+  const result = run(REPORT, [A, B, '--out', out, '--layout', 'legcay']);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--layout.*visual-first.*legacy/);
+  assert.equal(fs.existsSync(path.join(out, 'report.json')), false);
+});
+
 test('report CLI blocks an unverified empty report even when nothing changed', () => {
   const { root, A, B } = identicalPair();
   const out = path.join(root, 'out');

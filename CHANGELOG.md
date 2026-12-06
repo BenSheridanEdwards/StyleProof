@@ -287,8 +287,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    cannot see. Move the affected block from that file to `styleproof.affected.json` in the same
    folder and commit it. `affected.selectiveRemap` may stay in the config. A `styleproof.config.json`
    keeps working.
-7. **The report defaults to the visual-first layout.** Pass `layout: 'legacy'` to
-   keep the previous layout. Consumers of `styleproof-report` JSON: region crops
+7. **The report defaults to the visual-first layout.** Use `layout: 'legacy'` in
+   the library or `styleproof-report --layout legacy` on the CLI to keep the
+   previous layout. The GitHub Action has no layout input and uses the CLI default.
+   Consumers of `styleproof-report` JSON: region crops
    now live on `images.before` / `images.after` and `stateImages[state].before` /
    `.after`; `composite`, `annotated` and `zoom` are gone and nothing is drawn on
    the crops. A region whose crop a limit left out has `cropOmitted: 'budget'` or
