@@ -204,6 +204,20 @@ function linkSectionFold(t, count, style, states) {
 }
 
 const rowCount = (fold, pattern) => (fold.match(pattern) ?? []).length;
+/** The heading line directly above the table holding the row that matches `pattern` ('' for a table with none). */
+function headingAbove(fold, pattern) {
+  const lines = fold.split('\n');
+  let i = lines.findIndex((line) => pattern.test(line));
+  assert.ok(i >= 0, `no row matches ${pattern}\n${fold}`);
+  while (i > 0 && lines[i - 1].startsWith('|')) i--;
+  while (i > 0 && !lines[i - 1].trim()) i--;
+  return i > 0 && lines[i - 1].startsWith('**') ? lines[i - 1] : '';
+}
+/** The first link's four-longhand table under its own path; the eight-longhand one under the second link's, ×2. */
+function assertPaddingHeadings(fold) {
+  assert.equal(headingAbove(fold, /^\| `padding` \(4 longhands\) \|/), '**`body > a:nth-child(1)`**', fold);
+  assert.equal(headingAbove(fold, /^\| `padding` \(8 longhands\) \|/), '**`body > a:nth-child(2)`** ×2', fold);
+}
 const physicalPadding = ['top', 'right', 'bottom', 'left'].map((side) => `padding-${side}`);
 const logicalPadding = ['block-start', 'block-end', 'inline-start', 'inline-end'].map((side) => `padding-${side}`);
 /** The first link folds four padding longhands, the others eight: one `padding` summary, two tables. */
@@ -215,12 +229,14 @@ const paddingByLink = (i, head) =>
 test('a hover row shared by grouped links appears once when their resting tables differ', (t) => {
   const fold = linkSectionFold(t, 3, paddingByLink, (_, head) => ({ hover: { opacity: head ? '0.5' : '1' } }));
   assert.equal(rowCount(fold, /^\| `:hover opacity` \|/gm), 1, fold);
+  assertPaddingHeadings(fold);
 });
 
 test('a resting table shared by the second and third links appears once beside the first', (t) => {
   const fold = linkSectionFold(t, 3, paddingByLink);
   assert.equal(rowCount(fold, /^\| `padding` \(4 longhands\) \|/gm), 1, fold);
   assert.equal(rowCount(fold, /^\| `padding` \(8 longhands\) \|/gm), 1, fold);
+  assertPaddingHeadings(fold);
 });
 
 test('matching links show each state row once whatever order their maps list states in', (t) => {
@@ -240,6 +256,7 @@ test('a resting row shared beside different padding tables appears once', (t) =>
   assert.equal(rowCount(fold, /^\| `opacity` \|/gm), 1, fold);
   assert.equal(rowCount(fold, /^\| `padding` \(4 longhands\) \|/gm), 1, fold);
   assert.equal(rowCount(fold, /^\| `padding` \(8 longhands\) \|/gm), 1, fold);
+  assertPaddingHeadings(fold);
 });
 
 test('a thousand matching links show each CSS row once', (t) => {
