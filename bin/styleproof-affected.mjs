@@ -8,7 +8,9 @@ import { projectConfigOrExit } from '../dist/cli-errors.js';
 import { loadStyleProofConfigWithLocation, resolveStyleProofConfigPath } from '../dist/config.js';
 import {
   affectedSurfaces,
+  canonicalPath,
   changedPathsFromNameStatus,
+  isRenderInput,
   unboundedStyleChange,
   describeUnboundedStyleChange,
   explainAffectedSurfaces,
@@ -123,9 +125,11 @@ if (changedFiles.length === 0) {
     maxBuffer: GIT_LIST_BYTES,
   });
   if (untracked.status !== 0) incomplete ??= 'the untracked files could not be listed';
-  changedFiles = incomplete
-    ? []
-    : [...changedPathsFromNameStatus(diff.stdout), ...untracked.stdout.split('\0').filter(Boolean)];
+  // An untracked file counts when its kind can change a page (code, a stylesheet, a design
+  // config). Other new files, such as this command's own redirected output (`> verdict.json`) or
+  // a surfaces map generated in CI, cannot change a page unless changed code imports them.
+  const newFiles = untracked.stdout.split('\0').filter((f) => f && isRenderInput(f));
+  changedFiles = incomplete ? [] : [...changedPathsFromNameStatus(diff.stdout), ...newFiles];
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
@@ -155,7 +159,13 @@ if (changedFiles.length === 0) {
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
 const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
-const reason = incomplete || (culprit && describeUnboundedStyleChange(culprit));
+// Otherwise name a changed file the graph does not list: the planner cannot place it.
+const listed = new Set(files.map(canonicalPath));
+const unlisted = result === 'all' ? changedFiles.find((f) => !listed.has(canonicalPath(f))) : undefined;
+const reason =
+  incomplete ||
+  (culprit && describeUnboundedStyleChange(culprit)) ||
+  (unlisted && `${unlisted} is not in the dependency graph`);
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {
   console.error(explanation);

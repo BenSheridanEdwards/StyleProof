@@ -518,6 +518,89 @@ test('styleproof-affected: --base skips a regenerated graph that lives outside -
   }
 });
 
+// The documented recipe: a regenerated, untracked graph and the JSON verdict redirected to a file
+// inside the repository, which the shell creates before the command starts.
+function recipe(repo, extraEnv = {}) {
+  fs.copyFileSync(path.join(repo, 'graph.depcruise.json'), path.join(repo, 'dc.json'));
+  const out = fs.openSync(path.join(repo, 'verdict.json'), 'w');
+  try {
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8', stdio: ['ignore', out, 'pipe'], env: { ...process.env, ...extraEnv } },
+    );
+    return {
+      status: res.status,
+      stderr: res.stderr,
+      ...JSON.parse(fs.readFileSync(path.join(repo, 'verdict.json'), 'utf8') || '{}'),
+    };
+  } finally {
+    fs.closeSync(out);
+  }
+}
+
+test('styleproof-affected: the documented recipe stays scoped with its verdict redirected into the repository', () => {
+  withBaseRepo('styleproof-affected-recipe-', ({ repo, git }) => {
+    const clean = recipe(repo);
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.deepEqual(clean.changed, []);
+    assert.deepEqual(clean.recapture, []);
+
+    fs.appendFileSync(path.join(repo, 'src/components/Chart.tsx'), '\nexport const tick = 1;\n');
+    git('commit', '-q', '-am', 'chart');
+    git('commit', '-q', '--allow-empty', '-m', 'later');
+    // A surfaces map generated in CI is untracked too, and is not a change to judge.
+    fs.writeFileSync(path.join(repo, 'styleproof.surfaces.json'), JSON.stringify(SURFACES));
+    fs.writeFileSync(path.join(repo, 'notes.txt'), 'scratch\n');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~2', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, ['src/components/Chart.tsx']);
+    assert.deepEqual(verdict.recapture, ['dashboard']);
+  });
+});
+
+test('styleproof-affected: an untracked code file outside the graph forces all and is named', () => {
+  withBaseRepo('styleproof-affected-unlisted-', ({ repo, verdict }) => {
+    fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.changed, ['src/scratch.ts']);
+    assert.match(res.reason, /src\/scratch\.ts is not in the dependency graph/);
+  });
+});
+
+test(
+  'styleproof-affected: --base fails closed when only the untracked listing fails',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-untracked-fails-', ({ repo }) => {
+      // A git wrapper that fails `ls-files` only; every other git command runs as usual.
+      const bin = path.join(repo, '.fake-git');
+      fs.mkdirSync(bin);
+      const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+      fs.writeFileSync(
+        path.join(bin, 'git'),
+        `#!/bin/sh\nfor a in "$@"; do [ "$a" = ls-files ] && { echo 'ls-files failed' >&2; exit 128; }; done\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const res = spawnSync(
+        process.execPath,
+        [AFFECTED, '--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        { cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } },
+      );
+      assert.equal(res.status, 3, res.stderr);
+      const out = JSON.parse(res.stdout);
+      assert.equal(out.verdict, 'all');
+      assert.equal(out.reason, 'the untracked files could not be listed');
+    });
+  },
+);
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });

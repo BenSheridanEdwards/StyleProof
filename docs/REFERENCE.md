@@ -1747,6 +1747,8 @@ else
 fi
 ```
 
+With `--base`, untracked files count only when they can change a page: code, stylesheets, CSS Modules, single-file components and design-system configs. So the `verdict.json` this recipe writes, a regenerated `dc.json`, and a surfaces map generated in CI are not treated as changes. A tracked surfaces map that changed is listed and makes the verdict `all`, because a key may now name a different page. When a changed file is not in the graph, the verdict is `all` and its `reason` names the file.
+
 The capture-the-subset step stays yours (it depends on your map layout), but the graph mapping, diffing, verdict, and skip-list printing no longer are. `main` re-captures everything, so a PR-time miss is still caught at merge. The programmatic `affectedSurfaces` API above remains for custom pipelines.
 
 ## Forced-state capture resource limits
@@ -2211,15 +2213,15 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 
 `styleproof-affected` — each input falls back to the `affected` block of the config.
 
-| Flag                 | Default                    | Purpose                                                                                                                                                             |
-| -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--graph <json>`     | config `affected.graph`    | dependency-cruiser JSON for the source tree.                                                                                                                        |
-| `--surfaces <json>`  | config `affected.surfaces` | File mapping capture key to surface entry module.                                                                                                                   |
-| `--surface <k=path>` | none                       | One mapping entry inline; merges over the rest. Repeatable.                                                                                                         |
-| `--base <ref>`       | config `affected.base`     | Derive changed files from the merge base of `<ref>` and `HEAD` to the working tree, uncommitted and untracked files included; the `--graph` file itself is skipped. |
-| `--changed <path>`   | none                       | A changed file, repo-relative as in the graph; replaces the git derivation. Repeatable.                                                                             |
-| `--root <dir>`       | current directory          | Package the verdict is about; inputs resolve against it.                                                                                                            |
-| `--json`             | off                        | Print the machine verdict to stdout.                                                                                                                                |
+| Flag                 | Default                    | Purpose                                                                                                                                                                                           |
+| -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--graph <json>`     | config `affected.graph`    | dependency-cruiser JSON for the source tree.                                                                                                                                                      |
+| `--surfaces <json>`  | config `affected.surfaces` | File mapping capture key to surface entry module.                                                                                                                                                 |
+| `--surface <k=path>` | none                       | One mapping entry inline; merges over the rest. Repeatable.                                                                                                                                       |
+| `--base <ref>`       | config `affected.base`     | Derive changed files from the merge base of `<ref>` and `HEAD` to the working tree: uncommitted files, plus untracked code, stylesheets and design configs. The `--graph` file itself is skipped. |
+| `--changed <path>`   | none                       | A changed file, repo-relative as in the graph; replaces the git derivation. Repeatable.                                                                                                           |
+| `--root <dir>`       | current directory          | Package the verdict is about; inputs resolve against it.                                                                                                                                          |
+| `--json`             | off                        | Print the machine verdict to stdout.                                                                                                                                                              |
 
 `styleproof-publish-report` — publishes a generated report folder to the report branch through the git-data API (requires `GH_TOKEN`), verifies the receipt at the published commit, and writes `sha`, `url`, and `raw-base` to `$GITHUB_OUTPUT` (printed when unset). The Action runs it when `report-storage` is `branch`. All flags are required.
 

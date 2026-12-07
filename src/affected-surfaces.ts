@@ -265,6 +265,13 @@ function changeReach(
 /** A changed file whose kind participates in style scope (stylesheet, code, config, or single-file component). */
 const isStyleOrCode = (f: string) => isStyleSheet(f) || isCode(f) || isConfig(f) || isSfc(f);
 
+/**
+ * Whether a file's kind can change what a page renders: a stylesheet or CSS Module, code, a
+ * design-system config, or a single-file component. Data, docs and tool output (`verdict.json`,
+ * `notes.txt`) cannot, unless code imports them, which changes that code too.
+ */
+export const isRenderInput = (f: string) => isStyleOrCode(f) || isCssModule(f);
+
 /** Step 1's test: a CSS Module, or a style/code change whose scope escapes its importers. */
 function escapesImporters(file: string, read: (p: string) => string | undefined): boolean {
   return isCssModule(file) || (isStyleOrCode(file) && classifyCanon(file, read) === 'all');
