@@ -188,11 +188,8 @@ function changeSignature(findings: Finding[], maps: [StyleMap, StyleMap], summar
         f.kind === 'dom' ? f.change : f.kind === 'state' ? f.state : '',
         pseudoOf(f) ?? '',
         f.kind === 'state' && subjectPath(f) !== f.path ? 'driven' : '',
-        propsOf(f).map((p) => [p.prop, p.before, p.after]),
-        f.kind === 'dom' ? undefined : summarize?.(f).find((p) => p.prop === 'color')?.followOns,
-        summarize && isStateFinding(f) && !ownState(f) && summarize(f).some((p) => BORDER_COLOR.test(p.prop))
-          ? sectionNoun(ownerSubject(maps, f))
-          : '',
+        f.kind !== 'dom' && summarize ? summarize(f) : propsOf(f),
+        summarize && isStateFinding(f) && !ownState(f) ? sectionNoun(ownerSubject(maps, f)) : '',
       ])
       .map((row) => JSON.stringify(row))
       .sort(),
@@ -691,6 +688,14 @@ function restingStyle(map: StyleMap, other: StyleMap, target: string, pseudo?: s
   return { ...defaults, ...overrides };
 }
 
+function drawsBorderSide(style: Record<string, string>, part: string): boolean {
+  const line = style[`${part}-style`];
+  const width = style[`${part}-width`];
+  return Boolean(
+    line && width && !isNonValue(line) && !isNonValue(width) && !['none', 'hidden'].includes(line) && width !== '0px',
+  );
+}
+
 function borderDrawn(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { kind: 'dom' }>): boolean {
   const target = subjectPath(finding);
   const pseudo = pseudoOf(finding);
@@ -698,10 +703,7 @@ function borderDrawn(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { kin
     const rest = restingStyle(map, maps[1 - side], target, pseudo);
     const sub = isStateFinding(finding) ? finding.sub : target + (pseudo ?? '');
     const draws = (style: Record<string, string>) =>
-      BORDER_SIDES.some(
-        (side) =>
-          !['none', 'hidden'].includes(style[`border-${side}-style`]) && style[`border-${side}-width`] !== '0px',
-      );
+      BORDER_SIDES.some((side) => drawsBorderSide(style, `border-${side}`));
     return (
       draws(rest) ||
       Object.values(map.states ?? {}).some((states) =>
@@ -715,19 +717,20 @@ function hasBorderColor(finding: Finding): finding is Exclude<Finding, { kind: '
   return finding.kind !== 'dom' && finding.props.some((prop) => BORDER_COLOR.test(prop.prop));
 }
 
-/** Surface groups share a representative only when their border rows agree. */
-export function borderPresentation(maps: [StyleMap, StyleMap], findings: Finding[]): string {
+/** Surface groups share a representative only when their resolved state and border presentations agree. */
+export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding[]): string {
   const summarize = visualPropertySummary(maps);
   return JSON.stringify(
     findings
-      .filter(hasBorderColor)
+      .filter((f) => isStateFinding(f) || hasBorderColor(f))
       .map((f) =>
         JSON.stringify([
           f.path,
           subjectPath(f),
           pseudoOf(f),
           isStateFinding(f) ? f.state : '',
-          summarize(f).filter((p) => p.prop === 'color' || BORDER_COLOR.test(p.prop)),
+          isStateFinding(f) && !ownState(f) ? sectionNoun(ownerSubject(maps, f)) : '',
+          summarize(f),
         ]),
       )
       .sort(),
@@ -753,7 +756,7 @@ function visualPropertySummary(maps: [StyleMap, StyleMap]) {
         .map((prop) => prop.prop),
     );
     const resolved = props.map((prop) =>
-      isStateFinding(finding) && (BORDER_COLOR.test(prop.prop) || prop.prop === 'color')
+      isStateFinding(finding) && /(?:^|-)color$/.test(prop.prop)
         ? { ...prop, before: resting(maps, target, 0, prop, pseudo), after: resting(maps, target, 1, prop, pseudo) }
         : prop,
     );
@@ -827,6 +830,8 @@ function sourceDriver(
 function resting(maps: [StyleMap, StyleMap], target: string, side: 0 | 1, prop: PropChange, pseudo?: string): string {
   const value = side === 0 ? prop.before : prop.after;
   if (value !== (side === 0 ? '(state does not change it)' : '(state no longer changes it)')) return value;
+  if (pseudo && ['::before', '::after'].includes(pseudo) && !maps[side].elements[target]?.pseudo?.[pseudo])
+    return '(gone)';
   return restingStyle(maps[side], maps[1 - side], target, pseudo)[prop.prop] ?? value;
 }
 

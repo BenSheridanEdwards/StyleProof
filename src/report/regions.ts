@@ -13,10 +13,11 @@ import {
 } from '../change-groups.js';
 import {
   SURFACE_SUBJECT,
-  borderPresentation,
+  visualPresentation,
   buildChangeSections,
   cssDetailLines,
   renderChangeSection,
+  subjectPath,
 } from './change-sections.js';
 import { annotationPaths } from './annotation-paths.js';
 import { claimSpacing, siblingSpacingChanges, spacingLines, type SiblingSpacingChange } from './sibling-spacing.js';
@@ -174,7 +175,7 @@ export function groupBySignature(ctx: RenderCtx, prepared: PreparedSurface[]): C
 
   return groupByWidth(
     signatures,
-    ctx.layout === 'visual-first' ? (p) => borderPresentation(presentationMaps(ctx, p.surface), p.findings) : undefined,
+    ctx.layout === 'visual-first' ? (p) => visualPresentation(presentationMaps(ctx, p.surface), p.findings) : undefined,
   ).map((g) => {
     const members = g.surfaces.map((s) => bySurface.get(s)!);
     const rep = members.reduce((best, p) => (isBetterRepresentative(score(p), score(best)) ? p : best));
@@ -431,9 +432,15 @@ function renderRegion(a: RegionArgs) {
   return rendered;
 }
 
+function foldedInRegion(finding: Finding, group: Group): boolean {
+  return group.title
+    ? group.paths.includes(subjectPath(finding))
+    : group.paths.some((root) => isSameOrDescendant(finding.path, root));
+}
+
 function renderRoutedRegion(a: RegionArgs) {
   if (a.g.title && a.ctx.layout === 'visual-first') {
-    const findings = [...(a.g.findings ?? []), ...(a.cg.rep.folded ?? []).filter((f) => a.g.paths.includes(f.path))];
+    const findings = [...(a.g.findings ?? []), ...(a.cg.rep.folded ?? []).filter((f) => foldedInRegion(f, a.g))];
     return renderTitledRegion(a, findings);
   }
   return renderRegion(a);
@@ -552,7 +559,7 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   });
   const regions = rendered.map((r) => r.regionJson);
   // Keep reflow ancestors in one capped table outside the crop budget.
-  const outside = folded.filter((f) => !groups.some((g) => g.paths.some((root) => isSameOrDescendant(f.path, root))));
+  const outside = folded.filter((f) => !groups.some((g) => foldedInRegion(f, g)));
 
   const outsideMd = outside.length
     ? ['', '### Folded size/position rows outside the crops', '', surfaceList, ...flat(changes(outside))]

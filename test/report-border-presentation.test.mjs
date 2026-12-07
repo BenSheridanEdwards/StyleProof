@@ -1,0 +1,199 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { generateStructuralStyleMapReportForTesting as generateReport } from '../dist/report.js';
+import { makeMap, pairFixture, rmTmp, writeCapture } from './helpers.mjs';
+
+const surface = 'page@1280';
+const panel = 'body > section';
+const control = panel + ' > button';
+const pseudo = panel + '::before';
+const sides = ['top', 'right', 'bottom', 'left'];
+const border = (color, drawn = false) =>
+  Object.fromEntries(
+    sides.flatMap((side) => [
+      [`border-${side}-color`, color],
+      [`border-${side}-width`, drawn ? '1px' : '0px'],
+      [`border-${side}-style`, drawn ? 'solid' : 'none'],
+    ]),
+  );
+const colors = (color) => Object.fromEntries(sides.map((side) => [`border-${side}-color`, color]));
+const entry = (tag, style, extra = {}) => ({ tag, cls: tag, style, rect: [10, 10, 80, 40], ...extra });
+
+function report(t, build, narrow) {
+  const fixture = pairFixture({ surface, before: build(false), after: build(true) });
+  t.after(() => rmTmp(fixture.root));
+  if (narrow) {
+    writeCapture(fixture.beforeDir, 'page@390', narrow(false));
+    writeCapture(fixture.afterDir, 'page@390', narrow(true));
+  }
+  const { reportMdPath } = generateReport({ ...fixture, layout: 'visual-first' });
+  return {
+    md: fs.readFileSync(reportMdPath, 'utf8'),
+    html: fs.readFileSync(reportMdPath.replace(/\.md$/, '.html'), 'utf8'),
+  };
+}
+
+test('grouped hover links retain each drawn starting border colour', (t) => {
+  const links = ['body > a:nth-child(1)', 'body > a:nth-child(2)'];
+  const { md } = report(t, (head) =>
+    makeMap({
+      elements: Object.fromEntries(
+        links.map((path, index) => [
+          path,
+          entry('a', border(index ? 'green' : 'red', true), { rect: [10, 10 + index * 60, 80, 40] }),
+        ]),
+      ),
+      states: head ? Object.fromEntries(links.map((path) => [path, { hover: { [path]: colors('blue') } }])) : {},
+    }),
+  );
+  assert.match(md, /border-color.*\x60red\x60.*\x60blue\x60/);
+  assert.match(md, /border-color.*\x60green\x60.*\x60blue\x60/);
+});
+
+const driven = (labels, head) =>
+  makeMap({
+    elements: {
+      [panel]: entry('section', { ...border('red', true), width: '80px' }),
+      ...Object.fromEntries(
+        labels.map((label, index) => [index ? 'body > button' : control, entry('button', {}, { text: label })]),
+      ),
+    },
+    states: Object.fromEntries(
+      labels.map((_, index) => [
+        index ? 'body > button' : control,
+        { hover: { [panel]: { ...colors(head ? 'blue' : 'red'), width: head ? '100px' : '80px' } } },
+      ]),
+    ),
+  });
+
+test('folded width appears once for a panel changed by its child control', (t) => {
+  const { md, html } = report(t, (head) => driven(['Open'], head));
+  assert.equal((md.match(/\x60width\x60.*80px.*100px/g) ?? []).length, 1, 'Markdown width rows');
+  assert.equal((html.match(/<code>width<\/code>.*80px.*100px/g) ?? []).length, 1, 'HTML width rows');
+});
+
+test('widths with different control names retain both sentences', (t) => {
+  const atWidth = (labels) => (head) => {
+    const first = driven([labels[0]], head);
+    const second = driven([labels[1]], head);
+    const other = 'body > section:nth-child(2)';
+    const button = other + ' > button';
+    return makeMap({
+      elements: {
+        ...first.elements,
+        [other]: { ...second.elements[panel], rect: [10, 80, 80, 40] },
+        [button]: second.elements[control],
+      },
+      states: {
+        ...first.states,
+        [button]: { hover: { [other]: second.states[control].hover[panel] } },
+      },
+    });
+  };
+  const { md } = report(t, atWidth(['Select', 'Select']), atWidth(['Open', 'Close']));
+  assert.match(md, /when the Open button is hovered/i);
+  assert.match(md, /when the Close button is hovered/i);
+});
+
+for (const follower of ['outline-color', 'text-decoration-color']) {
+  test(`new hover colour retains the ${follower} follower label`, (t) => {
+    const { md } = report(t, (head) =>
+      makeMap({
+        elements: { [panel]: entry('section', { color: 'black', [follower]: 'black' }) },
+        states: head ? { [panel]: { hover: { [panel]: { color: 'blue', [follower]: 'blue' } } } } : {},
+      }),
+    );
+    assert.match(md, new RegExp(`${follower}[^\n]*\\(follows \x60color\x60\\)`));
+  });
+}
+
+test('a gone focus pseudo does not make its hover border drawn', (t) => {
+  const { md } = report(t, (head) =>
+    makeMap({
+      elements: { [panel]: entry('section', {}, { pseudo: { '::before': { ...border('black'), color: 'black' } } }) },
+      states: {
+        [panel]: {
+          focus: { [pseudo]: Object.fromEntries(Object.keys(border('black')).map((prop) => [prop, '(gone)'])) },
+          ...(head ? { hover: { [pseudo]: { color: 'blue', ...colors('blue') } } } : {}),
+        },
+      },
+    }),
+  );
+  assert.match(md, /border-color[^\n]*\(follows \x60color\x60\)/);
+  assert.doesNotMatch(md, /^.*border colour.*when hovered.*$/m);
+});
+
+test('a generated hover pseudo reports an absent Before border colour', (t) => {
+  const { md } = report(t, (head) =>
+    makeMap({
+      elements: { [panel]: entry('section', { color: 'black' }) },
+      defaults: { section: { color: 'black' } },
+      states: head ? { [panel]: { hover: { [pseudo]: { content: '"New"', ...border('red', true) } } } } : {},
+    }),
+  );
+  assert.match(md, /border-color.*\(gone\).*\x60red\x60/);
+});
+
+for (const mixed of [false, true]) {
+  test(`${mixed ? 'mixed resting and hover' : 'state-only'} rows appear once in Markdown and HTML`, (t) => {
+    const { md, html } = report(t, (head) => {
+      const map = driven(['Open'], head);
+      map.elements[panel].style.color = 'black';
+      if (mixed) map.elements[panel].style['background-color'] = head ? 'white' : 'gray';
+      map.states[control].hover[panel].color = head ? 'blue' : 'black';
+      return map;
+    });
+    for (const prop of ['color', 'border-color', 'width']) {
+      assert.equal(
+        md
+          .split('\n')
+          .filter(
+            (line) =>
+              line.startsWith('|') &&
+              (line.includes('`:hover ' + prop + '`') ||
+                (prop === 'width' && line.includes('`width`') && line.includes('100px'))),
+          ).length,
+        1,
+        `Markdown ${prop}`,
+      );
+      assert.equal(
+        html
+          .split('<tr>')
+          .filter(
+            (row) =>
+              row.includes(`<code>:hover ${prop}</code>`) ||
+              (prop === 'width' && row.includes('<code>width</code>') && row.includes('100px')),
+          ).length,
+        1,
+        `HTML ${prop}`,
+      );
+    }
+  });
+}
+
+test('per-side hover rows keep the independent top colour and three followers', (t) => {
+  const { md } = report(t, (head) =>
+    makeMap({
+      elements: { [panel]: entry('section', { color: 'black', ...border('black'), 'border-top-color': 'green' }) },
+      states: head
+        ? {
+            [panel]: {
+              hover: {
+                [panel]: {
+                  color: 'blue',
+                  ...colors('blue'),
+                  'border-top-color': 'red',
+                  'outline-color': 'blue',
+                },
+              },
+            },
+          }
+        : {},
+      defaults: { section: { 'outline-color': 'black' } },
+    }),
+  );
+  assert.match(md, /border-top-color[^\n]*green[^\n]*red/);
+  for (const side of ['right', 'bottom', 'left']) assert.match(md, new RegExp(`border-${side}-color[^\n]*follows`));
+  assert.match(md, /outline-color[^\n]*follows/);
+});
