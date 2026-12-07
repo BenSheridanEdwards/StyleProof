@@ -376,7 +376,7 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     pngs: a.pngs,
     seq: a.seq,
     box: a.region,
-    additionalFindings: findings.filter((f) => f.kind !== 'state' && !a.cg.rep.findings.includes(f)),
+    details: a.changes(findings.filter((f) => !a.cg.rep.findings.includes(f))).details,
     alsoInView: (windows, state) => foreignChangeCaption(a, windows, state),
     otherChanges: a.groups.filter((other) => other !== a.g).flatMap((other) => (other.findings ?? []).map(subjectPath)),
   });

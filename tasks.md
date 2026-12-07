@@ -109,7 +109,7 @@ breaks. Ordered by what a user meets first.
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
-- Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
+- Gap 6, the rest (one "Show the CSS" per section, each row once, in main's `:state` and follower row format): branch
   `fix/report-one-css-fold`, on GitHub with no pull request yet, built on #1442 (now merged). Gap 4 follows on top of it.
 - Merge order for the report pull requests that touch the same renderer code (after #1442 and #1500,
   merged): gap 6, then gap 4, then #1423; handed over one at a time, each rebased on the one before and

@@ -142,19 +142,29 @@ test('visual-first sections show one CSS toggle with each change once', () => {
     const fold = (title) => {
       const section = md.split('\n### ').find((part) => part.startsWith(`${title}\n`)) ?? '';
       const toggles = section.match(/<summary>Show the CSS<\/summary>/g) ?? [];
-      assert.equal(toggles.length, 1, title);
+      assert.equal(toggles.length, 1, `${title}: one Show the CSS toggle\n${section}`);
       assert.doesNotMatch(section, /property changes<\/summary>/);
-      return section.split(toggles[0])[1].split('</details>')[0];
+      const rows =
+        section
+          .split(toggles[0])[1]
+          .split('</details>')[0]
+          .match(/^\| `.+$/gm) ?? [];
+      assert.equal(new Set(rows).size, rows.length, `${title}: each CSS row once\n${rows.join('\n')}`);
+      return rows;
     };
-    const [rest, hover] = fold('Details links').split('**While hovered**');
-    for (const table of [rest, hover]) {
-      assert.equal((table.match(/^\| `color` \|/gm) ?? []).length, 1);
-      assert.equal((table.match(/^\| .+\(2 follow `color`\)/gm) ?? []).length, 1);
-    }
-    assert.match(rest, /^\| `border-top-color` \|/m);
+    const once = (rows, pattern) => assert.equal(rows.filter((row) => pattern.test(row)).length, 1, `${pattern}`);
+    // Three identical links: the resting and hover rows appear once, not once per link.
+    const links = fold('Details links');
+    once(links, /^\| `color` \|/);
+    once(links, /^\| `border-top-color` \|/);
+    once(links, /^\| `caret-color` \(follows `color`\) \|/);
+    once(links, /^\| `outline-color` \(follows `color`\) \|/);
+    once(links, /^\| `:hover color` \|/);
+    once(links, /^\| `:hover caret-color` \(follows `color`\) \|/);
+    once(links, /^\| `:hover outline-color` \(follows `color`\) \|/);
     const buttons = fold('Select buttons');
-    assert.equal((buttons.match(/^\| `padding`/gm) ?? []).length, 1);
-    assert.equal((buttons.match(/^\| `background-color`/gm) ?? []).length, 1);
+    once(buttons, /^\| `padding` \|/);
+    once(buttons, /^\| `background-color` \|/);
   } finally {
     rmTmp(fixture.root);
   }
@@ -417,7 +427,7 @@ for (const layout of ['visual-first', 'legacy']) {
       try {
         const result = report({ ...fixture, layout, padBy: 0 });
         const md = fs.readFileSync(result.reportMdPath, 'utf8');
-        const colorRow = /\| `color` \|/g;
+        const colorRow = driven && layout === 'visual-first' ? /\| `:checked color` \|/g : /\| `color` \|/g;
         assert.equal((md.match(colorRow) ?? []).length, 1, md);
         if (driven) {
           assert.match(md, /:checked/);

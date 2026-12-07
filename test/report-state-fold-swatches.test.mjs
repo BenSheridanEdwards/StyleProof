@@ -182,9 +182,10 @@ for (const [name, options] of [
     const section = md.split(/^### Nav link\b/m)[1]?.split(/^### /m)[0] ?? '';
     const sentence = section.split('\n').find((line) => line.includes('text colour')) ?? '';
     assert.match(sentence, /text colour/);
-    const row = new RegExp('^\\| `' + (options.pseudo ? '::before ' : '') + 'border-color`([^|]*)\\|', 'm').exec(
-      section,
-    );
+    const row = new RegExp(
+      '^\\| `' + (options.hover ? ':hover ' : options.pseudo ? '::before ' : '') + 'border-color`([^|]*)\\|',
+      'm',
+    ).exec(section);
     assert.ok(row, section);
     if (options.follows) {
       assert.doesNotMatch(sentence, /border colour/);
