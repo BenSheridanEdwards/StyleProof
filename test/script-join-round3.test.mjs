@@ -312,10 +312,11 @@ test('an anchor for another source on the same original line cannot represent an
   assert.ok(files.find((file) => file.sourceKey === 'app.ts').mixed.some((span) => span.start.line === 1));
 });
 
-// Within the cap the lazy patterns do run, so this keeps a CPU ceiling, but one that only
-// catastrophic (super-linear) backtracking can reach: the cap makes the work bounded, and a
-// ceiling near the measured cost failed under load on hosted runners (#1458).
-test('residual candidates at the naming cap stay far below catastrophic backtracking', () => {
+// Near the cap (126 code units) the lazy patterns do run. This is a coarse CPU ceiling over the
+// whole classifyScriptReach call: it catches a pathological slowdown, not how cost grows, and a
+// regression between 10 and 250 ms passes. The bounded-work proof is the two tests above; the
+// old 10 ms ceiling failed under load on hosted runners (#1458).
+test('residual candidates near the naming cap stay under a coarse CPU ceiling', () => {
   for (const text of ['(a='.repeat(42), '{a='.repeat(42), 'a('.repeat(63)]) {
     const map = capture(text);
     map.scriptReach.scripts[0].files[0].executed = [...text.matchAll(/a/g)].map((token) => [
