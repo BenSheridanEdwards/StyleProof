@@ -20,6 +20,30 @@ import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs
 const NAME = 'styleproof-affected';
 // Room for the changed and untracked file lists of a large repository (the default is 1 MiB).
 const GIT_LIST_BYTES = 256 * 1024 * 1024;
+
+const gitList = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_LIST_BYTES });
+
+/** The paths `git diff --name-status -z` reports as deleted. */
+function deletedPaths(output) {
+  const fields = output.split('\0');
+  const deleted = new Set();
+  for (let i = 0; i < fields.length - 1;) {
+    const status = fields[i++];
+    if (status === 'D') deleted.add(fields[i]);
+    if (status) i += /^[RC]/.test(status) ? 2 : 1;
+  }
+  return deleted;
+}
+
+/** A file removed from the index but still on disk (`git rm --cached`) is listed both as deleted
+ *  and as untracked. When its bytes are the merge base's, no page changed: count it in neither. */
+function unchangedOnDisk(base, deleted, untracked, top) {
+  const same = (f) => {
+    const disk = gitOutput(['hash-object', '--', f], top);
+    return disk !== undefined && disk === gitOutput(['rev-parse', '--verify', '-q', `${base}:${f}`], top);
+  };
+  return new Set(untracked.filter((f) => deleted.has(f) && same(f)));
+}
 const cli = defineCli({
   name: NAME,
   alias: 'affected',
@@ -113,31 +137,24 @@ if (changedFiles.length === 0) {
   const mergeBase = spawnSync('git', ['merge-base', baseRef, 'HEAD'], { cwd: root, encoding: 'utf8' });
   if (mergeBase.status !== 0) usageError(`git merge-base ${baseRef} HEAD failed\n${(mergeBase.stderr || '').trim()}`);
   const base = mergeBase.stdout.trim();
-  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', base], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: GIT_LIST_BYTES,
-  });
-  if (diff.status !== 0) incomplete = 'the changed files could not be listed';
-  const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', ':/'], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: GIT_LIST_BYTES,
-  });
-  if (untracked.status !== 0) incomplete ??= 'the untracked files could not be listed';
-  // An untracked file counts when its kind can change a page (code, a stylesheet, a design
-  // config). Other new files, such as this command's own redirected output (`> verdict.json`) or
-  // a surfaces map generated in CI, cannot change a page unless changed code imports them.
-  // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
-  changedFiles = incomplete
-    ? []
-    : [
-        ...changedPathsFromNameStatus(diff.stdout),
-        ...untracked.stdout.split('\0').filter((f) => f && isRenderInput(f)),
-      ];
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
+  if (!toplevel) incomplete = 'the repository top could not be found';
+  const diff = gitList(['diff', '--no-relative', '--name-status', '-z', base], root);
+  if (diff.status !== 0) incomplete ??= 'the changed files could not be listed';
+  // From the repository top with no pathspec, so a setting such as GIT_LITERAL_PATHSPECS cannot narrow it.
+  const untracked = toplevel && gitList(['ls-files', '--others', '--exclude-standard', '-z'], toplevel);
+  if (untracked?.status !== 0) incomplete ??= 'the untracked files could not be listed';
+  // An untracked file counts when its kind can change a page (code, a stylesheet, a design
+  // config). Other new files, such as this command's own redirected output (`> verdict.json`),
+  // cannot change a page unless changed code imports them.
+  // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
+  if (!incomplete) {
+    const newFiles = untracked.stdout.split('\0').filter((f) => f && isRenderInput(f));
+    const same = unchangedOnDisk(base, deletedPaths(diff.stdout), newFiles, toplevel);
+    changedFiles = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
+  }
   const realpath = (p) => {
     try {
       return fs.realpathSync(p);
@@ -165,7 +182,8 @@ const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
 const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
 // Otherwise name a changed file the graph does not list: the planner cannot place it.
-const listed = new Set(files.map(canonicalPath));
+// The planner places dependency targets too, so a target is listed even without its own module.
+const listed = new Set([...files, ...graph.map((e) => e.to)].filter(Boolean).map(canonicalPath));
 const unlisted = result === 'all' ? changedFiles.find((f) => !listed.has(canonicalPath(f))) : undefined;
 const reason =
   incomplete ||

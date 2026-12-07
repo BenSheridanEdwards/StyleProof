@@ -577,6 +577,49 @@ test('styleproof-affected: an untracked code file outside the graph forces all a
   });
 });
 
+test('styleproof-affected: --base lists untracked files whatever the pathspec settings', () => {
+  withBaseRepo('styleproof-affected-literal-', ({ repo }) => {
+    fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' } },
+    );
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).changed, ['src/scratch.ts']);
+  });
+});
+
+test('styleproof-affected: a file only removed from the index, unchanged on disk, changes nothing', () => {
+  withBaseRepo('styleproof-affected-rm-cached-', ({ git, verdict }) => {
+    git('rm', '-q', '--cached', 'src/components/Hero.module.css');
+    const res = verdict();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(res.changed, []);
+    assert.deepEqual(res.recapture, []);
+  });
+});
+
+test('styleproof-affected: the reason names the unlisted file, not a listed dependency target', () => {
+  withBaseRepo('styleproof-affected-target-', ({ repo, git, verdict }) => {
+    // Home imports palette.json, which the graph lists only as a dependency target.
+    const graphFile = path.join(repo, 'graph.depcruise.json');
+    const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Home.tsx')
+      .dependencies.push({ resolved: 'src/palette.json', dynamic: false });
+    fs.writeFileSync(graphFile, JSON.stringify(graph));
+    fs.writeFileSync(path.join(repo, 'src/palette.json'), '{"brand":"red"}\n');
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.changed, ['src/palette.json', 'src/scratch.ts']);
+    assert.match(res.reason, /^src\/scratch\.ts is not in the dependency graph$/);
+  });
+});
+
 test(
   'styleproof-affected: --base fails closed when only the untracked listing fails',
   { skip: process.platform === 'win32' },
