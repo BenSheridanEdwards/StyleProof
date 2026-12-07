@@ -93,6 +93,12 @@ breaks. Ordered by what a user meets first.
 - [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the release commit.
 - [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording, after 10.0.0.
 - [Issue #1319](https://github.com/BenSheridanEdwards/StyleProof/issues/1319): GitHub ignores `.gitattributes` `merge=union` for `CHANGELOG.md`.
+- Docs pass after 10.0.0 work settles: selective remap's `git diff --no-relative` needs Git 2.28 or later, so
+  say the minimum Git version where the docs list requirements (from the #1430 review).
+- Decide whether the Where map should be drawn for a single changed element with no before/after pair, as
+  it now is for a group with no pair (from the #1440 review); record the answer on #1470 or a new issue.
+- [Issue #1471](https://github.com/BenSheridanEdwards/StyleProof/issues/1471): the PR comment drops a
+  paragraph after an unfinished image label (reproduces on main; not blocking).
 
 ## In progress
 
