@@ -658,6 +658,51 @@ test('styleproof-affected: a changed surfaces map forces all even when a page im
   });
 });
 
+test('styleproof-affected: a repointed surfaces symlink forces all', { skip: process.platform === 'win32' }, () => {
+  withBaseRepo('styleproof-affected-map-link-', ({ repo, git, verdict }) => {
+    // surfaces.json is a tracked symlink, and Pricing imports it.
+    const map = path.join(repo, 'surfaces.json');
+    fs.writeFileSync(path.join(repo, 'a.json'), fs.readFileSync(map));
+    fs.writeFileSync(path.join(repo, 'b.json'), JSON.stringify({ ...SURFACES, home: SURFACES.dashboard }));
+    fs.rmSync(map);
+    fs.symlinkSync('a.json', map);
+    const graphFile = path.join(repo, 'graph.depcruise.json');
+    const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Pricing.tsx')
+      .dependencies.push({ resolved: 'surfaces.json', dynamic: false });
+    graph.modules.push({ source: 'surfaces.json', dependencies: [] });
+    fs.writeFileSync(graphFile, JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    // Repoint the link: only the link changes, and Git lists it by its own name.
+    fs.rmSync(map);
+    fs.symlinkSync('b.json', map);
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.reuse, []);
+    assert.match(res.reason, /surfaces\.json changed/);
+  });
+});
+
+test(
+  'styleproof-affected: an index-only removal of a file with a tab in its name changes nothing',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-tab-name-', ({ repo, git, verdict }) => {
+      fs.writeFileSync(path.join(repo, 'src/odd\tname.module.css'), '.a { color: red; }\n');
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      git('rm', '-q', '--cached', 'src/odd\tname.module.css');
+      const res = verdict();
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(res.changed, []);
+    });
+  },
+);
+
 test('styleproof-affected: the reason names the unlisted file, not a listed dependency target', () => {
   withBaseRepo('styleproof-affected-target-', ({ repo, git, verdict }) => {
     // Home imports palette.json, which the graph lists only as a dependency target.

@@ -42,7 +42,11 @@ function baseEntry(base, file, top) {
     encoding: 'utf8',
     env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' },
   });
-  const [meta = '', name] = (r.status === 0 ? r.stdout : '').split('\0')[0].split('\t');
+  // A file name may itself hold a tab: the record splits at its first one only.
+  const record = (r.status === 0 ? r.stdout : '').split('\0')[0];
+  const tab = record.indexOf('\t');
+  const meta = tab < 0 ? '' : record.slice(0, tab);
+  const name = tab < 0 ? undefined : record.slice(tab + 1);
   const [mode, , oid] = meta.split(' ');
   return name === file ? { mode, oid } : undefined;
 }
@@ -69,6 +73,15 @@ function unchangedOnDisk(base, deleted, untracked, top) {
 function fromTop(top, root, file, realpath) {
   return path
     .relative(top, realpath(path.resolve(root, file)))
+    .split(path.sep)
+    .join('/');
+}
+
+/** `file` as Git names it from the top when `file` is itself a symlink: its folder resolved, not it. */
+function linkFromTop(top, root, file, realpath) {
+  const at = path.resolve(root, file);
+  return path
+    .relative(top, path.join(realpath(path.dirname(at)), path.basename(at)))
     .split(path.sep)
     .join('/');
 }
@@ -200,8 +213,11 @@ if (changedFiles.length === 0) {
   const graphFile = fromTop(top, root, graphPath, realpath);
   changedFiles = changedFiles.filter((f) => f !== graphFile);
   // A changed surfaces map may point a key at a different page, whatever imports the map.
-  const surfacesFile = opts.surfaces && fromTop(top, root, opts.surfaces, realpath);
-  if (surfacesFile && changedFiles.includes(surfacesFile)) {
+  // Both the path given and, for a symlink, the file it points to: either can be the one Git lists.
+  const surfacesFiles = opts.surfaces
+    ? [fromTop(top, root, opts.surfaces, realpath), linkFromTop(top, root, opts.surfaces, realpath)]
+    : [];
+  if (surfacesFiles.some((f) => changedFiles.includes(f))) {
     incomplete ??= `${opts.surfaces} changed, so a capture key may name a different page`;
   }
   if (toplevel) {
