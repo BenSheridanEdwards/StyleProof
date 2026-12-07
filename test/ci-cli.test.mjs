@@ -545,6 +545,7 @@ test(
         `#!/bin/sh
 if [ "$1" = "install" ]; then exit 0; fi
 git rev-parse HEAD >> "$STYLEPROOF_TEST_CAPTURE_LOG"
+env | grep -Ei '^STYLEPROOF_(ONLY_SURFACES|REUSE_FROM)=' > "$STYLEPROOF_TEST_CAPTURE_LOG.$STYLEMAP_DIR"
 mkdir -p "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR"
 printf '{}' > "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/home@900.json"
 `,
@@ -573,8 +574,20 @@ exit 0
         STYLEPROOF_TEST_PLAYWRIGHT_SHIM: playwrightShim,
       };
       const coldOutput = path.join(root, 'cold-output');
-      const cold = runCi(args, { ...sharedEnv, GITHUB_OUTPUT: coldOutput }, repo);
+      const cold = runCi(
+        args,
+        {
+          ...sharedEnv,
+          GITHUB_OUTPUT: coldOutput,
+          STYLEPROOF_ONLY_SURFACES: 'home',
+          StyleProof_Reuse_From: path.join(root, 'inherited-maps'),
+        },
+        repo,
+      );
       assert.equal(cold.status, 0, cold.stderr + cold.stdout);
+      for (const side of ['base', 'head']) {
+        assert.equal(fs.readFileSync(`${captureLog}.${side}`, 'utf8'), '', `${side} capture inherited filters`);
+      }
       const coldBefore = readMapManifest(path.join(mapRoot, 'base'));
       const coldAfter = readMapManifest(path.join(mapRoot, 'head'));
       assert.notEqual(coldBefore.lockfileHash, coldAfter.lockfileHash, 'the original lockfile hashes remain evidence');

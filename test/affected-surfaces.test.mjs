@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { affectedSurfaces, classifyStyleChange, explainAffectedSurfaces } from '../dist/affected-surfaces.js';
+import { spawnSync } from 'node:child_process';
+import {
+  affectedSurfaces,
+  changedPathsFromNameStatus,
+  classifyStyleChange,
+  describeUnboundedStyleChange,
+  explainAffectedSurfaces,
+  isCssModule,
+} from '../dist/affected-surfaces.js';
 
 // ---------------------------------------------------------------------------
 // classifyStyleChange: sound global-vs-local verdict across styling systems.
@@ -16,48 +24,53 @@ test('classify: vanilla stylesheet that only LOOKS local is still global (unscop
   // A `.btn` rule in a plain .css applies document-wide — the import graph can't bound it.
   assert.equal(classifyStyleChange('legacy.css', read('.btn{padding:8px}\n.card{border:1px}')), 'all');
 });
-test('classify: CSS Module with only class selectors is scoped', () => {
-  assert.equal(classifyStyleChange('Button.module.css', read('.btn{padding:8px}')), 'scope');
+for (const extension of ['css', 'scss', 'sass', 'less', 'styl']) {
+  test(`classify: a local-only .module.${extension} re-captures every surface`, () => {
+    const css = extension === 'sass' || extension === 'styl' ? '.card\n  color: red' : '.card { color: red }';
+    assert.equal(classifyStyleChange(`Card.module.${extension}`, read(css)), 'all');
+  });
+}
+test('isCssModule: a .module. file name with any non-code extension, in any case', () => {
+  for (const file of ['Card.module.css', 'src/a/Card.MODULE.SCSS', 'x.module.pcss', 'a.module.b.module.less'])
+    assert.equal(isCssModule(file), true, file);
+  for (const file of [
+    'Card.module.ts',
+    'Card.module.JSX',
+    'x.module.json',
+    'Card.module.',
+    'styles.module/index.ts',
+    'Card.css',
+  ])
+    assert.equal(isCssModule(file), false, file);
 });
-test('classify: CSS Module with :global escapes its scope', () => {
-  assert.equal(classifyStyleChange('Themed.module.css', read(':global(.brand){color:red}\n.btn{padding:8px}')), 'all');
+// The old pattern retried from every `.module.` start: about 7 s at 40,000 repeats and minutes
+// at 200,000. The linear search takes under a millisecond. The check runs in a child process
+// that is killed after 5 s, because a synchronous backtrack would block a test-runner timeout.
+test('isCssModule: a name made of repeated .module. parts gets an answer, not a regex backtrack', () => {
+  const script = `
+    const { isCssModule } = await import(${JSON.stringify(new URL('../dist/affected-surfaces.js', import.meta.url).href)});
+    const name = '.module.'.repeat(200_000);
+    console.log(JSON.stringify([isCssModule(name + 'ts'), isCssModule(name + '/'), isCssModule(name + 'css')]));
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.signal, null, 'the name check did not finish within 5 s');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [false, false, true]);
 });
-test('classify: CSS Module containing :root is global despite the .module extension', () => {
-  assert.equal(classifyStyleChange('Tokens.module.css', read(':root{--brand:#00f}\n.btn{padding:8px}')), 'all');
-});
-test('classify: nested and selector-list global elements escape a CSS Module', () => {
-  assert.equal(
-    classifyStyleChange('Theme.module.css', read('@media (min-width: 900px) { body.dark, .local { color: red } }')),
-    'all',
-  );
-  assert.equal(classifyStyleChange('Theme.module.css', read('.local, :where(BODY) { color: red }')), 'all');
-});
-test('classify: a comment or `;` statement before a global rule cannot hide it in a CSS Module', () => {
-  for (const [file, src] of [
-    ['Card.module.css', '.card{}\n/* tokens */\n:root{--b:red}'],
-    ['Card.module.css', '/* reset */\n*{box-sizing:border-box}'],
-    ['Card.module.css', '@charset "utf-8";\n:root{}'],
-    ['Card.module.css', '@layer components;\nhtml{}'],
-    ['Card.module.scss', '.card{}\n// tokens\n:root{}'],
-    ['Card.module.css', '/* reset */ body/* note */ { color:red }'],
-    ['Card.module.css', 'html/**/.dark{}'],
-    ['Card.module.css', '*/* x */{}'],
-    ['Card.module.scss', '.card{}\nbody// note\n{}'],
-  ]) {
-    assert.equal(classifyStyleChange(file, read(src)), 'all', src);
-  }
-  // Guard against over-widening: comments around class-only rules stay scoped.
-  assert.equal(
-    classifyStyleChange('Card.module.scss', read('/**\n * Card\n */\n.card{}\n// title\n.title{}')),
-    'scope',
-  );
-  assert.equal(
-    classifyStyleChange('Card.module.css', read('.card{}\n/* a, b; */\n.title{ color: red; /* x, */ }')),
-    'scope',
-  );
-});
-test('classify: CSS Module using `composes … from` pulls in outside scope', () => {
-  assert.equal(classifyStyleChange('Btn.module.css', read('.btn{composes: base from "./shared.css"}')), 'all');
+test('changedPathsFromNameStatus: a renamed stylesheet lists both paths; a copy lists only its destination', () => {
+  const record = (...fields) => `${fields.join('\0')}\0`;
+  assert.deepEqual(changedPathsFromNameStatus(record('R100', 'Card.module.css', 'Tile.module.css')), [
+    'Card.module.css',
+    'Tile.module.css',
+  ]);
+  assert.deepEqual(changedPathsFromNameStatus(record('C100', 'Card.module.css', 'Card.ts')), ['Card.ts']);
+  assert.deepEqual(changedPathsFromNameStatus(record('R090', 'Card.ts', 'Tile.ts', 'M', 'a b.css')), [
+    'Tile.ts',
+    'a b.css',
+  ]);
 });
 test('classify: colocated CSS-in-JS component is scoped', () => {
   assert.equal(
@@ -109,39 +122,6 @@ test('classify: a design-system config cascades everywhere', () => {
 });
 test('classify: a Sass partial (non-module) is global', () => {
   assert.equal(classifyStyleChange('_tokens.scss', read('$brand:#00f;')), 'all');
-});
-test('classify: a scoped Sass module is local', () => {
-  assert.equal(classifyStyleChange('Button.module.scss', read('.btn{padding:8px}')), 'scope');
-});
-test('classify: a Sass module with @use pulls in a partial → global (fail closed)', () => {
-  // @use/@forward loads another partial (and any global rules it carries) that
-  // dependency-cruiser's JS import graph can't bound. Sound over-approximation → all.
-  assert.equal(classifyStyleChange('Button.module.scss', read("@use './globals';\n.btn{padding:8px}")), 'all');
-});
-test('classify: a Sass module with @forward re-exports another partial → global', () => {
-  assert.equal(classifyStyleChange('Button.module.sass', read("@forward 'tokens'\n.btn\n  padding: 8px")), 'all');
-});
-test('classify: a Sass module with @import "partial" pulls in a partial → global (fail closed)', () => {
-  // Legacy Sass `@import "vars"` merges the partial's members (possibly global
-  // rules) into this module exactly like `@use` — the JS import graph can't bound
-  // it. The old classifier omitted `@import` and wrongly returned 'scope'.
-  assert.equal(classifyStyleChange('Card.module.scss', read('@import "vars";\n.card{border:1px}')), 'all');
-});
-test('classify: a Sass module with a plain-CSS @import url(...) also escapes → global', () => {
-  // A CSS `@import url(x.css)` composes an external sheet whose selectors are NOT
-  // hashed into this module's per-file scope, so it escapes the module too → 'all'.
-  // Uniform rule: ANY @import in a CSS-module Sass file fails closed.
-  assert.equal(classifyStyleChange('Card.module.scss', read('@import url("theme.css");\n.card{border:1px}')), 'all');
-});
-test('classify: a plain .module.css with a CSS @import escapes its module scope → global', () => {
-  // Same reasoning applies to a non-Sass CSS module: an @import-ed sheet is not
-  // hashed, so it escapes. Only ever widens toward 'all'.
-  assert.equal(classifyStyleChange('Card.module.css', read('@import "reset.css";\n.card{border:1px}')), 'all');
-});
-test('classify: a plain .module.scss WITHOUT any load stays scoped', () => {
-  // Guard against over-widening: a module with only class selectors and no load
-  // directive is still provably scoped.
-  assert.equal(classifyStyleChange('Card.module.scss', read('.card{border:1px}\n.title{font-weight:600}')), 'scope');
 });
 test('classify: an unreadable file fails closed to global', () => {
   assert.equal(
@@ -237,16 +217,86 @@ test('a string-literal lazy component → its lazy importer (edge kept by the gr
 test('a component reachable ONLY via a computed import fails closed without a resolved importer', () => {
   assert.equal(run(['src/components/Widget.tsx']), 'all');
 });
-test('a scoped CSS-module change follows its component, staying selective', () => {
-  assert.deepEqual(sorted(run(['src/components/PriceTable.module.css'])), ['dashboard', 'pricing']);
+test('a local-only CSS Module re-captures every surface through affectedSurfaces', () => {
+  assert.equal(run(['src/components/PriceTable.module.css']), 'all');
 });
-test('a nested global selector in a CSS Module forces every surface to re-capture', () => {
+for (const extension of ['pcss', 'postcss', 'sss', 'stylus']) {
+  test(`a resolved .module.${extension} change re-captures every surface`, () => {
+    const base = fixture();
+    const rename = (f) => f.replace('PriceTable.module.css', `PriceTable.module.${extension}`);
+    const changed = `src/components/PriceTable.module.${extension}`;
+    const verdict = affectedSurfaces({
+      ...base,
+      changedFiles: [changed],
+      files: base.files.map(rename),
+      graph: base.graph.map((e) => ({ ...e, from: rename(e.from), to: rename(e.to) })),
+      readFile: (p) => (p === changed ? '.tbl{border:1px}' : base.readFile(p)),
+    });
+    assert.equal(verdict, 'all');
+  });
+}
+for (const extension of ['CSS', 'Module.Scss', 'vanilla', 'css.liquid']) {
+  test(`a resolved .module.${extension} change re-captures every surface (any case, any loader suffix)`, () => {
+    const base = fixture();
+    const target = extension === 'Module.Scss' ? 'PriceTable.Module.Scss' : `PriceTable.module.${extension}`;
+    const rename = (f) => f.replace('PriceTable.module.css', target);
+    const changed = `src/components/${target}`;
+    const verdict = affectedSurfaces({
+      ...base,
+      changedFiles: [changed],
+      files: base.files.map(rename),
+      graph: base.graph.map((e) => ({ ...e, from: rename(e.from), to: rename(e.to) })),
+      readFile: (p) => (p === changed ? '.tbl{border:1px}' : base.readFile(p)),
+    });
+    assert.equal(verdict, 'all');
+  });
+}
+test('one iterator passed as both files and changedFiles still re-captures every surface', () => {
+  const base = fixture();
+  const shared = base.files.values();
+  assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles: shared }), 'all');
+});
+test('a lazy view of files passed as changedFiles still re-captures every surface', () => {
+  const base = fixture();
+  const shared = base.files.values();
+  const changedFiles = shared.filter((p) => p === 'src/components/PriceTable.module.css');
+  assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles }), 'all');
+});
+test('a lazy view of files as changedFiles keeps every file for the dynamic-import scan', () => {
   const f = fixture();
   f.readFile = (p) =>
-    p === 'src/components/PriceTable.module.css'
-      ? '@media (min-width: 900px) { body { color: red } .tbl { border: 1px } }'
-      : fixture().readFile(p);
-  assert.equal(affectedSurfaces({ ...f, changedFiles: ['src/components/PriceTable.module.css'] }), 'all');
+    p === 'src/pages/Dashboard.tsx' ? 'const which=pick;\nconst D=lazy(()=>import(which));' : fixture().readFile(p);
+  const shared = f.files.values();
+  const changedFiles = shared.filter((p) => p === 'src/widgets/Isolated.tsx');
+  assert.equal(affectedSurfaces({ ...f, files: shared, changedFiles }), 'all');
+});
+test('a change iterator that also reads the files iterator re-captures every surface', () => {
+  const base = fixture();
+  const shared = base.files.values();
+  function* changedFiles() {
+    for (const p of shared) if (p.endsWith('.module.css')) yield p;
+    yield 'src/pages/Home.tsx';
+  }
+  assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles: changedFiles() }), 'all');
+});
+test('an iterable without next that shares the files cursor re-captures every surface', () => {
+  const base = fixture();
+  const files = base.files.values();
+  const changedFiles = {
+    [Symbol.iterator]() {
+      return files.filter((file) => file.endsWith('.module.css'));
+    },
+  };
+  assert.equal(affectedSurfaces({ ...base, files, changedFiles }), 'all');
+});
+test('a .module.ts code file stays selective (it is not a CSS Module)', () => {
+  assert.equal(
+    classifyStyleChange('src/components/Card.module.ts', () => 'export const x = 1;'),
+    'scope',
+  );
+});
+test('a one-shot changedFiles iterable is read once and still re-captures every surface', () => {
+  assert.equal(run(['src/components/PriceTable.module.css'].values()), 'all');
 });
 test('a vanilla component stylesheet forces a full re-capture', () => {
   assert.equal(run(['src/components/Header.css']), 'all');
@@ -531,11 +581,6 @@ test('affectedSurfaces roots a computed import() at the last / of its prefix, fo
     ['dashboard', 'pricing'],
     'the same prefix with an extension suffix',
   );
-  assert.deepEqual(
-    sorted(run('const T = await import(`../themes/${t}.module.css`);', 'src/themes/dark.module.css')),
-    ['dashboard', 'pricing'],
-    'a stylesheet target',
-  );
 });
 
 test('an asset placed only by a computed import() fails closed; one with a static importer also gets the context importer', () => {
@@ -643,15 +688,15 @@ test('context recovery widens a resolved dependency even when its static importe
   const sources = {
     'src/pages/Home.tsx': 'const Theme = import(`../themes/card-${name}`);',
     'src/pages/Settings.tsx': 'export default function Settings(){return null}',
-    'src/themes/card-dark.module.css': '.card { color: red; }',
-    'src/themes/Orphan.tsx': 'import "./card-dark.module.css";',
+    'src/themes/card-dark.tsx': 'export const color = "red";',
+    'src/themes/Orphan.tsx': 'import "./card-dark.tsx";',
   };
   assert.deepEqual(
     sorted(
       affectedSurfaces({
-        changedFiles: ['src/themes/card-dark.module.css'],
+        changedFiles: ['src/themes/card-dark.tsx'],
         surfaces: { home: 'src/pages/Home.tsx', settings: 'src/pages/Settings.tsx' },
-        graph: [{ from: 'src/themes/Orphan.tsx', to: 'src/themes/card-dark.module.css' }],
+        graph: [{ from: 'src/themes/Orphan.tsx', to: 'src/themes/card-dark.tsx' }],
         files: Object.keys(sources),
         readFile: (p) => sources[p],
       }),
@@ -659,4 +704,13 @@ test('context recovery widens a resolved dependency even when its static importe
     ['home'],
     'the resolved graph selects no surface; context recovery adds the home surface',
   );
+});
+
+test('describeUnboundedStyleChange keeps a file name with a line break on one line', () => {
+  for (const separator of ['\n', '\r', '\u0085', '\u2028', '\u2029']) {
+    const reason = describeUnboundedStyleChange(`src/a${separator}styleproof: all clear.module.css`);
+    assert.doesNotMatch(reason, /[\n\r\u0085\u2028\u2029]/u, JSON.stringify(separator));
+    const code = separator.charCodeAt(0).toString(16).padStart(4, '0');
+    assert.ok(reason.startsWith(`src/a\\u${code}styleproof: all clear.module.css is treated as a CSS Module`), reason);
+  }
 });

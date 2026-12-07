@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +12,8 @@ import {
   resolveSelectiveRemapOptIn,
   scopedBaseAuthoringKeys,
   selectiveCaptureEnv,
+  headCaptureEnv,
+  withoutCaptureFilters,
   surfaceKeyFromArtifactName,
   surfaceMatchesOnlySet,
   tryComputeAffectedVerdict,
@@ -20,6 +23,58 @@ import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 import { STATE_LAYER_NAMES } from '../dist/capture/forced-states.js';
 
 const ALL = ['dashboard', 'home', 'pricing'];
+
+test('CI capture plan re-captures all surfaces for a local-only CSS Module edit', () => {
+  const root = mkTmp();
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const file = 'Card.module.css';
+  const surfaces = { Home: 'Home.tsx', About: 'About.tsx' };
+  const write = (name, content) => fs.writeFileSync(path.join(root, name), content);
+  const commit = () => {
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+    return git('rev-parse', 'HEAD');
+  };
+  try {
+    git('init', '-q');
+    write('Home.tsx', '');
+    write('About.tsx', '');
+    write(
+      'graph.json',
+      JSON.stringify({
+        modules: [
+          { source: 'Home.tsx', dependencies: [{ resolved: file }] },
+          { source: 'About.tsx' },
+          { source: file },
+        ],
+      }),
+    );
+    write(file, '.card { color: blue }');
+    const baseSha = commit();
+    write(file, '.card { color: red }');
+    const headSha = commit();
+    const { verdict, reason } = tryComputeAffectedVerdict({
+      root,
+      baseSha,
+      headSha,
+      configDir: root,
+      affected: { graph: 'graph.json', surfaces },
+    });
+    const log = formatSelectiveRemapPlan(
+      decideSelectiveRemap({
+        verdict,
+        verdictReason: reason,
+        optIn: true,
+        basePresent: true,
+        allSurfaces: Object.keys(surfaces),
+      }),
+    );
+    assert.match(log, /re-capture all 2/);
+    assert.match(log, /Card\.module\.css is treated as a CSS Module/);
+  } finally {
+    rmTmp(root);
+  }
+});
 
 // ── resolveSelectiveRemapOptIn ───────────────────────────────────────────────
 
@@ -367,6 +422,42 @@ test('selectiveCaptureEnv: full mode yields no capture env overrides', () => {
     selectiveCaptureEnv({ mode: 'full', optIn: false, recapture: ALL, reuse: [], reason: 'opt-in off' }, '/tmp/base'),
     {},
   );
+});
+
+test('headCaptureEnv: a full plan drops a capture filter inherited from the caller', () => {
+  const inherited = { PATH: '/bin', STYLEPROOF_ONLY_SURFACES: 'home', STYLEPROOF_REUSE_FROM: '/old/base' };
+  const env = headCaptureEnv(
+    inherited,
+    { mode: 'full', optIn: true, recapture: ALL, reuse: [], reason: 'a CSS Module changed' },
+    '/maps/base',
+  );
+  assert.deepEqual(env, { PATH: '/bin' });
+  assert.equal(inherited.STYLEPROOF_ONLY_SURFACES, 'home', 'the caller env is not mutated');
+});
+
+test('withoutCaptureFilters: drops the filters in any letter case (Windows env is case-insensitive)', () => {
+  assert.deepEqual(
+    withoutCaptureFilters({ Path: 'C:\\bin', Styleproof_Only_Surfaces: 'home', styleproof_reuse_from: '/old/base' }),
+    { Path: 'C:\\bin' },
+  );
+});
+
+test('headCaptureEnv: a full plan drops mixed-case inherited filters', () => {
+  const env = headCaptureEnv(
+    { PATH: '/bin', Styleproof_Only_Surfaces: 'home', Styleproof_Reuse_From: '/old/base' },
+    { mode: 'full', optIn: true, recapture: ALL, reuse: [], reason: 'a CSS Module changed' },
+    '/maps/base',
+  );
+  assert.deepEqual(env, { PATH: '/bin' });
+});
+
+test('headCaptureEnv: a selective plan replaces an inherited capture filter', () => {
+  const env = headCaptureEnv(
+    { PATH: '/bin', STYLEPROOF_ONLY_SURFACES: 'home', STYLEPROOF_REUSE_FROM: '/old/base' },
+    { mode: 'selective', optIn: true, recapture: ['dashboard'], reuse: ['home', 'pricing'], reason: '' },
+    '/maps/base',
+  );
+  assert.deepEqual(env, { PATH: '/bin', STYLEPROOF_ONLY_SURFACES: 'dashboard', STYLEPROOF_REUSE_FROM: '/maps/base' });
 });
 
 test('selectiveCaptureEnv: selective mode sets ONLY_SURFACES and REUSE_FROM', () => {
