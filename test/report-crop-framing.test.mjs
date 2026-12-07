@@ -27,7 +27,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
           ? 'h2'
           : 'article';
   const member = (index) =>
-    `body > ${['opacity', 'clipped', 'scroller', 'fixed'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
+    `body > ${['opacity', 'clipped', 'scroller', 'expanded', 'fixed'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
   const map = (red, boxes) =>
     makeMap({
       states: variant?.startsWith('hover')
@@ -49,8 +49,14 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         ...(['clipped', 'fixed'].includes(variant)
           ? { 'body > div:nth-child(1)': { rect: [0, 0, 320, 50], style: { 'overflow-y': 'hidden' } } }
           : {}),
-        ...(variant === 'scroller'
-          ? { 'body > div:nth-child(1)': { rect: [0, 0, 100, 200], style: { 'overflow-x': 'auto' } } }
+        ...(['scroller', 'expanded'].includes(variant)
+          ? {
+              'body > div:nth-child(1)': {
+                rect: [0, 0, 100, 200],
+                screenshotRect: variant === 'expanded' ? [0, 0, 100, 200] : undefined,
+                style: { 'overflow-x': 'auto' },
+              },
+            }
           : {}),
         ...(variant === 'context' ? { 'body > article:nth-child(1)': { rect: [0, 50, 320, 420] } } : {}),
         ...Object.fromEntries(
@@ -88,10 +94,16 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       },
     });
   const screenshot = (red, boxes, forced = false) => {
-    const png = PNG.sync.read(solidPng(320, ['hover-fit', 'fixed'].includes(variant) ? 160 : 5200));
+    const [width, height] =
+      forced && variant === 'hover-unequal'
+        ? red === 30
+          ? [320, 1500]
+          : [1200, 500]
+        : [320, ['hover-fit', 'fixed'].includes(variant) ? 160 : 5200];
+    const png = PNG.sync.read(solidPng(width, height));
     for (const [index, [x, y, width, height]] of boxes.entries()) {
       if (
-        ((hiddenFirst || ['opacity', 'clipped', 'scroller'].includes(variant)) && index === 0) ||
+        ((hiddenFirst || ['opacity', 'clipped', 'scroller', 'expanded'].includes(variant)) && index === 0) ||
         (variant === 'removed' && red === 150) ||
         x >= png.width
       )
@@ -113,16 +125,31 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     t,
     'shop@320',
     [map(30, beforeBoxes), map(150, afterBoxes)],
-    [screenshot(30, beforeBoxes), screenshot(150, afterBoxes)],
+    [variant === 'missing-before' ? undefined : screenshot(30, beforeBoxes), screenshot(150, afterBoxes)],
   );
   if (variant?.startsWith('hover')) {
     for (const [dir, red, boxes] of [
       [fixture.beforeDir, 30, beforeBoxes],
       [fixture.afterDir, 150, afterBoxes],
     ]) {
+      if (variant === 'hover-map') {
+        fs.writeFileSync(
+          path.join(dir, 'shop@320.hover.json'),
+          JSON.stringify(
+            map(
+              red,
+              boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
+            ),
+          ),
+        );
+      }
       fs.writeFileSync(
         path.join(dir, 'shop@320.hover.png'),
-        screenshot(red, variant === 'hover-fit' ? boxes : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]), true),
+        screenshot(
+          red,
+          ['hover-fit', 'hover-unequal'].includes(variant) ? boxes : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
+          true,
+        ),
       );
     }
   }
@@ -136,9 +163,9 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       (value, index) =>
         index % 4 === 0 &&
         value === red &&
-        (variant === 'hover-fit' ||
+        (['hover-fit', 'hover-unequal'].includes(variant) ||
           crop.data[index + 1] ===
-            Number(hiddenFirst || ['opacity', 'clipped', 'scroller', 'offscreen'].includes(variant))),
+            Number(hiddenFirst || ['opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(variant))),
     ).length;
   };
   return {
@@ -231,6 +258,17 @@ test('the first crop skips a card outside a horizontal scrollport', (t) => {
   assert.deepEqual(groupedReport(t, boxes, boxes, { variant: 'scroller' }).counts, [800, 800]);
 });
 
+test('an expanded capture skips a member whose pixels remain unchanged', (t) => {
+  const boxes = [
+    [210, 80, 20, 40],
+    [24, 1800, 20, 40],
+    [24, 3600, 20, 40],
+  ];
+  const report = groupedReport(t, boxes, boxes, { variant: 'expanded' });
+  assert.deepEqual(report.counts, [800, 800]);
+  assert.match(report.section, /Showing the first visible card/);
+});
+
 test('a viewport-fixed button stays visible outside an overflow ancestor', (t) => {
   const boxes = [[24, 100, 80, 30]];
   assert.deepEqual(groupedReport(t, boxes, boxes, { variant: 'fixed' }).counts, [2400, 2400]);
@@ -244,11 +282,26 @@ test('a grouped hover pair shows both changed buttons when the whole page fits',
   assert.deepEqual(groupedReport(t, boxes, boxes, { variant: 'hover-fit' }).counts, [4800, 4800]);
 });
 
-test('a group wholly outside the canvas explains why it has no crop', (t) => {
+test('unequal hover screenshots still show both changed buttons', (t) => {
+  const boxes = [
+    [24, 30, 80, 30],
+    [24, 100, 80, 30],
+  ];
+  assert.deepEqual(groupedReport(t, boxes, boxes, { variant: 'hover-unequal' }).counts, [4800, 4800]);
+});
+
+test('a grouped section maps known head locations without a screenshot pair', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'missing-before' });
+  assert.deepEqual(report.images, {});
+  assert.deepEqual(report.boxes, tallGroup);
+});
+
+test('a group outside the canvas keeps the baseline crop without a visibility claim', (t) => {
   const boxes = tallGroup.map(([, y, w, h]) => [400, y, w, h]);
   const report = groupedReport(t, boxes, boxes);
-  assert.match(report.section, /before\/after crop would be misleading/);
-  assert.doesNotMatch(report.section, /alt="Before:/);
+  assert.deepEqual(report.counts, [0, 0]);
+  assert.match(report.section, /alt="Before: the first card"/);
+  assert.doesNotMatch(report.section, /Showing the first visible/);
 });
 
 test('a hidden member keeps its known location on the Where map', (t) => {
@@ -262,16 +315,23 @@ test('a group that fits retains its enclosing card frame', (t) => {
   assert.deepEqual(report.size, { w: 320, h: 444 });
 });
 
-test('a nearby changing badge cannot stand in for moved hovered buttons', (t) => {
-  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-neighbor' });
-  assert.deepEqual(report.images, {});
+test('a grouped hover crop uses the locations from the hover capture', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-map' });
+  assert.deepEqual(report.counts, [4000, 4000]);
+  assert.match(report.markdown, /Showing the first visible button/);
 });
 
-test('a moved grouped hover change explains the missing evidence and maps resting locations', (t) => {
+test('a nearby changing badge cannot stand in for moved hovered buttons', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-neighbor' });
+  assert.ok(report.images.after);
+  assert.doesNotMatch(report.markdown, /Showing the first visible/);
+});
+
+test('a moved grouped hover change without state geometry keeps the baseline crop and Where map', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover' });
-  assert.match(report.markdown, /could not locate the :hover change/);
+  assert.doesNotMatch(report.markdown, /Showing the first visible/);
   assert.deepEqual(report.boxes, tallGroup);
-  assert.doesNotMatch(report.markdown, /alt="Before:.*in :hover/);
+  assert.match(report.markdown, /alt="Before:.*in :hover/);
 });
 
 test('a text-only comment drops the member crop caption', (t) => {

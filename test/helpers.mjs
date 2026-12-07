@@ -107,6 +107,7 @@ export function makeMap({ elements = {}, defaults = {}, states = {} } = {}) {
       tag: e.tag ?? 'div',
       cls: e.cls ?? '',
       ...(e.rect ? { rect: e.rect } : {}),
+      ...(e.screenshotRect ? { screenshotRect: e.screenshotRect } : {}),
       style: e.style ?? {},
       ...(e.computedValueStyle ? { computedValueStyle: e.computedValueStyle } : {}),
       ...(e.pseudo ? { pseudo: e.pseudo } : {}),
@@ -233,7 +234,7 @@ export function memoryReportFixture(t, surface, [before, after], [beforePng, aft
   const files = new Map([
     [path.join(beforeDir, `${surface}.json`), Buffer.from(JSON.stringify(before))],
     [path.join(afterDir, `${surface}.json`), Buffer.from(JSON.stringify(after))],
-    [path.join(beforeDir, `${surface}.png`), beforePng],
+    ...(beforePng ? [[path.join(beforeDir, `${surface}.png`), beforePng]] : []),
     [path.join(afterDir, `${surface}.png`), afterPng],
   ]);
   const dirs = new Set([root, beforeDir, afterDir, outDir]);
