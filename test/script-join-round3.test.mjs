@@ -242,11 +242,12 @@ test('an idle arrow body on later lines cannot clear a mixed column-zero header'
 function residualUnit(text) {
   const map = capture(text);
   map.scriptReach.scripts[0].files[0].executed = [...text.matchAll(/a/g)].map((token) => [1, token.index, token.index]);
+  // Spy on exec: test(), match(), matchAll(), replace() and split() all call a patched exec.
   const backtrackingPatterns = [];
-  const test = RegExp.prototype.test;
-  RegExp.prototype.test = function (input) {
+  const exec = RegExp.prototype.exec;
+  RegExp.prototype.exec = function (input) {
     if (input === text && this.source.includes('[^]*?')) backtrackingPatterns.push(this.source);
-    return test.call(this, input);
+    return exec.call(this, input);
   };
   try {
     const [unit] = classifyScriptReach(
@@ -264,16 +265,19 @@ function residualUnit(text) {
     ).units;
     return { unit, backtrackingPatterns };
   } finally {
-    RegExp.prototype.test = test;
+    RegExp.prototype.exec = exec;
   }
 }
 
 // Bounded work, not CPU time (#1458): the lazy residual patterns never see a line over the
 // 128-code-unit limit, however long it is, and lines within the limit are still named.
 test('residual naming never runs its backtracking patterns on an adversarial line over 128 code units', () => {
-  for (const repeats of [43, 682, 6_820]) {
-    const { unit, backtrackingPatterns } = residualUnit('(a='.repeat(repeats));
-    assert.deepEqual(backtrackingPatterns, [], `${repeats * 3} code units`);
+  // 129 UTF-16 code units but 128 code points: the limit counts code units.
+  const inputs = ['(a='.repeat(41) + '/*😀*/', ...[43, 682, 6_820].map((repeats) => '(a='.repeat(repeats))];
+  assert.equal(inputs[0].length, 129);
+  for (const text of inputs) {
+    const { unit, backtrackingPatterns } = residualUnit(text);
+    assert.deepEqual(backtrackingPatterns, [], `${text.length} code units`);
     assert.match(unit.why, /residual naming skipped/);
   }
 });
@@ -284,7 +288,8 @@ test('residual naming still runs on the same adversarial shape within the 128-co
   const { unit, backtrackingPatterns } = residualUnit(text);
   assert.doesNotMatch(unit.why, /residual naming skipped/);
   assert.match(unit.why, /J2 block-entry/);
-  assert.ok(backtrackingPatterns.length > 0);
+  // Both lazy residual patterns (destructuring defaults, code after a throwing expression) run.
+  assert.equal(new Set(backtrackingPatterns).size, 2);
 });
 
 test('an anchor for another source on the same original line cannot represent an idle header run', () => {
@@ -307,7 +312,10 @@ test('an anchor for another source on the same original line cannot represent an
   assert.ok(files.find((file) => file.sourceKey === 'app.ts').mixed.some((span) => span.start.line === 1));
 });
 
-test('residual candidates at the naming cap stay below ten milliseconds of CPU', () => {
+// Within the cap the lazy patterns do run, so this keeps a CPU ceiling, but one that only
+// catastrophic (super-linear) backtracking can reach: the cap makes the work bounded, and a
+// ceiling near the measured cost failed under load on hosted runners (#1458).
+test('residual candidates at the naming cap stay far below catastrophic backtracking', () => {
   for (const text of ['(a='.repeat(42), '{a='.repeat(42), 'a('.repeat(63)]) {
     const map = capture(text);
     map.scriptReach.scripts[0].files[0].executed = [...text.matchAll(/a/g)].map((token) => [
@@ -330,7 +338,7 @@ test('residual candidates at the naming cap stay below ten milliseconds of CPU',
       ],
     ).units;
     const used = process.cpuUsage(started);
-    assert.ok(used.user + used.system < 10_000, `capped residual CPU: ${used.user + used.system} microseconds`);
+    assert.ok(used.user + used.system < 250_000, `capped residual CPU: ${used.user + used.system} microseconds`);
     assert.equal(unit.status, 'unknown');
     assert.doesNotMatch(unit.why, /residual naming skipped/);
   }
