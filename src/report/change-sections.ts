@@ -494,6 +494,20 @@ function sectionFrame(
 
 const needsStateLocation = (section: ChangeSection, state: PairState) => state !== 'rest' && section.paths.length > 1;
 
+function wholePageFrame(ctx: RenderCtx, pngA: PNG, pngB: PNG): ReturnType<typeof sectionFrame> {
+  const box = { x: 0, y: 0, w: Math.max(pngA.width, pngB.width), h: Math.max(pngA.height, pngB.height) };
+  const { w, h } = cropWindow(ctx, box, pngA, pngB);
+  if (w >= box.w && h >= box.h) return { box, what: 'the whole page' };
+}
+
+function stateFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG | null, PNG | null], needsLocation: boolean) {
+  const [pngA, pngB] = pngs;
+  if (!pngA || !pngB) return;
+  // Forced screenshots carry no member coordinates.
+  const memberFrame = needsLocation ? undefined : sectionFrame(ctx, input, [pngA, pngB]);
+  return memberFrame ?? wholePageFrame(ctx, pngA, pngB);
+}
+
 function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
   const pngs = state === 'rest' ? input.pngs : screenshotPair(ctx, input.surface, `.${state}`);
   const { section, box } = input;
@@ -503,18 +517,14 @@ function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
       images: {} as CropImages,
     };
   }
-  // Forced screenshots carry no member coordinates. A changed pixel at a resting
-  // coordinate may belong to a different subject after the state changes layout.
-  if (needsStateLocation(section, state)) {
-    return {
-      md: ['', `_StyleProof could not locate the :${state} change in the captured images._`],
-      images: {} as CropImages,
-    };
-  }
   const [pngA, pngB] = pngs;
-  const frame = pngA && pngB ? sectionFrame(ctx, input, [pngA, pngB]) : undefined;
+  const needsLocation = needsStateLocation(section, state);
+  const frame = stateFrame(ctx, input, pngs, needsLocation);
   if (!frame || !pngA || !pngB) {
-    return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages };
+    const note = needsLocation
+      ? `_StyleProof could not locate the :${state} change in the captured images._`
+      : cropNote(box, pngA, pngB);
+    return { md: ['', note ?? ''], images: {} as CropImages };
   }
   const pair = renderCropPair(ctx, {
     surface: input.surface,
@@ -527,7 +537,7 @@ function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
     rectsB: [],
     what: `${frame.what}${state === 'rest' ? '' : ` in :${state}`}`,
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
-    alsoInView: input.alsoInView,
+    alsoInView: needsLocation ? undefined : input.alsoInView,
   });
   if (!pair) return { md: ['', cropNote(frame.box, pngA, pngB) ?? ''], images: {} as CropImages };
   if (frame.member && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(frame.what)}.</sub>`);

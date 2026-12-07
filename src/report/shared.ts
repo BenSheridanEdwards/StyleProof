@@ -144,28 +144,68 @@ export function collectLiveCandidateLabels(beforeDir: string, afterDir: string):
 }
 
 function clipAxis(start: number, end: number, origin: number, size: number, overflow: string): [number, number] {
-  return ['hidden', 'clip'].includes(overflow) ? [Math.max(start, origin), Math.min(end, origin + size)] : [start, end];
+  return ['hidden', 'clip', 'auto', 'scroll', 'overlay'].includes(overflow)
+    ? [Math.max(start, origin), Math.min(end, origin + size)]
+    : [start, end];
+}
+
+const FIXED_CONTAINING_PROPERTIES = [
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'perspective',
+  'filter',
+  'backdrop-filter',
+];
+
+function establishesFixedContainingBlock(style: Record<string, string>): boolean {
+  return (
+    FIXED_CONTAINING_PROPERTIES.some((prop) => (style[prop] ?? 'none') !== 'none') ||
+    /(?:^|\s)(?:layout|paint|strict|content)(?:\s|$)/.test(style.contain ?? '') ||
+    ['auto', 'hidden'].includes(style['content-visibility']) ||
+    (style['will-change'] ?? '').split(/\s*,\s*/).some((prop) => FIXED_CONTAINING_PROPERTIES.includes(prop))
+  );
+}
+
+function clipsInScreenshot(entry: StyleMap['elements'][string], path: string): boolean {
+  // Expanded captures can have overflow unlocked without re-reading styles.
+  return !entry.screenshotRect && path !== 'body' && !['inline', 'contents'].includes(entry.style.display);
+}
+
+function escapesOverflow(position: string | undefined, style: Record<string, string>): boolean {
+  if (position !== 'fixed' && position !== 'absolute') return false;
+  if (position === 'absolute' && style.position && style.position !== 'static') return false;
+  return !establishesFixedContainingBlock(style);
+}
+
+function clipToAncestor(rect: Rect, entry: StyleMap['elements'][string], path: string): Rect {
+  const bounds = screenshotRectOf(entry);
+  if (!bounds || !clipsInScreenshot(entry, path)) return rect;
+  const [left, top, width, height] = rect;
+  const [x, y, w, h] = bounds;
+  const { style } = entry;
+  const [overflowX, overflowY = overflowX] = (style.overflow ?? '').split(/\s+/);
+  const [startX, endX] = clipAxis(left, left + width, x, w, style['overflow-x'] ?? overflowX);
+  const [startY, endY] = clipAxis(top, top + height, y, h, style['overflow-y'] ?? overflowY);
+  return [startX, startY, endX - startX, endY - startY];
 }
 
 function ancestorClippedRect(map: StyleMap, path: string, rect: Rect): Rect | undefined {
-  const [xStart, yStart, width, height] = rect;
-  let left = xStart;
-  let top = yStart;
-  let right = left + width;
-  let bottom = top + height;
+  let exposed = rect;
+  let position: string | undefined = map.elements[path]?.style.position;
   for (let ancestor = path; ancestor; ancestor = containerOf(ancestor)) {
     const entry = map.elements[ancestor];
     const style = entry?.style;
     if (!style) continue;
     if (style.display === 'none' || Number(style.opacity ?? '1') <= 0) return;
-    const bounds = screenshotRectOf(entry);
-    if (ancestor === path || !bounds) continue;
-    const [x, y, w, h] = bounds;
-    const [overflowX, overflowY = overflowX] = (style.overflow ?? '').split(/\s+/);
-    [left, right] = clipAxis(left, right, x, w, style['overflow-x'] ?? overflowX);
-    [top, bottom] = clipAxis(top, bottom, y, h, style['overflow-y'] ?? overflowY);
+    if (ancestor === path) continue;
+    if (escapesOverflow(position, style)) continue;
+    // An in-flow member inside an out-of-flow ancestor escapes with that ancestor.
+    position = style.position;
+    exposed = clipToAncestor(exposed, entry, ancestor);
   }
-  if (right > left && bottom > top) return [left, top, right - left, bottom - top];
+  if (visible(rectToBox(exposed))) return exposed;
 }
 
 function intersectsCapture(rect: Rect, map: StyleMap, png: PNG | null): boolean {

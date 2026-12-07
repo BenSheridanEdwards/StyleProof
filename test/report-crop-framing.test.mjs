@@ -21,13 +21,13 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
   const tag =
     variant === 'noun'
       ? 'textarea'
-      : variant?.startsWith('hover')
+      : variant?.startsWith('hover') || variant === 'fixed'
         ? 'button'
         : variant === 'context'
           ? 'h2'
           : 'article';
   const member = (index) =>
-    `body > ${['opacity', 'clipped'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
+    `body > ${['opacity', 'clipped', 'scroller', 'fixed'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
   const map = (red, boxes) =>
     makeMap({
       states: variant?.startsWith('hover')
@@ -46,8 +46,11 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
               'body > div:nth-child(1)': { rect: [0, 0, 320, 1000], style: { opacity: '0' } },
             }
           : {}),
-        ...(variant === 'clipped'
+        ...(['clipped', 'fixed'].includes(variant)
           ? { 'body > div:nth-child(1)': { rect: [0, 0, 320, 50], style: { 'overflow-y': 'hidden' } } }
+          : {}),
+        ...(variant === 'scroller'
+          ? { 'body > div:nth-child(1)': { rect: [0, 0, 100, 200], style: { 'overflow-x': 'auto' } } }
           : {}),
         ...(variant === 'context' ? { 'body > article:nth-child(1)': { rect: [0, 50, 320, 420] } } : {}),
         ...Object.fromEntries(
@@ -59,6 +62,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
               rect,
               style: {
                 'background-color': `rgb(${variant?.startsWith('hover') ? 0 : red}, 0, 0)`,
+                ...(variant === 'fixed' ? { position: 'fixed' } : {}),
                 ...(variant === 'removed' && red === 150 ? { display: 'none' } : {}),
                 visibility: hiddenFirst && index === 0 ? 'hidden' : 'visible',
               },
@@ -84,17 +88,17 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       },
     });
   const screenshot = (red, boxes, forced = false) => {
-    const png = PNG.sync.read(solidPng(320, 5200));
+    const png = PNG.sync.read(solidPng(320, ['hover-fit', 'fixed'].includes(variant) ? 160 : 5200));
     for (const [index, [x, y, width, height]] of boxes.entries()) {
       if (
-        ((hiddenFirst || ['opacity', 'clipped'].includes(variant)) && index === 0) ||
+        ((hiddenFirst || ['opacity', 'clipped', 'scroller'].includes(variant)) && index === 0) ||
         (variant === 'removed' && red === 150) ||
         x >= png.width
       )
         continue;
       for (let row = y; row < y + height; row++) {
         for (let col = x; col < x + width; col++) {
-          png.data.set([red, index, 0, 255], (row * png.width + col) * 4);
+          png.data.set([variant === 'hover-fit' && !forced ? 0 : red, index, 0, 255], (row * png.width + col) * 4);
         }
       }
     }
@@ -118,17 +122,13 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     ]) {
       fs.writeFileSync(
         path.join(dir, 'shop@320.hover.png'),
-        screenshot(
-          red,
-          boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
-          true,
-        ),
+        screenshot(red, variant === 'hover-fit' ? boxes : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]), true),
       );
     }
   }
   const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
-  const group = regions.find((region) => region.paths.length === 2);
+  const group = regions.find((region) => region.paths.length === beforeBoxes.length);
   const pixels = (side, red) => {
     if (!group.images[side]) return 0;
     const crop = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
@@ -136,7 +136,9 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       (value, index) =>
         index % 4 === 0 &&
         value === red &&
-        crop.data[index + 1] === Number(hiddenFirst || ['opacity', 'clipped', 'offscreen'].includes(variant)),
+        (variant === 'hover-fit' ||
+          crop.data[index + 1] ===
+            Number(hiddenFirst || ['opacity', 'clipped', 'scroller', 'offscreen'].includes(variant))),
     ).length;
   };
   return {
@@ -219,6 +221,28 @@ for (const [variant, x] of [
     assert.deepEqual(groupedReport(t, boxes, boxes, { variant }).counts, [3000, 3000]);
   });
 }
+
+test('the first crop skips a card outside a horizontal scrollport', (t) => {
+  const boxes = [
+    [210, 80, 20, 40],
+    [24, 1800, 20, 40],
+    [24, 3600, 20, 40],
+  ];
+  assert.deepEqual(groupedReport(t, boxes, boxes, { variant: 'scroller' }).counts, [800, 800]);
+});
+
+test('a viewport-fixed button stays visible outside an overflow ancestor', (t) => {
+  const boxes = [[24, 100, 80, 30]];
+  assert.deepEqual(groupedReport(t, boxes, boxes, { variant: 'fixed' }).counts, [2400, 2400]);
+});
+
+test('a grouped hover pair shows both changed buttons when the whole page fits', (t) => {
+  const boxes = [
+    [24, 30, 80, 30],
+    [24, 100, 80, 30],
+  ];
+  assert.deepEqual(groupedReport(t, boxes, boxes, { variant: 'hover-fit' }).counts, [4800, 4800]);
+});
 
 test('a group wholly outside the canvas explains why it has no crop', (t) => {
   const boxes = tallGroup.map(([, y, w, h]) => [400, y, w, h]);
