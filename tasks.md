@@ -127,8 +127,7 @@ breaks. Ordered by what a user meets first.
   committed changes but reads working-tree contents; [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484)) and [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487) (an untracked surfaces map,
   such as one generated in CI, can point a reused key at a different page). Each can make selective remap
   reuse a stale map.
-  Also blocking, found by the independent reviews and reproduced on main: [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (without an image host
-  the PR comment keeps empty crop tables and orphan Where captions), [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
+  Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
   out of the Before crop) and [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (renaming a
@@ -160,15 +159,20 @@ breaks. Ordered by what a user meets first.
   ([#1476](https://github.com/BenSheridanEdwards/StyleProof/issues/1476)), an ignored file the capture serves ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), an unreadable directory ([#1478](https://github.com/BenSheridanEdwards/StyleProof/issues/1478)), a Git
   clean filter ([#1482](https://github.com/BenSheridanEdwards/StyleProof/issues/1482)) or a new untracked asset a page fetches ([#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488)); with no merge base it gives
   a usage error, not `all` ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)); and a capture root outside Git's reported worktree skips path
-  rebasing ([#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)).
-- [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host):
-  [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472), now on main after #1456 merged.
+  rebasing ([#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)); a file imported both through a symlink and by its own path
+  re-captures only one importer ([#1491](https://github.com/BenSheridanEdwards/StyleProof/issues/1491)).
+- [#1490](https://github.com/BenSheridanEdwards/StyleProof/issues/1490): a text-only PR comment keeps each crop's "Also in view" caption without its state (from the
+  #1442 review; reproduces on main, not blocking).
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472): a PR
+  comment without an image host keeps each Where caption and says once that the crops are in the full
+  report ([#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452); main 3c73ef8d4).
 
 - 2026-12-07: merged [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456): the
   visual-first PR comment carries every change section, and the job summary drops crop images it cannot
