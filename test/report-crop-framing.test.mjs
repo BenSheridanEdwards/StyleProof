@@ -125,6 +125,12 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         for (let x = 28; x < 40; x++) png.data.set([red, 7, 0, 255], (y * png.width + x) * 4);
       }
     }
+    if (forced && variant === 'hover-badge') {
+      // A badge that changes on hover, painted where the first button sits at rest.
+      for (let y = 84; y < 96; y++) {
+        for (let x = 28; x < 40; x++) png.data.set([red, 9, 0, 255], (y * png.width + x) * 4);
+      }
+    }
     if (forced && variant === 'hover-neighbor') {
       for (let y = 64; y < 76; y++) {
         for (let x = 24; x < 36; x++) png.data.set([0, red, 0, 255], (y * png.width + x) * 4);
@@ -143,15 +149,10 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       [fixture.beforeDir, 30, beforeBoxes],
       [fixture.afterDir, 150, afterBoxes],
     ]) {
-      if (variant === 'hover-map') {
+      if (['hover-map', 'hover-moved'].includes(variant)) {
         fs.writeFileSync(
           path.join(dir, 'shop@320.hover.json'),
-          JSON.stringify(
-            map(
-              red,
-              boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
-            ),
-          ),
+          JSON.stringify(map(red, variant === 'hover-moved' ? boxes : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]))),
         );
       }
       fs.writeFileSync(
@@ -460,6 +461,29 @@ test('a nearby changing badge cannot stand in for moved hovered buttons', (t) =>
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-neighbor' });
   assert.ok(report.images.after);
   assert.doesNotMatch(report.markdown, /Showing one changed/);
+});
+
+test('without hover locations, a badge changing where a button sits at rest cannot stand in for it', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-badge' });
+  assert.ok(report.images.after);
+  assert.doesNotMatch(report.markdown, /Showing one changed/);
+});
+
+test('an invisible card that moves farther than one crop window is not the member shown', (t) => {
+  // The first card sits in a wrapper with opacity 0, so its move changes no pixels; the second card changes colour.
+  const report = groupedReport(
+    t,
+    [
+      [24, 80, 100, 40],
+      [24, 3100, 100, 30],
+    ],
+    [
+      [24, 2400, 100, 40],
+      [24, 3100, 100, 30],
+    ],
+    { variant: 'opacity' },
+  );
+  assert.deepEqual(report.counts, [3000, 3000]);
 });
 
 test('a moved grouped hover change without state geometry keeps the baseline crop and Where map', (t) => {

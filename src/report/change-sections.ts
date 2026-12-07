@@ -472,13 +472,17 @@ function changedPixels(box: Box, before: PNG, after: PNG): boolean {
   return false;
 }
 
-/** The part of a box both screenshots show. */
 /** Whether the member's pixels at its base location differ from those at its head location. */
 function changedBetween(left: Box, right: Box, before: PNG, after: PNG): boolean {
   const [x0, y0, x1, y1] = [left.x, left.y, right.x, right.y].map(Math.floor);
   const [w, h] = [Math.ceil(left.w), Math.ceil(left.h)];
-  // A member that moved or changed size changed visibly, whatever its pixels.
-  if (x0 !== x1 || y0 !== y1 || w !== Math.ceil(right.w) || h !== Math.ceil(right.h)) return true;
+  // A move or resize shows only if the screenshots differ at one of the two locations, so a
+  // member that paints nothing (an invisible wrapper) can move without a visible change.
+  // A location only one screenshot covers differs by definition.
+  const covered = (box: Box) =>
+    box.x + box.w <= Math.min(before.width, after.width) && box.y + box.h <= Math.min(before.height, after.height);
+  if (x0 !== x1 || y0 !== y1 || w !== Math.ceil(right.w) || h !== Math.ceil(right.h))
+    return [left, right].some((box) => !covered(box) || changedPixels(box, before, after));
   for (let row = 0; row < h; row++) {
     const a = ((y0 + row) * before.width + x0) * 4;
     const b = ((y1 + row) * after.width + x1) * 4;
@@ -552,13 +556,14 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   const { section, surface } = input;
   if (section.paths.length <= 1) return;
   const stateSurface = `${surface}.${state}`;
-  const maps: [StyleMap, StyleMap] =
-    state === 'rest'
-      ? input.maps
-      : [
-          stateLocationMap(ctx, ctx.beforeDir, stateSurface) ?? input.maps[0],
-          stateLocationMap(ctx, ctx.afterDir, stateSurface) ?? input.maps[1],
-        ];
+  let maps = input.maps;
+  if (state !== 'rest') {
+    const before = stateLocationMap(ctx, ctx.beforeDir, stateSurface);
+    const after = stateLocationMap(ctx, ctx.afterDir, stateSurface);
+    // Rest locations do not say where members sit in a state screenshot, so keep main's frame without both state maps.
+    if (!before || !after) return;
+    maps = [before, after];
+  }
   const rect = (side: 0 | 1, path: string) => screenshotRectOf(maps[side].elements[path]);
   const [before, after] = pngs;
   const group = unionRects(
