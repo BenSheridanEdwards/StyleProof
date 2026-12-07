@@ -19,6 +19,7 @@ import {
   tryComputeAffectedVerdict,
 } from '../dist/selective-remap.js';
 import { extractColdReasonFromLog, isColdReason } from '../dist/map-hit-observability.js';
+import { nextPageExtensions } from '../dist/remap-trust.js';
 import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 import { STATE_LAYER_NAMES } from '../dist/capture/forced-states.js';
 
@@ -1388,4 +1389,130 @@ test('tryComputeAffectedVerdict: a styleproof.affected.json that only turns sele
       reason: 'styleproof.affected.json is not tracked, so its base version cannot be compared',
     });
   });
+});
+
+/**
+ * #1516: a Next app whose `pageExtensions` is `['page.tsx']` names its wrapper `pages/_app.page.tsx`.
+ * Cart and Products are the surfaces; only the wrapper imports Nav. The graph is the head's, committed
+ * with the base, so only the source edit changes between the commits.
+ */
+function withNextCiRepo(prefix, nextConfig, body) {
+  withCiRepo(prefix, ({ write, git, graph, commit, verdict }) => {
+    if (nextConfig !== undefined) write('next.config.mjs', nextConfig);
+    write('pages/_app.page.tsx', "import { Nav } from '../components/Nav';\n");
+    write('pages/cart.page.tsx', '');
+    write('pages/products.page.tsx', '');
+    write('components/Nav.tsx', 'export const Nav = 1;\n');
+    const surfaces = { cart: 'pages/cart.page.tsx', products: 'pages/products.page.tsx' };
+    const affected = { graph: 'graph.json', surfaces };
+    body({ write, git, graph, commit, run: (baseSha, headSha) => verdict({ baseSha, headSha, affected }) });
+  });
+}
+
+const PAGE_TSX = "export default { pageExtensions: ['page.tsx'] };\n";
+
+test('tryComputeAffectedVerdict: an edit only a pageExtensions wrapper imports re-captures all (#1516)', () => {
+  for (const [config, expected] of [
+    [PAGE_TSX, 'all'],
+    // Without pageExtensions, `_app.page.tsx` is an ordinary module that no page imports.
+    [undefined, []],
+  ]) {
+    withNextCiRepo('styleproof-ci-page-extensions-', config, ({ write, graph, commit, run }) => {
+      graph([
+        { source: 'pages/_app.page.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+        { source: 'pages/cart.page.tsx' },
+        { source: 'pages/products.page.tsx' },
+        { source: 'components/Nav.tsx' },
+      ]);
+      const baseSha = commit();
+      write('components/Nav.tsx', 'export const Nav = 2;\n');
+      assert.deepEqual(run(baseSha, commit()).verdict, expected, String(config));
+    });
+  }
+});
+
+test('tryComputeAffectedVerdict: a pageExtensions wrapper renamed away re-captures all (#1516)', () => {
+  withNextCiRepo('styleproof-ci-page-extensions-rename-', PAGE_TSX, ({ write, git, graph, commit, run }) => {
+    graph([
+      { source: 'pages/cart.page.tsx' },
+      { source: 'pages/products.page.tsx', dependencies: [{ resolved: 'components/Frame.tsx' }] },
+      { source: 'components/Frame.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+      { source: 'components/Nav.tsx' },
+    ]);
+    const baseSha = commit();
+    git('mv', 'pages/_app.page.tsx', 'components/Frame.tsx');
+    write('pages/products.page.tsx', "import '../components/Frame';\n");
+    // Cart lost the wrapper without importing anything that changed.
+    assert.deepEqual(run(baseSha, commit()).verdict, 'all');
+  });
+});
+
+test('tryComputeAffectedVerdict: pageExtensions it cannot read without running the config re-captures all (#1516)', () => {
+  const config = "const extensions = ['page.tsx'];\nexport default { pageExtensions: extensions };\n";
+  withNextCiRepo('styleproof-ci-page-extensions-code-', config, ({ write, graph, commit, run }) => {
+    graph([
+      { source: 'pages/cart.page.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+      { source: 'pages/products.page.tsx' },
+      { source: 'components/Nav.tsx' },
+    ]);
+    const baseSha = commit();
+    write('components/Nav.tsx', 'export const Nav = 2;\n');
+    assert.deepEqual(run(baseSha, commit()), {
+      verdict: 'all',
+      reason:
+        'next.config.mjs sets pageExtensions in a form selective remap cannot read without running it, so selective remap cannot tell which files are Next wrappers such as _app and layout; write pageExtensions as a plain array of strings',
+    });
+  });
+});
+
+test('nextPageExtensions reads only a plain array of strings, as text (#1516)', () => {
+  const dir = mkTmp('styleproof-next-config-');
+  const read = (name, src) => {
+    for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true });
+    if (src !== undefined) fs.writeFileSync(path.join(dir, name), src);
+    return nextPageExtensions(dir);
+  };
+  try {
+    assert.deepEqual(read('next.config.js'), { extensions: [] });
+    assert.deepEqual(read('next.config.js', 'module.exports = { reactStrictMode: true };\n'), { extensions: [] });
+    for (const [name, src, extensions] of [
+      [
+        'next.config.js',
+        'module.exports = {\n  pageExtensions: ["page.tsx", \'page.ts\',],\n};\n',
+        ['page.tsx', 'page.ts'],
+      ],
+      ['next.config.mjs', "export default { 'pageExtensions': ['mdx'] }\n", ['mdx']],
+      ['next.config.cjs', "module.exports = { pageExtensions: [ 'page.jsx' ] }\n", ['page.jsx']],
+      [
+        'next.config.ts',
+        "const config: NextConfig = { pageExtensions: ['page.tsx'] };\nexport default config;\n",
+        ['page.tsx'],
+      ],
+      ['next.config.mts', "export default { pageExtensions: ['page.tsx'], };\n", ['page.tsx']],
+    ]) {
+      assert.deepEqual(read(name, src), { extensions }, name);
+    }
+    // Anything else could hold any list once the config runs.
+    for (const src of [
+      'const e = ["page.tsx"];\nexport default { pageExtensions: e };\n',
+      'const pageExtensions = ["page.tsx"];\nexport default { pageExtensions };\n',
+      "export default { pageExtensions: [...defaults, 'page.tsx'] };\n",
+      "export default { pageExtensions: ['page.tsx'].concat(more) };\n",
+      'export default { pageExtensions: [`page.${ext}`] };\n',
+      "export default { pageExtensions: dev ? ['page.tsx'] : ['tsx'] };\n",
+      "export default { pageExtensions: ['page.tsx' /* default */] };\n",
+      '// pageExtensions are set by withPages\nexport default withPages({});\n',
+    ]) {
+      const res = read('next.config.mjs', src);
+      assert.match(
+        res.reason ?? '',
+        /^next\.config\.mjs sets pageExtensions in a form selective remap cannot read/,
+        src,
+      );
+    }
+    fs.mkdirSync(path.join(dir, 'next.config.js'));
+    assert.match(nextPageExtensions(dir).reason ?? '', /^next\.config\.js is not a regular file, so selective remap/);
+  } finally {
+    rmTmp(dir);
+  }
 });

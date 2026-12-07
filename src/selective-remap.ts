@@ -24,6 +24,7 @@ import {
   loadAffectedInputs,
   loadAffectedSurfaces,
   nameStatusOf,
+  nextPageExtensions,
   openedPath,
   osRealpath,
   parseRawDiff,
@@ -387,26 +388,32 @@ export function tryComputeAffectedVerdict(options: {
     };
   }
   const records = parseRawDiff(diff.stdout);
-  const changedFiles = changedPathsFromNameStatus(nameStatusOf(records)).map((f) => rootRelative(prefix, f));
+  // Read as text, never run: a Next config that sets pageExtensions another way gives `all` below.
+  const next = nextPageExtensions(root);
+  const pageExtensions = next.extensions;
+  const changedFiles = changedPathsFromNameStatus(nameStatusOf(records), pageExtensions).map((f) =>
+    rootRelative(prefix, f),
+  );
   // A scoped verdict needs every input inside the root, read under its own name, and declared in
   // plain data; otherwise every surface is re-captured and the reason says why.
   // Every plain-data file an input in effect comes from, the selective switch included.
   const settingsFiles = settingsFilesInEffect(inputs, ['surfaces', 'graph', 'selectiveRemap']);
-  const distrust = remapDistrust({
-    root,
-    top,
-    prefix,
-    records,
-    graphNames,
-    unresolved,
-    surfaces: source,
-    fromCode: inputs.fromCode && { ...inputs.fromCode, keys: inputs.fromCode.keys.filter((k) => k !== 'base') },
-    settingsFiles,
-  });
+  const distrust =
+    remapDistrust({
+      root,
+      top,
+      prefix,
+      records,
+      graphNames,
+      unresolved,
+      surfaces: source,
+      fromCode: inputs.fromCode && { ...inputs.fromCode, keys: inputs.fromCode.keys.filter((k) => k !== 'base') },
+      settingsFiles,
+    }) ?? next.reason;
   if (distrust) return { surfaces, verdict: 'all', reason: distrust };
   const readFile = (p: string) => fs.readFileSync(path.resolve(root, p), 'utf8');
   try {
-    const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+    const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile, pageExtensions });
     const culprit = verdict === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
     const reason = culprit ? describeUnboundedStyleChange(culprit) : '';
     return { surfaces, verdict, reason };

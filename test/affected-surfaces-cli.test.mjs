@@ -1272,3 +1272,120 @@ test('styleproof-affected: every state sharing an entry is recaptured for entry 
     assert.doesNotMatch(res.stderr, /✓ home(?:-open)? \(reuse base map/);
   }
 });
+
+/**
+ * #1516: a Next app with Cart and Products pages, committed twice. `modules` is the head's graph, committed
+ * with the base so only the source edit changes. `edit` makes the head commit; the verdict is returned.
+ */
+function nextAppVerdict({ nextConfig, files, modules, edit }) {
+  const repo = mkTmp('styleproof-affected-next-');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  const write = (name, content) => {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), content);
+  };
+  try {
+    if (nextConfig) write('next.config.mjs', nextConfig);
+    for (const [name, content] of Object.entries(files)) write(name, content);
+    write(
+      'styleproof.surfaces.json',
+      JSON.stringify({ cart: 'pages/cart.page.tsx', products: 'pages/products.page.tsx' }),
+    );
+    write('dc.json', JSON.stringify({ modules }));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    edit({ git, write });
+    git('add', '-A');
+    git('commit', '-q', '-m', 'head');
+    const res = run(
+      ['--graph', 'dc.json', '--surfaces', 'styleproof.surfaces.json', '--base', 'HEAD~1', '--json'],
+      repo,
+    );
+    return { status: res.status, stderr: res.stderr, ...JSON.parse(res.stdout || '{}') };
+  } finally {
+    rmTmp(repo);
+  }
+}
+
+const NEXT_APP = {
+  'pages/_app.page.tsx': "import { Nav } from '../components/Nav';\n",
+  'pages/cart.page.tsx': '',
+  'pages/products.page.tsx': '',
+  'components/Nav.tsx': 'export const Nav = 1;\n',
+};
+const NEXT_GRAPH = [
+  { source: 'pages/_app.page.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+  { source: 'pages/cart.page.tsx', dependencies: [] },
+  { source: 'pages/products.page.tsx', dependencies: [] },
+  { source: 'components/Nav.tsx', dependencies: [] },
+];
+const PAGE_TSX_CONFIG = "export default { pageExtensions: ['page.tsx'] };\n";
+const editNav = ({ write }) => write('components/Nav.tsx', 'export const Nav = 2;\n');
+
+test('styleproof-affected: an edit only a pageExtensions wrapper imports re-captures all (#1516)', () => {
+  const res = nextAppVerdict({ nextConfig: PAGE_TSX_CONFIG, files: NEXT_APP, modules: NEXT_GRAPH, edit: editNav });
+  assert.equal(res.status, 3, res.stderr);
+  assert.deepEqual(res.recapture, ['cart', 'products']);
+  assert.deepEqual(res.changed, ['components/Nav.tsx']);
+});
+
+test('styleproof-affected: a pageExtensions wrapper renamed away re-captures all (#1516)', () => {
+  const res = nextAppVerdict({
+    nextConfig: PAGE_TSX_CONFIG,
+    files: NEXT_APP,
+    modules: [
+      { source: 'pages/cart.page.tsx', dependencies: [] },
+      { source: 'pages/products.page.tsx', dependencies: [{ resolved: 'components/Frame.tsx' }] },
+      { source: 'components/Frame.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+      { source: 'components/Nav.tsx', dependencies: [] },
+    ],
+    edit: ({ git, write }) => {
+      git('mv', 'pages/_app.page.tsx', 'components/Frame.tsx');
+      write('pages/products.page.tsx', "import '../components/Frame';\n");
+    },
+  });
+  assert.equal(res.status, 3, res.stderr);
+  assert.deepEqual(res.reuse, []);
+  assert.ok(res.changed.includes('pages/_app.page.tsx'), res.changed.join(', '));
+});
+
+test('styleproof-affected: pageExtensions that only running the Next config gives re-captures all (#1516)', () => {
+  const res = nextAppVerdict({
+    nextConfig: "import base from './base.mjs';\nexport default { pageExtensions: base.pageExtensions };\n",
+    files: NEXT_APP,
+    modules: NEXT_GRAPH,
+    edit: editNav,
+  });
+  assert.equal(res.status, 3, res.stderr);
+  assert.equal(
+    res.reason,
+    'next.config.mjs sets pageExtensions in a form selective remap cannot read without running it, so selective remap cannot tell which files are Next wrappers such as _app and layout; write pageExtensions as a plain array of strings',
+  );
+});
+
+test('styleproof-affected: a page-imported layout.css.ts stays scoped without pageExtensions (#1516)', () => {
+  const res = nextAppVerdict({
+    nextConfig: 'export default { reactStrictMode: true };\n',
+    files: {
+      ...NEXT_APP,
+      'pages/cart.page.tsx': "import { root } from '../styles/layout.css';\n",
+      'styles/layout.css.ts':
+        "import { style } from '@vanilla-extract/css';\nexport const root = style({ padding: 8 });\n",
+    },
+    modules: [
+      ...NEXT_GRAPH.filter((m) => m.source !== 'pages/cart.page.tsx'),
+      { source: 'pages/cart.page.tsx', dependencies: [{ resolved: 'styles/layout.css.ts' }] },
+      { source: 'styles/layout.css.ts', dependencies: [] },
+    ],
+    edit: ({ write }) =>
+      write(
+        'styles/layout.css.ts',
+        "import { style } from '@vanilla-extract/css';\nexport const root = style({ padding: 12 });\n",
+      ),
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual([res.recapture, res.reuse], [['cart'], ['products']]);
+});

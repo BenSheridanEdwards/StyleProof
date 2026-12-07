@@ -32,6 +32,9 @@ export type AffectedSurfacesInput = {
   /** Read a source file's text (for style classification and dynamic-import
    *  recovery). Throwing/returning nothing is treated as "unknown" → `'all'`. */
   readFile: (path: string) => string;
+  /** The Next config's `pageExtensions` (such as `['page.tsx']`), so `pages/_app.page.tsx` counts
+   *  as a wrapper. Omit it when the app sets none; the default extensions are always recognised. */
+  pageExtensions?: readonly string[];
 };
 
 /** `'all'` means "re-capture everything" (some change could not be bounded). A
@@ -66,7 +69,15 @@ const WRAPPERS = [
   /(?:^|\/)\+layout(?:@[^/.]*)?(?:\.server)?\.(?:svelte|[cm]?[jt]s)$/,
   /(?:^|\/)(?:App|app|layouts\/[^/]+)\.vue$/,
 ];
-const isWrapper = (f: string) => WRAPPERS.some((wrapper) => wrapper.test(f));
+// Next names its wrappers with the app's `pageExtensions`, so with `['page.tsx']` the wrapper is
+// `_app.page.tsx`. Only the extensions the Next config lists widen the match: `layout.css.ts` stays
+// ordinary code unless the config lists `css.ts`.
+const NEXT_WRAPPERS = ['layout', 'template', '_app', '_document'];
+const isWrapper = (f: string, pageExtensions: readonly string[] = []) => {
+  if (WRAPPERS.some((wrapper) => wrapper.test(f))) return true;
+  const name = f.slice(f.lastIndexOf('/') + 1);
+  return NEXT_WRAPPERS.some((wrapper) => pageExtensions.some((ext) => name === `${wrapper}.${ext}`));
+};
 // A single-file component's `<style>` can be global (unscoped Vue, Svelte `:global`, Astro `is:global`).
 const isSfc = (f: string) => /\.(vue|svelte|astro)$/.test(f);
 
@@ -237,7 +248,7 @@ export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces
   const staticTargets = new Set(graph.filter((e) => isSource(e.from) && isSource(e.to)).map((e) => e.to));
   const affectedFiles = new Set<string>();
   for (const f of changed) {
-    const reach = changeReach(f, entryFiles, staticTargets, rev);
+    const reach = changeReach(f, entryFiles, staticTargets, rev, input.pageExtensions);
     if (reach === 'all') return 'all';
     for (const src of reach) affectedFiles.add(src);
   }
@@ -254,6 +265,7 @@ function changeReach(
   entryFiles: Set<string>,
   staticTargets: Set<string>,
   rev: Map<string, Set<string>>,
+  pageExtensions: readonly string[] = [],
 ): Set<string> | 'all' {
   // Context recovery may widen a resolved dependency, but cannot establish
   // ownership of an otherwise unplaced change (including CSS url()/font assets).
@@ -264,7 +276,7 @@ function changeReach(
   // Stop at surfaces for this check: page → routes → App → main is bounded by
   // the page, while a separate dependency → App/layout path remains unbounded.
   const outsideSurfaces = new Set([f, ...reverseReach(f, rev, entryFiles)]);
-  if ([...outsideSurfaces].some((src) => !entryFiles.has(src) && isWrapper(src))) return 'all';
+  if ([...outsideSurfaces].some((src) => !entryFiles.has(src) && isWrapper(src, pageExtensions))) return 'all';
   return new Set([f, ...reach]);
 }
 
@@ -287,9 +299,10 @@ export function unboundedStyleChange(changedFiles: string[], readFile: (p: strin
  * A rename also lists its source when that was a stylesheet or a conventional wrapper: a
  * stylesheet renamed away still changed every page it styled, and a wrapper such as
  * `app/shop/layout.tsx` renamed away no longer wraps pages that never imported it. A copy
- * leaves its source in place, unchanged.
+ * leaves its source in place, unchanged. `pageExtensions` is the Next config's, as for
+ * {@link affectedSurfaces}, so `pages/_app.page.tsx` renamed away counts as a wrapper.
  */
-export function changedPathsFromNameStatus(output: string): string[] {
+export function changedPathsFromNameStatus(output: string, pageExtensions: readonly string[] = []): string[] {
   const fields = output.split('\0');
   const paths: string[] = [];
   for (let i = 0; i < fields.length - 1;) {
@@ -298,7 +311,8 @@ export function changedPathsFromNameStatus(output: string): string[] {
     if (/^[RC]/.test(status)) {
       const from = fields[i++]!;
       const to = fields[i++]!;
-      if (status.startsWith('R') && (isStyleSheet(from) || isCssModule(from) || isWrapper(from))) paths.push(from);
+      if (status.startsWith('R') && (isStyleSheet(from) || isCssModule(from) || isWrapper(from, pageExtensions)))
+        paths.push(from);
       paths.push(to);
     } else {
       paths.push(fields[i++]!);

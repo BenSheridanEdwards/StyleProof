@@ -88,6 +88,24 @@ test('changedPathsFromNameStatus: a conventional wrapper renamed away lists its 
     'components/ShopFrame.tsx',
   ]);
 });
+test('changedPathsFromNameStatus: a Next wrapper named with pageExtensions renamed away lists its old path (#1516)', () => {
+  const record = (...fields) => `${fields.join('\0')}\0`;
+  const pageExtensions = ['page.tsx', 'page.ts'];
+  for (const wrapper of ['pages/_app.page.tsx', 'pages/_document.page.tsx', 'app/shop/layout.page.tsx']) {
+    assert.deepEqual(changedPathsFromNameStatus(record('R091', wrapper, 'components/Frame.tsx'), pageExtensions), [
+      wrapper,
+      'components/Frame.tsx',
+    ]);
+  }
+  // Ordinary files that share a wrapper's base name stay ordinary, with or without pageExtensions.
+  for (const file of ['app/layout.css.ts', 'src/App.test.tsx', 'app/layout.stories.tsx']) {
+    for (const extensions of [undefined, pageExtensions]) {
+      assert.deepEqual(changedPathsFromNameStatus(record('R100', file, 'components/x.tsx'), extensions), [
+        'components/x.tsx',
+      ]);
+    }
+  }
+});
 test('classify: colocated CSS-in-JS component is scoped', () => {
   assert.equal(
     classifyStyleChange('Button.tsx', read("import styled from 'styled-components';\nexport const B=styled.button``;")),
@@ -430,6 +448,41 @@ for (const wrapper of [
     assert.equal(affectedSurfaces({ ...f, changedFiles: [wrapper] }), 'all');
   });
 }
+// #1516: with `pageExtensions: ['page.tsx']`, Next's wrappers are `_app.page.tsx`, `layout.page.tsx` and so on.
+for (const wrapper of [
+  'src/pages/_app.page.tsx',
+  'src/pages/_document.page.tsx',
+  'src/app/layout.page.tsx',
+  'src/app/shop/template.page.tsx',
+]) {
+  test(`a change reaching ${wrapper} outside a surface → full re-capture under pageExtensions (#1516)`, () => {
+    const f = withLayout(wrapper);
+    const pageExtensions = ['page.tsx', 'page.ts'];
+    assert.equal(affectedSurfaces({ ...f, pageExtensions, changedFiles: ['src/components/Nav.tsx'] }), 'all');
+    assert.equal(affectedSurfaces({ ...f, pageExtensions, changedFiles: [wrapper] }), 'all');
+  });
+}
+test('ordinary files sharing a wrapper name stay scoped, with or without pageExtensions (#1516)', () => {
+  const f = fixture();
+  const added = {
+    // vanilla-extract styles, a test and a story: none renders around pages.
+    'src/widgets/layout.css.ts': "import {style} from '@vanilla-extract/css';\nexport const root=style({padding:8});",
+    'src/widgets/App.test.tsx': "import {root} from './layout.css';",
+    'src/widgets/layout.stories.tsx': "import {root} from './layout.css';",
+  };
+  const readFile = f.readFile;
+  f.readFile = (p) => added[p] ?? readFile(p);
+  f.files.push(...Object.keys(added));
+  f.graph.push(
+    { from: 'src/pages/Pricing.tsx', to: 'src/widgets/layout.css.ts' },
+    { from: 'src/widgets/App.test.tsx', to: 'src/widgets/layout.css.ts' },
+    { from: 'src/widgets/layout.stories.tsx', to: 'src/widgets/layout.css.ts' },
+  );
+  for (const pageExtensions of [undefined, ['page.tsx']]) {
+    const verdict = affectedSurfaces({ ...f, pageExtensions, changedFiles: ['src/widgets/layout.css.ts'] });
+    assert.deepEqual(sorted(verdict), ['pricing'], String(pageExtensions));
+  }
+});
 test('a changed file the graph cannot place → full re-capture (fail closed)', () => {
   assert.equal(run(['src/lib/orphan.ts']), 'all');
 });
