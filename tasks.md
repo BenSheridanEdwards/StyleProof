@@ -111,21 +111,22 @@ breaks. Ordered by what a user meets first.
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
-  [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442).
+  [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442), replayed onto main 6ff8e8359.
 - Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
-- #1423 blockers: local branch `fix/report-json-keeps-no-crop-reason`, not yet pushed (keeps why a hidden
+- #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, local only (not on GitHub yet; keeps why a hidden
   element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
-- Review fixes for [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
-  `fix/report-one-css-fold` (local, not yet pushed), built on #1442. Gap 4 follows on top of it.
+  `fix/report-one-css-fold`, local only (not on GitHub yet, so it cannot be reviewed there), built on #1442. Gap 4 follows on top of it.
 - Merge order for the report pull requests that touch the same renderer code: #1442,
   then `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
 - Blocking 10.0.0 (label `blocks-10.0.0`): [#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445)
-  (a changed file outside the capture root can alias a file inside it) and
+  (a changed file outside the capture root can alias a file inside it; [pull request #1486](https://github.com/BenSheridanEdwards/StyleProof/pull/1486)),
   [#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446) (`styleproof-affected --base` lists
-  committed changes but reads working-tree contents). Both can make selective remap reuse a stale map.
+  committed changes but reads working-tree contents; [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484)) and [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487) (an untracked surfaces map,
+  such as one generated in CI, can point a reused key at a different page). Each can make selective remap
+  reuse a stale map.
   Also blocking, found by the independent reviews and reproduced on main: [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (without an image host
   the PR comment keeps empty crop tables and orphan Where captions), [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
@@ -151,7 +152,15 @@ breaks. Ordered by what a user meets first.
   with a hosted image, with its text), [#1468](https://github.com/BenSheridanEdwards/StyleProof/issues/1468)
   (a comment without an image host drops compact-row crop links without the crops notice) and
   [#1469](https://github.com/BenSheridanEdwards/StyleProof/issues/1469) ("Also in view" uses resting locations
-  for hover and focus crops).
+  for hover and focus crops), [#1480](https://github.com/BenSheridanEdwards/StyleProof/issues/1480) ("Also in view" names a border-colour change the crop's state does
+  not draw), [#1481](https://github.com/BenSheridanEdwards/StyleProof/issues/1481) ("Also in view" names a zero-area element) and [#1483](https://github.com/BenSheridanEdwards/StyleProof/issues/1483) (a state crop names a
+  resting change that a state override hides).
+- Selective remap follow-ups found by the independent reviews of #1484 and #1486, reproduced on main, not
+  blocking: `styleproof-affected --base` can miss a change hidden by `assume-unchanged` or `skip-worktree`
+  ([#1476](https://github.com/BenSheridanEdwards/StyleProof/issues/1476)), an ignored file the capture serves ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), an unreadable directory ([#1478](https://github.com/BenSheridanEdwards/StyleProof/issues/1478)), a Git
+  clean filter ([#1482](https://github.com/BenSheridanEdwards/StyleProof/issues/1482)) or a new untracked asset a page fetches ([#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488)); with no merge base it gives
+  a usage error, not `all` ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)); and a capture root outside Git's reported worktree skips path
+  rebasing ([#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)).
 - [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host):
   [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472), stacked on #1456.
 
@@ -160,6 +169,9 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432): one-shot route mocks are scoped to their capture
+  (main 6ff8e8359).
 
 - 2026-12-07: merged [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443): with
   `captureReach`, the self-check ignores stale stylesheet handles after navigation and names real reach
