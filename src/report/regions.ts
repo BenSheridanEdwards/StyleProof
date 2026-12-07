@@ -21,6 +21,7 @@ import {
   subjectPath,
 } from './change-sections.js';
 import { annotationPaths } from './annotation-paths.js';
+import type { FoldResult } from './fold.js';
 import { claimSpacing, siblingSpacingChanges, spacingLines, type SiblingSpacingChange } from './sibling-spacing.js';
 import {
   containerOf,
@@ -626,8 +627,9 @@ function scopeText(keys: string[], base: (key: string) => string, elements: numb
 }
 
 /**
- * How many change sections the report shows, and the summary's scope phrase for them. The scope
- * also names the new and removed surfaces (`oneSided`), since the summary's count includes them (RV19-05).
+ * How many change sections the report shows, and the summary's scope phrase for them, after
+ * sections identical across pages are folded (`fold`). The scope also names the new and removed
+ * surfaces (`oneSided`), since the summary's count includes them (RV19-05).
  */
 export function sectionSummary(
   ctx: RenderCtx,
@@ -635,6 +637,7 @@ export function sectionSummary(
   changedRules?: number,
   surfaceKeyOf: (captureKey: string) => string | undefined = () => undefined,
   oneSided: string[] = [],
+  fold: FoldResult = { sections: 0, duplicateElements: 0 },
 ): { sectionCount: number; scope: string } {
   let sectionCount = 0;
   let elements = 0;
@@ -647,6 +650,9 @@ export function sectionSummary(
     // A state layer captured on one side is a change to review, but not an element.
     elements += sections.reduce((n, s) => n + (s.paths[0] === SURFACE_SUBJECT ? 0 : s.paths.length), 0);
   }
+  // Sections folded into another page's copy show once, and their elements count once.
+  sectionCount -= fold.sections;
+  elements -= fold.duplicateElements;
   return {
     sectionCount,
     scope:

@@ -88,6 +88,7 @@ import {
   cropGapLines,
 } from './report/headline.js';
 import { countShownChanges, groupBySignature, sectionSummary } from './report/regions.js';
+import { foldAcrossPages, type FoldResult } from './report/fold.js';
 import {
   assessReach,
   publishedReach,
@@ -134,6 +135,8 @@ export { MIGRATION_GALLERY_LABELS, type MigrationGallery } from './report/migrat
 export type ReportOptions = {
   /** @internal Not public API: not in the docs, the CLI or the Action */
   layout?: ReportLayout;
+  /** @internal Tests only: `false` keeps every visual-first section on its own page, unfolded. */
+  foldPages?: boolean;
   beforeDir: string;
   afterDir: string;
   outDir: string;
@@ -597,42 +600,41 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
   const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
-  const headline = headlineParts(
-    {
-      ...(ctx.layout === 'visual-first'
-        ? sectionSummary(
-            ctx,
-            view.changeGroups,
-            reach && !reach.gaps.some((gap) => gap.kind === 'ledger') ? reach.rules.length : undefined,
-            surfaceKeyOf,
-            view.missing.map((p) => p.sd.surface),
-          )
-        : {}),
-      changeGroups: view.changeGroups,
-      missing: view.missing,
-      shown: view.shown,
-      changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
-      whatChanged: ctx.layout === 'visual-first' ? [] : digestLines(digest),
-      volatileCount: diff.volatile,
-      headOnlyVolatile: diff.headOnlyVolatile,
-      baseOnlyVolatile: diff.baseOnlyVolatile,
-      liveCandidateLabels: diff.volatile === 0 ? [] : collectLiveCandidateLabels(beforeDir, afterDir),
-      contentCount: content.contentCount,
-      globalChromeCount: content.globalChrome,
-      elevatedNavigableChromeAdds: elevation.chrome.count,
-      elevatedVisibleStructure: elevation.visible.count,
-      elevatedStructureDom: elevation.dom,
-      contentEvaluated: includeContent,
-      reportConsistency,
-      rawCounts: comparison.rawCounts,
-      baseline,
-      confidenceBlocked: confidence.counts.inaccessible > 0,
-      comparisonBlocked: comparison.blocksCertification,
-      reachBlocking: reach?.blocking ?? 0,
-      liveTextFreezeViolated: comparison.liveTextFreezeViolated,
-    },
-    ctx.layout === 'visual-first',
-  );
+  const headlineInput = (fold?: FoldResult) => ({
+    ...(ctx.layout === 'visual-first'
+      ? sectionSummary(
+          ctx,
+          view.changeGroups,
+          reach && !reach.gaps.some((gap) => gap.kind === 'ledger') ? reach.rules.length : undefined,
+          surfaceKeyOf,
+          view.missing.map((p) => p.sd.surface),
+          fold,
+        )
+      : {}),
+    changeGroups: view.changeGroups,
+    missing: view.missing,
+    shown: view.shown,
+    changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
+    whatChanged: ctx.layout === 'visual-first' ? [] : digestLines(digest),
+    volatileCount: diff.volatile,
+    headOnlyVolatile: diff.headOnlyVolatile,
+    baseOnlyVolatile: diff.baseOnlyVolatile,
+    liveCandidateLabels: diff.volatile === 0 ? [] : collectLiveCandidateLabels(beforeDir, afterDir),
+    contentCount: content.contentCount,
+    globalChromeCount: content.globalChrome,
+    elevatedNavigableChromeAdds: elevation.chrome.count,
+    elevatedVisibleStructure: elevation.visible.count,
+    elevatedStructureDom: elevation.dom,
+    contentEvaluated: includeContent,
+    reportConsistency,
+    rawCounts: comparison.rawCounts,
+    baseline,
+    confidenceBlocked: confidence.counts.inaccessible > 0,
+    comparisonBlocked: comparison.blocksCertification,
+    reachBlocking: reach?.blocking ?? 0,
+    liveTextFreezeViolated: comparison.liveTextFreezeViolated,
+  });
+  const headline = headlineParts(headlineInput(), ctx.layout === 'visual-first');
   const warnHeadline = ctx.layout === 'visual-first';
   const gateInHeadline = headline.lines.some((line) => line.includes('✗ **Reach gate**'));
   const reachStrip =
@@ -667,6 +669,13 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     reach,
     surfaceKeyOf,
   });
+  if (ctx.layout === 'visual-first' && opts.foldPages !== false) {
+    const warnings = visualFirstProductStateWarningLines(comparison, gates.legacyPairs);
+    foldPagesInto(ctx, md, changed.pages, {
+      opening,
+      folded: (fold) => reportOpening(headlineParts(headlineInput(fold), true), warnings),
+    });
+  }
 
   if (ctx.layout === 'visual-first') {
     const gaps = cropGapLines(ctx.cropGaps ?? [], {
@@ -812,6 +821,26 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ...(migrationGallery ? { migrationGallery } : {}),
     ...(reach ? { reach: publishedReach(reach) } : {}),
   };
+}
+
+/**
+ * Fold change sections identical across pages (gap 4) in the rendered Markdown, then give the
+ * headline the folded count: the opening at md.lines[2…] is replaced line for line, only where it
+ * changed. Folding lowers the count, so the line never grows past the budget it was trimmed to.
+ */
+function foldPagesInto(
+  ctx: RenderCtx,
+  md: ReportMarkdown,
+  pages: Parameters<typeof foldAcrossPages>[1],
+  headline: { opening: string[]; folded: (fold: FoldResult) => string[] },
+): void {
+  const fold = foldAcrossPages(ctx, pages);
+  if (!fold.sections) return;
+  const next = headline.folded(fold);
+  if (next.length !== headline.opening.length) throw new Error('folded report opening changed shape');
+  headline.opening.forEach((line, i) => {
+    if (md.lines[2 + i] === line) md.lines[2 + i] = next[i];
+  });
 }
 
 /** Generate the public report. Navigable Global chrome (#766) and visible paired-surface add/remove elevate; invisible structure and pure text stay advisory. */

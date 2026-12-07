@@ -206,7 +206,9 @@ const markdownByteLength = (lines: string[]): number => Buffer.byteLength(`${lin
 // What appending these lines adds to report.md.
 const addedBytes = (lines: string[]): number => (lines.length === 0 ? 0 : markdownByteLength(lines));
 
-type Block = { full: string[]; summary?: string };
+/** One queued Markdown block: its full lines, and the one-line summary that replaces them past the budget. */
+export type ReportBlock = { full: string[]; summary?: string };
+type Block = ReportBlock;
 
 /**
  * The report.md accumulator with its byte budget: GitHub refuses to render markdown
@@ -330,8 +332,10 @@ export function renderChangedSections(
   groups: { chrome: ChangeGroup[]; rest: ChangeGroup[] },
   chromeSurfaceBases: number,
   totalSurfaceBases: number,
-): { totalFindings: number } {
+): { totalFindings: number; pages: Array<{ block: ReportBlock; surface: string }> } {
   const ordered = [...groups.chrome, ...groups.rest];
+  // Each page's change block outside the shared-chrome tier, in render order, for folding across pages.
+  const pages: Array<{ block: ReportBlock; surface: string }> = [];
   if (ordered.length > 0) out.md.append(['', '## Changes']);
   // The chrome banner rides on the first promoted group only.
   let banner =
@@ -350,9 +354,10 @@ export function renderChangedSections(
     totalFindings += rendered.findingCount;
     const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
     if (groups.chrome.includes(group)) banner = [];
-    out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));
+    const block = out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));
+    if (block && !groups.chrome.includes(group)) pages.push({ block, surface: group.rep.sd.surface });
   }
-  return { totalFindings };
+  return { totalFindings, pages };
 }
 
 const inRange = (v: unknown, lo: number, hi: number): v is number =>

@@ -932,6 +932,10 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
   const pairs = sectionPairs(ctx, input);
   const where = sectionWhereMaps(ctx, input, Boolean(pairs.images.after));
   const ref = registerSection(ctx, section, input, pairs, where);
+  if (ref) {
+    const findings = JSON.stringify(section.findings.map((f) => JSON.stringify(f)).sort());
+    ctx.sections!.copies.set(ctx.sections!.metas.length - 1, { surface: input.surface, page, paths, findings });
+  }
   const boxes = (side: 0 | 1) =>
     paths.reduce<Box | null>((box, p) => unionVisibleBoxes(box, paddedRect(maps[side].elements[p], ctx.padBy)), null);
   return {

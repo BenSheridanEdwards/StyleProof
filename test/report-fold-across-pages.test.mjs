@@ -1,0 +1,670 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { PNG } from 'pngjs';
+
+import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
+import { reportCommentSummary } from '../dist/report-comment.js';
+import { decodeSectionMeta } from '../dist/report/section-meta.js';
+import { sha256 } from '../dist/node-util.js';
+import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
+import { stampCertifyingFixture } from './certifying-fixture.mjs';
+
+/**
+ * Gap 4: a change identical on several pages shows as one section. Every page renders as without
+ * folding; only the rendered Markdown (report.md, report.html, the PR comment) is folded. Every
+ * test runs the report folded and unfolded (`foldPages: false`, which renders as main does) and
+ * checks report.json and the crop files are byte for byte the same.
+ */
+
+/**
+ * Two pages, home and pricing at 1280px. `elements(page, head)` and `states(page, head)` give each
+ * side's map, `metadata(page, head)` its metadata, and `screenshot(page, suffix)` its PNG for each
+ * screenshot suffix ('' at rest, '.hover', …) or null.
+ */
+function pagePair(
+  elements,
+  {
+    states = () => ({}),
+    metadata = () => undefined,
+    screenshot = (_, suffix) => (suffix ? null : solidPng(400, 300)),
+  } = {},
+) {
+  const side = (page, head) => {
+    const map = makeMap({ elements: elements(page, head), states: states(page, head) });
+    const meta = metadata(page, head);
+    return meta ? { ...map, metadata: meta } : map;
+  };
+  const fixture = pairFixture({ surface: 'home@1280', before: side('home', false), after: side('home', true) });
+  writeCapture(fixture.beforeDir, 'pricing@1280', side('pricing', false), null);
+  writeCapture(fixture.afterDir, 'pricing@1280', side('pricing', true), null);
+  for (const page of ['home', 'pricing'])
+    for (const suffix of ['', '.hover']) {
+      const png = screenshot(page, suffix);
+      if (png)
+        for (const dir of [fixture.beforeDir, fixture.afterDir])
+          fs.writeFileSync(path.join(dir, `${page}@1280${suffix}.png`), png);
+    }
+  return fixture;
+}
+
+/** Each page's own change, so the two pages are two change groups. */
+const ownChange = (page, head, y = 220) => ({
+  [page === 'home' ? 'body > h1' : 'body > p']: {
+    tag: page === 'home' ? 'h1' : 'p',
+    rect: [20, y, 300, 40],
+    style: { 'font-size': head ? '20px' : '16px' },
+  },
+});
+
+const saveButton = (head, extra = {}) => ({
+  tag: 'button',
+  cls: 'btn',
+  text: 'Save',
+  rect: [20, 20, 100, 30],
+  style: { color: head ? '#ff0000' : '#000000' },
+  ...extra,
+});
+
+/** A Save button changed the same way on both pages, plus each page's own change. */
+const sharedSave = (page, head) => ({ ...ownChange(page, head), 'body > button': saveButton(head) });
+
+function filesIn(dir) {
+  return fs.existsSync(dir)
+    ? Object.fromEntries(fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name))]))
+    : {};
+}
+
+/** One report run: report.md, report.html, report.json text and every crop file. */
+function run(fixture, outDir, options) {
+  const result = report({ ...fixture, outDir, layout: 'visual-first', ...options });
+  return {
+    md: fs.readFileSync(result.reportMdPath, 'utf8'),
+    html: fs.readFileSync(path.join(outDir, 'report.html'), 'utf8'),
+    json: fs.readFileSync(result.reportJsonPath, 'utf8'),
+    crops: filesIn(path.join(outDir, 'crops')),
+  };
+}
+
+/** The folded and unfolded reports; report.json and the crops are always the same bytes. */
+function both(fixture, options = {}) {
+  const folded = run(fixture, path.join(fixture.root, 'folded'), options);
+  const unfolded = run(fixture, path.join(fixture.root, 'unfolded'), { ...options, foldPages: false });
+  assert.equal(folded.json, unfolded.json, 'report.json is what main writes');
+  assert.deepEqual(Object.keys(folded.crops).sort(), Object.keys(unfolded.crops).sort());
+  for (const [name, bytes] of Object.entries(folded.crops)) assert.ok(bytes.equals(unfolded.crops[name]), name);
+  return { folded, unfolded };
+}
+
+const headings = (md) => md.match(/^### .+$/gm) ?? [];
+const sectionsTitled = (md, title) => md.split(/^### /m).filter((part) => part.startsWith(`${title}\n`));
+const BOTH_PAGES = /^_On home @ 1280 and pricing @ 1280_$/m;
+
+test('an identical change on the same elements on two pages is one section counted once', () => {
+  const fixture = pagePair(sharedSave);
+  try {
+    const { folded, unfolded } = both(fixture);
+    assert.equal(sectionsTitled(unfolded.md, 'Save button').length, 2, unfolded.md);
+    const saves = sectionsTitled(folded.md, 'Save button');
+    assert.equal(saves.length, 1, folded.md);
+    assert.match(saves[0], /^The Save button changes text colour from black to red\.$/m);
+    assert.match(saves[0], BOTH_PAGES);
+    assert.match(folded.md, /^\*\*3 changes to review\*\* on `home` and `pricing` at 1280px wide: 3 elements\.$/m);
+    assert.match(unfolded.md, /^\*\*4 changes to review\*\* on `home` and `pricing` at 1280px wide: 4 elements\.$/m);
+    // report.html and the PR comment are built from the same folded Markdown.
+    assert.equal((folded.html.match(/<section class="change"/g) ?? []).length, 3);
+    assert.match(folded.html, /<p class="page">On home @ 1280 and pricing @ 1280<\/p>/);
+    const comment = reportCommentSummary(folded.md);
+    assert.equal(headings(comment).filter((h) => h === '### Save button').length, 1, comment);
+    assert.match(comment, /\*\*3 changes to review\*\*/);
+    assert.match(comment, BOTH_PAGES);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('when nothing folds, report.md and report.html are byte for byte the unfolded ones', () => {
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > button': saveButton(head, {
+      style: { color: head ? (page === 'home' ? '#ff0000' : '#00ff00') : '#000000' },
+    }),
+  }));
+  try {
+    const { folded, unfolded } = both(fixture);
+    assert.equal(folded.md, unfolded.md);
+    assert.equal(folded.html, unfolded.html);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+/** A PNG of random pixels: it does not compress, so its crops are large. */
+function noisyPng(width, height, seed = 1) {
+  const png = new PNG({ width, height });
+  let x = seed;
+  for (let i = 0; i < png.data.length; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    png.data[i] = i % 4 === 3 ? 255 : x >> 16;
+  }
+  return PNG.sync.write(png);
+}
+
+test('with a tight crop byte limit, the second page whose crop fits keeps its pair', () => {
+  // Home's screenshot is noise, so its crop does not fit 2,000 bytes even downscaled; pricing's does.
+  const fixture = pagePair(sharedSave, {
+    screenshot: (page, suffix) => (suffix ? null : page === 'home' ? noisyPng(400, 300) : solidPng(400, 300)),
+  });
+  try {
+    const { folded } = both(fixture, { maxCropBytes: 2000 });
+    const saves = sectionsTitled(folded.md, 'Save button');
+    assert.equal(saves.length, 2, folded.md);
+    assert.match(
+      saves[1],
+      /<img src="crops\/pricing-1280-\d+-before\.png"[^>]*> \| <img src="crops\/pricing-1280-\d+-after\.png"/,
+      saves[1],
+    );
+    assert.doesNotMatch(folded.md, BOTH_PAGES);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+/** A screenshot with each box painted `red` (a distinct green per box), on grey. */
+function paintedPng(width, height, boxes, red) {
+  const png = new PNG({ width, height });
+  for (let i = 0; i < png.data.length; i += 4) png.data.set([200, 200, 200, 255], i);
+  boxes.forEach(([x, y, w, h], index) => {
+    for (let row = y; row < y + h; row++)
+      for (let col = x; col < x + w; col++) png.data.set([red, index, 0, 255], (row * width + col) * 4);
+  });
+  return PNG.sync.write(png);
+}
+
+test('a hover-only change keeps the pair of the only page with a hover frame', () => {
+  // Two tips that show only on hover, lower down; only pricing has hover screenshots and the hover
+  // location maps that say where the tips are then.
+  const tips = [1, 2].map((i) => `body > span:nth-child(${i})`);
+  const hoverBoxes = tips.map((_, i) => [20 + i * 130, 220, 100, 30]);
+  const tipsAt = (boxes) =>
+    Object.fromEntries(
+      tips.map((p, i) => [p, { tag: 'span', cls: 'tip', text: 'Tip', rect: boxes[i], style: { color: '#000000' } }]),
+    );
+  const restBoxes = tips.map((_, i) => [20 + i * 130, 20, 100, 30]);
+  const fixture = pagePair((page, head) => ({ ...ownChange(page, head, 320), ...tipsAt(restBoxes) }), {
+    states: (_, head) =>
+      Object.fromEntries(tips.map((p) => [p, { hover: { [p]: { color: head ? '#ff0000' : '#0000ff' } } }])),
+    screenshot: (page, suffix) => (suffix ? null : solidPng(400, 400)),
+  });
+  for (const [dir, red] of [
+    [fixture.beforeDir, 30],
+    [fixture.afterDir, 150],
+  ]) {
+    fs.writeFileSync(path.join(dir, 'pricing@1280.hover.png'), paintedPng(400, 400, hoverBoxes, red));
+    fs.writeFileSync(
+      path.join(dir, 'pricing@1280.hover.json'),
+      JSON.stringify(makeMap({ elements: tipsAt(hoverBoxes) })),
+    );
+  }
+  try {
+    const { folded } = both(fixture);
+    const sections = sectionsTitled(folded.md, 'Tips');
+    assert.equal(sections.length, 2, folded.md);
+    assert.match(sections[0], /No :hover screenshot/, sections[0]);
+    assert.match(
+      sections[1],
+      /<img src="crops\/pricing-1280-\d+-before\.png"[^>]*> \| <img src="crops\/pricing-1280-\d+-after\.png"/,
+      sections[1],
+    );
+    assert.doesNotMatch(folded.md, BOTH_PAGES);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a page whose head map has a variantKey keeps its variant label on the On line', () => {
+  const fixture = pagePair(sharedSave, {
+    metadata: (page, head) => (page === 'pricing' && head ? { variantKey: 'menu-open' } : undefined),
+  });
+  try {
+    const { folded, unfolded } = both(fixture);
+    assert.match(unfolded.md, /Where: Save button on pricing @ 1280 · variant `menu-open`/, unfolded.md);
+    assert.match(folded.md, /^_On home @ 1280 and pricing @ 1280 · variant `menu-open`_$/m, folded.md);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a report.json budget that fits a Change Reach script unit unfolded fits it folded', (t) => {
+  // A script change in a real Git history gives report.json a script unit, beside a Save button
+  // change that folds across the two pages.
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-reach-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.test');
+  const commit = (text) => {
+    fs.writeFileSync(path.join(cwd, 'app.ts'), text);
+    git('add', '.');
+    git('commit', '-qm', 'fixture');
+    return git('rev-parse', 'HEAD');
+  };
+  const before = "const value = { color: '#ffffff' };";
+  const after = "const value = { color: '#fff' };";
+  const shas = [commit(before), commit(after)];
+  const [beforeDir, afterDir] = ['base', 'head'].map((name, i) => {
+    const dir = path.join(cwd, name);
+    fs.mkdirSync(dir);
+    stampCertifyingFixture(dir, shas[i]);
+    return dir;
+  });
+  const scriptReach = (text, token) => {
+    const column = text.indexOf(token);
+    return {
+      version: 1,
+      window: 'navigation',
+      status: 'measured',
+      projectRootPrefix: '',
+      scripts: [
+        {
+          url: '/app.js',
+          status: 'mapped',
+          files: [
+            {
+              source: 'app.ts',
+              sourceKey: 'app.ts',
+              contentHash: sha256(text),
+              encoding: 'line-column-tuples',
+              executed: [[1, column, column]],
+              unexecuted: [],
+              mixed: [],
+            },
+          ],
+        },
+      ],
+    };
+  };
+  const png = solidPng(400, 300);
+  for (const [dir, head] of [
+    [beforeDir, false],
+    [afterDir, true],
+  ])
+    for (const page of ['home', 'pricing'])
+      writeCapture(
+        dir,
+        `${page}@1280`,
+        {
+          ...makeMap({ elements: sharedSave(page, head) }),
+          scriptReach: head ? scriptReach(after, "'#fff'") : scriptReach(before, "'#ffffff'"),
+        },
+        png,
+      );
+  const fixture = { root: cwd, beforeDir, afterDir };
+  // Script changes are read from the Git history the captures came from.
+  const previous = process.cwd();
+  process.chdir(cwd);
+  try {
+    const uncapped = run(fixture, path.join(cwd, 'uncapped'), { foldPages: false });
+    const reach = JSON.parse(uncapped.json).reach;
+    assert.equal(reach.scripts.length, 2, JSON.stringify(reach));
+    // A tight budget at which main's report.json still lists both script units: the first, in steps
+    // of 25 bytes from the uncapped size, where the unfolded report does.
+    const listed = (maxJsonBytes) =>
+      JSON.parse(run(fixture, path.join(cwd, `probe-${maxJsonBytes}`), { foldPages: false, maxJsonBytes }).json).reach
+        .scripts.length;
+    let maxJsonBytes = Buffer.byteLength(uncapped.json);
+    while (listed(maxJsonBytes) < 2 && maxJsonBytes < Buffer.byteLength(uncapped.json) + 1000) maxJsonBytes += 25;
+    const { folded, unfolded } = both(fixture, { maxJsonBytes });
+    assert.equal(JSON.parse(unfolded.json).reach.scripts.length, 2, 'the budget fits both units unfolded');
+    assert.equal(sectionsTitled(folded.md, 'Save button').length, 1, folded.md);
+    assert.equal(JSON.parse(folded.json).reach.scripts.length, 2);
+  } finally {
+    process.chdir(previous);
+  }
+});
+
+/** report.md's change sections, in order: each from its heading to its section end. */
+function sectionTexts(md) {
+  const lines = md.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('### ')) continue;
+    const end = lines.indexOf('<!-- styleproof-section-end -->', i);
+    if (end < 0) continue;
+    out.push(lines.slice(i, end + 1));
+    i = end;
+  }
+  return out;
+}
+
+/** A section without its page label, crop file names and section id: what two pages' copies share. */
+function masked(lines, page) {
+  return lines
+    .map((line) => {
+      if (!line.startsWith('<!-- styleproof-section ')) return line.split(page).join('PAGE');
+      const meta = decodeSectionMeta(line);
+      return JSON.stringify([meta.paths, meta.more, meta.pairs.map((p) => [p.state, p.width, p.height, p.what])]);
+    })
+    .map((line) => line.replace(/crops\/[^"')\s|]+/g, 'crops/*'))
+    .join('\n');
+}
+
+const ON_LINE = /^_On (.+)_$/;
+const WHERE_CAPTION = /<sub>Where: .+ on (.+?)(?: before the change)?<\/sub>$/;
+
+/**
+ * Expand each folded section back into one section per page its "On" line names: the first page
+ * gets the section without the folded "On" line, exactly; each other page gets it with that page's
+ * label (compared masked, since crop file names differ per page).
+ */
+function unfold(md) {
+  return sectionTexts(md).flatMap((lines) => {
+    const on = lines.findIndex((line) => ON_LINE.test(line));
+    const where = lines.findLastIndex((line) => WHERE_CAPTION.test(line));
+    const pages = on >= 0 ? ON_LINE.exec(lines[on])[1].split(/ and |, /) : [];
+    if (pages.length < 2) return [{ exact: lines.join('\n') }];
+    const first =
+      where >= 0 && where < on
+        ? [...lines.slice(0, on - 1), ...lines.slice(on + 1)]
+        : lines.map((line, i) => (i === on ? `_On ${pages[0]}_` : line));
+    return pages.map((page, i) =>
+      i === 0 ? { exact: first.join('\n') } : { page, masked: masked(first, pages[0]).split('PAGE').join(page) },
+    );
+  });
+}
+
+/** Every unfolded section matches one expanded section, and none is left over. */
+function assertUnfoldsToMain(folded, unfolded) {
+  const expanded = unfold(folded);
+  const main = sectionTexts(unfolded);
+  assert.equal(expanded.length, main.length, `${expanded.length} expanded vs ${main.length} unfolded`);
+  for (const lines of main) {
+    const text = lines.join('\n');
+    const at = expanded.findIndex(
+      (e) => e.exact === text || (e.page && e.masked === masked(lines, e.page).split('PAGE').join(e.page)),
+    );
+    assert.ok(at >= 0, `no expanded section matches:\n${text}`);
+    expanded.splice(at, 1);
+  }
+}
+
+test('unfolding each folded section per page gives back the unfolded sections', () => {
+  for (const options of [
+    {},
+    { metadata: (page, head) => (page === 'pricing' && head ? { variantKey: 'menu-open' } : undefined) },
+    { screenshot: () => null },
+  ]) {
+    const fixture = pagePair(sharedSave, options);
+    try {
+      const { folded, unfolded } = both(fixture);
+      assert.notEqual(folded.md, unfolded.md, 'the fixture folds');
+      assertUnfoldsToMain(folded.md, unfolded.md);
+    } finally {
+      rmTmp(fixture.root);
+    }
+  }
+});
+
+/** The sections titled `title` stay one per page: two sections and no "On" line naming both. */
+function assertApart(fixture, title, options = {}) {
+  const { folded, unfolded } = both(fixture, options);
+  assert.equal(sectionsTitled(folded.md, title).length, 2, folded.md);
+  assert.doesNotMatch(folded.md, BOTH_PAGES);
+  return { folded, unfolded };
+}
+
+const PADDING_SIDES = ['top', 'right', 'bottom', 'left'];
+const paddingFrom = (sides, head) =>
+  Object.fromEntries(sides.map((side) => [`padding-${side}`, head ? '16px' : '8px']));
+
+test('a change whose values differ between pages stays one section per page', () => {
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > button': saveButton(head, {
+      style: { color: head ? (page === 'home' ? '#ff0000' : '#00ff00') : '#000000' },
+    }),
+  }));
+  try {
+    assertApart(fixture, 'Save button');
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('the same padding from four longhands on one page and eight on the other stays apart', () => {
+  const logical = ['block-start', 'block-end', 'inline-start', 'inline-end'];
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > button': saveButton(head, {
+      style: paddingFrom(page === 'home' ? PADDING_SIDES : [...PADDING_SIDES, ...logical], head),
+    }),
+  }));
+  try {
+    const { folded } = assertApart(fixture, 'Save button');
+    assert.match(folded.md, /^\| `padding` \(4 longhands\) \|/m);
+    assert.match(folded.md, /^\| `padding` \(8 longhands\) \|/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('the same padding row from a different fifth longhand on each page stays apart', () => {
+  // Both render `padding` (5 longhands); the fifth is inline-start on home, block-start on pricing.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > button': saveButton(head, {
+      style: paddingFrom([...PADDING_SIDES, page === 'home' ? 'inline-start' : 'block-start'], head),
+    }),
+  }));
+  try {
+    const { folded } = assertApart(fixture, 'Save button');
+    assert.equal((folded.md.match(/^\| `padding` \(5 longhands\) \|/gm) ?? []).length, 2);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+/** Two "More" buttons and two panels; `owner(page, panel)` is the button whose hover recolours it. */
+function triggerPages(owner) {
+  const buttons = [1, 2].map((i) => `body > button:nth-child(${i})`);
+  const panels = [3, 4].map((i) => `body > div:nth-child(${i})`);
+  return pagePair(
+    (page, head) => ({
+      ...ownChange(page, head, 260),
+      ...Object.fromEntries(
+        buttons.map((p, i) => [p, { tag: 'button', cls: 'btn', text: 'More', rect: [20 + i * 120, 20, 100, 30] }]),
+      ),
+      ...Object.fromEntries(
+        panels.map((p, i) => [
+          p,
+          { tag: 'div', cls: 'panel', rect: [20 + i * 160, 80, 150, 80], style: { color: '#000000' } },
+        ]),
+      ),
+    }),
+    {
+      states: (page, head) => {
+        const states = {};
+        panels.forEach((panel, i) => {
+          const by = buttons[owner(page, i)];
+          if (by === undefined) return;
+          states[by] = { hover: { ...(states[by]?.hover ?? {}), [panel]: { color: head ? '#ff0000' : '#0000ff' } } };
+        });
+        return states;
+      },
+    },
+  );
+}
+
+test('the same panel change made by hovering a different button on each page stays apart', () => {
+  // Only the first panel changes: by the first button on home, by the second on pricing.
+  const fixture = triggerPages((page, panel) => (panel === 0 ? (page === 'home' ? 0 : 1) : undefined));
+  try {
+    assertApart(fixture, 'Panel');
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('swapped trigger and target pairs stay apart', () => {
+  // On home each button recolours its own panel; on pricing each recolours the other one.
+  const fixture = triggerPages((page, panel) => (page === 'home' ? panel : 1 - panel));
+  try {
+    assertApart(fixture, 'Panels');
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('the same card on two pages folds and keeps each page\'s "1 of 2" count', () => {
+  // Two cards per page: the same Alpha card changes; the unchanged one is Beta on home, Gamma on pricing.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > div:nth-child(1)': {
+      tag: 'div',
+      cls: 'card',
+      text: 'Alpha',
+      rect: [20, 20, 150, 80],
+      style: { padding: head ? '16px' : '8px' },
+    },
+    'body > div:nth-child(2)': {
+      tag: 'div',
+      cls: 'card',
+      text: page === 'home' ? 'Beta' : 'Gamma',
+      rect: [200, 20, 150, 80],
+      style: { padding: '8px' },
+    },
+  }));
+  try {
+    const { folded } = both(fixture);
+    const cards = sectionsTitled(folded.md, 'Card');
+    assert.equal(cards.length, 1, folded.md);
+    assert.match(cards[0], /^1 of 2 cards \(Alpha\) changes padding from `8px` to `16px`\./m, cards[0]);
+    assert.match(cards[0], BOTH_PAGES);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a copy past its page crop limit stays apart from one whose page shows its crop', () => {
+  // With one crop per page, the Save button is second on home (no crop) and first on pricing.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, page === 'home' ? 10 : 220),
+    'body > button': saveButton(head, { rect: [20, page === 'home' ? 120 : 20, 100, 30] }),
+  }));
+  try {
+    const { folded } = assertApart(fixture, 'Save button', { maxCrops: 1 });
+    assert.match(sectionsTitled(folded.md, 'Save button')[1], /<img src="crops\/pricing-1280-\d+-before\.png"/);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('past the Markdown budget a page whose sections all folded keeps its summary line', () => {
+  // Pricing's only change is the Save button, folded into home's block; the budget cuts that block.
+  const fixture = pagePair((page, head) => ({
+    ...(page === 'home' ? ownChange(page, head) : {}),
+    'body > button': saveButton(head),
+  }));
+  try {
+    const full = both(fixture).folded.md;
+    assert.equal(sectionsTitled(full, 'Save button').length, 1, full);
+    assert.match(full, BOTH_PAGES);
+    const { folded } = both(fixture, { maxReportBytes: 1400 });
+    assert.doesNotMatch(folded.md, /^### /m, folded.md);
+    assert.match(folded.md, /^- `home@1280` · 2 change\(s\)/m, folded.md);
+    assert.match(folded.md, /^- `pricing@1280` · 1 change\(s\)/m, folded.md);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('past the Markdown budget a page with a section folded into a cut block keeps its line', () => {
+  const fixture = pagePair(sharedSave);
+  try {
+    const { folded } = both(fixture, { maxReportBytes: 1400 });
+    assert.doesNotMatch(folded.md, /^### /m, folded.md);
+    assert.match(folded.md, /^- `home@1280` · 2 change\(s\)/m, folded.md);
+    assert.match(folded.md, /^- `pricing@1280` · 2 change\(s\)/m, folded.md);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('an extra "Also in view" entry naming a section that stays shown does not keep copies apart', () => {
+  // Pricing's paragraph changes inside the Save button's crop; home's heading is out of it.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, page === 'home' ? 240 : 70),
+    'body > button': saveButton(head),
+  }));
+  try {
+    const { folded, unfolded } = both(fixture);
+    const pricingSave = sectionsTitled(unfolded.md, 'Save button')[1];
+    assert.match(pricingSave, /^Also in view: `p` \(Paragraph\)$/m, pricingSave);
+    assert.doesNotMatch(sectionsTitled(unfolded.md, 'Save button')[0], /^Also in view:/m);
+    const saves = sectionsTitled(folded.md, 'Save button');
+    assert.equal(saves.length, 1, folded.md);
+    assert.match(saves[0], BOTH_PAGES);
+    assert.equal(sectionsTitled(folded.md, 'Paragraph').length, 1, 'the named section stays shown');
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('an extra "Also in view" entry naming a section folded away keeps the copies apart', () => {
+  // One crop per page: the Save button (first) gets it. The X marker (second) has no crop on either
+  // page, so its two copies fold; it sits inside the Save crop on pricing only, so pricing's Save
+  // copy names a section that is folded away.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, 300),
+    'body > button': saveButton(head),
+    'body > i': {
+      tag: 'i',
+      cls: 'marker',
+      rect: [200, page === 'home' ? 250 : 60, 20, 20],
+      style: { color: head ? '#ff0000' : '#000000' },
+    },
+  }));
+  try {
+    const { folded, unfolded } = both(fixture, { maxCrops: 1 });
+    assert.match(sectionsTitled(unfolded.md, 'Save button')[1], /^Also in view: `i\.marker` \(Marker\)$/m, unfolded.md);
+    assert.equal(sectionsTitled(folded.md, 'Marker').length, 1, folded.md);
+    assert.equal(sectionsTitled(folded.md, 'Save button').length, 2, folded.md);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('the "Also in view" rule: an extra entry is ignored only when the one section it names stays shown', async () => {
+  const { extrasStayShown } = await import('../dist/report/fold.js');
+  const page = [
+    { title: 'Paragraph', folded: false },
+    { title: 'Marker', folded: true },
+    { title: 'Twin', folded: false },
+    { title: 'Twin', folded: false },
+  ];
+  assert.equal(extrasStayShown([], page), true);
+  assert.equal(extrasStayShown(['`p` (Paragraph)'], page), true);
+  assert.equal(extrasStayShown(['`i.marker` (Marker)'], page), false);
+  assert.equal(extrasStayShown(['`p` (Paragraph)', '`i.marker` (Marker)'], page), false);
+  assert.equal(extrasStayShown(['`b` (Twin)'], page), false, 'two sections share the title');
+  assert.equal(extrasStayShown(['`q` (Missing)'], page), false, 'no section has the title');
+  assert.equal(extrasStayShown(['`q` (another section)'], page), false);
+});
+
+test('the legacy layout keeps one block per page and is not folded', () => {
+  const fixture = pagePair(sharedSave);
+  try {
+    const out = (name, options) =>
+      fs.readFileSync(report({ ...fixture, outDir: path.join(fixture.root, name), ...options }).reportMdPath, 'utf8');
+    const legacy = out('legacy', { layout: 'legacy' });
+    assert.equal(legacy, out('legacy-unfolded', { layout: 'legacy', foldPages: false }));
+    assert.equal((legacy.match(/^### `button\.btn` · 1 element restyled$/gm) ?? []).length, 2, legacy);
+    assert.doesNotMatch(legacy, /^_On /m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});

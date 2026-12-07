@@ -1391,6 +1391,13 @@ and the surfaces it appeared on, and the headline names it. `report.json`
 records it in `content.globalChrome`; `content.changes` counts each such entry
 once. **Navigable** Global chrome additions elevate to reviewable (`STYLE_REVIEW_REQUIRED`) in certify/review-gate (#766). **Visible** per-surface (and non-navigable chrome) element additions/removals also elevate to reviewable. Invisible/zero-size structure, retags, and pure text stay advisory.
 
+In the visual-first report, a change section that renders the same on several
+pages (the same elements, the same change and the same evidence, apart from its
+page label and crop images) is shown once, with an "On" line naming every page
+by its own label; the headline and the PR comment count it once. Only the
+rendered report folds: `report.json` and the crops stay per page, one section
+per page as before, so they are the same as without folding.
+
 The first token of a developer-authored `data-style` value participates in the
 capture's hashed semantic path when it uniquely identifies a sibling. This
 prevents a new row, card, or control variant at the same `nth-child` position

@@ -1,0 +1,240 @@
+import { escapeHtmlAttribute } from '../code-span.js';
+import { andList } from './change-line.js';
+import { SECTION_END, WHERE_LINE, sectionRefIndex, type SectionCopy, type SectionMeta } from './section-meta.js';
+import type { ReportBlock } from './sections.js';
+import { presentationMaps, type RenderCtx } from './shared.js';
+
+/**
+ * One change = one section across pages (gap 4), done after rendering. Every page renders exactly
+ * as it does without folding (crops, crop budgets, report.json); only the rendered Markdown, which
+ * report.md, report.html and the PR comment are all built from, is folded. A later copy of a change
+ * section folds into the first copy in render order when, minus its page label and crop image
+ * references, it renders the same: the same lines (sentence, pairs, missing-crop reasons, captions,
+ * Show the CSS) and the same section metadata (elements, pairs and their states, sizes, Where maps),
+ * from the same findings (exact longhands and values, and which element's state changed which).
+ * The one exception: an "Also in view" entry only the later copy has, naming a section of its own
+ * page that stays shown, describes a crop no longer shown, so it does not keep the copies apart.
+ * The kept copy gains an "On" line listing every page by its own section label.
+ */
+
+const ALSO_IN_VIEW = 'Also in view: ';
+const IMAGE_ROW = '| <img ';
+
+/** One rendered copy of a change section inside a page's block. */
+type Copy = {
+  page: { block: ReportBlock; surface: string };
+  /** Lines `start` to `end` (inclusive) of the block: the blank line, heading, … , section end. */
+  start: number;
+  end: number;
+  info: SectionCopy;
+  /** The copy minus page label, crop references and "Also in view" lines. */
+  shape: string;
+  /** The "Also in view" entries after each pair (by the pair's position in the section). */
+  alsoInView: Map<number, string[]>;
+  /** Where a kept copy's "On" line goes: its own "On" line (replaced) or its last Where map (after). */
+  onLine?: { at: number; replace: boolean };
+};
+
+export type FoldResult = {
+  /** Sections folded into another page's copy. */
+  sections: number;
+  /** Elements of folded copies already counted on the kept copy (same path and own text). */
+  duplicateElements: number;
+};
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The metadata a reader sees, without the section id and image file names. */
+function metaShape(meta: SectionMeta): string {
+  return JSON.stringify([
+    meta.paths,
+    meta.more,
+    meta.pairs.map((pair) => [pair.state, pair.width, pair.height, pair.baseWidth, pair.baseHeight, pair.what]),
+    meta.where.map((where) => [where.side, where.page, where.view, where.boxes]),
+  ]);
+}
+
+/** A copy's lines minus page label, crop references and "Also in view" lines, and those lines' entries. */
+function shapeOf(ctx: RenderCtx, lines: string[], info: SectionCopy, meta: SectionMeta) {
+  const crops = [ctx.img('crops/'), escapeHtmlAttribute(ctx.img('crops/'))].map(
+    (prefix) => new RegExp(`${escapeRegExp(prefix)}[^"'\\s)|]+`, 'g'),
+  );
+  const labels = [info.page, escapeHtmlAttribute(info.page)];
+  const normal = (line: string) =>
+    crops.reduce(
+      (text, crop) => text.replace(crop, 'crops/*'),
+      labels.reduce((t, l) => t.split(l).join('\0'), line),
+    );
+  const shape: string[] = [];
+  const alsoInView = new Map<number, string[]>();
+  let pairs = 0;
+  for (const line of lines) {
+    if (line.startsWith(IMAGE_ROW)) pairs++;
+    if (line.startsWith(ALSO_IN_VIEW)) {
+      alsoInView.set(pairs, line.slice(ALSO_IN_VIEW.length).split(/, (?=`)/));
+      if (shape.at(-1) === '') shape.pop();
+    } else shape.push(sectionRefIndex(line) === null ? normal(line) : metaShape(meta));
+  }
+  return { shape: shape.join('\n'), alsoInView };
+}
+
+/** Where a kept copy's "On" line goes: its own "On" line (replaced), else after its last Where map. */
+function onLineSlot(lines: string[], heading: number, end: number, page: string): Copy['onLine'] {
+  const own = lines.indexOf(`_On ${page}_`, heading);
+  if (own >= 0 && own <= end) return { at: own, replace: true };
+  let where = -1;
+  for (let i = heading; i <= end; i++) if (WHERE_LINE.test(lines[i])) where = i;
+  return where >= 0 ? { at: where, replace: false } : undefined;
+}
+
+function copyAt(ctx: RenderCtx, page: { block: ReportBlock; surface: string }, heading: number): Copy | undefined {
+  const lines = page.block.full;
+  const ref = sectionRefIndex(lines[heading + 1] ?? '');
+  const info = ref === null ? undefined : ctx.sections?.copies.get(ref);
+  const end = lines.indexOf(SECTION_END, heading);
+  if (ref === null || !info?.paths.length || end < 0) return undefined;
+  const { shape, alsoInView } = shapeOf(ctx, lines.slice(heading, end + 1), info, ctx.sections!.metas[ref]);
+  const start = lines[heading - 1] === '' ? heading - 1 : heading;
+  const onLine = onLineSlot(lines, heading, end, info.page);
+  return { page, start, end, info, shape, alsoInView, ...(onLine ? { onLine } : {}) };
+}
+
+/** Every change section copy, in render order. */
+function copiesIn(ctx: RenderCtx, pages: Array<{ block: ReportBlock; surface: string }>): Copy[] {
+  return pages.flatMap((page) =>
+    page.block.full.flatMap((line, i) => {
+      const copy = line.startsWith('### ') ? copyAt(ctx, page, i) : undefined;
+      return copy ? [copy] : [];
+    }),
+  );
+}
+
+/**
+ * The "Also in view" entries only the later copy has, or null when the kept copy has an entry the
+ * later one lacks (a missing entry keeps the copies apart).
+ */
+function extraEntries(kept: Copy, later: Copy): string[] | null {
+  const extra: string[] = [];
+  for (const at of new Set([...kept.alsoInView.keys(), ...later.alsoInView.keys()])) {
+    const mine = later.alsoInView.get(at) ?? [];
+    const theirs = kept.alsoInView.get(at) ?? [];
+    if (theirs.some((entry) => !mine.includes(entry))) return null;
+    for (const entry of mine) if (!theirs.includes(entry)) extra.push(entry);
+  }
+  return extra;
+}
+
+/** The section an "Also in view" entry names: its title in parentheses, last. */
+const namedTitle = (entry: string): string | undefined => /\(([^()]+)\)$/.exec(entry)?.[1];
+
+/**
+ * Whether every extra entry names exactly one section on the later copy's own page and that
+ * section stays shown (it is not folded away). Exported for direct tests of the rule.
+ */
+export function extrasStayShown(extras: string[], pageTitles: Array<{ title: string; folded: boolean }>): boolean {
+  return extras.every((entry) => {
+    const title = namedTitle(entry);
+    const named = pageTitles.filter((section) => section.title === title);
+    return named.length === 1 && !named[0].folded;
+  });
+}
+
+/** Each section heading on a page, and whether it is a copy folded away. */
+function titlesOn(page: Copy['page'], folded: Set<Copy>, copies: Copy[]) {
+  return page.block.full.flatMap((line, i) => {
+    if (!line.startsWith('### ')) return [];
+    const copy = copies.find((c) => c.page === page && c.start <= i && i <= c.end);
+    return [{ title: line.slice(4), folded: Boolean(copy && folded.has(copy)) }];
+  });
+}
+
+/** Folds whose extra "Also in view" entries all name sections still shown, to a fixed point. */
+function settleFolds(candidates: Map<Copy, { kept: Copy; extras: string[] }>, copies: Copy[]) {
+  const folds = new Map(candidates);
+  for (let changed = true; changed;) {
+    changed = false;
+    const folded = new Set(folds.keys());
+    for (const [later, { extras }] of folds) {
+      if (extrasStayShown(extras, titlesOn(later.page, folded, copies))) continue;
+      folds.delete(later);
+      changed = true;
+    }
+  }
+  return folds;
+}
+
+function identities(ctx: RenderCtx, copy: Copy): string[] {
+  const maps = presentationMaps(ctx, copy.info.surface);
+  return copy.info.paths.map(
+    (p) => `${p}\0${(maps[1].elements[p] ?? maps[0].elements[p])?.text?.replace(/\s+/g, ' ').trim() ?? ''}`,
+  );
+}
+
+/** Each later copy that renders as an earlier kept copy does, with its extra "Also in view" entries. */
+function candidateFolds(copies: Copy[]): Map<Copy, { kept: Copy; extras: string[] }> {
+  const kept: Copy[] = [];
+  const candidates = new Map<Copy, { kept: Copy; extras: string[] }>();
+  const same = (k: Copy, copy: Copy) =>
+    Boolean(k.onLine) && k.page !== copy.page && k.shape === copy.shape && k.info.findings === copy.info.findings;
+  for (const copy of copies) {
+    const match = kept
+      .filter((k) => same(k, copy))
+      .map((k) => ({ kept: k, extras: extraEntries(k, copy) }))
+      .find((m): m is { kept: Copy; extras: string[] } => m.extras !== null);
+    if (match) candidates.set(copy, match);
+    else kept.push(copy);
+  }
+  return candidates;
+}
+
+/** Elements of the later copies already counted on the kept copy or an earlier later copy. */
+function duplicates(ctx: RenderCtx, into: Copy, later: Copy[]): number {
+  const seen = new Set(identities(ctx, into));
+  let count = 0;
+  for (const id of later.flatMap((copy) => identities(ctx, copy))) {
+    if (seen.has(id)) count++;
+    seen.add(id);
+  }
+  return count;
+}
+
+type Edits = Map<ReportBlock, { drop: Set<number>; lines: Map<number, string[]> }>;
+
+function editsOf(edits: Edits, block: ReportBlock) {
+  let e = edits.get(block);
+  if (!e) edits.set(block, (e = { drop: new Set(), lines: new Map() }));
+  return e;
+}
+
+/** Apply each block's edits at once, so no line index moves under another edit. */
+function applyEdits(edits: Edits): void {
+  for (const [block, { drop, lines }] of edits) {
+    const next = block.full.flatMap((line, i) => (drop.has(i) ? [] : (lines.get(i) ?? [line])));
+    block.full.length = 0;
+    // A page whose every section folded keeps an empty block and its summary. The kept copy is the
+    // first in render order, so its block comes first: past the budget, cutting it cuts this one too.
+    if (next.some(Boolean)) for (const line of next) block.full.push(line);
+  }
+}
+
+/**
+ * Fold change sections identical across pages into the first copy, in the page blocks' rendered
+ * Markdown. A page whose sections all fold keeps an empty block with its summary line.
+ */
+export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBlock; surface: string }>): FoldResult {
+  const copies = copiesIn(ctx, pages);
+  const folds = settleFolds(candidateFolds(copies), copies);
+  const byKept = new Map<Copy, Copy[]>();
+  for (const [later, { kept: into }] of folds) byKept.set(into, [...(byKept.get(into) ?? []), later]);
+  const edits: Edits = new Map();
+  let duplicateElements = 0;
+  for (const [into, later] of byKept) {
+    const on = `_On ${andList([into, ...later].map((c) => c.info.page))}_`;
+    const { at, replace } = into.onLine!;
+    editsOf(edits, into.page.block).lines.set(at, replace ? [on] : [into.page.block.full[at], '', on]);
+    duplicateElements += duplicates(ctx, into, later);
+    for (const copy of later) for (let i = copy.start; i <= copy.end; i++) editsOf(edits, copy.page.block).drop.add(i);
+  }
+  applyEdits(edits);
+  return { sections: folds.size, duplicateElements };
+}
