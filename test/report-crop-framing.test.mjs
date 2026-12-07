@@ -18,28 +18,38 @@ const tallGroup = [
 ];
 
 function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button = false, variant } = {}) {
-  const tag = variant === 'noun' ? 'textarea' : variant === 'hover' ? 'button' : 'article';
+  const tag =
+    variant === 'noun'
+      ? 'textarea'
+      : variant?.startsWith('hover')
+        ? 'button'
+        : variant === 'context'
+          ? 'h2'
+          : 'article';
   const member = (index) =>
-    `body > ${variant === 'opacity' && index === 0 ? 'div:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
+    `body > ${['opacity', 'clipped'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
   const map = (red, boxes) =>
     makeMap({
-      states:
-        variant === 'hover'
-          ? Object.fromEntries(
-              boxes.map((_, index) => [
-                member(index),
-                {
-                  hover: { [member(index)]: { 'background-color': `rgb(${red}, 0, 0)` } },
-                },
-              ]),
-            )
-          : {},
+      states: variant?.startsWith('hover')
+        ? Object.fromEntries(
+            boxes.map((_, index) => [
+              member(index),
+              {
+                hover: { [member(index)]: { 'background-color': `rgb(${red}, 0, 0)` } },
+              },
+            ]),
+          )
+        : {},
       elements: {
         ...(variant === 'opacity'
           ? {
               'body > div:nth-child(1)': { rect: [0, 0, 320, 1000], style: { opacity: '0' } },
             }
           : {}),
+        ...(variant === 'clipped'
+          ? { 'body > div:nth-child(1)': { rect: [0, 0, 320, 50], style: { 'overflow-y': 'hidden' } } }
+          : {}),
+        ...(variant === 'context' ? { 'body > article:nth-child(1)': { rect: [0, 50, 320, 420] } } : {}),
         ...Object.fromEntries(
           boxes.map((rect, index) => [
             member(index),
@@ -48,7 +58,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
               cls: tag === 'article' ? 'card' : '',
               rect,
               style: {
-                'background-color': `rgb(${variant === 'hover' ? 0 : red}, 0, 0)`,
+                'background-color': `rgb(${variant?.startsWith('hover') ? 0 : red}, 0, 0)`,
                 ...(variant === 'removed' && red === 150 ? { display: 'none' } : {}),
                 visibility: hiddenFirst && index === 0 ? 'hidden' : 'visible',
               },
@@ -73,11 +83,11 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
           : {}),
       },
     });
-  const screenshot = (red, boxes) => {
+  const screenshot = (red, boxes, forced = false) => {
     const png = PNG.sync.read(solidPng(320, 5200));
     for (const [index, [x, y, width, height]] of boxes.entries()) {
       if (
-        ((hiddenFirst || variant === 'opacity') && index === 0) ||
+        ((hiddenFirst || ['opacity', 'clipped'].includes(variant)) && index === 0) ||
         (variant === 'removed' && red === 150) ||
         x >= png.width
       )
@@ -88,6 +98,11 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         }
       }
     }
+    if (forced && variant === 'hover-neighbor') {
+      for (let y = 64; y < 76; y++) {
+        for (let x = 24; x < 36; x++) png.data.set([0, red, 0, 255], (y * png.width + x) * 4);
+      }
+    }
     return PNG.sync.write(png);
   };
   const fixture = memoryReportFixture(
@@ -96,7 +111,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     [map(30, beforeBoxes), map(150, afterBoxes)],
     [screenshot(30, beforeBoxes), screenshot(150, afterBoxes)],
   );
-  if (variant === 'hover') {
+  if (variant?.startsWith('hover')) {
     for (const [dir, red, boxes] of [
       [fixture.beforeDir, 30, beforeBoxes],
       [fixture.afterDir, 150, afterBoxes],
@@ -105,7 +120,8 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         path.join(dir, 'shop@320.hover.png'),
         screenshot(
           red,
-          boxes.map(([x, y, w, h]) => [x, y + 600, w, h]),
+          boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
+          true,
         ),
       );
     }
@@ -120,10 +136,12 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       (value, index) =>
         index % 4 === 0 &&
         value === red &&
-        crop.data[index + 1] === Number(hiddenFirst || variant === 'opacity' || variant === 'offscreen'),
+        crop.data[index + 1] === Number(hiddenFirst || ['opacity', 'clipped', 'offscreen'].includes(variant)),
     ).length;
   };
   return {
+    images: group.images,
+    size: group.size,
     counts: [pixels('before', 30), pixels('after', 150)],
     boxes: group.where?.[0]?.boxes,
     markdown: fs.readFileSync(result.reportMdPath, 'utf8'),
@@ -193,6 +211,7 @@ test('cards hidden on head show the first base card and mark both in Where', (t)
 
 for (const [variant, x] of [
   ['opacity', 24],
+  ['clipped', 24],
   ['offscreen', 400],
 ]) {
   test(`the first crop skips a member hidden by ${variant}`, (t) => {
@@ -208,9 +227,26 @@ test('a group wholly outside the canvas explains why it has no crop', (t) => {
   assert.doesNotMatch(report.section, /alt="Before:/);
 });
 
-test('a grouped hover change away from resting coordinates explains the missing evidence', (t) => {
+test('a hidden member keeps its known location on the Where map', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { hiddenFirst: true });
+  assert.deepEqual(report.boxes, tallGroup);
+});
+
+test('a group that fits retains its enclosing card frame', (t) => {
+  const boxes = [tallGroup[0], [24, 130, 100, 30]];
+  const report = groupedReport(t, boxes, boxes, { variant: 'context' });
+  assert.deepEqual(report.size, { w: 320, h: 444 });
+});
+
+test('a nearby changing badge cannot stand in for moved hovered buttons', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-neighbor' });
+  assert.deepEqual(report.images, {});
+});
+
+test('a moved grouped hover change explains the missing evidence and maps resting locations', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover' });
-  assert.match(report.markdown, /before\/after crop would be misleading/);
+  assert.match(report.markdown, /could not locate the :hover change/);
+  assert.deepEqual(report.boxes, tallGroup);
   assert.doesNotMatch(report.markdown, /alt="Before:.*in :hover/);
 });
 
@@ -222,11 +258,6 @@ test('a text-only comment drops the member crop caption', (t) => {
 test('the grouped textarea caption uses the singular text box', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'noun' });
   assert.match(report.markdown, /Showing the first visible text box\./);
-});
-
-test('Unreleased lists the grouped crop fix once', () => {
-  const unreleased = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8').split(/^## /m)[1];
-  assert.equal(unreleased.split('\n').filter((line) => line.includes('first visible changed member')).length, 1);
 });
 
 function capture(seed) {

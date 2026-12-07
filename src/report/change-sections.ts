@@ -8,7 +8,7 @@ import type { RenderCtx } from './shared.js';
 import { exposedScreenshotRect, screenshotPair, formatSurfaceWithContext } from './shared.js';
 import { renderCropPair, cropNote, cropWindow, type CropImages, type PairSize } from './crop-pair.js';
 import { sectionLine, withoutColorEchoes, type StateProp, type StateDriver, STATE_WORDS } from './change-line.js';
-import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
+import { pageBoxes, writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
 import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
 import { codeValue, escapeHtmlAttribute } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
@@ -470,7 +470,18 @@ function sectionFrame(
     return w >= frame.w - 2 * ctx.padBy && h >= frame.h - 2 * ctx.padBy;
   };
   const first = { box: groupFrame, what: `the first visible ${noun}`, member: true };
-  if (fits(groupFrame)) return members.length === 1 ? first : { box: groupFrame, what: `the first ${noun}` };
+  const context = input.box;
+  if (fits(groupFrame)) {
+    if (members.length === 1) return first;
+    const keepContext =
+      context &&
+      fits(context) &&
+      context.x <= group.x &&
+      context.y <= group.y &&
+      context.x + context.w >= group.x + group.w &&
+      context.y + context.h >= group.y + group.h;
+    return { box: keepContext ? context : groupFrame, what: `the first ${noun}` };
+  }
 
   const { before, after } = members[0];
   const beforeBox = before ? rectToBox(before) : null;
@@ -481,12 +492,22 @@ function sectionFrame(
   return { ...first, box, sideBoxes };
 }
 
+const needsStateLocation = (section: ChangeSection, state: PairState) => state !== 'rest' && section.paths.length > 1;
+
 function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
   const pngs = state === 'rest' ? input.pngs : screenshotPair(ctx, input.surface, `.${state}`);
   const { section, box } = input;
   if (state !== 'rest' && (!pngs[0] || !pngs[1])) {
     return {
       md: ['', `_No :${state} screenshot in these capture sets (re-capture to compare both sides in :${state})._`],
+      images: {} as CropImages,
+    };
+  }
+  // Forced screenshots carry no member coordinates. A changed pixel at a resting
+  // coordinate may belong to a different subject after the state changes layout.
+  if (needsStateLocation(section, state)) {
+    return {
+      md: ['', `_StyleProof could not locate the :${state} change in the captured images._`],
       images: {} as CropImages,
     };
   }
@@ -507,9 +528,6 @@ function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
     what: `${frame.what}${state === 'rest' ? '' : ` in :${state}`}`,
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
     alsoInView: input.alsoInView,
-    // Forced layers have no per-element screenshot geometry. Resting coordinates
-    // cannot establish evidence when the state pair shows identical pixels there.
-    skipIdentical: state !== 'rest' && section.paths.length > 1,
   });
   if (!pair) return { md: ['', cropNote(frame.box, pngA, pngB) ?? ''], images: {} as CropImages };
   if (frame.member && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(frame.what)}.</sub>`);
@@ -587,13 +605,23 @@ function sectionPairs(ctx: RenderCtx, input: SectionInput) {
   out.images = restingImages(out.images, out.stateImages);
   return out;
 }
-function sectionWhereMaps(ctx: RenderCtx, input: SectionInput): WhereMap[] {
+function sectionWhereMaps(ctx: RenderCtx, input: SectionInput, shown: boolean): WhereMap[] {
+  if (!shown) {
+    if (input.cropsAllowed === false || !input.section.states.some((state) => needsStateLocation(input.section, state)))
+      return [];
+    input.seq.crop++;
+  }
+  const head = input.pngs[1];
+  const location = (side: 0 | 1, path: string) => screenshotRectOf(input.maps[side].elements[path]);
   return ([0, 1] as const).flatMap((side) => {
     const page = input.pngs[side];
     if (!page) return [];
     const rects = input.section.paths
-      .filter((p) => side === 1 || !exposedScreenshotRect(input.maps[1], p, input.pngs[1]))
-      .map((p) => exposedScreenshotRect(input.maps[side], p, page))
+      .filter((p) => {
+        const rect = location(1, p);
+        return side === 1 || !rect || !head || pageBoxes([rect], { w: head.width, h: head.height }).length === 0;
+      })
+      .map((p) => location(side, p))
       .filter((r): r is NonNullable<typeof r> => !!r);
     const map = writeWhereMap(ctx, {
       surface: input.surface,
@@ -636,8 +664,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
     return renderSurfaceLayerSection(ctx, input);
   const paths = section.paths;
   const pairs = sectionPairs(ctx, input);
-  const shown = Boolean(pairs.images.after || Object.values(pairs.stateImages).some((p) => p.after));
-  const where = shown ? sectionWhereMaps(ctx, input) : [];
+  const where = sectionWhereMaps(ctx, input, Boolean(pairs.images.after));
   const ref = registerSection(ctx, section, input, pairs, where);
   const boxes = (side: 0 | 1) =>
     paths.reduce<Box | null>((box, p) => unionVisibleBoxes(box, paddedRect(maps[side].elements[p], ctx.padBy)), null);

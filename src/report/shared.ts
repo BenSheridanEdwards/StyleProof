@@ -143,12 +143,29 @@ export function collectLiveCandidateLabels(beforeDir: string, afterDir: string):
   return [...seen].sort();
 }
 
-function hasHiddenAncestor(map: StyleMap, path: string): boolean {
+function clipAxis(start: number, end: number, origin: number, size: number, overflow: string): [number, number] {
+  return ['hidden', 'clip'].includes(overflow) ? [Math.max(start, origin), Math.min(end, origin + size)] : [start, end];
+}
+
+function ancestorClippedRect(map: StyleMap, path: string, rect: Rect): Rect | undefined {
+  const [xStart, yStart, width, height] = rect;
+  let left = xStart;
+  let top = yStart;
+  let right = left + width;
+  let bottom = top + height;
   for (let ancestor = path; ancestor; ancestor = containerOf(ancestor)) {
-    const style = map.elements[ancestor]?.style;
-    if (style?.display === 'none' || Number(style?.opacity ?? '1') <= 0) return true;
+    const entry = map.elements[ancestor];
+    const style = entry?.style;
+    if (!style) continue;
+    if (style.display === 'none' || Number(style.opacity ?? '1') <= 0) return;
+    const bounds = screenshotRectOf(entry);
+    if (ancestor === path || !bounds) continue;
+    const [x, y, w, h] = bounds;
+    const [overflowX, overflowY = overflowX] = (style.overflow ?? '').split(/\s+/);
+    [left, right] = clipAxis(left, right, x, w, style['overflow-x'] ?? overflowX);
+    [top, bottom] = clipAxis(top, bottom, y, h, style['overflow-y'] ?? overflowY);
   }
-  return false;
+  if (right > left && bottom > top) return [left, top, right - left, bottom - top];
 }
 
 function intersectsCapture(rect: Rect, map: StyleMap, png: PNG | null): boolean {
@@ -164,9 +181,10 @@ export function exposedScreenshotRect(map: StyleMap, path: string, png: PNG | nu
   const rect = screenshotRectOf(entry);
   if (!entry || !rect || !visible(rectToBox(rect))) return;
   if (entry.style.visibility === 'hidden' || entry.style.visibility === 'collapse') return;
-  if (!intersectsCapture(rect, map, png) || hasHiddenAncestor(map, path)) return;
+  const exposed = ancestorClippedRect(map, path, rect);
+  if (!exposed || !intersectsCapture(exposed, map, png)) return;
   if (map.overlays?.some((o) => o.ariaModal === 'true' && !isSameOrDescendant(path, o.path))) return;
-  return rect;
+  return exposed;
 }
 
 export function hasExposedChangedEntry(
