@@ -104,6 +104,10 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [Issue #1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (blocks 10.0.0): a grouped
+  visual-first section states one starting value when members start from different ones. Branch
+  `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own
+  resting value, so such members get their own sections and Show the CSS shows the resting value.
 - [Issue #1516](https://github.com/BenSheridanEdwards/StyleProof/issues/1516) (blocks 10.0.0): selective remap
   recognises Next wrappers with a custom `pageExtensions` name (`pages/_app.page.tsx`, `app/layout.page.tsx`) by
   where Next looks for them, reading no config, for both the bounded-reach check and renames.
@@ -129,8 +133,7 @@ breaks. Ordered by what a user meets first.
   tracked, inside the capture root, read under its own name and declared in plain data (flags,
   `styleproof.affected.json`, or `styleproof.config.json`, never a config that runs code); anything else
   captures every surface and says why in one line.
-  Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
-  one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
+  Also blocking, found by the independent reviews and reproduced on main: [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
   out of the Before crop) and [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (renaming a
   conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps),

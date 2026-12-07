@@ -1111,8 +1111,10 @@ function visualPropertySummary(maps: [StyleMap, StyleMap]) {
       const side = BORDER_SIDES.find((side) => prop === `border-${side}-color`);
       return side !== undefined && !styles.some((style) => drawsBorderSide(style, `border-${side}`));
     };
+    // Every state value the state leaves alone reads as the element's own resting value, so the CSS
+    // row shows what the line states and elements that start from different values never group (#1453).
     const resolved = props.map((prop) =>
-      resolveState && /(?:^|-)color$/.test(prop.prop)
+      resolveState
         ? { ...prop, before: resting(maps, target, 0, prop, pseudo), after: resting(maps, target, 1, prop, pseudo) }
         : prop,
     );
