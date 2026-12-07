@@ -14,6 +14,7 @@ import {
   SECTION_END,
   STATE_LABEL,
   TEXT_SECTION_START,
+  WHERE_LINE,
 } from './report/section-meta.js';
 
 /**
@@ -211,20 +212,59 @@ function readReferenceDefinition(text: string, start: number) {
   return reference.test(text) ? { kept: '', end: reference.lastIndex } : null;
 }
 
+/** Whether an `<img>` tag's one `src` is a report crop. */
+function cropSource(tag: string): boolean {
+  const srcs = [...htmlAttributes(tag)].filter((attribute) => /^src$/i.test(attribute[1]));
+  return srcs.length === 1 && Boolean((srcs[0][2] ?? srcs[0][3] ?? srcs[0][4])?.startsWith('crops/'));
+}
+
+/**
+ * A Where map line whose crop the filter dropped keeps only its caption. The line is matched by
+ * position, and only when the filter itself replaced the map, so text the filter left alone
+ * (a code span, an attribute value) stays as written.
+ */
+function withoutDroppedMaps(raw: string[], filtered: string[]): string[] {
+  if (raw.length !== filtered.length) return filtered;
+  return filtered.map((line, i) => {
+    const where = WHERE_LINE.exec(raw[i]);
+    // The filter drops the map tag with its `<br>` and leaves one space.
+    return where && line === ` <sub>${where[2]}</sub>` ? `<sub>${where[2]}</sub>` : line;
+  });
+}
+
+/** Whether the text-only filter drops a report crop image from this section's body. */
+function dropsCrop(section: Section): boolean {
+  let dropped = false;
+  filterKeptImages(withoutHtmlComments(section.body), '', false, false, section.compact, () => {
+    dropped = true;
+  });
+  return dropped;
+}
+
 function filterKeptImages(
   lines: string[],
   imageBase: string,
   keepUnverified: boolean,
   allowTiles = false,
   compact = false,
+  onCropDropped?: () => void,
 ): string[] {
   if (keepUnverified && !compact) return lines;
   const text = lines.join('\n');
   return rewriteInlineMarkup(
     text,
-    (tag) => rewriteTag(tag, imageBase),
+    (tag) => {
+      const kept = rewriteTag(tag, imageBase);
+      if (onCropDropped && kept === ' ' && /^<img\b/i.test(tag) && cropSource(tag)) onCropDropped();
+      return kept;
+    },
     (start) => {
-      if (text[start] === '!') return rewriteMarkdownImage(text, start, imageBase, allowTiles);
+      if (text[start] === '!') {
+        const image = rewriteMarkdownImage(text, start, imageBase, allowTiles);
+        const dest = readParenDest(text, readBrackets(text, start + 1));
+        if (onCropDropped && image?.kept === ' ' && dest?.url.startsWith('crops/')) onCropDropped();
+        return image;
+      }
       return readReferenceDefinition(text, start) ?? (compact ? rewriteCropLink(text, start, imageBase) : null);
     },
   ).split('\n');
@@ -271,7 +311,8 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const keepUnverified = Boolean(images && keepImages && !imageBase);
   const mapped = mapSectionLines(body, images, imageBase, keepUnverified);
   const raw = [title, ...mapped.filter((l): l is string => l !== null)];
-  return finalizeBlock(filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact));
+  const filtered = filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact);
+  return finalizeBlock(images ? filtered : withoutDroppedMaps(raw, filtered));
 }
 
 /** Re-strip comments and approval boxes after image tags have been removed, so fragments cannot join. */
@@ -310,10 +351,12 @@ function pointAtFullReport(line: string): string {
 
 type Block = { text: string; sep: string; section: boolean };
 
+const CROPS_NOTICE = 'The crops are in the full report.';
+
 /** Join blocks until `maxChars`, then close with what was left out. */
-function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string): string {
+function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string): { text: string; omitted: number } {
   const full = blocks.map((block, i) => (i === 0 ? block.text : block.sep + block.text)).join('');
-  if (full.length + reportOmission.length <= maxChars) return full + reportOmission;
+  if (full.length + reportOmission.length <= maxChars) return { text: full + reportOmission, omitted: 0 };
   let length = full.length;
   let omitted = 0;
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -321,9 +364,9 @@ function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string):
     length -= block.text.length + (i === 0 ? 0 : block.sep.length);
     omitted += Number(block.section);
     const closing = moreLine(omitted) + reportOmission;
-    if (length + closing.length <= maxChars) return full.slice(0, length) + closing;
+    if (length + closing.length <= maxChars) return { text: full.slice(0, length) + closing, omitted };
   }
-  return '';
+  return { text: '', omitted };
 }
 
 /**
@@ -363,16 +406,24 @@ export function reportCommentSummary(
   const images = Boolean(imageBase || keepImages);
   const keepUnverified = Boolean(images && keepImages && !imageBase);
   const { top, sections } = parse(markdown.split('\n'));
-  const blocks: Block[] = [
-    ...openingLines(top, imageBase, keepUnverified).map((text) => ({ text, sep: '\n', section: false })),
-    ...sections
-      .filter((s) => !s.reportOmission)
-      .map((s) => ({
-        text: sectionLines(s, images, imageBase, keepImages).join('\n'),
-        sep: '\n\n',
-        section: true,
-      })),
+  const changes = sections.filter((s) => !s.reportOmission);
+  const sectionBlocks: Block[] = changes.map((s) => ({
+    text: sectionLines(s, images, imageBase, keepImages).join('\n'),
+    sep: '\n\n',
+    section: true,
+  }));
+  const opening = openingLines(top, imageBase, keepUnverified);
+  const withOpening = (lines: string[]): Block[] => [
+    ...lines.map((text) => ({ text, sep: '\n', section: false })),
+    ...sectionBlocks,
   ];
   const omission = sections.find((section) => section.reportOmission)?.reportOmission;
-  return cutToBudget(blocks, options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS, omission ? `\n\n${omission}` : '');
+  const suffix = omission ? `\n\n${omission}` : '';
+  const maxChars = options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS;
+  const plain = cutToBudget(withOpening(opening), maxChars, suffix);
+  const dropsCrops = !images && changes.some(dropsCrop);
+  if (!dropsCrops) return plain.text;
+  // Say once where the crops are, but never at the cost of a change section.
+  const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), maxChars, suffix);
+  return noticed.omitted <= plain.omitted ? noticed.text : plain.text;
 }
