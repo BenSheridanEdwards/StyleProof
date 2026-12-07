@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { affectedSurfaces, classifyStyleChange, explainAffectedSurfaces } from '../dist/affected-surfaces.js';
+import {
+  affectedSurfaces,
+  classifyStyleChange,
+  explainAffectedSurfaces,
+  isCssModule,
+} from '../dist/affected-surfaces.js';
 
 // ---------------------------------------------------------------------------
 // classifyStyleChange: sound global-vs-local verdict across styling systems.
@@ -22,6 +27,30 @@ for (const extension of ['css', 'scss', 'sass', 'less', 'styl']) {
     assert.equal(classifyStyleChange(`Card.module.${extension}`, read(css)), 'all');
   });
 }
+test('isCssModule: a .module. file name with any non-code extension, in any case', () => {
+  for (const file of ['Card.module.css', 'src/a/Card.MODULE.SCSS', 'x.module.pcss', 'a.module.b.module.less'])
+    assert.equal(isCssModule(file), true, file);
+  for (const file of [
+    'Card.module.ts',
+    'Card.module.JSX',
+    'x.module.json',
+    'Card.module.',
+    'styles.module/index.ts',
+    'Card.css',
+  ])
+    assert.equal(isCssModule(file), false, file);
+});
+// The old pattern retried from every `.module.` start: about 7 s at 40,000 repeats and minutes
+// at 200,000. The linear search takes under a millisecond, so the 5 s limit has a wide margin.
+test(
+  'isCssModule: a name made of repeated .module. parts gets an answer, not a regex backtrack',
+  { timeout: 5000 },
+  () => {
+    assert.equal(isCssModule(`${'.module.'.repeat(200_000)}ts`), false);
+    assert.equal(isCssModule(`${'.module.'.repeat(200_000)}/`), false);
+    assert.equal(isCssModule(`${'.module.'.repeat(200_000)}css`), true);
+  },
+);
 test('classify: colocated CSS-in-JS component is scoped', () => {
   assert.equal(
     classifyStyleChange('Button.tsx', read("import styled from 'styled-components';\nexport const B=styled.button``;")),

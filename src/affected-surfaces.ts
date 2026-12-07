@@ -49,7 +49,12 @@ const isConfig = (f: string) =>
 const isStyleSheet = (f: string) => /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/i.test(f);
 // Any `.module.<ext>` that is not code or JSON is a stylesheet module under some loader
 // (CSS, Sass, Less, Stylus, PostCSS, custom); letter case does not change what it is.
-export const isCssModule = (f: string) => /\.module\.[^/]+$/i.test(f) && !/\.(?:[cm]?[jt]sx?|json)$/i.test(f);
+export const isCssModule = (f: string) => {
+  // A plain index search on the file name keeps this linear for any input.
+  const name = f.slice(f.lastIndexOf('/') + 1).toLowerCase();
+  const at = name.indexOf('.module.');
+  return at >= 0 && at + '.module.'.length < name.length && !/\.(?:[cm]?[jt]sx?|json)$/.test(name);
+};
 const isCode = (f: string) => /\.[cm]?[jt]sx?$/.test(f);
 // Conventional wrappers can render around pages without an import from a page: Next
 // (`layout`, `template`, `_app`, `_document`), SPA `App` and its `main` mount, Remix /
