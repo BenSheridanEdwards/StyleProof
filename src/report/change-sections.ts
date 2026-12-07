@@ -12,8 +12,8 @@ import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './wher
 import { paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
 import { codeValue } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
-import type { Finding, PropChange } from '../diff.js';
-import { prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
+import { layer, type Finding, type PropChange } from '../diff.js';
+import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, type SectionSubject, sectionTitle } from './section-title.js';
 import { screenshotRectOf } from './geometry.js';
 
@@ -134,7 +134,7 @@ export function stateSources(section: ChangeSection, keyOf: StatedKey = rawKey):
   );
 }
 
-function stateBlocks(findings: Finding[]): string[] {
+function stateBlocks(findings: Finding[], summarize: PropertySummary): string[] {
   const owners = new Map<string, Finding[]>();
   for (const f of findings.filter(isStateFinding)) owners.set(f.path, [...(owners.get(f.path) ?? []), f]);
   if (!owners.size) return [];
@@ -144,7 +144,7 @@ function stateBlocks(findings: Finding[]): string[] {
     const body = [
       '| Property | Before | After |',
       '| --- | --- | --- |',
-      ...propertyRows(rows).map((row) => `| ${row.join(' | ')} |`),
+      ...propertyRows(rows, summarize).map((row) => `| ${row.join(' | ')} |`),
     ];
     const key = `${head}\n${body.join('\n')}`;
     const seen = blocks.get(key);
@@ -180,7 +180,7 @@ const pseudoOf = (f: Finding): string | undefined =>
 const propsOf = (f: Finding): PropChange[] => (f.kind === 'dom' ? [] : summarizeProps(f.props));
 
 /** What changed on one element, without its path: equal for elements that changed the same way. */
-function changeSignature(findings: Finding[]): string {
+function changeSignature(findings: Finding[], maps: [StyleMap, StyleMap], summarize?: PropertySummary): string {
   return JSON.stringify(
     findings
       .map((f) => [
@@ -188,7 +188,8 @@ function changeSignature(findings: Finding[]): string {
         f.kind === 'dom' ? f.change : f.kind === 'state' ? f.state : '',
         pseudoOf(f) ?? '',
         f.kind === 'state' && subjectPath(f) !== f.path ? 'driven' : '',
-        propsOf(f).map((p) => [p.prop, p.before, p.after]),
+        f.kind !== 'dom' && summarize ? summarize(f) : propsOf(f),
+        summarize && isStateFinding(f) && !ownState(f) ? sectionNoun(ownerSubject(maps, f)) : '',
       ])
       .map((row) => JSON.stringify(row))
       .sort(),
@@ -224,7 +225,12 @@ function byOwnerSharing(paths: string[], bySubject: Map<string, Finding[]>): str
 }
 
 /** Group a change group's shown findings into change sections, in page order. */
-export function buildChangeSections(findings: Finding[], maps: [StyleMap, StyleMap]): ChangeSection[] {
+export function buildChangeSections(
+  findings: Finding[],
+  maps: [StyleMap, StyleMap],
+  visualFirst = false,
+): ChangeSection[] {
+  const summarize = visualFirst ? visualPropertySummary(maps) : undefined;
   const bySubject = new Map<string, Finding[]>();
   for (const f of findings) {
     const key = subjectPath(f);
@@ -240,7 +246,11 @@ export function buildChangeSections(findings: Finding[], maps: [StyleMap, StyleM
     const shapes = elementSources(states, (changes) => JSON.stringify(changes.map(changeKey).sort()))
       .map((source) => sourceShape(source, states))
       .sort();
-    const key = JSON.stringify([prettyLabel(p, entry?.cls ?? ''), shapes, changeSignature(bySubject.get(p)!)]);
+    const key = JSON.stringify([
+      prettyLabel(p, entry?.cls ?? ''),
+      shapes,
+      changeSignature(bySubject.get(p)!, maps, summarize),
+    ]);
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
   return [...groups.values()]
@@ -296,11 +306,14 @@ function colorFirst<T extends PropChange>(rows: T[]): T[] {
  * The resting CSS table rows for one element's findings: rest, then pseudo-elements; followers last.
  * Forced states are not rows here: they render as main's one block per owner path (cssDetailLines).
  */
-export function cssRows(findings: Finding[]): string[][] {
-  return propertyRows([
-    ...findings.filter((f) => f.kind === 'style' && !f.pseudo),
-    ...findings.filter((f) => f.kind === 'style' && f.pseudo),
-  ]);
+export function cssRows(findings: Finding[], summarize?: PropertySummary): string[][] {
+  return propertyRows(
+    [
+      ...findings.filter((f) => f.kind === 'style' && !f.pseudo),
+      ...findings.filter((f) => f.kind === 'style' && f.pseudo),
+    ],
+    summarize,
+  );
 }
 
 /**
@@ -308,14 +321,19 @@ export function cssRows(findings: Finding[]): string[][] {
  * followers last as "(follows `color`)". A state row's prefix is its state (`:hover`), then any
  * pseudo-element (`:checked ::before`); report.html adds a swatch to each single colour value.
  */
-function propertyRows(findings: Finding[]): string[][] {
+type PropertySummary = (finding: Exclude<Finding, { kind: 'dom' }>) => ReturnType<typeof summarizePropsWithFollowOns>;
+
+function propertyRows(
+  findings: Finding[],
+  summarize: PropertySummary = (f) => summarizePropsWithFollowOns(f.props),
+): string[][] {
   const rows: string[][] = [];
   const followers: string[][] = [];
   for (const f of findings) {
     if (f.kind === 'dom') continue;
     const prefix = [f.kind === 'state' ? `:${f.state}` : '', pseudoOf(f) ?? ''].filter(Boolean).join(' ');
     const label = (prop: string) => codeValue(prefix ? `${prefix} ${prop}` : prop);
-    for (const row of colorFirst(summarizePropsWithFollowOns(f.props))) {
+    for (const row of colorFirst(summarize(f))) {
       rows.push([`${label(row.prop)}${longhandNote(row, f.props)}`, codeValue(row.before), codeValue(row.after)]);
       for (const follower of row.followOns ?? []) {
         followers.push([
@@ -330,8 +348,8 @@ function propertyRows(findings: Finding[]): string[][] {
 }
 
 /** Resting properties available for review beneath the crop. */
-export function cssDetailLines(findings: Finding[]): string[] {
-  const rows = cssRows(findings);
+export function cssDetailLines(findings: Finding[], summarize?: PropertySummary): string[] {
+  const rows = cssRows(findings, summarize);
   return rows.length
     ? [
         '',
@@ -587,6 +605,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
   const { section, maps } = input;
   if (ctx.layout === 'visual-first' && section.paths[0] === SURFACE_SUBJECT)
     return renderSurfaceLayerSection(ctx, input);
+  const summarize = ctx.layout === 'visual-first' ? visualPropertySummary(maps) : undefined;
   const paths = section.paths;
   const pairs = sectionPairs(ctx, input);
   const shown = Boolean(pairs.images.after || Object.values(pairs.stateImages).some((p) => p.after));
@@ -600,16 +619,19 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       `### ${section.title}`,
       ...(ref ? [ref] : []),
       '',
-      sectionLine(section, maps, ctx.layout === 'visual-first' ? lineSources(section, maps) : undefined),
+      sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
       ...where.flatMap((map) => [
         '',
         whereMapLine(ctx, map, section.title, formatSurfaceWithContext(input.surface, maps[0], maps[1])),
       ]),
       ...pairs.md,
-      ...cssDetailLines(section.findings),
+      ...cssDetailLines(section.findings, summarize),
       ...input.details,
-      ...(ctx.layout === 'visual-first'
-        ? stateBlocks(section.findings.filter((f) => !isStateFinding(f) || subjectPath(f) === section.paths[0]))
+      ...(summarize
+        ? stateBlocks(
+            section.findings.filter((f) => !isStateFinding(f) || subjectPath(f) === section.paths[0]),
+            summarize,
+          )
         : []),
       ...(ref ? [SECTION_END] : []),
     ],
@@ -655,6 +677,140 @@ function ownerNames(sources: StateSource[], findings: StateFinding[], maps: [Sty
   );
 }
 
+const BORDER_COLOR = /^border(?:-(?:top|right|bottom|left|(?:block|inline)-(?:start|end)))?-color$/;
+
+const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
+
+function absentRestingPseudo(map: StyleMap, entry: ElementEntry, pseudo: string): boolean {
+  if (pseudo === '::before' || pseudo === '::after') {
+    return (entry.pseudo?.[pseudo]?.content ?? map.defaults[entry.tag + pseudo]?.content) === 'none';
+  }
+  const display = entry.style.display ?? map.defaults[entry.tag]?.display;
+  return pseudo === '::marker' && display !== undefined && !display.split(' ').includes('list-item');
+}
+
+function restingStyle(map: StyleMap, other: StyleMap, target: string, pseudo?: string) {
+  const entry = map.elements[target];
+  if (!entry || (pseudo && absentRestingPseudo(map, entry, pseudo))) return {};
+  const [overrides, defaults] = layer(map, other, entry, pseudo ?? null);
+  return { ...defaults, ...overrides };
+}
+
+function drawsBorderSide(style: Record<string, string>, part: string): boolean {
+  const line = style[`${part}-style`];
+  const width = style[`${part}-width`];
+  return Boolean(line && !isNonValue(line) && !['none', 'hidden'].includes(line) && width !== '0px');
+}
+
+const stateDeltasByMap = new WeakMap<NonNullable<StyleMap['states']>, Map<string, Record<string, string>[]>>();
+
+function stateDeltasByTarget(states: StyleMap['states']) {
+  if (!states) return undefined;
+  const cached = stateDeltasByMap.get(states);
+  if (cached) return cached;
+  const index = new Map<string, Record<string, string>[]>();
+  for (const layers of Object.values(states)) {
+    for (const targets of Object.values(layers)) {
+      for (const [target, delta] of Object.entries(targets)) {
+        const deltas = index.get(target);
+        if (deltas) deltas.push(delta);
+        else index.set(target, [delta]);
+      }
+    }
+  }
+  stateDeltasByMap.set(states, index);
+  return index;
+}
+
+function capturedStyles(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { kind: 'dom' }>) {
+  const target = subjectPath(finding);
+  const pseudo = pseudoOf(finding);
+  const sub = target + (pseudo ?? '');
+  return maps.flatMap((map, side) => {
+    const entry = map.elements[target];
+    if (!entry) return [{}];
+    const absent = pseudo && absentRestingPseudo(map, entry, pseudo);
+    // A pruned pseudo may be absent or have only default values.
+    if (pseudo && !entry.pseudo?.[pseudo] && !absent) return [{}];
+    const rest = restingStyle(map, maps[1 - side], target, pseudo);
+    // `content: none` marks a state where the box does not exist only for ::before and ::after.
+    const generated = pseudo === '::before' || pseudo === '::after';
+    const states = (stateDeltasByTarget(map.states)?.get(sub) ?? []).flatMap((delta) =>
+      (generated && delta.content === 'none') || Object.values(delta).every((value) => value === '(gone)')
+        ? []
+        : [{ ...rest, ...delta }],
+    );
+    return absent ? states : [rest, ...states];
+  });
+}
+
+function drawsBorder(styles: Record<string, string>[]) {
+  return styles.some((style) => BORDER_SIDES.some((side) => drawsBorderSide(style, `border-${side}`)));
+}
+
+function hasBorderColor(finding: Finding): finding is Exclude<Finding, { kind: 'dom' }> {
+  return finding.kind !== 'dom' && finding.props.some((prop) => BORDER_COLOR.test(prop.prop));
+}
+
+/** Surface groups share a representative only when their resolved state and border presentations agree. */
+export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding[]): string {
+  const summarize = visualPropertySummary(maps);
+  return JSON.stringify(
+    findings
+      .filter((f) => isStateFinding(f) || hasBorderColor(f))
+      .map((f) =>
+        JSON.stringify([
+          f.path,
+          subjectPath(f),
+          pseudoOf(f),
+          isStateFinding(f) ? f.state : '',
+          isStateFinding(f) && !ownState(f) ? sectionNoun(ownerSubject(maps, f)) : '',
+          summarize(
+            f,
+            f.props.filter((p) => /(?:^|-)color$/.test(p.prop)),
+          ),
+        ]),
+      )
+      .sort(),
+  );
+}
+
+function visualPropertySummary(maps: [StyleMap, StyleMap]) {
+  return (finding: Exclude<Finding, { kind: 'dom' }>, props = finding.props) => {
+    const target = subjectPath(finding);
+    const pseudo = pseudoOf(finding);
+    const missingPseudo = pseudo && maps.some((map) => !map.elements[target]?.pseudo?.[pseudo]);
+    const resolveState = isStateFinding(finding) && !missingPseudo;
+    const styles = hasBorderColor(finding) ? capturedStyles(maps, finding) : [];
+    const drawn = drawsBorder(styles);
+    const follows = (prop: PropChange) =>
+      styles.length > 0 &&
+      styles.every((style) => {
+        const value = style[prop.prop];
+        return value && !isNonValue(value) && value === style.color;
+      });
+    const followers = new Set(
+      props.filter((prop) => BORDER_COLOR.test(prop.prop) && follows(prop)).map((prop) => prop.prop),
+    );
+    const allSidesFollow = BORDER_SIDES.every((side) => followers.has(`border-${side}-color`));
+    const undrawn = (prop: string) => {
+      if (!drawn) return true;
+      if (allSidesFollow) return false;
+      const side = BORDER_SIDES.find((side) => prop === `border-${side}-color`);
+      return side !== undefined && !styles.some((style) => drawsBorderSide(style, `border-${side}`));
+    };
+    const resolved = props.map((prop) =>
+      resolveState && /(?:^|-)color$/.test(prop.prop)
+        ? { ...prop, before: resting(maps, target, 0, prop, pseudo), after: resting(maps, target, 1, prop, pseudo) }
+        : prop,
+    );
+    return summarizePropsWithFollowOns(
+      resolved,
+      (prop) => undrawn(prop.prop) && (followers.has(prop.prop) || (prop.prop === 'border-color' && allSidesFollow)),
+    );
+  };
+}
+
 const DRAWN_FOLLOWERS = new Set(['outline-color', 'column-rule-color', '-webkit-text-stroke-color']);
 
 function drawsColor(maps: [StyleMap, StyleMap], target: string, pseudo: string | undefined, prop: string): boolean {
@@ -663,8 +819,6 @@ function drawsColor(maps: [StyleMap, StyleMap], target: string, pseudo: string |
   return maps.some((map) => {
     const entry = map.elements[target];
     const style = (pseudo ? entry?.pseudo?.[pseudo] : entry?.style) ?? {};
-    if (/^border(?:-(?:top|right|bottom|left))?-color$/.test(prop))
-      return ['top', 'right', 'bottom', 'left'].some((side) => drawn(style, `border-${side}`));
     if (prop === 'outline-color') return drawn(style, 'outline');
     if (prop === 'column-rule-color') return drawn(style, 'column-rule');
     if (prop === '-webkit-text-stroke-color') return !['0px', undefined].includes(style['-webkit-text-stroke-width']);
@@ -675,12 +829,31 @@ function drawsColor(maps: [StyleMap, StyleMap], target: string, pseudo: string |
 function statedProps(
   maps: [StyleMap, StyleMap],
   target: string,
-  changes: Array<{ props: PropChange[]; pseudo?: string }>,
+  changes: Array<{ props: PropChange[]; finding: StateFinding }>,
 ): StateProp[] {
-  return changes.flatMap(({ props, pseudo }) => {
-    const draws = (prop: string) => drawsColor(maps, target, pseudo, prop);
+  const summarize = visualPropertySummary(maps);
+  return changes.flatMap(({ props, finding }) => {
+    const pseudo = pseudoOf(finding);
+    const styles = hasBorderColor(finding) ? capturedStyles(maps, finding) : [];
+    const drawnBorder = drawsBorder(styles);
+    const independentBorder = props.some(
+      ({ prop }) =>
+        BORDER_COLOR.test(prop) &&
+        styles.some(
+          (style) =>
+            [style[prop], style.color].every((value) => value && !isNonValue(value)) && style[prop] !== style.color,
+        ),
+    );
+    const draws = (prop: string) =>
+      BORDER_COLOR.test(prop) ? drawnBorder || independentBorder : drawsColor(maps, target, pseudo, prop);
     const drawn = props.filter((p) => DRAWN_FOLLOWERS.has(p.prop) && draws(p.prop));
-    return [...summarizeProps(props.filter((p) => !drawn.includes(p))), ...drawn].map((p) => ({
+    return [
+      ...summarize(
+        finding,
+        props.filter((p) => !drawn.includes(p)),
+      ),
+      ...drawn,
+    ].map((p) => ({
       ...p,
       ...(pseudo ? { pseudo } : {}),
       ...(draws(p.prop) ? { painted: true as const } : {}),
@@ -710,7 +883,9 @@ function resting(maps: [StyleMap, StyleMap], target: string, side: 0 | 1, prop: 
   const value = side === 0 ? prop.before : prop.after;
   if (value !== (side === 0 ? '(state does not change it)' : '(state no longer changes it)')) return value;
   const entry = maps[side].elements[target];
-  return (pseudo ? entry?.pseudo?.[pseudo]?.[prop.prop] : entry?.style?.[prop.prop]) ?? value;
+  if (pseudo) return entry?.pseudo?.[pseudo]?.[prop.prop] ?? value;
+  // An ordinary element's resting value is its own style, else its tag default.
+  return entry ? (entry.style[prop.prop] ?? maps[side].defaults[entry.tag]?.[prop.prop] ?? value) : value;
 }
 
 function stated(maps: [StyleMap, StyleMap], target: string, changes: StateFinding[]) {
@@ -718,7 +893,7 @@ function stated(maps: [StyleMap, StyleMap], target: string, changes: StateFindin
     maps,
     target,
     changes.map((f) => ({
-      pseudo: pseudoOf(f),
+      finding: f,
       props: f.props.map((p) => ({
         ...p,
         before: resting(maps, target, 0, p, pseudoOf(f)),
