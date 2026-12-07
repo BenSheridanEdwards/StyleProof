@@ -114,14 +114,12 @@ breaks. Ordered by what a user meets first.
 - Merge order for the report pull requests that touch the same renderer code (after #1442 and #1500,
   merged): gap 6, then gap 4, then #1423; handed over one at a time, each rebased on the one before and
   reviewed again at the rebased head.
-- Blocking 10.0.0 (label `blocks-10.0.0`): [#1497](https://github.com/BenSheridanEdwards/StyleProof/issues/1497)
-  (two spellings of one file in the graph, such as `../app/src/x.js` or a case difference, re-capture only
-  one importer) and [#1498](https://github.com/BenSheridanEdwards/StyleProof/issues/1498) (a symlinked
-  `styleproof.config.json` can choose the base or graph unseen), from the #1495 review. Both reproduce on
-  main. Branch `fix/selective-remap-spelling` fixes both in one pull request, bluntly (Chief of Staff, 7
-  Dec): a graph name with a `..` segment, or spelled differently from the name on disk, gives `all`; and
-  `styleproof.config.json` gets the plain-file checks whenever an input in effect comes from it. Limit: two
-  review rounds; alias cases that reproduce on main after that go to the Chief of Staff case by case.
+- Blocking 10.0.0 (label `blocks-10.0.0`): [#1505](https://github.com/BenSheridanEdwards/StyleProof/issues/1505)
+  (a Windows drive-relative graph name such as `C:src/x.js` reaches a file under another name), from the
+  #1504 review; reproduces on main. Its own small pull request (Chief of Staff, 7 Dec): any `:` in a graph
+  name gives `all`, the Windows skip narrowed to the symlink row, and the reference says an import
+  dependency-cruiser cannot resolve now gives `all`. One review round; alias findings that need a
+  hand-written graph are filed without the blocking label.
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
   tracked, inside the capture root, read under its own name and declared in plain data (flags,
   `styleproof.affected.json`, or `styleproof.config.json`, never a config that runs code); anything else
@@ -165,8 +163,7 @@ breaks. Ordered by what a user meets first.
   (from the #1495 review; reproduces on main; `styleproof-ci` is not affected).
 - [#1499](https://github.com/BenSheridanEdwards/StyleProof/issues/1499): `--surfaces` can hang on a named
   pipe (reproduces on main); a `styleproof.affected.json` that only turns selective remap on skipped the
-  plain-data checks in CI, which the `fix/selective-remap-spelling` branch also fixes (from the #1495 review,
-  not blocking).
+  plain-data checks in CI, which #1504 fixed (from the #1495 review, not blocking).
 - Report follow-ups from the #1500 review, reproduced on main, not blocking:
   [#1501](https://github.com/BenSheridanEdwards/StyleProof/issues/1501) (report.json keeps only the first
   missing-crop reason of a section), [#1502](https://github.com/BenSheridanEdwards/StyleProof/issues/1502)
@@ -180,6 +177,12 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-07: merged [pull request #1504](https://github.com/BenSheridanEdwards/StyleProof/pull/1504):
+  selective remap re-captures every surface when a graph name is not the one plain path to its file (a
+  `..`, `.` or empty segment, a backslash, or a spelling other than the one on disk), and
+  `styleproof.config.json` gets the plain-file checks whenever an input in effect comes from it
+  ([#1497](https://github.com/BenSheridanEdwards/StyleProof/issues/1497),
+  [#1498](https://github.com/BenSheridanEdwards/StyleProof/issues/1498); main d634ae318).
 - 2026-12-07: merged [pull request #1500](https://github.com/BenSheridanEdwards/StyleProof/pull/1500):
   report.json keeps why a visual-first section has no crop, and names its page when no Where map is shown
   (a #1423 blocker; main f659737ab).
