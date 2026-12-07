@@ -110,11 +110,11 @@ breaks. Ordered by what a user meets first.
   blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
-- #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, local only (not on GitHub yet; keeps why a hidden
+- #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, on GitHub with no pull request yet (keeps why a hidden
   element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
-  `fix/report-one-css-fold`, local only (not on GitHub yet, so it cannot be reviewed there), built on #1442 (now merged). Gap 4 follows on top of it.
+  `fix/report-one-css-fold`, on GitHub with no pull request yet, built on #1442 (now merged). Gap 4 follows on top of it.
 - Merge order for the report pull requests that touch the same renderer code (after #1442, merged):
   `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
@@ -130,15 +130,18 @@ breaks. Ordered by what a user meets first.
   input is tracked, inside the capture root, not reached through a symlink and not produced by an
   executable config (a regenerated graph file that no page reads may stay untracked); anything else
   captures every surface and says why in one line. Paths from the config file (`affected.graph`) are still
-  resolved lexically (#1494). Next, branch `fix/selective-remap-strict-ci` (local only, not on
-  GitHub yet) applies the rule to the library entry point `styleproof-ci` uses and closes all four.
-  Decision (Chief of Staff, 7 Dec): `affected.surfaces` may also be a path to a JSON file, resolved from
-  the config's folder as `affected.graph` is. Selective remap in CI runs only when that file is tracked,
-  unchanged, inside the root and not a symlink, and the config file is unchanged; an inline map in a
-  config that runs code (`.ts`, `.mjs`, `.js`) gives `all` with a reason that names the fix. This is a
-  10.0.0 behaviour change: the follow-up must document it in `docs/REFERENCE.md` and `CHANGELOG.md`. If two
-  review rounds on it still find symlink cases, any symlink reachable from a graph path gives `all`, with
-  no exemptions.
+  resolved lexically (#1494). Next, [pull request #1495](https://github.com/BenSheridanEdwards/StyleProof/pull/1495)
+  applies the rule to the library entry point `styleproof-ci` uses and closes all four.
+  Decision (Chief of Staff, 7 Dec, revised the same day): no selective-remap input (`surfaces`, `graph`,
+  `base`) is taken from a config that runs code (`.ts`, `.mjs`, `.js`); such a config may set only
+  `selectiveRemap`. Plain-data sources, in order: flags, `styleproof.affected.json` in the config file's
+  folder (a fixed name, so no code chooses it; tracked, unchanged, not a symlink, inside the root), then
+  `styleproof.config.json`. An executable config that supplies an input gives `all` with "move the affected
+  block from <config file> to styleproof.affected.json". This replaces the earlier decision that let an
+  executable config name a surfaces file, which a review showed code could still choose. 10.0.0 behaviour
+  change, documented in `docs/REFERENCE.md` and `CHANGELOG.md`. If the fixed-name file is not clean after
+  two review rounds, #1495 ships with an executable config always giving `all`, and the file becomes a
+  non-blocking follow-up. Two review rounds on #1495 found alias cases, so it applies the fallback: any symlink on a graph path, or an absolute graph path, gives `all`, with no exemptions.
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
@@ -173,6 +176,9 @@ breaks. Ordered by what a user meets first.
   ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)).
 - [#1490](https://github.com/BenSheridanEdwards/StyleProof/issues/1490): a text-only PR comment keeps each crop's "Also in view" caption without its state (from the
   #1442 review; reproduces on main, not blocking).
+- [#1496](https://github.com/BenSheridanEdwards/StyleProof/issues/1496): the library verdict
+  `tryComputeAffectedVerdict` trusts caller-supplied `affected` inputs when the config file is unknown
+  (from the #1495 review; reproduces on main; `styleproof-ci` is not affected).
 
 ## Waiting
 
@@ -181,8 +187,9 @@ breaks. Ordered by what a user meets first.
 ## Done
 
 - 2026-12-07: merged [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484):
-  `styleproof-affected --base` gives a scoped verdict only when every capture input can be compared with
-  the base, else re-captures every surface with a reason
+  `styleproof-affected --base` re-captures every surface with a reason when a capture input it checks
+  cannot be compared with the base (a missing merge base is still a usage error,
+  [#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479))
   ([#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446),
   [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487),
   [#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488); main a0d5504fc).

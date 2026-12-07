@@ -618,3 +618,527 @@ test('scopedBaseAuthoringKeys parses base maps only for a scoped verdict', () =>
     rmTmp(dir);
   }
 });
+
+/**
+ * A Git repository with Home, Dashboard and Pricing pages and a graph in `graph.json`. Dashboard
+ * imports `Viewer.tsx` and Pricing imports `Price.tsx`. `verdict` runs `tryComputeAffectedVerdict`
+ * between two commits and gives a scoped verdict as its sorted keys.
+ */
+function withCiRepo(prefix, body) {
+  const tmp = mkTmp(prefix);
+  const repo = path.join(tmp, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const write = (name, content) => {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), content);
+  };
+  const commit = () => {
+    git('add', '-A');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+    return git('rev-parse', 'HEAD');
+  };
+  const graph = (modules) => write('graph.json', JSON.stringify({ modules }));
+  try {
+    git('init', '-q');
+    for (const page of ['Home', 'Dashboard', 'Pricing']) write(`src/${page}.tsx`, '');
+    write('src/Viewer.tsx', 'export const v = 1;\n');
+    write('src/Price.tsx', 'export const p = 1;\n');
+    graph([
+      { source: 'src/Home.tsx' },
+      { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'src/Viewer.tsx' }] },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Viewer.tsx' },
+      { source: 'src/Price.tsx' },
+    ]);
+    const surfaces = { home: 'src/Home.tsx', dashboard: 'src/Dashboard.tsx', pricing: 'src/Pricing.tsx' };
+    body({
+      tmp,
+      repo,
+      git,
+      write,
+      graph,
+      commit,
+      surfaces,
+      verdict({ baseSha, headSha, affected, configFile, root = repo }) {
+        const attempt = tryComputeAffectedVerdict({ root, baseSha, headSha, configDir: repo, configFile, affected });
+        const scoped = attempt.verdict instanceof Set ? [...attempt.verdict].sort() : attempt.verdict;
+        return { verdict: scoped, reason: attempt.reason };
+      },
+    });
+  } finally {
+    rmTmp(tmp);
+  }
+}
+
+test('tryComputeAffectedVerdict: a capture root outside the worktree Git reports re-captures all (#1485)', () => {
+  withCiRepo('styleproof-ci-root-outside-', ({ repo, write, commit, surfaces, verdict }) => {
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const saved = { dir: process.env.GIT_DIR, tree: process.env.GIT_WORK_TREE };
+    fs.mkdirSync(path.join(repo, 'test'));
+    process.env.GIT_DIR = path.join(repo, '.git');
+    process.env.GIT_WORK_TREE = path.join(repo, 'test');
+    try {
+      const res = verdict({
+        baseSha,
+        headSha,
+        root: path.join(repo, 'src'),
+        affected: { graph: 'graph.json', surfaces },
+      });
+      assert.deepEqual(res, {
+        verdict: 'all',
+        reason: 'the capture root is outside the Git worktree, so changed paths cannot be placed in it',
+      });
+    } finally {
+      for (const [key, value] of [
+        ['GIT_DIR', saved.dir],
+        ['GIT_WORK_TREE', saved.tree],
+      ])
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    }
+  });
+});
+
+test(
+  'tryComputeAffectedVerdict: a file a page imports through a symlink re-captures all (#1491)',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-alias-', ({ repo, graph, write, commit, surfaces, verdict }) => {
+      // Dashboard reads Price.tsx through `Viewer.tsx`; Pricing reads it by its own name.
+      fs.rmSync(path.join(repo, 'src/Viewer.tsx'));
+      fs.symlinkSync('Price.tsx', path.join(repo, 'src/Viewer.tsx'));
+      graph([
+        { source: 'src/Home.tsx' },
+        { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'src/Viewer.tsx' }] },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+      ]);
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+        verdict: 'all',
+        reason: 'src/Viewer.tsx is read through a symlink, so a change may reach it under another name',
+      });
+    });
+  },
+);
+
+test(
+  'tryComputeAffectedVerdict: a node_modules link to tracked source counts even under a node_modules checkout (#1491)',
+  { skip: process.platform === 'win32' },
+  () => {
+    const tmp = mkTmp('styleproof-ci-nm-checkout-');
+    try {
+      // The checkout itself sits under a folder named node_modules.
+      const repo = path.join(tmp, 'node_modules', 'app');
+      fs.mkdirSync(repo, { recursive: true });
+      const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+      const commit = () => {
+        git('add', '-A');
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+        return git('rev-parse', 'HEAD');
+      };
+      git('init', '-q');
+      fs.mkdirSync(path.join(repo, 'packages/theme'), { recursive: true });
+      fs.mkdirSync(path.join(repo, 'src'));
+      fs.mkdirSync(path.join(repo, 'node_modules'));
+      fs.writeFileSync(path.join(repo, 'packages/theme/theme.ts'), 'export const t = 1;\n');
+      fs.writeFileSync(path.join(repo, 'src/Home.tsx'), '');
+      fs.writeFileSync(path.join(repo, 'src/Pricing.tsx'), '');
+      fs.symlinkSync('../packages/theme', path.join(repo, 'node_modules/theme'));
+      fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n');
+      fs.writeFileSync(
+        path.join(repo, 'graph.json'),
+        JSON.stringify({
+          modules: [
+            { source: 'src/Home.tsx', dependencies: [{ resolved: 'node_modules/theme/theme.ts' }] },
+            { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'packages/theme/theme.ts' }] },
+            { source: 'packages/theme/theme.ts' },
+          ],
+        }),
+      );
+      const baseSha = commit();
+      fs.writeFileSync(path.join(repo, 'packages/theme/theme.ts'), 'export const t = 2;\n');
+      const headSha = commit();
+      const res = tryComputeAffectedVerdict({
+        root: repo,
+        baseSha,
+        headSha,
+        configDir: repo,
+        affected: { graph: 'graph.json', surfaces: { home: 'src/Home.tsx', pricing: 'src/Pricing.tsx' } },
+      });
+      assert.equal(res.verdict, 'all');
+      assert.equal(
+        res.reason,
+        'node_modules/theme/theme.ts is read through a symlink, so a change may reach it under another name',
+      );
+    } finally {
+      rmTmp(tmp);
+    }
+  },
+);
+
+test(
+  'tryComputeAffectedVerdict: a graph name that climbs through a link is checked as spelled (#1491)',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-climb-', ({ repo, graph, write, commit, surfaces, verdict }) => {
+      // `src/link/../Price.tsx` opens `src/deep/Price.tsx`, not `src/Price.tsx`.
+      write('src/deep/Price.tsx', 'export const d = 1;\n');
+      fs.symlinkSync('deep/inner', path.join(repo, 'src/link'));
+      fs.mkdirSync(path.join(repo, 'src/deep/inner'));
+      write('src/deep/inner/.keep', '');
+      graph([
+        { source: 'src/Home.tsx' },
+        { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'src/link/../Price.tsx' }] },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+      ]);
+      const baseSha = commit();
+      write('src/deep/Price.tsx', 'export const d = 2;\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+        verdict: 'all',
+        reason: 'src/link/../Price.tsx is read through a symlink, so a change may reach it under another name',
+      });
+    });
+  },
+);
+
+const CODE_REASON = (keys) =>
+  `styleproof.config.mjs runs code, so selective remap cannot trust its ${keys}; move the affected block from styleproof.config.mjs to styleproof.affected.json`;
+
+for (const [what, surfacesValue] of [
+  ['an inline surfaces map', null],
+  ['a surfaces path', 'surfaces.json'],
+])
+  test(`tryComputeAffectedVerdict: ${what} from a config that runs code re-captures all and names the fix (#1492)`, () => {
+    withCiRepo('styleproof-ci-config-code-', ({ write, commit, surfaces, verdict }) => {
+      // A config that runs code can choose the map, even between two tracked, unchanged files.
+      const declared = surfacesValue ?? surfaces;
+      write('surfaces.json', JSON.stringify(surfaces));
+      write('styleproof.config.mjs', `export default { affected: { surfaces: ${JSON.stringify(declared)} } };\n`);
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const affected = { graph: 'graph.json', surfaces: declared };
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected }), {
+        verdict: 'all',
+        reason: CODE_REASON('affected.surfaces and affected.graph'),
+      });
+    });
+  });
+
+test('tryComputeAffectedVerdict: styleproof.affected.json beside a config that runs code stays scoped', () => {
+  withCiRepo('styleproof-ci-settings-file-', ({ write, commit, surfaces, verdict }) => {
+    write('surfaces.json', JSON.stringify(surfaces));
+    write('styleproof.affected.json', JSON.stringify({ surfaces: 'surfaces.json', graph: 'graph.json' }));
+    // The config's own block is overridden key by key, so nothing the verdict reads comes from code.
+    const codeBlock = { surfaces: { home: 'src/Pricing.tsx' }, graph: 'elsewhere.json', selectiveRemap: true };
+    write('styleproof.config.mjs', `export default { affected: ${JSON.stringify(codeBlock)} };\n`);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected: codeBlock }), {
+      verdict: ['pricing'],
+      reason: '',
+    });
+  });
+});
+
+test('tryComputeAffectedVerdict: a graph path from a config that runs code re-captures all, even with the map in styleproof.affected.json', () => {
+  withCiRepo('styleproof-ci-settings-graph-code-', ({ write, commit, surfaces, verdict }) => {
+    write('styleproof.affected.json', JSON.stringify({ surfaces }));
+    write('styleproof.config.mjs', "export default { affected: { graph: 'graph.json' } };\n");
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const affected = { graph: 'graph.json' };
+    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected }), {
+      verdict: 'all',
+      reason: CODE_REASON('affected.graph'),
+    });
+  });
+});
+
+for (const [name, change, reason] of [
+  [
+    'changed in the pull request',
+    ({ write }) =>
+      write('styleproof.affected.json', JSON.stringify({ graph: 'graph.json', surfaces: { home: 'src/Home.tsx' } })),
+    'styleproof.affected.json changed, so a capture key may name a different page',
+  ],
+  [
+    'not tracked',
+    ({ git, write }) => {
+      write('.gitignore', 'styleproof.affected.json\n');
+      git('rm', '-q', '--cached', 'styleproof.affected.json');
+    },
+    'styleproof.affected.json is not tracked, so its base version cannot be compared',
+  ],
+])
+  test(`tryComputeAffectedVerdict: styleproof.affected.json ${name} re-captures all`, () => {
+    withCiRepo('styleproof-ci-settings-distrust-', (ctx) => {
+      const { write, commit, surfaces, verdict } = ctx;
+      write('styleproof.affected.json', JSON.stringify({ graph: 'graph.json', surfaces }));
+      write('styleproof.config.mjs', 'export default {};\n');
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      change(ctx);
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected: undefined }), {
+        verdict: 'all',
+        reason,
+      });
+    });
+  });
+
+test(
+  'tryComputeAffectedVerdict: styleproof.affected.json that is a symlink re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-settings-link-', ({ repo, write, commit, surfaces, verdict }) => {
+      write('settings/affected.json', JSON.stringify({ graph: 'graph.json', surfaces }));
+      fs.symlinkSync('settings/affected.json', path.join(repo, 'styleproof.affected.json'));
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: undefined, affected: undefined }), {
+        verdict: 'all',
+        reason: 'styleproof.affected.json is a symlink, so the surfaces map may be another file',
+      });
+    });
+  },
+);
+
+for (const [name, change, reason] of [
+  [
+    'changed in the pull request',
+    ({ write }) => write('surfaces.json', JSON.stringify({ home: 'src/Pricing.tsx' })),
+    'surfaces.json changed, so a capture key may name a different page',
+  ],
+  [
+    'not tracked',
+    ({ git, write }) => {
+      write('.gitignore', 'surfaces.json\n');
+      git('rm', '-q', '--cached', 'surfaces.json');
+    },
+    'surfaces.json is not tracked, so its base version cannot be compared',
+  ],
+  [
+    'a symlink',
+    ({ repo, write }) => {
+      write('real-surfaces.json', fs.readFileSync(path.join(repo, 'surfaces.json'), 'utf8'));
+      fs.rmSync(path.join(repo, 'surfaces.json'));
+      fs.symlinkSync('real-surfaces.json', path.join(repo, 'surfaces.json'));
+    },
+    'surfaces.json is a symlink that changed, so it may redirect what a page reads',
+  ],
+  [
+    'unchanged while the config file changed',
+    ({ write }) =>
+      write('styleproof.config.json', JSON.stringify({ affected: { surfaces: 'surfaces.json', base: 'main' } })),
+    'styleproof.config.json changed, so the settings this run uses may differ',
+  ],
+])
+  test(
+    `tryComputeAffectedVerdict: a surfaces map file ${name} re-captures all`,
+    { skip: process.platform === 'win32' },
+    () => {
+      withCiRepo('styleproof-ci-surfaces-distrust-', (ctx) => {
+        const { write, commit, surfaces, verdict } = ctx;
+        write('surfaces.json', JSON.stringify(surfaces));
+        write('styleproof.config.json', JSON.stringify({ affected: { surfaces: 'surfaces.json' } }));
+        const baseSha = commit();
+        write('src/Price.tsx', 'export const p = 2;\n');
+        change(ctx);
+        const headSha = commit();
+        const affected = { graph: 'graph.json', surfaces: 'surfaces.json' };
+        assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+          verdict: 'all',
+          reason,
+        });
+      });
+    },
+  );
+
+test(
+  'tryComputeAffectedVerdict: a surfaces map file that is a symlink re-captures all even when unchanged',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-surfaces-link-', ({ repo, write, commit, surfaces, verdict }) => {
+      write('real-surfaces.json', JSON.stringify(surfaces));
+      fs.symlinkSync('real-surfaces.json', path.join(repo, 'surfaces.json'));
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const affected = { graph: 'graph.json', surfaces: 'surfaces.json' };
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+        verdict: 'all',
+        reason: 'surfaces.json is a symlink, so the surfaces map may be another file',
+      });
+    });
+  },
+);
+
+test('tryComputeAffectedVerdict: an inline map in an unchanged styleproof.config.json stays scoped', () => {
+  withCiRepo('styleproof-ci-config-json-', ({ write, commit, surfaces, verdict }) => {
+    write('styleproof.config.json', JSON.stringify({ affected: { surfaces } }));
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const affected = { graph: 'graph.json', surfaces };
+    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+      verdict: ['pricing'],
+      reason: '',
+    });
+  });
+});
+
+test(
+  'tryComputeAffectedVerdict: affected.graph through link/.. opens the file the operating system opens (#1494)',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-graph-climb-', ({ repo, write, commit, surfaces, verdict }) => {
+      // `link/../graph.json` opens `packages/graph.json`; read lexically it would be the top `graph.json`.
+      fs.renameSync(path.join(repo, 'graph.json'), path.join(repo, 'packages-graph.json'));
+      fs.mkdirSync(path.join(repo, 'packages/sub'), { recursive: true });
+      fs.renameSync(path.join(repo, 'packages-graph.json'), path.join(repo, 'packages/graph.json'));
+      write('graph.json', JSON.stringify({ note: 'not a graph' }));
+      fs.symlinkSync('packages/sub', path.join(repo, 'link'));
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const res = verdict({ baseSha, headSha, affected: { graph: 'link/../graph.json', surfaces } });
+      assert.deepEqual(res, { verdict: ['pricing'], reason: '' });
+    });
+  },
+);
+
+for (const spelled of ['alias/Price.tsx', 'src/Price.tsx'])
+  test(
+    `tryComputeAffectedVerdict: an absolute graph name re-captures all (${spelled})`,
+    { skip: process.platform === 'win32' },
+    () => {
+      withCiRepo('styleproof-ci-absolute-', ({ repo, graph, write, commit, surfaces, verdict }) => {
+        // Dashboard names Price.tsx by an absolute path; Git lists it, and Pricing imports it, as src/Price.tsx.
+        fs.symlinkSync('src', path.join(repo, 'alias'));
+        const absolute = `${fs.realpathSync.native(repo)}/${spelled}`;
+        graph([
+          { source: 'src/Home.tsx' },
+          { source: 'src/Dashboard.tsx', dependencies: [{ resolved: absolute }] },
+          { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+          { source: 'src/Price.tsx' },
+        ]);
+        const baseSha = commit();
+        write('src/Price.tsx', 'export const p = 2;\n');
+        const headSha = commit();
+        assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+          verdict: 'all',
+          reason: `${absolute} is an absolute path in the graph, so a change may reach it under another name`,
+        });
+      });
+    },
+  );
+
+test(
+  'tryComputeAffectedVerdict: a graph path through an installed package link re-captures all too',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-installed-', ({ repo, graph, write, commit, surfaces, verdict }) => {
+      // A package manager's link, from node_modules into its own store. No symlink is exempt.
+      write('node_modules/.store/theme/index.ts', 'export const t = 1;\n');
+      fs.symlinkSync('.store/theme', path.join(repo, 'node_modules/theme'));
+      write('.gitignore', 'node_modules\n');
+      graph([
+        { source: 'src/Home.tsx', dependencies: [{ resolved: 'node_modules/theme/index.ts' }] },
+        { source: 'src/Dashboard.tsx' },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+      ]);
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+        verdict: 'all',
+        reason: 'node_modules/theme/index.ts is read through a symlink, so a change may reach it under another name',
+      });
+    });
+  },
+);
+
+test(
+  'tryComputeAffectedVerdict: an empty styleproof.affected.json does not vouch for a map it does not hold',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-settings-empty-', ({ repo, write, commit, surfaces, verdict }) => {
+      // The map comes from styleproof.config.json, a link to settings outside the checkout.
+      write('styleproof.affected.json', '{}');
+      const outside = path.join(path.dirname(repo), 'shared-config.json');
+      fs.writeFileSync(outside, JSON.stringify({ affected: { surfaces } }));
+      fs.symlinkSync(outside, path.join(repo, 'styleproof.config.json'));
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const affected = { graph: 'graph.json', surfaces };
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+        verdict: 'all',
+        reason: 'styleproof.config.json is a symlink, so the surfaces map may be another file',
+      });
+    });
+  },
+);
+
+test(
+  'tryComputeAffectedVerdict: a styleproof.affected.json that is not a regular file is never opened',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-settings-fifo-', ({ repo, commit, surfaces, verdict }) => {
+      const baseSha = commit();
+      execFileSync('mkfifo', [path.join(repo, 'styleproof.affected.json')]);
+      const res = verdict({ baseSha, headSha: baseSha, affected: { graph: 'graph.json', surfaces } });
+      assert.equal(res.verdict, null);
+      assert.equal(res.reason, 'styleproof.affected.json is unusable: styleproof.affected.json is not a regular file');
+    });
+  },
+);
+
+test(
+  'tryComputeAffectedVerdict: a graph name through a symlink whose target was deleted re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-dangling-', ({ repo, graph, write, commit, surfaces, verdict, git }) => {
+      // Dashboard loads `src/optional.tsx`, a link to Price.tsx; Pricing loads Price.tsx by name.
+      fs.symlinkSync('Price.tsx', path.join(repo, 'src/optional.tsx'));
+      graph([
+        { source: 'src/Home.tsx' },
+        { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'src/optional.tsx' }] },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+      ]);
+      const baseSha = commit();
+      git('rm', '-q', 'src/Price.tsx');
+      write('src/Pricing.tsx', '// Price.tsx is gone\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+        verdict: 'all',
+        reason: 'src/optional.tsx is read through a symlink, so a change may reach it under another name',
+      });
+    });
+  },
+);
+
+test('tryComputeAffectedVerdict: affected.graph through a missing folder is unreadable, not the graph beside it', () => {
+  withCiRepo('styleproof-ci-graph-missing-dir-', ({ commit, write, surfaces, verdict }) => {
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const res = verdict({ baseSha, headSha, affected: { graph: 'missing/../graph.json', surfaces } });
+    assert.equal(res.verdict, null);
+    assert.match(res.reason, /^affected\.graph unreadable \(missing\/\.\.\/graph\.json\)/);
+  });
+});
