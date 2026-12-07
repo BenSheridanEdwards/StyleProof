@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { makeMap, solidPng, writeCapture } from './helpers.mjs';
 
 /**
@@ -36,9 +37,11 @@ export function writeFoldReferenceCaptures(root) {
   return { beforeDir, afterDir };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [root, out] = process.argv.slice(2);
-  const { generateStructuralStyleMapReportForTesting: report } = await import(path.join(root, 'dist/report.js'));
+  const { generateStructuralStyleMapReportForTesting: report } = await import(
+    pathToFileURL(path.resolve(root, 'dist/report.js')).href
+  );
   const work = fs.mkdtempSync(path.join(out, 'captures-'));
   const result = report({
     ...writeFoldReferenceCaptures(work),
