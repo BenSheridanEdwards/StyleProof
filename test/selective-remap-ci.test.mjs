@@ -1225,11 +1225,18 @@ test('tryComputeAffectedVerdict: a page reaching a changed file only through an 
   });
 });
 
-for (const [specifier, kind] of [
-  ['virtual:pwa-register', 'a bundler virtual module'],
-  ['https://cdn.example/widget.js', 'an import with a URL scheme'],
+const UNSEEN = 'so a page may reach a changed file through it unseen';
+const EVERY_RUN = 'a page that imports one re-captures every surface on every run';
+for (const [specifier, said] of [
+  ['virtual:pwa-register', `a bundler virtual module the graph cannot resolve, ${UNSEEN}; ${EVERY_RUN}`],
+  ['https://cdn.example/widget.js', `an import with a URL scheme the graph cannot resolve, ${UNSEEN}; ${EVERY_RUN}`],
+  // `_` cannot appear in a URL scheme, so this is an alias and keeps the tsConfig advice.
+  [
+    'app_ui:theme',
+    `which the graph could not resolve, ${UNSEEN}; give dependency-cruiser your tsConfig or webpackConfig so it resolves`,
+  ],
 ]) {
-  test(`tryComputeAffectedVerdict: an unresolved ${specifier} is named as ${kind}, with no tsConfig advice (#1508)`, () => {
+  test(`tryComputeAffectedVerdict: an unresolved ${specifier} gets its own reason (#1508)`, () => {
     withCiRepo('styleproof-ci-unresolved-scheme-', ({ graph, write, commit, surfaces, verdict }) => {
       graph([
         { source: 'src/Home.tsx', dependencies: [{ resolved: specifier, couldNotResolve: true }] },
@@ -1243,7 +1250,7 @@ for (const [specifier, kind] of [
       const headSha = commit();
       assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
         verdict: 'all',
-        reason: `src/Home.tsx imports ${specifier}, ${kind} the graph cannot resolve, so a page may reach a changed file through it unseen; a page that imports one re-captures every surface on every run`,
+        reason: `src/Home.tsx imports ${specifier}, ${said}`,
       });
     });
   });

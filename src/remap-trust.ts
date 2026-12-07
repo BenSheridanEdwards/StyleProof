@@ -299,8 +299,11 @@ export type RemapTrustInput = {
   settingsFiles?: Array<{ file: string; name: string }>;
 };
 
-/** A specifier with a scheme, such as `virtual:pwa-register` or `https://cdn.example/x.js`: never a path. */
-const HAS_SCHEME = /^[A-Za-z][\w+.-]*:/;
+/**
+ * A specifier with a URL scheme (letters, digits, `+`, `-` or `.` after a first letter), such as
+ * `virtual:pwa-register` or `https://cdn.example/x.js`: never a path. `app_ui:theme` is not one.
+ */
+const HAS_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
 /** What an unresolved specifier with a scheme is, in the reason's words. */
 function schemeKind(specifier: string): string {
