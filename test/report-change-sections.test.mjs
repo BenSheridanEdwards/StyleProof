@@ -105,6 +105,49 @@ test('visual-first sections describe the elements changed in each crop', async (
   }
 });
 
+test('a hover caption keeps a target that two hover owners set differently', () => {
+  // Two owners set the label's colour on hover. Capture measures each owner apart, but the hover
+  // screenshot forces both, and the cascade picks the painted value: the caption cannot rule it out.
+  const caret = 'body > span:nth-child(1)';
+  const menu = 'body > nav:nth-child(2)';
+  const item = 'body > nav:nth-child(2) > a';
+  const label = 'body > nav:nth-child(2) > a > span';
+  const map = (changed) =>
+    makeMap({
+      elements: {
+        [caret]: { tag: 'span', cls: 'caret', rect: [20, 20, 12, 12] },
+        [menu]: { tag: 'nav', cls: 'menu', rect: [40, 16, 120, 24] },
+        [item]: { tag: 'a', cls: 'item', rect: [44, 18, 100, 20] },
+        [label]: { tag: 'span', cls: 'label', text: 'Docs', rect: [48, 20, 40, 16] },
+      },
+      states: {
+        [caret]: { hover: { [caret]: { color: changed ? '#ff0000' : '#000000' } } },
+        [menu]: { hover: { [label]: { color: changed ? '#0000ff' : '#ff0000' } } },
+        [item]: { hover: { [label]: { color: '#00ff00' } } },
+      },
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map(false),
+    after: map(true),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    for (const dir of [fixture.beforeDir, fixture.afterDir]) {
+      fs.writeFileSync(path.join(dir, 'home@400.hover.png'), png);
+    }
+    const result = report({ ...fixture, layout: 'visual-first' });
+    const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    const caretSection = md.split('\n### ').find((part) => /^Caret/.test(part)) ?? '';
+    const [, hover] = caretSection.split('**While hovered**');
+    assert.match((hover ?? '').match(/^Also in view:.*$/m)?.[0] ?? '', /span\.label|Docs/);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
 test('section names describe repeated titles and shared button text', () => {
   const subject = { tag: 'h2', cls: 'card-title', path: 'h2', texts: ['', ''], count: 2, sameSelectorCount: 2 };
   assert.equal(sectionTitle(subject), 'Card titles');

@@ -267,16 +267,23 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
   })!;
 }
 
-/** The layer screenshot forces this state on all applicable owners. */
+/**
+ * The layer screenshot forces this state on all applicable owners. When two owners set one
+ * target property to different values, the cascade picks the painted one; capture does not
+ * say which, so that property is ambiguous.
+ */
 function stateOverrides(map: StyleMap, state: string) {
-  const overrides = new Map<string, Record<string, string>>();
-  if (state === 'rest') return overrides;
-  for (const layers of Object.values(map.states ?? {})) {
-    for (const [target, props] of Object.entries(layers[state] ?? {})) {
-      overrides.set(target, { ...overrides.get(target), ...props });
-    }
+  const values = new Map<string, Record<string, string>>();
+  const ambiguous = new Map<string, Set<string>>();
+  if (state === 'rest') return { values, ambiguous };
+  const owners = Object.values(map.states ?? {}).flatMap((layers) => Object.entries(layers[state] ?? {}));
+  for (const [target, props] of owners) {
+    const seen = values.get(target) ?? {};
+    const clashes = Object.keys(props).filter((prop) => prop in seen && !styleValuesEqual(seen[prop]!, props[prop]!));
+    if (clashes.length) ambiguous.set(target, new Set([...(ambiguous.get(target) ?? []), ...clashes]));
+    values.set(target, { ...seen, ...props });
   }
-  return overrides;
+  return { values, ambiguous };
 }
 
 type CaptionSide = { map: StyleMap; overrides: ReturnType<typeof stateOverrides> };
@@ -291,10 +298,12 @@ function differsInCrop(finding: Finding, state: string, before: CaptionSide, aft
     const entry = side.map.elements[path];
     if (!entry) return '(gone)';
     const [props, defaults] = restingStyleLayer(side.map, other.map, entry, pseudo);
-    return side.overrides.get(target)?.[prop] ?? props[prop] ?? defaults[prop] ?? '(unset)';
+    return side.overrides.values.get(target)?.[prop] ?? props[prop] ?? defaults[prop] ?? '(unset)';
   };
+  // An ambiguous property may differ in the screenshot whatever the measured values say: keep it.
+  const ambiguous = (prop: string) => [before, after].some((side) => side.overrides.ambiguous.get(target)?.has(prop));
   return finding.props.some(
-    ({ prop }) => !styleValuesEqual(valueOn(before, after, prop), valueOn(after, before, prop)),
+    ({ prop }) => ambiguous(prop) || !styleValuesEqual(valueOn(before, after, prop), valueOn(after, before, prop)),
   );
 }
 
