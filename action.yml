@@ -669,12 +669,21 @@ runs:
     # Mirror the report onto the run page so the verdict and summary tables are
     # readable without downloading the artifact. Crop paths are relative to the
     # report directory and cannot resolve there. Keep their captions and text.
+    # This step is cosmetic: if the rewrite fails, drop image-only lines instead
+    # and never fail the run.
     - name: Publish the report to the job summary
       if: always()
       shell: bash
       run: |
         if [ -f styleproof-report/report.md ]; then
-          node "$GITHUB_ACTION_PATH/scripts/action-job-summary.mjs" styleproof-report/report.md >> "$GITHUB_STEP_SUMMARY"
+          summary="$(mktemp)"
+          if node "$GITHUB_ACTION_PATH/scripts/action-job-summary.mjs" styleproof-report/report.md > "$summary"; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::StyleProof could not rewrite report.md for the job summary; showing it with image-only lines dropped."
+            grep -v '^!\[' styleproof-report/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          rm -f "$summary"
         fi
 
     # One machine-readable verdict for every defined diff. Consumers should not

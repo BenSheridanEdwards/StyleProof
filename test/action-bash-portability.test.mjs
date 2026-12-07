@@ -365,6 +365,36 @@ test('a Before/After table with a hosted image is kept whole', () => {
   assert.ok(jobSummary(`${hosted}\n`).includes(hosted));
 });
 
+test('the summary step falls back to dropping image lines when the rewrite fails', () => {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
+  try {
+    const summaryFile = path.join(dir, 'github-step-summary');
+    fs.mkdirSync(path.join(dir, 'styleproof-report'));
+    fs.writeFileSync(
+      path.join(dir, 'styleproof-report/report.md'),
+      '## StyleProof report\n\n![crop](crops/a.png)\nverdict row\n',
+    );
+    // An action path whose summary script writes part of its output and then throws.
+    const actionPath = path.join(dir, 'action');
+    fs.mkdirSync(path.join(actionPath, 'scripts'), { recursive: true });
+    fs.writeFileSync(
+      path.join(actionPath, 'scripts/action-job-summary.mjs'),
+      "process.stdout.write('PARTIAL');\nthrow new Error('boom');\n",
+    );
+    const script = runBlockContaining('if [ -f styleproof-report/report.md ]; then');
+    const result = spawnSync('bash', ['-u', '-c', script], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_ACTION_PATH: actionPath, GITHUB_STEP_SUMMARY: summaryFile },
+      cwd: dir,
+    });
+    assert.equal(result.status, 0, `a cosmetic step must not fail the run: ${result.stderr}`);
+    assert.equal(fs.readFileSync(summaryFile, 'utf8'), '## StyleProof report\n\nverdict row\n');
+    assert.match(result.stdout, /::warning::/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the summary step fails safe when report.md is missing (#700)', () => {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
   const summaryFile = path.join(dir, 'github-step-summary');
