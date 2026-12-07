@@ -219,9 +219,14 @@ type Block = ReportBlock;
  * the original diff input). An Evidence tail too large for that is replaced by a
  * one-line stand-in.
  */
+/** How the budget layout showed a queued block. */
+export type BlockLayout = 'full' | 'summary' | 'dropped';
+
 export class ReportMarkdown {
   readonly lines: string[] = [];
   private readonly blocks: Block[] = [];
+  /** Per queued block, in order, once finish() has laid them out. */
+  private laid: BlockLayout[] = [];
   constructor(
     private readonly maxBytes: number,
     private readonly visualFirst = false,
@@ -247,6 +252,24 @@ export class ReportMarkdown {
     return block;
   }
 
+  /** A copy with the same lines and queued blocks (each block's lines copied), not yet laid out. */
+  clone(): ReportMarkdown {
+    const copy = new ReportMarkdown(this.maxBytes, this.visualFirst);
+    for (const line of this.lines) copy.lines.push(line);
+    for (const block of this.blocks) copy.blocks.push({ ...block, full: block.full.slice() });
+    return copy;
+  }
+
+  /** Where a queued block sits in the queue, the same in a clone. */
+  indexOf(block: Block): number {
+    return this.blocks.indexOf(block);
+  }
+
+  /** How finish() showed each queued block, in queue order. */
+  layout(): readonly BlockLayout[] {
+    return this.laid;
+  }
+
   mapQueued(rewrite: (line: string) => string): void {
     for (const block of this.blocks) block.full = block.full.map(rewrite);
   }
@@ -259,6 +282,7 @@ export class ReportMarkdown {
   /** Lay out the queued sections, then the tail (the Evidence block), inside the budget. */
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
+    this.laid = this.blocks.map(() => 'full');
     if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
     const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
@@ -279,15 +303,23 @@ export class ReportMarkdown {
     // Full detail while it leaves room for the notice too; a heading that does not fit is skipped.
     for (; i < this.blocks.length; i++) {
       const { full, summary } = this.blocks[i];
-      if (!this.push(full, addedBytes(notice) + closing) && summary !== undefined) break;
+      if (this.push(full, addedBytes(notice) + closing)) continue;
+      if (summary !== undefined) break;
+      this.laid[i] = 'dropped';
     }
     if (i === this.blocks.length) return 0;
+    for (let j = i; j < this.blocks.length; j++) this.laid[j] = 'dropped';
     // No one-liner without the notice that explains it: a budget too small for both counts them all.
     if (!this.push(notice, closing)) return this.summariesFrom(i);
-    // Then one-liners (and headings) until one does not fit; the rest are counted.
-    for (let j = i; j < this.blocks.length; j++) {
+    return this.layOutSummaries(i, closing);
+  }
+
+  /** One-liners (and headings) from block `from` until one does not fit; returns the summaries left out. */
+  private layOutSummaries(from: number, closing: number): number {
+    for (let j = from; j < this.blocks.length; j++) {
       const { full, summary } = this.blocks[j];
       if (!this.push(summary === undefined ? full : [this.compactLine(summary)], closing)) return this.summariesFrom(j);
+      this.laid[j] = summary === undefined ? 'full' : 'summary';
     }
     return 0;
   }

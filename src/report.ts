@@ -88,7 +88,7 @@ import {
   cropGapLines,
 } from './report/headline.js';
 import { countShownChanges, groupBySignature, sectionSummary } from './report/regions.js';
-import { foldAcrossPages, type FoldResult } from './report/fold.js';
+import { foldAcrossPages, foldKeepsWhatMainShows, type FoldResult } from './report/fold.js';
 import {
   assessReach,
   publishedReach,
@@ -763,32 +763,12 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         ]
       : [];
 
-  if (ctx.sections) finishSections(ctx, md);
-  // Fold from the final rendered sections (whole-page evidence attached), then give every count the
-  // reader sees, the headline, the missing-crop line and the downscaled note, the sections left.
-  const fold =
-    ctx.layout === 'visual-first' && opts.foldPages !== false
-      ? foldPagesInto(ctx, md, changed.pages, {
-          opening,
-          folded: (f) =>
-            reportOpening(
-              headlineParts(headlineInput(f), true),
-              visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
-            ),
-        })
-      : undefined;
-  if (fold?.downscaled && downscaledBlock)
-    downscaledBlock.full = downscaledLines(ctx.crops.downscaled - fold.downscaled);
-  if (ctx.layout === 'visual-first') {
-    const gaps = cropGapLines(
-      (ctx.cropGaps ?? []).filter((gap) => !fold?.gaps.has(gap)),
-      { maxCrops: ctx.maxCrops, maxFiles: ctx.crops.maxFiles, maxBytes: ctx.crops.maxBytes },
-    );
-    for (const [i, line] of gaps.entries()) md.lines.splice(gapIndex + i, 0, line);
-  }
-  if (ctx.sections) md.append([capturedComment(ctx, reach)]);
-  md.finish(
-    evidenceSection(
+  finishMarkdown(ctx, md, {
+    fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
+    pages: changed.pages,
+    gapIndex,
+    captured: ctx.sections ? capturedComment(ctx, reach) : undefined,
+    evidence: evidenceSection(
       evidenceLines({
         certIssues,
         liveText,
@@ -799,8 +779,17 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         criticalObligations: opts.criticalObligations,
       }),
     ),
-    findingsNotice,
-  );
+    notices: findingsNotice,
+    downscaled: { block: downscaledBlock, lines: downscaledLines },
+    headline: {
+      opening,
+      folded: (f) =>
+        reportOpening(
+          headlineParts(headlineInput(f), true),
+          visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
+        ),
+    },
+  });
 
   const paths = writeReportArtifacts(artifacts, json);
   return {
@@ -823,6 +812,52 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ...(migrationGallery ? { migrationGallery } : {}),
     ...(reach ? { reach: publishedReach(reach) } : {}),
   };
+}
+
+/**
+ * Finish report.md: attach every section's final evidence, fold sections identical across pages
+ * (visual-first), insert the missing-crop line and lay everything out within the byte budget. A
+ * fold must never hide a page or change the unfolded report shows within the same budget: when the
+ * folded layout would, report.md is the unfolded one.
+ */
+function finishMarkdown(
+  ctx: RenderCtx,
+  md: ReportMarkdown,
+  a: {
+    fold: boolean;
+    pages: Parameters<typeof foldAcrossPages>[1];
+    gapIndex: number;
+    captured: string | undefined;
+    evidence: string[];
+    notices: string[];
+    downscaled: { block: ReturnType<ReportMarkdown['append']>; lines: (n: number) => string[] };
+    headline: { opening: string[]; folded: (fold: FoldResult) => string[] };
+  },
+): void {
+  if (ctx.sections) finishSections(ctx, md);
+  const layOut = (target: ReportMarkdown, gaps: NonNullable<RenderCtx['cropGaps']>) => {
+    if (ctx.layout === 'visual-first') {
+      const limits = { maxCrops: ctx.maxCrops, maxFiles: ctx.crops.maxFiles, maxBytes: ctx.crops.maxBytes };
+      for (const [i, line] of cropGapLines(gaps, limits).entries()) target.lines.splice(a.gapIndex + i, 0, line);
+    }
+    if (a.captured) target.append([a.captured]);
+    target.finish(a.evidence, a.notices);
+  };
+  const unfolded = a.fold ? md.clone() : undefined;
+  // Fold from the final rendered sections (whole-page evidence attached), then give every count the
+  // reader sees, the headline, the missing-crop line and the downscaled note, the sections left.
+  const fold = a.fold ? foldPagesInto(ctx, md, a.pages, a.headline) : undefined;
+  if (fold?.downscaled && a.downscaled.block)
+    a.downscaled.block.full = a.downscaled.lines(ctx.crops.downscaled - fold.downscaled);
+  layOut(
+    md,
+    (ctx.cropGaps ?? []).filter((gap) => !fold?.gaps.has(gap)),
+  );
+  if (!unfolded || !fold?.sections) return;
+  layOut(unfolded, ctx.cropGaps ?? []);
+  if (foldKeepsWhatMainShows(fold, (block) => md.indexOf(block), md.layout(), unfolded.layout())) return;
+  md.lines.length = 0;
+  for (const line of unfolded.lines) md.lines.push(line);
 }
 
 /**

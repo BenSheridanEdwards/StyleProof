@@ -749,3 +749,84 @@ test('copies whose whole-page evidence differs stay apart', () => {
     rmTmp(fixture.root);
   }
 });
+
+/** The smallest byte budget at which `shows(md)` holds for the report run with `options`. */
+function smallestBudget(fixture, options, shows, [low, high] = [500, 20_000]) {
+  let n = 0;
+  const md = (maxReportBytes) =>
+    run(fixture, path.join(fixture.root, `budget-${n++}`), { ...options, maxReportBytes }).md;
+  assert.ok(shows(md(high)), 'the content shows at the largest budget');
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (shows(md(mid))) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
+/** Each page's section headings, from an unfolded report with no byte budget, by summary key. */
+function pageHeadings(fixture) {
+  const md = run(fixture, path.join(fixture.root, 'unbudgeted'), { foldPages: false }).md;
+  const byPage = {};
+  for (const lines of sectionTexts(md)) {
+    const page = lines.map((line) => WHERE_CAPTION.exec(line)?.[1] ?? ON_LINE.exec(line)?.[1]).find(Boolean);
+    const key = page.replace(' @ ', '@');
+    (byPage[key] ??= []).push(lines[0]);
+  }
+  return byPage;
+}
+
+/**
+ * Every heading and page the unfolded report shows is still in the folded report: each heading,
+ * and each page's summary line, or else that page's own sections in full.
+ */
+function assertNothingHidden(folded, unfolded, pages) {
+  for (const heading of headings(unfolded))
+    assert.ok(headings(folded).includes(heading), `${heading} hidden:\n${folded}`);
+  for (const line of unfolded.match(/^- `[^`]+`.*$/gm) ?? []) {
+    const key = /^- `([^`]+)`/.exec(line)[1];
+    const inFull = (pages[key] ?? []).every((heading) => headings(folded).includes(heading));
+    assert.ok(folded.includes(line) || (pages[key] && inFull), `${line} hidden:\n${folded}`);
+  }
+}
+
+test("a fold that would push the first page's block past the byte budget is not made", () => {
+  // The "On" line makes home's block longer: just above the smallest budget that shows home's block
+  // in full unfolded, the folded block would not fit.
+  const fixture = pagePair(sharedSave);
+  try {
+    const shown = smallestBudget(fixture, { foldPages: false }, (md) => /^### Heading$/m.test(md));
+    const pages = pageHeadings(fixture);
+    for (const maxReportBytes of [shown, shown + 10, shown + 25, shown + 40]) {
+      const { folded, unfolded } = both(fixture, { maxReportBytes });
+      assert.match(unfolded.md, /^### Heading$/m);
+      assertNothingHidden(folded.md, unfolded.md, pages);
+    }
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a fold that set aside an "Also in view" entry is not made when the named section is cut', () => {
+  // Pricing's Save copy names its Paragraph in "Also in view". At every budget that shows home's
+  // block in full but not pricing's, the Paragraph is not shown, so the entry cannot be set aside.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, page === 'home' ? 240 : 70),
+    'body > button': saveButton(head),
+  }));
+  try {
+    // From the smallest budget that shows home's block in full to the one that shows pricing's.
+    const home = smallestBudget(fixture, { foldPages: false }, (md) => /^### Save button$/m.test(md));
+    const pricing = smallestBudget(fixture, { foldPages: false }, (md) => /^### Paragraph$/m.test(md));
+    const pages = pageHeadings(fixture);
+    const step = Math.max(25, Math.floor((pricing - home) / 12));
+    const runs = [];
+    for (let maxReportBytes = home; maxReportBytes <= pricing + step; maxReportBytes += step)
+      runs.push({ maxReportBytes, ...both(fixture, { maxReportBytes }) });
+    for (const { maxReportBytes, folded } of runs)
+      if (BOTH_PAGES.test(folded.md)) assert.match(folded.md, /^### Paragraph$/m, `${maxReportBytes}:\n${folded.md}`);
+    for (const { folded, unfolded } of runs) assertNothingHidden(folded.md, unfolded.md, pages);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});

@@ -8,7 +8,7 @@ import {
   type SectionCopy,
   type SectionMeta,
 } from './section-meta.js';
-import type { ReportBlock } from './sections.js';
+import type { BlockLayout, ReportBlock } from './sections.js';
 import { presentationMaps, type RenderCtx } from './shared.js';
 
 /**
@@ -51,6 +51,11 @@ export type FoldResult = {
   gaps: Set<object>;
   /** Downscaled crops of folded copies, which the report no longer shows. */
   downscaled: number;
+  /** Each folded copy: the page block it left, the block of the copy that shows it, and whether an
+   *  extra "Also in view" entry (naming a section of its own page) was set aside to fold it. */
+  moves: Array<{ from: ReportBlock; into: ReportBlock; namedOnFrom: boolean }>;
+  /** Page blocks left with nothing of their own: only their summary line can still list the page. */
+  emptied: Set<ReportBlock>;
 };
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -228,15 +233,18 @@ function editsOf(edits: Edits, block: ReportBlock) {
   return e;
 }
 
-/** Apply each block's edits at once, so no line index moves under another edit. */
-function applyEdits(edits: Edits): void {
+/** Apply each block's edits at once, so no line index moves under another edit; returns emptied blocks. */
+function applyEdits(edits: Edits): Set<ReportBlock> {
+  const emptied = new Set<ReportBlock>();
   for (const [block, { drop, lines }] of edits) {
     const next = block.full.flatMap((line, i) => (drop.has(i) ? [] : (lines.get(i) ?? [line])));
     block.full.length = 0;
     // A page whose every section folded keeps an empty block and its summary. The kept copy is the
     // first in render order, so its block comes first: past the budget, cutting it cuts this one too.
     if (next.some(Boolean)) for (const line of next) block.full.push(line);
+    else emptied.add(block);
   }
+  return emptied;
 }
 
 /**
@@ -257,12 +265,54 @@ export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBloc
     duplicateElements += duplicates(ctx, into, later);
     for (const copy of later) for (let i = copy.start; i <= copy.end; i++) editsOf(edits, copy.page.block).drop.add(i);
   }
-  applyEdits(edits);
+  const emptied = applyEdits(edits);
   const folded = [...folds.keys()];
   return {
     sections: folds.size,
     duplicateElements,
     gaps: new Set(folded.flatMap((copy) => copy.info.gaps)),
     downscaled: folded.reduce((n, copy) => n + copy.info.downscaled, 0),
+    moves: [...folds].map(([later, { kept: into, extras }]) => ({
+      from: later.page.block,
+      into: into.page.block,
+      namedOnFrom: extras.length > 0,
+    })),
+    emptied,
   };
+}
+
+const shown: Record<BlockLayout, number> = { dropped: 0, summary: 1, full: 2 };
+
+/**
+ * Whether the folded report, laid out within the byte budget, still shows everything the unfolded
+ * report laid out with the same budget shows (gap 4: a fold never hides a page or change main shows):
+ * - every block is shown at least as fully as unfolded; a page block the fold emptied is still listed,
+ *   by its summary line or by the full blocks that now show its sections;
+ * - a section shown in full unfolded is shown in full where it was folded to;
+ * - a section an ignored "Also in view" entry names, on the folded copy's own page, is shown in full.
+ * `indexOf` gives a block's position in the queue, the same in both layouts.
+ */
+export function foldKeepsWhatMainShows(
+  fold: Pick<FoldResult, 'moves' | 'emptied'>,
+  indexOf: (block: ReportBlock) => number,
+  folded: readonly BlockLayout[],
+  unfolded: readonly BlockLayout[],
+): boolean {
+  const at = (layout: readonly BlockLayout[], block: ReportBlock) => layout[indexOf(block)];
+  const movesFrom = (block: ReportBlock) => fold.moves.filter((move) => move.from === block);
+  const emptiedListed = (block: ReportBlock) =>
+    at(folded, block) === 'summary' || movesFrom(block).every((move) => at(folded, move.into) === 'full');
+  const blocksKept = unfolded.every((was, i) => {
+    const block = fold.moves.find((move) => indexOf(move.from) === i)?.from;
+    if (block && fold.emptied.has(block)) return was === 'dropped' || emptiedListed(block);
+    return shown[folded[i]] >= shown[was];
+  });
+  return (
+    blocksKept &&
+    fold.moves.every(
+      (move) =>
+        (at(unfolded, move.from) !== 'full' || at(folded, move.into) === 'full') &&
+        (!move.namedOnFrom || at(folded, move.from) === 'full'),
+    )
+  );
 }
