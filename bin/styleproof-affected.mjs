@@ -24,16 +24,18 @@ const GIT_LIST_BYTES = 256 * 1024 * 1024;
 
 const gitList = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_LIST_BYTES });
 
-/** The paths `git diff --name-status -z` reports as deleted. */
-function deletedPaths(output) {
+/** The paths `git diff --name-status -z` reports as deleted, and each rename's source by its destination. */
+function deletionsAndRenames(output) {
   const fields = output.split('\0');
   const deleted = new Set();
+  const renamedFrom = new Map();
   for (let i = 0; i < fields.length - 1;) {
     const status = fields[i++];
     if (status === 'D') deleted.add(fields[i]);
+    if (status?.startsWith('R')) renamedFrom.set(fields[i + 1], fields[i]);
     if (status) i += /^[RC]/.test(status) ? 2 : 1;
   }
-  return deleted;
+  return { deleted, renamedFrom };
 }
 
 /** Whether `file` (from the repository top) differs between `base` and HEAD, or cannot be told. */
@@ -223,13 +225,16 @@ if (changedFiles.length === 0) {
   // config). Other new files, such as this command's own redirected output (`> verdict.json`),
   // cannot change a page unless changed code imports them.
   // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
+  let deleted;
+  let renamedFrom = new Map();
   if (!incomplete) {
     const allNew = untracked.stdout.split('\0').filter(Boolean);
     // Git lists an untracked nested repository as one folder entry, so its files cannot be judged.
     const nested = allNew.find((f) => f.endsWith('/'));
     if (nested)
       incomplete = `${logSafeName(nested)} is an untracked nested repository, so its files could not be listed`;
-    const same = unchangedOnDisk(base, deletedPaths(diff.stdout), allNew, toplevel);
+    ({ deleted, renamedFrom } = deletionsAndRenames(diff.stdout));
+    const same = unchangedOnDisk(base, deleted, allNew, toplevel);
     const newFiles = allNew.filter((f) => isRenderInput(f));
     const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
     changedFiles = [...new Set(listed)];
@@ -254,7 +259,9 @@ if (changedFiles.length === 0) {
     !inGraph.has(canonicalPath(onRoot(graphFile))) &&
     !committedChange(base, graphFile, top)
   ) {
-    changedFiles = changedFiles.filter((f) => f !== graphFile);
+    // A file renamed onto the graph path was removed from where the app read it: keep its old path.
+    const source = renamedFrom.get(graphFile);
+    changedFiles = [...changedFiles.filter((f) => f !== graphFile), ...(source ? [source] : [])];
   }
   // A changed surfaces map may point a key at a different page, whatever imports the map. Git may
   // list the map by any name it is read through, so check each symlink on the way too.

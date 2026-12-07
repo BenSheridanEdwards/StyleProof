@@ -948,6 +948,31 @@ test(
   },
 );
 
+test('styleproof-affected: an uncommitted rename onto the --graph path still counts as a removal', () => {
+  withBaseRepo('styleproof-affected-rename-graph-uncommitted-', ({ repo, git }) => {
+    // Home reads src/data.json, whose bytes happen to be a valid graph; it is moved to dc.json, uncommitted.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Home.tsx')
+      .dependencies.push({ resolved: 'src/data.json', dynamic: false });
+    graph.modules.push({ source: 'src/data.json', dependencies: [] });
+    fs.writeFileSync(path.join(repo, 'src/data.json'), JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    git('mv', 'src/data.json', 'dc.json');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, ['src/data.json']);
+    assert.deepEqual(verdict.recapture, ['home']);
+  });
+});
+
 test('styleproof-affected: an edit inside a submodule is seen whatever its ignore setting', () => {
   withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
     const sub = mkTmp('styleproof-affected-submodule-src-');
