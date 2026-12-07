@@ -56,7 +56,7 @@ const identity = (maps: [StyleMap, StyleMap], path: string): string =>
 /**
  * What a section shows on its own page, without page-specific parts (page label, crops, Where
  * maps, boxes), or `null` when it must stay on its page: its rendered text and folded rows, its
- * elements and the elements whose states change them, and its exact properties and values.
+ * elements, each state change as (trigger, target, state, values), and its exact properties and values.
  */
 function mergeKey(
   ctx: RenderCtx,
@@ -68,12 +68,26 @@ function mergeKey(
   const evidence = sectionEvidenceKey(section, maps, own);
   if (evidence === null) return null;
   const describe = { tokensBefore: tokenIndex(maps[0].tokens), tokensAfter: tokenIndex(maps[1].tokens) };
-  const triggers = section.findings.filter((f) => f.kind === 'state' && f.path !== subjectPath(f)).map((f) => f.path);
+  // Each state change as one tuple: which element's state (trigger) changed which element (target),
+  // in which state, by how much. Separate trigger and target sets would let swapped pairs match.
+  const interactions = section.findings.flatMap((f) =>
+    f.kind === 'state'
+      ? [
+          JSON.stringify([
+            identity(maps, f.path),
+            identity(maps, subjectPath(f)),
+            f.sub.slice(subjectPath(f).length),
+            f.state,
+            f.props.map((p) => [p.prop, p.before, p.after]).sort(),
+          ]),
+        ]
+      : [],
+  );
   return JSON.stringify([
     renderedSectionText(section, maps),
     cropChangeParts([], ctx.foldDetailsAt, describe, own).details,
     section.paths.map((p) => identity(maps, p)).sort(),
-    [...new Set(triggers)].map((p) => identity(maps, p)).sort(),
+    interactions.sort(),
     evidence,
   ]);
 }

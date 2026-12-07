@@ -593,3 +593,40 @@ test("below main's uncapped size report.json keeps a merged copy's region fields
     rmTmp(fixture.root);
   }
 });
+
+test('swapped trigger and target pairs stay one section per page', () => {
+  // Two "More" buttons and two panels per page. On home each button recolours its own panel when
+  // hovered; on pricing each recolours the other one, so the trigger and target sets match.
+  const buttons = [1, 2].map((i) => `body > button:nth-child(${i})`);
+  const panels = [3, 4].map((i) => `body > div:nth-child(${i})`);
+  const fixture = pagePair(
+    (page, head) => ({
+      ...ownChange(page, head, 260),
+      ...Object.fromEntries(
+        buttons.map((p, i) => [p, { tag: 'button', cls: 'btn', text: 'More', rect: [20 + i * 120, 20, 100, 30] }]),
+      ),
+      ...Object.fromEntries(
+        panels.map((p, i) => [
+          p,
+          { tag: 'div', cls: 'panel', rect: [20 + i * 160, 80, 150, 80], style: { color: '#000000' } },
+        ]),
+      ),
+    }),
+    {
+      states: (page, head) =>
+        Object.fromEntries(
+          buttons.map((p, i) => [
+            p,
+            { hover: { [panels[page === 'home' ? i : 1 - i]]: { color: head ? '#ff0000' : '#0000ff' } } },
+          ]),
+        ),
+    },
+  );
+  try {
+    const { md } = read(fixture);
+    assert.equal(headings(md).filter((h) => h === '### Panels').length, 2, md);
+    assert.doesNotMatch(md, /^_On home @ 1280 · pricing @ 1280_$/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
