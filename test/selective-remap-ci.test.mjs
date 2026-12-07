@@ -1225,25 +1225,29 @@ test('tryComputeAffectedVerdict: a page reaching a changed file only through an 
   });
 });
 
-test('tryComputeAffectedVerdict: an unresolved virtual module gives the unresolved-import reason (#1508)', () => {
-  withCiRepo('styleproof-ci-unresolved-virtual-', ({ graph, write, commit, surfaces, verdict }) => {
-    graph([
-      { source: 'src/Home.tsx', dependencies: [{ resolved: 'virtual:pwa-register', couldNotResolve: true }] },
-      { source: 'src/Dashboard.tsx' },
-      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
-      { source: 'src/Price.tsx' },
-      { source: 'virtual:pwa-register', couldNotResolve: true },
-    ]);
-    const baseSha = commit();
-    write('src/Price.tsx', 'export const p = 2;\n');
-    const headSha = commit();
-    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
-      verdict: 'all',
-      reason:
-        'src/Home.tsx imports virtual:pwa-register, a bundler virtual module the graph cannot resolve, so a page may reach a changed file through it unseen; a page that imports one re-captures every surface on every run',
+for (const [specifier, kind] of [
+  ['virtual:pwa-register', 'a bundler virtual module'],
+  ['https://cdn.example/widget.js', 'an import with a URL scheme'],
+]) {
+  test(`tryComputeAffectedVerdict: an unresolved ${specifier} is named as ${kind}, with no tsConfig advice (#1508)`, () => {
+    withCiRepo('styleproof-ci-unresolved-scheme-', ({ graph, write, commit, surfaces, verdict }) => {
+      graph([
+        { source: 'src/Home.tsx', dependencies: [{ resolved: specifier, couldNotResolve: true }] },
+        { source: 'src/Dashboard.tsx' },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+        { source: specifier, couldNotResolve: true },
+      ]);
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+        verdict: 'all',
+        reason: `src/Home.tsx imports ${specifier}, ${kind} the graph cannot resolve, so a page may reach a changed file through it unseen; a page that imports one re-captures every surface on every run`,
+      });
     });
   });
-});
+}
 
 test('tryComputeAffectedVerdict: Node built-ins in the graph stay scoped (#1508)', () => {
   withCiRepo('styleproof-ci-core-module-', ({ graph, write, commit, surfaces, verdict }) => {

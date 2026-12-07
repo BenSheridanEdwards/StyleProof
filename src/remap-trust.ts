@@ -299,15 +299,20 @@ export type RemapTrustInput = {
   settingsFiles?: Array<{ file: string; name: string }>;
 };
 
-/** A specifier with a scheme, such as `virtual:pwa-register`: a bundler's virtual module, never a path. */
-const VIRTUAL_MODULE = /^[A-Za-z][\w+.-]*:/;
+/** A specifier with a scheme, such as `virtual:pwa-register` or `https://cdn.example/x.js`: never a path. */
+const HAS_SCHEME = /^[A-Za-z][\w+.-]*:/;
+
+/** What an unresolved specifier with a scheme is, in the reason's words. */
+function schemeKind(specifier: string): string {
+  return specifier.startsWith('virtual:') ? 'a bundler virtual module' : 'an import with a URL scheme';
+}
 
 /** Why an unresolved import makes the verdict `all`, and what the reader can do about it. */
 function unresolvedReason({ from, specifier }: UnresolvedImport): string {
   const head = `${logSafeName(from)} imports ${logSafeName(specifier)}`;
   const unseen = 'so a page may reach a changed file through it unseen';
-  return VIRTUAL_MODULE.test(specifier)
-    ? `${head}, a bundler virtual module the graph cannot resolve, ${unseen}; a page that imports one re-captures every surface on every run`
+  return HAS_SCHEME.test(specifier)
+    ? `${head}, ${schemeKind(specifier)} the graph cannot resolve, ${unseen}; a page that imports one re-captures every surface on every run`
     : `${head}, which the graph could not resolve, ${unseen}; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
 }
 
