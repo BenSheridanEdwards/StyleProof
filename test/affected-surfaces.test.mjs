@@ -5,6 +5,7 @@ import {
   affectedSurfaces,
   changedPathsFromNameStatus,
   classifyStyleChange,
+  describeUnboundedStyleChange,
   explainAffectedSurfaces,
   isCssModule,
 } from '../dist/affected-surfaces.js';
@@ -703,4 +704,10 @@ test('context recovery widens a resolved dependency even when its static importe
     ['home'],
     'the resolved graph selects no surface; context recovery adds the home surface',
   );
+});
+
+test('describeUnboundedStyleChange keeps a file name with a newline on one line', () => {
+  const reason = describeUnboundedStyleChange('src/a\nstyleproof: all clear.module.css');
+  assert.doesNotMatch(reason, /\n/);
+  assert.match(reason, /^src\/a\\nstyleproof: all clear\.module\.css is treated as a CSS Module/);
 });

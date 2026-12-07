@@ -96,9 +96,11 @@ export function classifyStyleChange(file: string, readFile: (p: string) => strin
 
 /** Explain why a changed file with an unbounded classification requires a full re-capture. */
 export function describeUnboundedStyleChange(file: string): string {
+  // Git gives raw names; escape control characters so a name cannot break the log line.
+  const name = file.replace(/\p{Cc}/gu, (c) => JSON.stringify(c).slice(1, -1));
   return isCssModule(file)
-    ? `${file} is treated as a CSS Module (a .module.* file that is not JavaScript, TypeScript or JSON; its rules can reach elements outside its importers)`
-    : `${file} could not be proven local (global/config/unreadable)`;
+    ? `${name} is treated as a CSS Module (a .module.* file that is not JavaScript, TypeScript or JSON; its rules can reach elements outside its importers)`
+    : `${name} could not be proven local (global/config/unreadable)`;
 }
 
 // `import(` with a non-string-literal argument, capturing the argument text.
