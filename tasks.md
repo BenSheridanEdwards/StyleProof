@@ -152,8 +152,8 @@ breaks. Ordered by what a user meets first.
   (a comment without an image host drops compact-row crop links without the crops notice) and
   [#1469](https://github.com/BenSheridanEdwards/StyleProof/issues/1469) ("Also in view" uses resting locations
   for hover and focus crops).
-- [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host): branch
-  `fix/report-comment-without-image-host`, stacked on #1456; its pull request opens once its review is clean.
+- [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host):
+  [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472), stacked on #1456.
 
 ## Waiting
 
