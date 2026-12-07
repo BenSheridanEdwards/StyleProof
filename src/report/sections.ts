@@ -609,7 +609,11 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   fs.writeFileSync(reportMdPath, markdown);
   fs.writeFileSync(reportJsonPath, serialized);
   // Folded across pages: outputs cut to a budget of their own fall back to the unfolded report.md.
-  if (a.unfoldedMd) fs.writeFileSync(path.join(a.outDir, UNFOLDED_REPORT_MD), `${a.unfoldedMd.join('\n')}\n`);
+  // A report with no twin removes any left by an earlier report in the same directory.
+  const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
+  const unfolded = a.unfoldedMd ? `${a.unfoldedMd.join('\n')}\n` : undefined;
+  if (unfolded !== undefined) fs.writeFileSync(twinPath, unfolded);
+  else if (fs.existsSync(twinPath)) fs.rmSync(twinPath);
 
   if (!a.deferHtml) {
     const html = (text: string) => {

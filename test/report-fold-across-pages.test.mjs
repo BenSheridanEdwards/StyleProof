@@ -1116,3 +1116,20 @@ test('pages whose names contain one another: a budget that cuts gives the unfold
     rmTmp(root);
   }
 });
+
+test('a report that does not fold removes an unfolded twin left in its directory', () => {
+  const fixture = pagePair(sharedSave);
+  try {
+    const outDir = path.join(fixture.root, 'shared');
+    const twin = path.join(outDir, 'report.unfolded.md');
+    report({ ...fixture, outDir, layout: 'visual-first' });
+    assert.ok(fs.existsSync(twin), 'a folded report writes its twin');
+    report({ ...fixture, outDir, layout: 'visual-first', foldPages: false });
+    assert.equal(fs.existsSync(twin), false, 'an unfolded report removes it');
+    report({ ...fixture, outDir, layout: 'visual-first' });
+    report({ ...fixture, outDir, layout: 'legacy' });
+    assert.equal(fs.existsSync(twin), false, 'a legacy report removes it');
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
