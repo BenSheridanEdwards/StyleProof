@@ -1418,6 +1418,30 @@ output's budget does not fold in that output. A folded `report.md` is written
 with its unfolded twin, `report.unfolded.md`, which the Action uses for those
 fallbacks.
 
+The same change on different elements on several pages also shows once (#1512).
+After identical copies fold, sections on different pages fold into the first
+one in render order when all of these hold:
+
+- one page would put their elements in one section: the same selector label,
+  and every element changed by exactly the same longhands and values, in the
+  same states and pseudo-elements, by its own state (not another element's
+  hover or focus), with the same size change;
+- the sentence is the same apart from the elements, and so are Show the CSS,
+  the crop pairs' states and notes, the whole-page pairs' states and the
+  missing-crop reasons;
+- no element path is in two of the sections, and no two are on the same page.
+
+The folded section is named for every kind of element ("Get started and Choose
+buttons") and its sentence names each ("The Get started button and both Choose
+buttons change …"). It keeps every page's Where maps, crop pairs and "Also in
+view" entries, so no page's crops are dropped, lists every page's elements under
+Element paths and every page on its "On" line, and shows the CSS once. An "Also
+in view" entry naming one of its sections names it by the new title; when a
+renamed section's title is not unique on its page, or the new title is another
+section's, nothing folds. The headline counts the section once and its elements
+on each page. `report.json`, the crops and the budget rules are as for identical
+sections.
+
 The first token of a developer-authored `data-style` value participates in the
 capture's hashed semantic path when it uniquely identifies a sibling. This
 prevents a new row, card, or control variant at the same `nth-child` position

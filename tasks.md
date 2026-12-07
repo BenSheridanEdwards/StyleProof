@@ -125,6 +125,10 @@ breaks. Ordered by what a user meets first.
   (the same change on different elements on two pages) and
   [#1514](https://github.com/BenSheridanEdwards/StyleProof/issues/1514) (a section whose elements changed by
   different amounts never folds across pages).
+- [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
+  different elements on two pages: branch `fix/report-fold-different-elements`, stacked on
+  `fix/report-fold-across-pages`. Folds sections one page would group (same selector label, change, size
+  and sentence apart from the elements) into one named for every kind of element, with every page's crops.
 - Merge order for the report pull requests that touch the same renderer code: gap 4
   (`fix/report-fold-across-pages`), then #1423; each rebased on the one before and reviewed again at the
   rebased head.
