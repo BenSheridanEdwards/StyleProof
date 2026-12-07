@@ -342,6 +342,15 @@ function visualFollowers(row: ReturnType<PropertySummary>[number], label: (prop:
   return [[`${names} (${count} ${codeValue('color')})`, codeValue(row.before), codeValue(row.after)], ...rows];
 }
 
+/** A row's colour followers as their own rows, each naming the colour it follows. */
+function plainFollowers(row: ReturnType<PropertySummary>[number], label: (prop: string) => string): string[][] {
+  return (row.followOns ?? []).map((follower) => [
+    `${label(follower.prop)} (follows ${codeValue('color')})`,
+    codeValue(follower.before),
+    codeValue(follower.after),
+  ]);
+}
+
 function propertyRows(
   findings: Finding[],
   summarize: PropertySummary = (f) => summarizePropsWithFollowOns(f.props),
@@ -355,15 +364,9 @@ function propertyRows(
     const label = (prop: string) => codeValue(prefix ? `${prefix} ${prop}` : prop);
     for (const row of colorFirst(summarize(f))) {
       rows.push([`${label(row.prop)}${longhandNote(row, f.props)}`, codeValue(row.before), codeValue(row.after)]);
-      if (visual) rows.push(...visualFollowers(row, label));
-      else
-        followers.push(
-          ...(row.followOns ?? []).map((follower) => [
-            `${label(follower.prop)} (follows ${codeValue('color')})`,
-            codeValue(follower.before),
-            codeValue(follower.after),
-          ]),
-        );
+      // One row at a time: spreading an unbounded list into push() can exceed the argument limit.
+      const target = visual ? rows : followers;
+      for (const follower of visual ? visualFollowers(row, label) : plainFollowers(row, label)) target.push(follower);
     }
   }
   return [...rows, ...followers];
