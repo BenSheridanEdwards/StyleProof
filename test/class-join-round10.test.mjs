@@ -109,6 +109,7 @@ test('production calls only spread bounded arguments', () => {
     'map-store/bundle.ts:path.join', // Filesystem path length bounds segment count.
     'report/regions.ts:cropNote', // Base and head image pair.
     'report/shared.ts:surfaceContext', // Base and head map pair.
+    'state-recipes.ts:run', // The wrapped surface function's own fixed parameters.
   ]);
   const base = fileURLToPath(new URL('../src', import.meta.url)),
     pending = [base],
