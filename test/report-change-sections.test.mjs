@@ -170,6 +170,62 @@ test('visual-first sections show one CSS toggle with each change once', () => {
   }
 });
 
+/** One visual-first section of matching links; `style(i, head)` and `hover(i, head)` vary each link. */
+function linkSectionFold(t, count, style, hover) {
+  const links = Array.from({ length: count }, (_, i) => `body > a:nth-child(${i + 1})`);
+  const map = (head) =>
+    makeMap({
+      elements: Object.fromEntries(
+        links.map((p, i) => [
+          p,
+          { tag: 'a', cls: 'card-link', text: 'Details', rect: [20, 20 + i * 30, 80, 24], style: style(i, head) },
+        ]),
+      ),
+      states: hover ? Object.fromEntries(links.map((p, i) => [p, { hover: { [p]: hover(i, head) } }])) : {},
+    });
+  const fixture = pairFixture({ surface: 'home@400', before: map(false), after: map(true) });
+  t.after(() => rmTmp(fixture.root));
+  const md = fs.readFileSync(report({ ...fixture, layout: 'visual-first' }).reportMdPath, 'utf8');
+  const sections = md.split('\n### ').slice(1);
+  assert.equal(sections.length, 1, `one section for ${count} matching links\n${md}`);
+  const toggles = sections[0].match(/<summary>Show the CSS<\/summary>/g) ?? [];
+  assert.equal(toggles.length, 1, sections[0]);
+  return sections[0].split(toggles[0])[1].split('</details>')[0];
+}
+
+const rowCount = (fold, pattern) => (fold.match(pattern) ?? []).length;
+const physicalPadding = ['top', 'right', 'bottom', 'left'].map((side) => `padding-${side}`);
+const logicalPadding = ['block-start', 'block-end', 'inline-start', 'inline-end'].map((side) => `padding-${side}`);
+/** The first link folds four padding longhands, the others eight: one `padding` summary, two tables. */
+const paddingByLink = (i, head) =>
+  Object.fromEntries(
+    (i ? [...physicalPadding, ...logicalPadding] : physicalPadding).map((prop) => [prop, head ? '16px' : '8px']),
+  );
+
+test('a hover row shared by grouped links appears once when their resting tables differ', (t) => {
+  const fold = linkSectionFold(t, 3, paddingByLink, (_, head) => ({ opacity: head ? '0.5' : '1' }));
+  assert.equal(rowCount(fold, /^\| `:hover opacity` \|/gm), 1, fold);
+});
+
+test('a resting table shared by the second and third links appears once beside the first', (t) => {
+  const fold = linkSectionFold(t, 3, paddingByLink);
+  assert.equal(rowCount(fold, /^\| `padding` \(4 longhands\) \|/gm), 1, fold);
+  assert.equal(rowCount(fold, /^\| `padding` \(8 longhands\) \|/gm), 1, fold);
+});
+
+test('a thousand matching links show each CSS row once', (t) => {
+  const color = (head) => ({ color: head ? '#800080' : '#0000ff' });
+  const fold = linkSectionFold(
+    t,
+    1000,
+    (_, head) => color(head),
+    (_, head) => ({ color: head ? '#ff0000' : '#00ff00' }),
+  );
+  assert.equal(rowCount(fold, /^\| `color` \|/gm), 1, fold);
+  assert.equal(rowCount(fold, /^\| `:hover color` \|/gm), 1, fold);
+  assert.equal(rowCount(fold, /^\*\*/gm), 1, fold);
+});
+
 test('visual-first sections describe the elements changed in each crop', async (t) => {
   const logo = 'body > a:nth-child(1)';
   const nav = ['body > a:nth-child(2)', 'body > a:nth-child(3)'];

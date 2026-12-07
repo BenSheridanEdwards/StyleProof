@@ -149,11 +149,18 @@ export function stateSources(section: ChangeSection, keyOf: StatedKey = rawKey):
   );
 }
 
-/** One block per state owner path (×N when blocks match), for visualCssDetails to place. */
-function stateTables(findings: Finding[], summarize: PropertySummary): string[][] {
+type StateBlock = { head: string; body: string[]; count: number };
+
+/** One element's state blocks: one per owner path, ×N when owners' blocks match (main's owner blocks). */
+function stateTables(findings: Finding[], summarize: PropertySummary): StateBlock[] {
   const owners = new Map<string, Finding[]>();
-  for (const f of findings.filter(isStateFinding)) owners.set(f.path, [...(owners.get(f.path) ?? []), f]);
-  const blocks = new Map<string, { head: string; body: string[]; count: number }>();
+  for (const f of findings) {
+    if (!isStateFinding(f)) continue;
+    const rows = owners.get(f.path);
+    if (rows) rows.push(f);
+    else owners.set(f.path, [f]);
+  }
+  const blocks = new Map<string, StateBlock>();
   for (const rows of owners.values()) {
     const head = `**${codeValue(prettyLabel(rows[0].path, rows[0].cls ?? ''))}**`;
     const body = propertyTable(propertyRows(rows, summarize));
@@ -162,7 +169,7 @@ function stateTables(findings: Finding[], summarize: PropertySummary): string[][
     if (seen) seen.count++;
     else blocks.set(key, { head, body, count: 1 });
   }
-  return [...blocks.values()].map((b) => [`${b.head}${b.count > 1 ? ` ×${b.count}` : ''}`, '', ...b.body]);
+  return [...blocks.values()];
 }
 
 /** What a clause looks like without its owner paths: elements group only when these match. */
@@ -362,24 +369,50 @@ function joinBlocks(blocks: string[][]): string[] {
   return blocks.filter((block) => block.length).flatMap((block, i) => (i ? ['', ...block] : block));
 }
 
+const timesSuffix = (count: number) => (count > 1 ? ` ×${count}` : '');
+
+/** Each element's findings, keyed by the element they style, in one pass. */
+function findingsBySubject(section: ChangeSection): Map<string, Finding[]> {
+  const bySubject = new Map<string, Finding[]>(section.paths.map((path) => [path, []]));
+  for (const f of section.findings) {
+    const path = subjectPath(f);
+    const findings = bySubject.get(path);
+    if (findings) findings.push(f);
+    else bySubject.set(path, [f]);
+  }
+  return bySubject;
+}
+
 /**
- * A visual-first section's one "Show the CSS" disclosure: per element, its resting table, then its
- * state blocks. Members whose rows match the first member's are not repeated (#1454).
+ * A visual-first section's one "Show the CSS" disclosure (#1454): each distinct resting table once,
+ * then each distinct state block once. A resting table every element shares needs no heading; one
+ * that differs is headed by the first element it belongs to, ×N for the elements that share it.
+ * State blocks keep main's owner heading and ×N; elements that share a block show it once.
  */
 function visualCssDetails(section: ChangeSection, summarize: PropertySummary): string[] {
-  const paths = [...new Set([...section.paths, ...section.findings.map(subjectPath)])];
-  const tables = paths.map((path) => {
-    const findings = section.findings.filter((f) => subjectPath(f) === path);
-    return joinBlocks([propertyTable(cssRows(findings, summarize)), ...stateTables(findings, summarize)]);
-  });
-  const first = tables[0].join('\n');
-  const body = tables.some((table) => table.join('\n') !== first)
-    ? joinBlocks(
-        tables.map((table, i) =>
-          table.length && (i === 0 || table.join('\n') !== first) ? [`**${codeValue(paths[i])}**`, '', ...table] : [],
-        ),
-      )
-    : tables[0];
+  const bySubject = findingsBySubject(section);
+  const rest = new Map<string, { path: string; lines: string[]; count: number }>();
+  const states = new Map<string, StateBlock>();
+  for (const [path, findings] of bySubject) {
+    const lines = propertyTable(cssRows(findings, summarize));
+    const key = lines.join('\n');
+    const table = rest.get(key);
+    if (table) table.count++;
+    else if (lines.length) rest.set(key, { path, lines, count: 1 });
+    for (const block of stateTables(findings, summarize)) {
+      const blockKey = `${block.head}\n${block.body.join('\n')}`;
+      const seen = states.get(blockKey);
+      // Elements sharing a block are one block; its ×N stays the owner count main gives it.
+      if (seen) seen.count = Math.max(seen.count, block.count);
+      else states.set(blockKey, { ...block });
+    }
+  }
+  const tables = [...rest.values()];
+  const shared = tables.length === 1 && tables[0].count === bySubject.size;
+  const body = joinBlocks([
+    ...tables.map((t) => (shared ? t.lines : [`**${codeValue(t.path)}**${timesSuffix(t.count)}`, '', ...t.lines])),
+    ...[...states.values()].map((b) => [`${b.head}${timesSuffix(b.count)}`, '', ...b.body]),
+  ]);
   return body.length ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...body, '', '</details>'] : [];
 }
 
