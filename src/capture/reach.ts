@@ -1060,13 +1060,19 @@ export async function trackServedRules(
   const client = registerStyleProofSession(await page.context().newCDPSession(page));
   const sheets = new Map<string, SheetHeader>();
   const navigatedSheets = new Set<string>();
+  // Order of sheet announcements and navigation starts, so a commit marks only older sheets.
+  let sequence = 0;
+  const addedAt = new Map<string, number>();
+  const navigationStartedAt = new Map<string, number>();
   client.on('CSS.styleSheetAdded', ({ header }) => {
     navigatedSheets.delete(header.styleSheetId);
     sheets.set(header.styleSheetId, header);
+    addedAt.set(header.styleSheetId, ++sequence);
   });
   client.on('CSS.styleSheetRemoved', ({ styleSheetId }) => {
     navigatedSheets.delete(styleSheetId);
     sheets.delete(styleSheetId);
+    addedAt.delete(styleSheetId);
   });
   const parents = new Map<string, string>();
   const rememberFrame = (id: string, parentId?: string): void => {
@@ -1076,7 +1082,7 @@ export async function trackServedRules(
     rememberFrame(frame.id, frame.parentId);
     childFrames?.forEach(rememberTree);
   };
-  const markSubtree = (frameId: string): void => {
+  const markSubtree = (frameId: string, before = Infinity): void => {
     const subtree = new Set([frameId]);
     const visit = (parent: string): void => {
       for (const [id, ancestor] of parents) {
@@ -1087,7 +1093,7 @@ export async function trackServedRules(
     };
     visit(frameId);
     for (const [id, header] of sheets) {
-      if (header.frameId && subtree.has(header.frameId)) navigatedSheets.add(id);
+      if (header.frameId && subtree.has(header.frameId) && (addedAt.get(id) ?? 0) < before) navigatedSheets.add(id);
     }
   };
   client.on('Page.frameAttached', ({ frameId, parentFrameId }) => rememberFrame(frameId, parentFrameId));
@@ -1096,11 +1102,17 @@ export async function trackServedRules(
     markSubtree(frameId);
     parents.delete(frameId);
   });
+  client.on('Page.frameStartedNavigating', ({ frameId, navigationType }) => {
+    if (navigationType === 'sameDocument' || navigationType === 'historySameDocument') return;
+    navigationStartedAt.set(frameId, ++sequence);
+  });
   client.on('Page.frameNavigated', ({ frame }) => {
     rememberFrame(frame.id, frame.parentId);
-    // Restore can announce the live sheets before frameNavigated. Keep every
-    // handle and let the text read distinguish readable sheets from invalid IDs.
-    markSubtree(frame.id);
+    // Restore can announce the live sheets before frameNavigated. When the navigation's
+    // start was seen, only sheets announced before it belong to the previous document;
+    // a sheet announced after it is live, so a failed read of it still counts unreadable.
+    markSubtree(frame.id, navigationStartedAt.get(frame.id));
+    navigationStartedAt.delete(frame.id);
   });
   const dispose = (): Promise<void> => client.detach().catch(() => undefined);
   try {

@@ -350,6 +350,9 @@ async function trackedLedger(sheets, opts = {}) {
     }
   };
   const navigate = (frame, type = 'Navigation') => listeners.get('Page.frameNavigated')?.({ frame, type });
+  // Chromium reports the start of a cross-document navigation before a restore announces its sheets.
+  const startNavigation = (frameId, navigationType) =>
+    listeners.get('Page.frameStartedNavigating')?.({ frameId, navigationType, url: '', loaderId: 'next' });
   const client = {
     on: (event, listener) => listeners.set(event, listener),
     send: async (command, params) => {
@@ -428,6 +431,7 @@ async function trackedLedger(sheets, opts = {}) {
     const first = await tracker.stop([], opts.compared ?? ['html']);
     if (!opts.afterNavigation) return first;
     if (!opts.restore) navigate({ id: 'main', loaderId: 'next' });
+    else startNavigation('main', 'historyDifferentDocument');
     currentSheets = opts.afterNavigation;
     addSheets(currentSheets);
     if (opts.restore) navigate({ id: 'main' }, 'BackForwardCacheRestore');
@@ -593,25 +597,27 @@ for (const [kind, header] of [
   });
 }
 
-test('reach self-check rejects unreadable imports with recorded usage after cache restore', async () => {
-  const app = { styleSheetId: 'app', text: 'h1 { color: navy; }', used: true };
-  const imported = {
-    styleSheetId: 'import',
-    isInline: false,
-    sourceURL: 'https://example.test/import.css',
-    text: 'h1 { color: blue; }',
-    used: true,
-    invalidId: true,
-  };
-  const [first, again] = await trackedLedger([app], {
-    restore: true,
-    afterNavigation: [app, imported],
+for (const used of [true, false]) {
+  test(`reach self-check rejects unreadable imports ${used ? 'with' : 'without'} recorded usage after cache restore`, async () => {
+    const app = { styleSheetId: 'app', text: 'h1 { color: navy; }', used: true };
+    const imported = {
+      styleSheetId: 'import',
+      isInline: false,
+      sourceURL: 'https://example.test/import.css',
+      text: 'h1 { color: blue; }',
+      used,
+      invalidId: true,
+    };
+    const [first, again] = await trackedLedger([app], {
+      restore: true,
+      afterNavigation: [app, imported],
+    });
+    assert.throws(
+      () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
+      /unreadable stylesheet count changed \(0 → 1\)/,
+    );
   });
-  assert.throws(
-    () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
-    /unreadable stylesheet count changed \(0 → 1\)/,
-  );
-});
+}
 
 test('stylesheet announcements before cache restore preserve CSS drift in the reach self-check', async () => {
   const [first, again] = await trackedLedger([{ styleSheetId: 'old', text: '.a { color: red; }' }], {
