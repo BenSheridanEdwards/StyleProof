@@ -13,7 +13,7 @@ import {
   describeUnboundedStyleChange,
   explainAffectedSurfaces,
 } from '../dist/affected-surfaces.js';
-import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs';
+import { defineCli, exitWhenDrained, fail, readJson } from './cli.mjs';
 
 const NAME = 'styleproof-affected';
 const cli = defineCli({
@@ -109,8 +109,10 @@ if (changedFiles.length === 0) {
   if (diff.status !== 0) usageError(`git diff --name-status ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
   changedFiles = changedPathsFromNameStatus(diff.stdout);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
-  // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
-  const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
+  // prefix (realpath both sides: macOS temp dirs are symlinked).
+  // Strip only git's line ending: a directory name may end in a space.
+  const toplevelRun = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
+  const toplevel = toplevelRun.status === 0 ? toplevelRun.stdout.replace(/\n$/, '') : undefined;
   if (toplevel) {
     const realpath = (p) => {
       try {
@@ -120,11 +122,23 @@ if (changedFiles.length === 0) {
       }
     };
     const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
-    if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
+    // Rebase every repository path onto --root: an outside file becomes `../shared/x`, so it can
+    // never be read as the root's own `shared/x`.
+    if (prefix && prefix !== '..' && !prefix.startsWith('../'))
+      changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
   }
 }
 
-const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
+// Read against the physical root: `../shared/x` was computed from it, and through a symlinked
+// root it would name a different file.
+const readRoot = (() => {
+  try {
+    return fs.realpathSync(root);
+  } catch {
+    return root;
+  }
+})();
+const readFile = (p) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
 const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
 const reason = culprit && describeUnboundedStyleChange(culprit);
