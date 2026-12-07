@@ -883,7 +883,8 @@ runs:
                 outDir: dir,
                 maxBytes: Number(process.env.REPORT_MAX_BYTES),
                 htmlMaxBytes: Number(process.env.REPORT_MAX_BYTES),
-                receiptBytes: fs.statSync(`${dir}/report.md`).size + fs.statSync(`${dir}/report.json`).size,
+                // The receipts are the report.md being rendered, so the unfolded build is main's exactly.
+                receiptBytes: Buffer.byteLength(text) + fs.statSync(`${dir}/report.json`).size,
               });
           return { text: rendered.html, cut: rendered.cut };
         };

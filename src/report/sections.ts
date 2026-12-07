@@ -621,7 +621,8 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
         outDir: a.outDir,
         maxBytes: a.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
         htmlMaxBytes: a.htmlMaxBytes,
-        receiptBytes: Buffer.byteLength(markdown) + Buffer.byteLength(serialized) + 256,
+        // The receipts are the report.md being rendered, so the unfolded build is main's exactly.
+        receiptBytes: Buffer.byteLength(`${text}\n`) + Buffer.byteLength(serialized) + 256,
       });
       return { text: rendered.html, cut: rendered.cut };
     };

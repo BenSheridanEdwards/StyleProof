@@ -3,8 +3,10 @@
 // the exact property changes, as markdown ready for a PR comment.
 // Exit 0 = no changes, 1 = report generated, 2 = usage error.
 import fs from 'node:fs';
+import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
-import { renderArtifactHtml } from '../dist/report/html.js';
+import { renderArtifactHtmlChecked } from '../dist/report/html.js';
+import { foldedUnlessCut, UNFOLDED_REPORT_MD } from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 
@@ -121,28 +123,36 @@ fs.writeFileSync(
 );
 // An unverified source binding is a diagnostic, never a certification.
 const sourceBindingFailed = sourceBinding.status !== 'bound';
+// A report folded across pages keeps its unfolded twin (report.unfolded.md) the same as main's report.md.
+const twinPath = path.join(path.dirname(result.reportMdPath), UNFOLDED_REPORT_MD);
+const reportFiles = [result.reportMdPath, ...(fs.existsSync(twinPath) ? [twinPath] : [])];
 if (sourceBindingFailed) {
-  const markdown = fs.readFileSync(result.reportMdPath, 'utf8');
-  const relabeled = markdown.replace(
-    /✓ No reviewable computed-style changes/g,
-    '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
-  );
-  const labeled =
-    relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
-  fs.writeFileSync(result.reportMdPath, labeled);
+  for (const file of reportFiles) {
+    const markdown = fs.readFileSync(file, 'utf8');
+    const relabeled = markdown.replace(
+      /✓ No reviewable computed-style changes/g,
+      '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
+    );
+    const labeled =
+      relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
+    fs.writeFileSync(file, labeled);
+  }
 }
-// Bindings and diagnostic labels change sibling sizes; use their final bytes.
+// Bindings and diagnostic labels change sibling sizes; use their final bytes. A folded report.md's
+// HTML is kept only when its budget cuts nothing; otherwise it is the twin's, which is main's.
 
 try {
-  fs.writeFileSync(
-    result.reportHtmlPath,
-    renderArtifactHtml(fs.readFileSync(result.reportMdPath, 'utf8').replace(/\n$/, ''), {
+  const render = (markdown) => {
+    const rendered = renderArtifactHtmlChecked(markdown.replace(/\n$/, ''), {
       outDir: opts.out,
       htmlMaxBytes,
       maxBytes: maxArtifactBytes,
-      receiptBytes: fs.statSync(result.reportMdPath).size + fs.statSync(result.reportJsonPath).size,
-    }),
-  );
+      receiptBytes: Buffer.byteLength(markdown) + fs.statSync(result.reportJsonPath).size,
+    });
+    return { text: rendered.html, cut: rendered.cut };
+  };
+  const [markdown, twin] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(result.reportHtmlPath, foldedUnlessCut(render, markdown, twin));
 } catch (error) {
   console.error(`report-max-bytes: ${error.message}; increase the budget`);
   process.exit(2);
