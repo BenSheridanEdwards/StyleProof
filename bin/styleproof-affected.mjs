@@ -63,10 +63,10 @@ function baseEntry(base, file, top) {
   return name === file ? { mode, oid } : undefined;
 }
 
-/** A file removed from the index but still on disk (`git rm --cached`) is listed both as deleted
- *  and as untracked. When it is a regular file with the merge base's bytes, and was one there too
+/** A file removed from the index but still on disk (`git rm --cached`, or a staged rename's source)
+ *  is listed both as removed and as untracked. When it is a regular file with the merge base's bytes, and was one there too
  *  (a symlink's object is its target's name), no page changed: count it in neither list. */
-function unchangedOnDisk(base, deleted, untracked, top) {
+function unchangedOnDisk(base, removed, untracked, top) {
   const same = (f) => {
     const entry = baseEntry(base, f, top);
     if (!entry?.mode?.startsWith('100')) return false;
@@ -78,7 +78,7 @@ function unchangedOnDisk(base, deleted, untracked, top) {
     }
     return stat.isFile() && gitOutput(['hash-object', '--', f], top) === entry.oid;
   };
-  return new Set(untracked.filter((f) => deleted.has(f) && same(f)));
+  return new Set(untracked.filter((f) => removed.has(f) && same(f)));
 }
 
 /** `file` (resolved from `root`) as a path from the repository top, in Git's `/` form. */
@@ -234,8 +234,11 @@ if (changedFiles.length === 0) {
     if (nested)
       incomplete = `${logSafeName(nested)} is an untracked nested repository, so its files could not be listed`;
     ({ deleted, renamedFrom } = deletionsAndRenames(diff.stdout));
-    const same = unchangedOnDisk(base, deleted, allNew, toplevel);
-    const newFiles = allNew.filter((f) => isRenderInput(f));
+    // A path gone from the index (deleted, or a rename's source) that is back on disk was in the
+    // base, so a page may still read it: it counts whatever its kind, unless its bytes are the base's.
+    const removed = new Set([...deleted, ...renamedFrom.values()]);
+    const same = unchangedOnDisk(base, removed, allNew, toplevel);
+    const newFiles = allNew.filter((f) => isRenderInput(f) || removed.has(f));
     const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
     changedFiles = [...new Set(listed)];
   }
@@ -287,9 +290,16 @@ if (changedFiles.length === 0) {
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
 const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
-// Otherwise name a changed file the graph does not list: the planner cannot place it.
-// The planner places dependency targets too, so a target is listed even without its own module.
-const unlisted = result === 'all' ? changedFiles.find((f) => !inGraph.has(canonicalPath(f))) : undefined;
+// Otherwise name a changed file the graph does not list, when the planner gives 'all' only because it
+// cannot place such files. The planner places dependency targets too, so a target counts as listed.
+const isListed = (f) => inGraph.has(canonicalPath(f));
+const unlisted =
+  result === 'all' &&
+  !culprit &&
+  !changedFiles.every(isListed) &&
+  affectedSurfaces({ changedFiles: changedFiles.filter(isListed), surfaces, graph, files, readFile }) !== 'all'
+    ? changedFiles.find((f) => !isListed(f))
+    : undefined;
 const reason =
   incomplete ||
   (culprit && describeUnboundedStyleChange(culprit)) ||

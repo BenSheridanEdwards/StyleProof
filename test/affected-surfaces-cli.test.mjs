@@ -1051,6 +1051,52 @@ test('styleproof-affected: a changed affected.surfaces map in the config file fo
   });
 });
 
+test('styleproof-affected: a staged rename source recreated on disk with new bytes is a change', () => {
+  withBaseRepo('styleproof-affected-rename-recreated-', ({ repo, git }) => {
+    // Home reads theme.json; Dashboard reads archive.json. A commit edits the palette, then the file
+    // is moved to archive.json (staged) and theme.json is written again with the edited palette.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Home.tsx')
+      .dependencies.push({ resolved: 'theme.json', dynamic: false });
+    graph.modules
+      .find((m) => m.source === 'src/pages/Dashboard.tsx')
+      .dependencies.push({ resolved: 'archive.json', dynamic: false });
+    graph.modules.push({ source: 'theme.json', dependencies: [] }, { source: 'archive.json', dependencies: [] });
+    fs.writeFileSync(path.join(repo, 'graph.depcruise.json'), JSON.stringify(graph));
+    const theme = (brand) =>
+      JSON.stringify({ brand, ...Object.fromEntries([...Array(30).keys()].map((i) => [`tone${i}`, i])) }, null, 2);
+    fs.writeFileSync(path.join(repo, 'theme.json'), theme('blue'));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.writeFileSync(path.join(repo, 'theme.json'), theme('red'));
+    git('commit', '-q', '-am', 'red palette');
+    git('mv', 'theme.json', 'archive.json');
+    fs.writeFileSync(path.join(repo, 'theme.json'), theme('red'));
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.ok(verdict.changed.includes('theme.json'), JSON.stringify(verdict));
+    assert.ok(verdict.recapture.includes('home'), JSON.stringify(verdict));
+  });
+});
+
+test('styleproof-affected: an unlisted file is not blamed when the planner gives all for another cause', () => {
+  withBaseRepo('styleproof-affected-reason-other-cause-', ({ repo, git, verdict }) => {
+    // Pricing loads a module by a computed name, so reachability cannot be trusted whatever changed.
+    fs.appendFileSync(path.join(repo, 'src/pages/Pricing.tsx'), '\nexport const load = (name) => import(name);\n');
+    git('commit', '-q', '-am', 'computed import');
+    fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.ok(!(res.reason ?? '').includes('scratch'), JSON.stringify(res));
+  });
+});
+
 test('styleproof-affected: an edit inside a submodule is seen whatever its ignore setting', () => {
   withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
     const sub = mkTmp('styleproof-affected-submodule-src-');
