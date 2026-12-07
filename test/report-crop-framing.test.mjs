@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
+import { reportCommentSummary } from '../dist/report-comment.js';
 import { generateStyleMapReport } from '../dist/report.js';
-import { makeMap, mkTmp, pairFixture, rmTmp, solidPng, writeCapture } from './helpers.mjs';
+import { makeMap, mkTmp, memoryReportFixture, rmTmp, solidPng, writeCapture } from './helpers.mjs';
 
 // QA1-05: a small changed element is framed on its enclosing card, so the crop does not
 // cut the card's text in half, and the crop is still an untouched rectangle of the capture.
@@ -16,19 +17,39 @@ const tallGroup = [
   [24, 3010, 100, 30],
 ];
 
-function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button = false } = {}) {
+function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button = false, variant } = {}) {
+  const tag = variant === 'noun' ? 'textarea' : variant === 'hover' ? 'button' : 'article';
+  const member = (index) =>
+    `body > ${variant === 'opacity' && index === 0 ? 'div:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
   const map = (red, boxes) =>
     makeMap({
+      states:
+        variant === 'hover'
+          ? Object.fromEntries(
+              boxes.map((_, index) => [
+                member(index),
+                {
+                  hover: { [member(index)]: { 'background-color': `rgb(${red}, 0, 0)` } },
+                },
+              ]),
+            )
+          : {},
       elements: {
+        ...(variant === 'opacity'
+          ? {
+              'body > div:nth-child(1)': { rect: [0, 0, 320, 1000], style: { opacity: '0' } },
+            }
+          : {}),
         ...Object.fromEntries(
           boxes.map((rect, index) => [
-            `body > article:nth-child(${index + 1})`,
+            member(index),
             {
-              tag: 'article',
-              cls: 'card',
+              tag,
+              cls: tag === 'article' ? 'card' : '',
               rect,
               style: {
-                'background-color': `rgb(${red}, 0, 0)`,
+                'background-color': `rgb(${variant === 'hover' ? 0 : red}, 0, 0)`,
+                ...(variant === 'removed' && red === 150 ? { display: 'none' } : {}),
                 visibility: hiddenFirst && index === 0 ? 'hidden' : 'visible',
               },
             },
@@ -55,7 +76,12 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
   const screenshot = (red, boxes) => {
     const png = PNG.sync.read(solidPng(320, 5200));
     for (const [index, [x, y, width, height]] of boxes.entries()) {
-      if (hiddenFirst && index === 0) continue;
+      if (
+        ((hiddenFirst || variant === 'opacity') && index === 0) ||
+        (variant === 'removed' && red === 150) ||
+        x >= png.width
+      )
+        continue;
       for (let row = y; row < y + height; row++) {
         for (let col = x; col < x + width; col++) {
           png.data.set([red, index, 0, 255], (row * png.width + col) * 4);
@@ -64,26 +90,43 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     }
     return PNG.sync.write(png);
   };
-  const fixture = pairFixture({
-    surface: 'shop@320',
-    before: map(30, beforeBoxes),
-    after: map(150, afterBoxes),
-    beforePng: screenshot(30, beforeBoxes),
-    afterPng: screenshot(150, afterBoxes),
-  });
-  t.after(() => rmTmp(fixture.root));
+  const fixture = memoryReportFixture(
+    t,
+    'shop@320',
+    [map(30, beforeBoxes), map(150, afterBoxes)],
+    [screenshot(30, beforeBoxes), screenshot(150, afterBoxes)],
+  );
+  if (variant === 'hover') {
+    for (const [dir, red, boxes] of [
+      [fixture.beforeDir, 30, beforeBoxes],
+      [fixture.afterDir, 150, afterBoxes],
+    ]) {
+      fs.writeFileSync(
+        path.join(dir, 'shop@320.hover.png'),
+        screenshot(
+          red,
+          boxes.map(([x, y, w, h]) => [x, y + 600, w, h]),
+        ),
+      );
+    }
+  }
   const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
   const group = regions.find((region) => region.paths.length === 2);
   const pixels = (side, red) => {
+    if (!group.images[side]) return 0;
     const crop = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
     return crop.data.filter(
-      (value, index) => index % 4 === 0 && value === red && crop.data[index + 1] === Number(hiddenFirst),
+      (value, index) =>
+        index % 4 === 0 &&
+        value === red &&
+        crop.data[index + 1] === Number(hiddenFirst || variant === 'opacity' || variant === 'offscreen'),
     ).length;
   };
   return {
     counts: [pixels('before', 30), pixels('after', 150)],
-    boxes: group.where[0].boxes,
+    boxes: group.where?.[0]?.boxes,
+    markdown: fs.readFileSync(result.reportMdPath, 'utf8'),
     html: fs.readFileSync(path.join(fixture.outDir, 'report.html'), 'utf8'),
     section: fs
       .readFileSync(result.reportMdPath, 'utf8')
@@ -132,6 +175,58 @@ test('the member crop lists the nearby changed button in Also in view', (t) => {
   assert.match(report.section, /Also in view:.*button\.cta/);
   assert.doesNotMatch(report.section, /Also in view:.*button\.footer/);
   assert.match(report.html, /Also in view:.*button\.cta/);
+});
+
+test('cards hidden on head show the first base card and mark both in Where', (t) => {
+  const boxes = [
+    [24, 850, 100, 40],
+    [24, 3100, 100, 30],
+  ];
+  const report = groupedReport(
+    t,
+    boxes,
+    boxes.map(() => [0, 0, 0, 0]),
+    { variant: 'removed' },
+  );
+  assert.deepEqual({ pixels: report.counts, where: report.boxes }, { pixels: [4000, 0], where: boxes });
+});
+
+for (const [variant, x] of [
+  ['opacity', 24],
+  ['offscreen', 400],
+]) {
+  test(`the first crop skips a member hidden by ${variant}`, (t) => {
+    const boxes = [[x, 850, 100, 40], tallGroup[1]];
+    assert.deepEqual(groupedReport(t, boxes, boxes, { variant }).counts, [3000, 3000]);
+  });
+}
+
+test('a group wholly outside the canvas explains why it has no crop', (t) => {
+  const boxes = tallGroup.map(([, y, w, h]) => [400, y, w, h]);
+  const report = groupedReport(t, boxes, boxes);
+  assert.match(report.section, /before\/after crop would be misleading/);
+  assert.doesNotMatch(report.section, /alt="Before:/);
+});
+
+test('a grouped hover change away from resting coordinates explains the missing evidence', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover' });
+  assert.match(report.markdown, /before\/after crop would be misleading/);
+  assert.doesNotMatch(report.markdown, /alt="Before:.*in :hover/);
+});
+
+test('a text-only comment drops the member crop caption', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup);
+  assert.doesNotMatch(reportCommentSummary(report.markdown), /Showing the first visible card/);
+});
+
+test('the grouped textarea caption uses the singular text box', (t) => {
+  const report = groupedReport(t, tallGroup, tallGroup, { variant: 'noun' });
+  assert.match(report.markdown, /Showing the first visible text box\./);
+});
+
+test('Unreleased lists the grouped crop fix once', () => {
+  const unreleased = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8').split(/^## /m)[1];
+  assert.equal(unreleased.split('\n').filter((line) => line.includes('first visible changed member')).length, 1);
 });
 
 function capture(seed) {

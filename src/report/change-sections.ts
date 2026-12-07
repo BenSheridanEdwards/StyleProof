@@ -5,7 +5,7 @@ import type { SectionMetaPage } from './section-meta.js';
 import { writeBudgetedPair, cropGapReason } from './crop-budget.js';
 import type { PNG } from 'pngjs';
 import type { RenderCtx } from './shared.js';
-import { hasExposedChangedEntry, screenshotPair, formatSurfaceWithContext } from './shared.js';
+import { exposedScreenshotRect, screenshotPair, formatSurfaceWithContext } from './shared.js';
 import { renderCropPair, cropNote, cropWindow, type CropImages, type PairSize } from './crop-pair.js';
 import { sectionLine, withoutColorEchoes, type StateProp, type StateDriver, STATE_WORDS } from './change-line.js';
 import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
@@ -15,7 +15,7 @@ import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.
 import type { Finding, PropChange } from '../diff.js';
 import { prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, type SectionSubject, sectionTitle } from './section-title.js';
-import { screenshotRectOf } from './geometry.js';
+import { rectToBox, screenshotRectOf, unionRects } from './geometry.js';
 
 export const SURFACE_SUBJECT = '(surface)';
 
@@ -56,6 +56,7 @@ export type PairState = 'rest' | (typeof STATE_LAYER_NAMES)[number];
 
 export type ChangeSection = {
   title: string;
+  noun: string;
   selector: string;
   /** The changed elements (state targets, not their owners), top-to-bottom, left-to-right. */
   paths: string[];
@@ -264,6 +265,7 @@ export function buildChangeSections(findings: Finding[], maps: [StyleMap, StyleM
       const states = STATE_LAYER_NAMES.filter((state) => own.some((f) => f.kind === 'state' && f.state === state));
       return {
         title: sectionTitle(subject),
+        noun: sectionNoun(subject),
         selector,
         paths,
         sameSelectorCount: subject.sameSelectorCount,
@@ -443,52 +445,56 @@ export function finishSections(ctx: RenderCtx, md: ReportMarkdown): void {
     return index === null ? line : encodeSectionMeta(ctx.sections!.metas[index]);
   });
 }
-function firstVisibleMember(input: SectionInput, pngs: [PNG, PNG]) {
-  const [before, after] = input.maps;
-  const members = new Set(input.section.paths);
-  // Captures record elements in document order. Use base order for members absent on head.
-  return [...Object.keys(after.elements), ...Object.keys(before.elements)].find(
-    (path) => members.has(path) && hasExposedChangedEntry(before, after, [path], pngs),
-  );
-}
-
-function sectionFrame(ctx: RenderCtx, input: SectionInput, box: Box, pngs: [PNG, PNG]) {
+function sectionFrame(
+  ctx: RenderCtx,
+  input: SectionInput,
+  pngs: [PNG, PNG],
+): { box: Box; what: string; member?: boolean; sideBoxes?: [Box, Box] } | undefined {
   const { section, maps } = input;
-  const noun = section.title.toLowerCase().replace(/s$/, '');
-  if (section.paths.length <= 1) return { box, what: `the ${noun}` };
-  const what = `the first ${noun}`;
+  // Captures record elements in document order. Use base order for members absent on head.
+  const paths = new Set(section.paths);
+  const members = [...new Set([...Object.keys(maps[1].elements), ...Object.keys(maps[0].elements)])]
+    .filter((path) => paths.has(path))
+    .map((path) => ({
+      before: exposedScreenshotRect(maps[0], path, pngs[0]),
+      after: exposedScreenshotRect(maps[1], path, pngs[1]),
+    }))
+    .filter(({ before, after }) => before || after);
+  const group = unionRects(members.flatMap(({ before, after }) => [before, after].flatMap((r) => (r ? [r] : []))));
+  if (!group) return;
+  const groupFrame = pad(group, ctx.padBy);
+  const noun = section.noun;
+  if (section.paths.length <= 1) return { box: input.box ?? groupFrame, what: `the ${noun}` };
   const fits = (frame: Box) => {
     const { w, h } = cropWindow(ctx, frame, pngs[0], pngs[1]);
     return w >= frame.w - 2 * ctx.padBy && h >= frame.h - 2 * ctx.padBy;
   };
-  const group = maps
-    .flatMap((map) => section.paths.map((path) => paddedRect(map.elements[path], 0)))
-    .reduce<Box>((frame, member) => unionVisibleBoxes(frame, member) ?? frame, pad(box, -ctx.padBy));
-  const groupFrame = pad(group, ctx.padBy);
-  if (fits(groupFrame)) return { box: groupFrame, what };
-  const member = firstVisibleMember(input, pngs);
-  if (!member) return { box, what };
-  const before = paddedRect(maps[0].elements[member], ctx.padBy);
-  const after = paddedRect(maps[1].elements[member], ctx.padBy);
-  const frame = unionVisibleBoxes(before, after) ?? box;
-  const sideBoxes: [Box, Box] | undefined = before && after && !fits(frame) ? [before, after] : undefined;
-  return { box: frame, sideBoxes, what: `the first visible ${noun}`, member };
+  const first = { box: groupFrame, what: `the first visible ${noun}`, member: true };
+  if (fits(groupFrame)) return members.length === 1 ? first : { box: groupFrame, what: `the first ${noun}` };
+
+  const { before, after } = members[0];
+  const beforeBox = before ? rectToBox(before) : null;
+  const afterBox = after ? rectToBox(after) : null;
+  const box = pad(unionVisibleBoxes(beforeBox, afterBox)!, ctx.padBy);
+  const sideBoxes: [Box, Box] | undefined =
+    beforeBox && afterBox && !fits(box) ? [pad(beforeBox, ctx.padBy), pad(afterBox, ctx.padBy)] : undefined;
+  return { ...first, box, sideBoxes };
 }
 
 function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
   const pngs = state === 'rest' ? input.pngs : screenshotPair(ctx, input.surface, `.${state}`);
-  const { section, maps, box } = input;
+  const { section, box } = input;
   if (state !== 'rest' && (!pngs[0] || !pngs[1])) {
     return {
       md: ['', `_No :${state} screenshot in these capture sets (re-capture to compare both sides in :${state})._`],
       images: {} as CropImages,
     };
   }
-  if (!box || !pngs[0] || !pngs[1] || !hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs)) {
-    return { md: ['', cropNote(box, pngs[0], pngs[1]) ?? ''], images: {} as CropImages };
-  }
   const [pngA, pngB] = pngs;
-  const frame = sectionFrame(ctx, input, box, [pngA, pngB]);
+  const frame = pngA && pngB ? sectionFrame(ctx, input, [pngA, pngB]) : undefined;
+  if (!frame || !pngA || !pngB) {
+    return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages };
+  }
   const pair = renderCropPair(ctx, {
     surface: input.surface,
     suffix: String(++input.seq.crop),
@@ -501,7 +507,11 @@ function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
     what: `${frame.what}${state === 'rest' ? '' : ` in :${state}`}`,
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
     alsoInView: input.alsoInView,
-  })!;
+    // Forced layers have no per-element screenshot geometry. Resting coordinates
+    // cannot establish evidence when the state pair shows identical pixels there.
+    skipIdentical: state !== 'rest' && section.paths.length > 1,
+  });
+  if (!pair) return { md: ['', cropNote(frame.box, pngA, pngB) ?? ''], images: {} as CropImages };
   if (frame.member && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(frame.what)}.</sub>`);
   return { ...pair, what: frame.what };
 }
@@ -582,8 +592,8 @@ function sectionWhereMaps(ctx: RenderCtx, input: SectionInput): WhereMap[] {
     const page = input.pngs[side];
     if (!page) return [];
     const rects = input.section.paths
-      .filter((p) => side === 1 || !input.maps[1].elements[p])
-      .map((p) => screenshotRectOf(input.maps[side].elements[p]))
+      .filter((p) => side === 1 || !exposedScreenshotRect(input.maps[1], p, input.pngs[1]))
+      .map((p) => exposedScreenshotRect(input.maps[side], p, page))
       .filter((r): r is NonNullable<typeof r> => !!r);
     const map = writeWhereMap(ctx, {
       surface: input.surface,

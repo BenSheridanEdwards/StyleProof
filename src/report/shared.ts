@@ -2,13 +2,13 @@ import type { SectionRegistry } from './section-meta.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
-import type { ElementEntry, LiveRegionCandidate, StyleMap } from '../capture.js';
+import type { LiveRegionCandidate, Rect, StyleMap } from '../capture.js';
 import { loadSharedStyleMap } from '../capture/map-io.js';
 import type { Finding, SurfaceDiff } from '../diff.js';
 import { isMapFile } from '../map-store.js';
 import { formatSurfaceList, pushSurfaceWidth, renderSurfaceGroups, surfaceBase } from '../change-groups.js';
 import { emptyLiveTextAudit, type LiveTextAudit } from '../live-text.js';
-import { isSameOrDescendant, rectToBox, screenshotRectOf, visible } from './geometry.js';
+import { containerOf, isSameOrDescendant, rectToBox, screenshotRectOf, visible } from './geometry.js';
 import { readPng } from './png.js';
 import { codeValue } from '../code-span.js';
 import { createCropBudget, type CropBudget } from './crop-budget.js';
@@ -143,36 +143,39 @@ export function collectLiveCandidateLabels(beforeDir: string, afterDir: string):
   return [...seen].sort();
 }
 
-/** A changed element can anchor visual proof only when the captured page can show it. */
-function isPaintedEntry(map: StyleMap, entry: ElementEntry | undefined, bottom: number): boolean {
-  const rect = screenshotRectOf(entry);
-  if (!entry || !rect || !visible(rectToBox(rect))) return false;
-  if (entry.style.display === 'none' || entry.style.visibility === 'hidden') return false;
-  if (Number(entry.style.opacity ?? '1') <= 0) return false;
+function hasHiddenAncestor(map: StyleMap, path: string): boolean {
+  for (let ancestor = path; ancestor; ancestor = containerOf(ancestor)) {
+    const style = map.elements[ancestor]?.style;
+    if (style?.display === 'none' || Number(style?.opacity ?? '1') <= 0) return true;
+  }
+  return false;
+}
+
+function intersectsCapture(rect: Rect, map: StyleMap, png: PNG | null): boolean {
   const [x, y, width, height] = rect;
   const scrollX = map.viewport?.scrollX ?? 0;
-  if (x + width <= scrollX || y + height <= 0 || y >= bottom) return false;
-  return map.viewport?.width === undefined || x < scrollX + map.viewport.width;
+  const right = Math.min(png?.width ?? Infinity, scrollX + (map.viewport?.width ?? Infinity));
+  return x + width > scrollX && x < right && y + height > 0 && y < (png?.height ?? Infinity);
 }
 
-/** Background behind an active modal is unsuitable as proof; content inside the modal stays eligible. */
-function isBehindActiveModal(map: StyleMap, changedPath: string): boolean {
-  return (map.overlays ?? []).some((o) => o.ariaModal === 'true' && !isSameOrDescendant(changedPath, o.path));
+/** Geometry that can be seen on this side of the capture. */
+export function exposedScreenshotRect(map: StyleMap, path: string, png: PNG | null): Rect | undefined {
+  const entry = map.elements[path];
+  const rect = screenshotRectOf(entry);
+  if (!entry || !rect || !visible(rectToBox(rect))) return;
+  if (entry.style.visibility === 'hidden' || entry.style.visibility === 'collapse') return;
+  if (!intersectsCapture(rect, map, png) || hasHiddenAncestor(map, path)) return;
+  if (map.overlays?.some((o) => o.ariaModal === 'true' && !isSameOrDescendant(path, o.path))) return;
+  return rect;
 }
 
-const isExposed = (map: StyleMap, p: string, bottom: number): boolean =>
-  isPaintedEntry(map, map.elements[p], bottom) && !isBehindActiveModal(map, p);
-
-/** Each side's full-page screenshot bounds its canvas below; without one the canvas is unbounded. */
 export function hasExposedChangedEntry(
   mapA: StyleMap,
   mapB: StyleMap,
   changedPaths: string[],
   [pngA, pngB]: [PNG | null, PNG | null] = [null, null],
 ): boolean {
-  const bottomA = pngA?.height ?? Infinity;
-  const bottomB = pngB?.height ?? Infinity;
-  return changedPaths.some((p) => isExposed(mapA, p, bottomA) || isExposed(mapB, p, bottomB));
+  return changedPaths.some((p) => exposedScreenshotRect(mapA, p, pngA) || exposedScreenshotRect(mapB, p, pngB));
 }
 
 export const hasActiveModal = (...maps: StyleMap[]): boolean =>

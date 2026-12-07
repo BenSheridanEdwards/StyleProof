@@ -11,7 +11,13 @@ import {
   surfaceBase,
   surfaceWidth,
 } from '../change-groups.js';
-import { SURFACE_SUBJECT, buildChangeSections, cssDetailLines, renderChangeSection } from './change-sections.js';
+import {
+  SURFACE_SUBJECT,
+  buildChangeSections,
+  cssDetailLines,
+  renderChangeSection,
+  subjectPath,
+} from './change-sections.js';
 import { annotationPaths } from './annotation-paths.js';
 import { claimSpacing, siblingSpacingChanges, spacingLines, type SiblingSpacingChange } from './sibling-spacing.js';
 import {
@@ -261,9 +267,10 @@ function foreignChangeCaption(a: RegionArgs, windows: [Box, Box]): string | unde
     .filter((other) => other !== a.g)
     .flatMap((other) =>
       (other.findings ?? []).flatMap((finding) => {
-        const entry = a.mapB.elements[finding.path] ?? a.mapA.elements[finding.path];
+        const subject = subjectPath(finding);
+        const entry = a.mapB.elements[subject] ?? a.mapA.elements[subject];
         const inView = [a.mapA, a.mapB].some((map, side) => {
-          const rect = screenshotRectOf(map.elements[finding.path]);
+          const rect = screenshotRectOf(map.elements[subject]);
           return rect && intersects(windows[side], rectToBox(rect));
         });
         if (!entry || !inView) return [];

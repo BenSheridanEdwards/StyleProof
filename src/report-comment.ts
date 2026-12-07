@@ -254,7 +254,13 @@ function filterKeptImages(lines: string[], imageBase: string, keepUnverified: bo
 function textOnlyLine(line: string, body: string[], i: number): string | null {
   const where = line.match(WHERE_LINE);
   if (where) return `<sub>${where[2]}</sub>`;
-  if (PAIR_ROW.test(line) || hasImageMarkup(line) || REF_DEF.test(line)) return null;
+  if (
+    PAIR_ROW.test(line) ||
+    hasImageMarkup(line) ||
+    REF_DEF.test(line) ||
+    /^<sub>Showing the first visible /.test(line)
+  )
+    return null;
   // A state label stays only when it heads a note, not a pair table.
   if (
     STATE_LABEL.test(line) &&
