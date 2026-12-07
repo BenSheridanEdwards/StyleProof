@@ -27,7 +27,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
           ? 'h2'
           : 'article';
   const member = (index) =>
-    `body > ${['opacity', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded', 'fixed'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
+    `body > ${['opacity', 'opacity-badge', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded', 'fixed'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
   const map = (red, boxes) =>
     makeMap({
       states: variant?.startsWith('hover')
@@ -41,7 +41,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
           )
         : {},
       elements: {
-        ...(['opacity', 'hover-moved-opacity'].includes(variant)
+        ...(['opacity', 'opacity-badge', 'hover-moved-opacity'].includes(variant)
           ? {
               'body > div:nth-child(1)': { rect: [0, 0, 320, 1000], style: { opacity: '0' } },
             }
@@ -104,7 +104,8 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     const png = PNG.sync.read(solidPng(width, height));
     for (const [index, [x, y, width, height]] of boxes.entries()) {
       if (
-        ((hiddenFirst || ['opacity', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded'].includes(variant)) &&
+        ((hiddenFirst ||
+          ['opacity', 'opacity-badge', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded'].includes(variant)) &&
           index === 0) ||
         (['removed', 'hidden-head'].includes(variant) && red === 150) ||
         x >= png.width
@@ -120,7 +121,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         }
       }
     }
-    if (variant === 'hidden-badge') {
+    if (['hidden-badge', 'opacity-badge'].includes(variant)) {
       // A separately changing badge painted over the hidden first card's rectangle.
       for (let y = 84; y < 96; y++) {
         for (let x = 28; x < 40; x++) png.data.set([red, 7, 0, 255], (y * png.width + x) * 4);
@@ -174,7 +175,10 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
   const group = regions.find((region) => region.paths.length === beforeBoxes.length);
   const shownMember = Number(
-    hiddenFirst || ['opacity', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(variant),
+    hiddenFirst ||
+      ['opacity', 'opacity-badge', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(
+        variant,
+      ),
   );
   const pixels = (side, red, member = shownMember) => {
     if (!group.images[side]) return 0;
@@ -457,6 +461,16 @@ test('a changing badge over a hidden member cannot make it the member shown', (t
     [24, 3100, 100, 30],
   ];
   const report = groupedReport(t, boxes, boxes, { hiddenFirst: true, variant: 'hidden-badge' });
+  assert.deepEqual(report.counts, [4000, 4000]);
+});
+
+test('a changing badge over a card hidden by its wrapper cannot make it the member shown', (t) => {
+  const boxes = [
+    [24, 80, 100, 40],
+    [24, 1600, 100, 40],
+    [24, 3100, 100, 30],
+  ];
+  const report = groupedReport(t, boxes, boxes, { variant: 'opacity-badge' });
   assert.deepEqual(report.counts, [4000, 4000]);
 });
 

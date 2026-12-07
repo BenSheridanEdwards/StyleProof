@@ -21,6 +21,7 @@ import { STATE_LAYER_NAMES, type ElementEntry, type Rect, type StyleMap } from '
 import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, type SectionSubject, sectionTitle } from './section-title.js';
+import { presentationBeforeMap } from '../path-correspondence.js';
 import { rectToBox, screenshotRectOf, unionRects, visible } from './geometry.js';
 
 export const SURFACE_SUBJECT = '(surface)';
@@ -570,6 +571,16 @@ function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefi
     return { box, sideBoxes };
 }
 
+/** Whether an ancestor in the map hides the element with `opacity: 0`, which its own style does not show. */
+function hiddenByAncestor(map: StyleMap, path: string): boolean {
+  const parts = path.split(' > ');
+  for (let end = parts.length - 1; end > 0; end--) {
+    const opacity = map.elements[parts.slice(0, end).join(' > ')]?.style.opacity;
+    if (opacity !== undefined && Number(opacity) <= 0) return true;
+  }
+  return false;
+}
+
 function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], state: PairState) {
   const { section, surface } = input;
   if (section.paths.length <= 1) return;
@@ -580,7 +591,8 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
     const after = stateLocationMap(ctx, ctx.afterDir, stateSurface);
     // Rest locations do not say where members sit in a state screenshot, so keep main's frame without both state maps.
     if (!before || !after) return;
-    maps = [before, after];
+    // Align base paths to the head, as the rest maps are, so a path names the same element on both sides.
+    maps = [presentationBeforeMap(before, after), after];
   }
   const rect = (side: 0 | 1, path: string) => screenshotRectOf(maps[side].elements[path]);
   const [before, after] = pngs;
@@ -592,8 +604,9 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   if (shown && input.box && framedAsMain(ctx, shown, input.box, pngs)) return;
   // Prefer the member shown highest: its head location, or its base location when hidden on head.
   // The caption claims no order, only that the member shown changed.
-  const exposedAt = (side: 0 | 1, path: string) =>
-    isExposed(maps[side], path, pngs[side].height) ? rect(side, path) : undefined;
+  const shows = (side: 0 | 1, path: string) =>
+    isExposed(maps[side], path, pngs[side].height) && !hiddenByAncestor(maps[side], path);
+  const exposedAt = (side: 0 | 1, path: string) => (shows(side, path) ? rect(side, path) : undefined);
   const shownAt = (path: string) =>
     [exposedAt(1, path), exposedAt(0, path)].map((r) => r && rectToBox(r)).find(visible);
   const position = (path: string) => shownAt(path) ?? { x: Infinity, y: Infinity };
@@ -603,7 +616,7 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
     section.paths.indexOf(l) - section.paths.indexOf(r);
   for (const path of [...section.paths].sort(byShown)) {
     // A member hidden on both sides cannot be the one the pair shows, whatever paints over it.
-    if (!isExposed(maps[0], path, before.height) && !isExposed(maps[1], path, after.height)) continue;
+    if (!shows(0, path) && !shows(1, path)) continue;
     const frame = memberFrame(ctx, [rect(0, path), rect(1, path)], pngs);
     if (frame) return frame;
   }
