@@ -272,3 +272,25 @@ test('past the Markdown budget a page whose every section merged keeps its summa
     rmTmp(fixture.root);
   }
 });
+
+test('the same padding row from different fifth longhands stays one section per page', () => {
+  // Both pages move all four physical sides 8px → 16px; home adds an inline-start longhand and
+  // pricing a block-start one, so both summarise to `padding` (5 longhands).
+  const sides = ['top', 'right', 'bottom', 'left'];
+  const fixture = pagesWithButton((page, head) => ({
+    style: Object.fromEntries(
+      [...sides, page === 'home' ? 'inline-start' : 'block-start'].map((side) => [
+        `padding-${side}`,
+        head ? '16px' : '8px',
+      ]),
+    ),
+  }));
+  try {
+    const { md } = read(fixture);
+    const sections = saveSections(md);
+    assert.equal(sections.length, 2, md);
+    for (const one of sections) assert.match(one, /^\| `padding` \(5 longhands\) \|/m, one);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});

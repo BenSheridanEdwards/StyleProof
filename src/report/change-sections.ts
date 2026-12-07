@@ -1264,18 +1264,18 @@ function sizeChange(maps: [StyleMap, StyleMap], path: string): string {
   return a && b ? `${b[2] - a[2]}x${b[3] - a[3]}` : '';
 }
 
-/** A finding as one rendered row set, without its path: kind, state, pseudo-element and exact props. */
-const foldedRow = (f: Finding): string =>
+/** A finding without its path: kind, state, pseudo-element and every exact property and value. */
+const findingRow = (f: Finding): string =>
   JSON.stringify([
     f.kind,
     f.kind === 'state' ? f.state : '',
     pseudoOf(f) ?? '',
-    f.kind === 'dom' ? f.change : f.props.map((p) => [p.prop, p.before, p.after]),
+    f.kind === 'dom' ? f.change : f.props.map((p) => [p.prop, p.before, p.after]).sort(),
   ]);
 
 /**
- * What one element of a section renders, without its path: its Show the CSS rows (longhand notes
- * included), its sentence's state clauses with placeholders resolved against this page, its size
+ * What one element of a section renders, without its path: its exact properties and values, its
+ * Show the CSS rows (longhand notes included), its sentence's state clauses with placeholders resolved against this page, its size
  * change and its folded size/position rows.
  */
 function elementEvidence(
@@ -1293,10 +1293,12 @@ function elementEvidence(
     source.driver ? [sectionNoun(source.driver.subject), source.driver.owners, source.driver.name ?? ''] : null,
   ]);
   return JSON.stringify([
+    // Each longhand and value as captured: a summarised row can hide which longhands moved.
+    own.findings.map(findingRow).sort(),
     elementRows(own.findings, summarize).map((row) => row.key),
     clauses,
     sizeChange(maps, path),
-    own.folded.map(foldedRow).sort(),
+    own.folded.map(findingRow).sort(),
   ]);
 }
 
