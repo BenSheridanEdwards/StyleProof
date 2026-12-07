@@ -22,7 +22,7 @@ Branch publication succeeds only after the publisher reads the advertised commit
 
 Artifact names are immutable per workflow run, so the upload sets `overwrite: true`: re-running the job in the same run replaces the earlier report artifact instead of failing on the name, and the comment and status always link the newest artifact.
 
-Regardless of storage mode, the Action also appends `report.md` to the GitHub job summary, so the run page itself shows the verdict and summary tables without a download. Crop paths are relative to the report directory and cannot resolve on the run page, so image-only lines are omitted from the summary copy; the `<sub>` captions remain.
+Regardless of storage mode, the Action also appends `report.md` to the GitHub job summary, so the run page itself shows the verdict and summary tables without a download. Crop paths are relative to the report directory and cannot resolve on the run page, so crop images are removed from the summary copy while captions and literal change values remain.
 
 ## Pull-request comment
 
@@ -38,7 +38,9 @@ When clean-run publication is skipped, the comment has no report link, artifact 
 
 Artifact uploads also emit a `::notice` annotation on the run naming the storage mode, the expiry bound, and the `report-storage: branch` remediation, so an adopter whose effective mode flipped on an Action upgrade learns it from the run rather than from a changed comment link.
 
-The comment does not duplicate crops or per-element tables. This prevents a separately rendered comment from drifting away from the published report.
+The visual-first comment carries every change section or row from `report.md` in report order, including any summaries and omission count retained by a compact report. It includes crops when a verified public image host is available. The report content has a 50,000-character budget. When it would exceed that limit, the comment keeps the sections that fit in order and closes with a count of the remaining sections and a pointer to the full report.
+
+The legacy comment carries the opening report summary. Per-element tables and crops are available in the full report.
 
 ## Public and private access
 
