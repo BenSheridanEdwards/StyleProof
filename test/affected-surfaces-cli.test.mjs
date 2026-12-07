@@ -750,6 +750,114 @@ test('styleproof-affected: a StyleProof config added, removed or renamed re-capt
   });
 });
 
+test('styleproof-affected: a regenerated graph that also holds the surfaces map is an uncommitted change', () => {
+  withBaseRepo('styleproof-affected-graph-is-config-', ({ repo, git }) => {
+    // styleproof.config.json holds the graph's modules, the surfaces map, and names itself as the graph.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    const config = (surfaces) =>
+      JSON.stringify({ modules: graph.modules, affected: { graph: 'styleproof.config.json', surfaces } });
+    fs.writeFileSync(path.join(repo, 'styleproof.config.json'), config(SURFACES));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    fs.writeFileSync(
+      path.join(repo, 'styleproof.config.json'),
+      config({ ...SURFACES, home: 'src/pages/Dashboard.tsx' }),
+    );
+    const res = spawnSync(process.execPath, [AFFECTED, '--base', 'main~1', '--json'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(JSON.parse(res.stdout).reason, `styleproof.config.json has uncommitted changes, ${UNCOMMITTED}`);
+  });
+});
+
+test(
+  'styleproof-affected: a graph path outside --root read through a symlink re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-aliased-outside-', ({ repo, git }) => {
+      // The package is app/; Home imports ../shared/Chart.tsx, where shared links to app/src/components.
+      const app = path.join(repo, 'app');
+      fs.mkdirSync(app);
+      for (const entry of ['src', 'surfaces.json', 'graph.depcruise.json'])
+        fs.renameSync(path.join(repo, entry), path.join(app, entry));
+      fs.symlinkSync('app/src/components', path.join(repo, 'shared'));
+      addEdges(app, [['src/pages/Home.tsx', '../shared/Chart.tsx']]);
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.appendFileSync(path.join(app, 'src/components/Chart.tsx'), '\nexport const tick = 1;\n');
+      git('commit', '-q', '-am', 'chart');
+      const res = run(
+        ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        app,
+      );
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(
+        JSON.parse(res.stdout).reason,
+        '../shared/Chart.tsx is read through a symlink, so a change may reach it under another name',
+      );
+    });
+  },
+);
+
+test(
+  'styleproof-affected: a --root through link/.. reads its graph from where Git runs',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-root-dotdot-', ({ repo, git }) => {
+      // The package is packages/; link points at packages/sub, so link/.. is packages/ for Git and the
+      // operating system. The repository top holds a different graph that places Chart under Home.
+      const pkg = path.join(repo, 'packages');
+      fs.mkdirSync(path.join(pkg, 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(pkg, 'sub/.keep'), '');
+      for (const entry of ['src', 'surfaces.json', 'graph.depcruise.json'])
+        fs.renameSync(path.join(repo, entry), path.join(pkg, entry));
+      fs.copyFileSync(path.join(pkg, 'surfaces.json'), path.join(repo, 'surfaces.json'));
+      const top = JSON.parse(fs.readFileSync(path.join(pkg, 'graph.depcruise.json'), 'utf8'));
+      for (const m of top.modules) m.dependencies = m.dependencies.filter((d) => !d.resolved.endsWith('Chart.tsx'));
+      top.modules
+        .find((m) => m.source === 'src/pages/Home.tsx')
+        .dependencies.push({ resolved: 'src/components/Chart.tsx' });
+      fs.writeFileSync(path.join(repo, 'graph.depcruise.json'), JSON.stringify(top));
+      fs.symlinkSync('packages/sub', path.join(repo, 'link'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.appendFileSync(path.join(pkg, 'src/components/Chart.tsx'), '\nexport const tick = 1;\n');
+      git('commit', '-q', '-am', 'chart');
+      const viaLink = run(
+        [
+          '--root',
+          'link/..',
+          '--graph',
+          'graph.depcruise.json',
+          '--surfaces',
+          'surfaces.json',
+          '--base',
+          'main~1',
+          '--json',
+        ],
+        repo,
+      );
+      const direct = run(
+        [
+          '--root',
+          'packages',
+          '--graph',
+          'graph.depcruise.json',
+          '--surfaces',
+          'surfaces.json',
+          '--base',
+          'main~1',
+          '--json',
+        ],
+        repo,
+      );
+      assert.equal(viaLink.status, direct.status, viaLink.stderr);
+      assert.deepEqual(JSON.parse(viaLink.stdout).recapture, JSON.parse(direct.stdout).recapture);
+      assert.deepEqual(JSON.parse(direct.stdout).recapture, ['dashboard']);
+    });
+  },
+);
+
 test('styleproof-affected: --base fails closed when Git cannot check the working tree', () => {
   withBaseRepo('styleproof-affected-unlistable-', ({ verdict }) => {
     // An unreadable index stops `git status`; the commits still resolve.

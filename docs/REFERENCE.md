@@ -1749,9 +1749,9 @@ fi
 
 With `--base`, the verdict is scoped only when everything it reads can be compared with the base. Otherwise it is `all`, and its `reason` says why in one line:
 
-- **Committed.** The working tree must match `HEAD`: an uncommitted edit, an untracked file or a file removed only from the index makes the verdict `all`. Two files are allowed: the `--graph` file, which the recipe regenerates (unless a page imports it), and the file the verdict is written into (`> verdict.json`). Run it on a clean checkout, as CI does, and list generated files in `.gitignore`. Files Git ignores are not seen ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), so keep every file a page reads tracked.
+- **Committed.** The working tree must match `HEAD`: an uncommitted edit, an untracked file or a file removed only from the index makes the verdict `all`. Two files are allowed: the `--graph` file, which the recipe regenerates (unless a page imports it, it is a symlink, or it also holds the surfaces map or StyleProof settings), and the file the verdict is written into (`> verdict.json`). Run it on a clean checkout, as CI does, and list generated files in `.gitignore`. Files Git ignores are not seen ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), so keep every file a page reads tracked.
 - **Inside `--root`.** A committed change outside the package, or a `--root` outside the worktree Git reports, makes it `all`.
-- **Under its own name.** A symlink that changed, or a path in the graph that is read through a symlink, makes it `all`.
+- **Under its own name.** A symlink that changed, or a path in the graph that is read through a symlink (outside `--root` too), makes it `all`. `--root` and every input are resolved as the operating system resolves them, so `link/..` climbs from where `link` points.
 - **Plain data.** The surfaces map must be a tracked file, not a symlink, and unchanged since the base. A map from `affected.surfaces` must come from `styleproof.config.json`: a config that runs code can read other files. A change to any `styleproof.config.*` file also makes it `all`.
 
 When the graph cannot place a changed file and that alone makes the verdict `all`, the `reason` names the file.

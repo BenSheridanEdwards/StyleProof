@@ -118,7 +118,9 @@ const cli = defineCli({
 });
 
 const { opts } = cli.parse();
-const root = opts.root;
+// The physical root: Git and the operating system resolve `link/..` from where `link` points, so
+// every input is read from there too.
+const root = realpath(opts.root) ?? path.resolve(opts.root);
 const usageError = (message) => fail(NAME, message);
 
 // The config's "affected" block is the lowest-precedence layer, loaded from --root (monorepo-aware).
@@ -164,7 +166,7 @@ const inGraph = new Set([...files, ...graph.map((e) => e.to)].filter(Boolean).ma
 
 // Read against the physical root: `../shared/x` is computed from it, and through a symlinked
 // root it would name a different file.
-const readRoot = realpath(root) ?? path.resolve(root);
+const readRoot = root;
 const readFile = (p) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
 
 let changedFiles = opts.changed;
@@ -229,9 +231,21 @@ if (changedFiles.length === 0) {
       // 1. Committed: a capture reads the files on disk, so they must be the commit compared. The
       //    graph may be regenerated before this runs (unless a page reads it), and the verdict may
       //    be redirected into an untracked file.
+      const fromConfig = !opts.surfaces && affectedConfig.surfaces && configFile;
+      const mapFile = opts.surfaces
+        ? path.resolve(root, opts.surfaces)
+        : fromConfig
+          ? path.join(configDir, configFile)
+          : undefined;
       const graphFile = path.resolve(readRoot, graphPath);
       const graphTop = fromTop(graphFile);
-      const graphIsInput = isSymlink(graphFile) || inGraph.has(canonicalPath(toRoot(graphTop)));
+      // The graph is an input like any other when a page imports it, when it is a symlink, or when it
+      // also holds the surfaces map or StyleProof settings.
+      const graphIsInput =
+        isSymlink(graphFile) ||
+        inGraph.has(canonicalPath(toRoot(graphTop))) ||
+        isStyleProofConfig(graphTop) ||
+        (mapFile !== undefined && fromTop(mapFile) === graphTop);
       const dirty = statusEntries(status.stdout).find(
         ({ code, path: p }) => !(p === graphTop && !graphIsInput) && !(code === '??' && isOwnOutput(path.join(top, p))),
       );
@@ -249,7 +263,9 @@ if (changedFiles.length === 0) {
       if (link)
         failClosed(`${logSafeName(link.paths.at(-1))} is a symlink that changed, so it may redirect what a page reads`);
       const aliased = [...inGraph].find((p) => {
-        if (isOutside(p) || p.split('/').includes('node_modules')) return false;
+        // Installed packages are not tracked, so their changes are never listed; a package manager
+        // may link them in on purpose.
+        if (p.split('/').includes('node_modules')) return false;
         const abs = path.join(readRoot, p);
         const real = realpath(abs);
         return real !== undefined && real !== abs;
@@ -259,17 +275,11 @@ if (changedFiles.length === 0) {
 
       // 4. Plain data: the surfaces map is a tracked file, unchanged since the base, read under its own
       //    name, and not built by a config that runs code.
-      const fromConfig = !opts.surfaces && affectedConfig.surfaces && configFile;
       if (fromConfig && !configFile.endsWith('.json')) {
         failClosed(
           `the surfaces map comes from ${logSafeName(configFile)}, which runs code, so what it reads cannot be listed`,
         );
       }
-      const mapFile = opts.surfaces
-        ? path.resolve(root, opts.surfaces)
-        : fromConfig
-          ? path.join(configDir, configFile)
-          : undefined;
       if (mapFile) {
         const mapName = logSafeName(opts.surfaces || configFile);
         const mapTop = fromTop(mapFile);
