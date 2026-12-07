@@ -232,7 +232,8 @@ function filterKeptImages(
 /** Omit the generated image pair rows and their state label in text-only mode. */
 /** The report writes each crop as `<img src="crops/…" …>`; a hosted or other image is not one. */
 const isCropImage = (tag: string) => tag.startsWith('<img src="crops/');
-const blank = (line: string | undefined) => line === undefined || !line.trim();
+// A Markdown blank line holds only spaces and tabs.
+const blank = (line: string | undefined) => line === undefined || /^[ \t]*$/.test(line);
 
 /** A Where map line with a crop, as a paragraph of its own (so not inside a code span). */
 function whereCrop(body: string[], i: number): boolean {
@@ -240,10 +241,20 @@ function whereCrop(body: string[], i: number): boolean {
   return Boolean(where && isCropImage(where[1]) && blank(body[i - 1]) && blank(body[i + 1]));
 }
 
-/** A line the report wrote to show crops: an image-only before/after row of two crops, or a Where map line. */
-function cropLine(line: string, i: number, body: string[]): boolean {
-  if (isImagePairRow(line)) return line.slice(2, -2).split(' | ').every(isCropImage);
-  return whereCrop(body, i);
+/** The row of a whole before/after table of two crops: header, delimiter, this row, then a blank line. */
+function cropPairRow(body: string[], i: number): boolean {
+  return (
+    body[i - 2] === '| Before | After |' &&
+    body[i - 1] === '| --- | --- |' &&
+    isImagePairRow(body[i]) &&
+    blank(body[i + 1]) &&
+    body[i].slice(2, -2).split(' | ').every(isCropImage)
+  );
+}
+
+/** A line the report wrote to show crops: the row of a crop pair table, or a Where map line. */
+function cropLine(_line: string, i: number, body: string[]): boolean {
+  return cropPairRow(body, i) || whereCrop(body, i);
 }
 
 function textOnlyLine(line: string, body: string[], i: number): string | null {

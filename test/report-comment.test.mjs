@@ -844,6 +844,17 @@ test('a Where-shaped line inside a multi-line code span is kept and adds no noti
   assert.doesNotMatch(comment, /^<sub>Where: Title<\/sub>$/m);
 });
 
+test('crop examples inside a code span keep the comment free of the notice', () => {
+  const row = '| <img src="crops/a.png"> | <img src="crops/b.png"> |';
+  const where = '<img src="crops/map.png"><br><sub>Where: Title</sub>';
+  for (const example of [`See \`\n${row}\n\``, `See \`\n\u00a0\n${where}\n\u00a0\n\``]) {
+    const comment = reportCommentSummary(reportShell(changeBlock(example)));
+    assert.equal(notices(comment), 0, example);
+  }
+  const comment = reportCommentSummary(reportShell(changeBlock(`See \`\n\u00a0\n${where}\n\u00a0\n\``)));
+  assert.doesNotMatch(comment, /^<sub>Where: Title<\/sub>$/m);
+});
+
 test('crop paths in attributes other than the image source add no notice', () => {
   const lookalikes = [
     '| <img src="outside.png" alt="example src=crops/a.png"> | <img src="outside.png"> |',
