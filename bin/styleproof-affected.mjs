@@ -244,12 +244,11 @@ if (changedFiles.length === 0) {
   const top = toplevel ? realpath(toplevel) : realpath(root);
   const prefix = toplevel ? path.relative(top, realpath(root)).split(path.sep).join('/') : '';
   const onRoot = (f) => (prefix && f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f);
-  // Unless the graph lists the file itself: then a page reads it, and its change is judged.
-  const graphFiles = new Set(
-    [fromTop(top, root, graphPath, realpath), ...linkChain(top, root, graphPath, realpath)].filter(
-      (f) => !inGraph.has(canonicalPath(onRoot(f))),
-    ),
-  );
+  // Unless the graph places any name it is read through: then a page reads that file, and a change
+  // to any link or file on the way is judged.
+  const graphChain = [fromTop(top, root, graphPath, realpath), ...linkChain(top, root, graphPath, realpath)];
+  const graphIsAppInput = graphChain.some((f) => inGraph.has(canonicalPath(onRoot(f))));
+  const graphFiles = new Set(graphIsAppInput ? [] : graphChain);
   // A file renamed onto the graph path was removed from where the app read it: keep its old path.
   const renamedOntoGraph = [...graphFiles].map((f) => renamedFrom.get(f)).filter(Boolean);
   changedFiles = [...new Set([...changedFiles.filter((f) => !graphFiles.has(f)), ...renamedOntoGraph])];

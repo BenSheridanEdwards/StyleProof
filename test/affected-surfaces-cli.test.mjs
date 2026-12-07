@@ -886,6 +886,35 @@ test('styleproof-affected: a graph file that a page imports is judged like any i
   });
 });
 
+test(
+  'styleproof-affected: a graph read through a link a page imports is judged at its target too',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-graph-link-imported-', ({ repo, git }) => {
+      // Dashboard imports viewer-data.json, a link to the dc.json passed (through it) to --graph.
+      const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+      graph.modules
+        .find((m) => m.source === 'src/pages/Dashboard.tsx')
+        .dependencies.push({ resolved: 'viewer-data.json', dynamic: false });
+      graph.modules.push({ source: 'viewer-data.json', dependencies: [] });
+      fs.writeFileSync(path.join(repo, 'dc.json'), JSON.stringify(graph));
+      fs.symlinkSync('dc.json', path.join(repo, 'viewer-data.json'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.writeFileSync(path.join(repo, 'dc.json'), JSON.stringify(graph, null, 2));
+      git('commit', '-q', '-am', 'reformat graph');
+      const res = spawnSync(
+        process.execPath,
+        [AFFECTED, '--graph', 'viewer-data.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        { cwd: repo, encoding: 'utf8' },
+      );
+      const verdict = JSON.parse(res.stdout);
+      assert.deepEqual(verdict.changed, ['dc.json']);
+      assert.ok(!verdict.reuse.includes('dashboard'), JSON.stringify(verdict));
+    });
+  },
+);
+
 test('styleproof-affected: an edit inside a submodule is seen whatever its ignore setting', () => {
   withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
     const sub = mkTmp('styleproof-affected-submodule-src-');
