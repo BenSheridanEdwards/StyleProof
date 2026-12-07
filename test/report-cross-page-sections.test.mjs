@@ -396,3 +396,32 @@ test('the page with a before/after pair shows a merged section', () => {
     rmTmp(fixture.root);
   }
 });
+
+test("report.json at main's uncapped size drops merge metadata before any finding", () => {
+  const fixture = twoPages();
+  try {
+    const full = read(fixture).json;
+    // main's report.json is this one without the merge metadata: `surfaces` on the shown region and
+    // `shownIn` on the copy (each copy's other region fields are main's own).
+    const asMain = {
+      ...full,
+      surfaces: full.surfaces.map((s) => ({
+        ...s,
+        regions: s.regions.map((region) =>
+          Object.fromEntries(Object.entries(region).filter(([key]) => key !== 'surfaces' && key !== 'shownIn')),
+        ),
+      })),
+    };
+    const maxJsonBytes = Buffer.byteLength(JSON.stringify(asMain, null, 2));
+    const capped = JSON.parse(
+      fs.readFileSync(report({ ...fixture, layout: 'visual-first', maxJsonBytes }).reportJsonPath, 'utf8'),
+    );
+    assert.equal(capped.findingsBudget, undefined, JSON.stringify(capped.findingsBudget));
+    assert.deepEqual(
+      capped.surfaces.map((s) => s.findings),
+      full.surfaces.map((s) => s.findings),
+    );
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
