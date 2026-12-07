@@ -109,6 +109,38 @@ test('visual-first sections describe the elements changed in each crop', async (
   }
 });
 
+test('a text-named subject is counted among elements with its selector and text only', () => {
+  // Two `button.btn` read "Get started" and one reads "Learn more": the changed one is 1 of 2.
+  const map = (changed) =>
+    makeMap({
+      elements: {
+        'body > button:nth-child(1)': {
+          tag: 'button',
+          cls: 'btn',
+          text: 'Get started',
+          rect: [20, 20, 90, 24],
+          style: { padding: changed ? '16px' : '8px' },
+        },
+        'body > button:nth-child(2)': { tag: 'button', cls: 'btn', text: 'Get started', rect: [120, 20, 90, 24] },
+        'body > button:nth-child(3)': { tag: 'button', cls: 'btn', text: 'Learn more', rect: [220, 20, 90, 24] },
+      },
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map(false),
+    after: map(true),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    const md = fs.readFileSync(report({ ...fixture, layout: 'visual-first', pad: 100 }).reportMdPath, 'utf8');
+    assert.match(md, /^1 of 2 Get started buttons changes padding from/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
 test('a hover caption keeps a target that two hover owners set differently', () => {
   // Two owners set the label's colour on hover. Capture measures each owner apart, but the hover
   // screenshot forces both, and the cascade picks the painted value: the caption cannot rule it out.
