@@ -133,8 +133,10 @@ breaks. Ordered by what a user meets first.
   `affected.surfaces` may also be a path to a JSON file, resolved from the config's folder as
   `affected.graph` is. Selective remap in CI runs only when that file is tracked, unchanged, inside the
   root and not a symlink, and the config file is unchanged; an inline map in a config that runs code
-  (`.ts`, `.mjs`, `.js`) gives `all` with a reason that names the fix. Documented in REFERENCE.md and the
-  changelog as a 10.0.0 behaviour change.
+  (`.ts`, `.mjs`, `.js`) gives `all` with a reason that names the fix. This is a
+  10.0.0 behaviour change: the follow-up must document it in `docs/REFERENCE.md` and `CHANGELOG.md`. It also covers the alias cases added to #1491 and
+  [#1494](https://github.com/BenSheridanEdwards/StyleProof/issues/1494) (a config path through `link/..` is
+  resolved lexically).
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
