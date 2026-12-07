@@ -681,9 +681,16 @@ const BORDER_COLOR = /^border(?:-(?:top|right|bottom|left|(?:block|inline)-(?:st
 
 const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
 
+function absentRestingPseudo(map: StyleMap, entry: ElementEntry, pseudo: string): boolean {
+  if (entry.pseudo?.[pseudo]) return false;
+  if (pseudo === '::before' || pseudo === '::after') return true;
+  const display = entry.style.display ?? map.defaults[entry.tag]?.display;
+  return pseudo === '::marker' && display !== undefined && !display.split(' ').includes('list-item');
+}
+
 function restingStyle(map: StyleMap, other: StyleMap, target: string, pseudo?: string) {
   const entry = map.elements[target];
-  if (!entry) return {};
+  if (!entry || (pseudo && absentRestingPseudo(map, entry, pseudo))) return {};
   const [overrides, defaults] = layer(map, other, entry, pseudo ?? null);
   return { ...defaults, ...overrides };
 }
@@ -830,8 +837,8 @@ function sourceDriver(
 function resting(maps: [StyleMap, StyleMap], target: string, side: 0 | 1, prop: PropChange, pseudo?: string): string {
   const value = side === 0 ? prop.before : prop.after;
   if (value !== (side === 0 ? '(state does not change it)' : '(state no longer changes it)')) return value;
-  if (pseudo && ['::before', '::after'].includes(pseudo) && !maps[side].elements[target]?.pseudo?.[pseudo])
-    return '(gone)';
+  const entry = maps[side].elements[target];
+  if (pseudo && (!entry || absentRestingPseudo(maps[side], entry, pseudo))) return '(gone)';
   return restingStyle(maps[side], maps[1 - side], target, pseudo)[prop.prop] ?? value;
 }
 

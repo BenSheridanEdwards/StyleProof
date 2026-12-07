@@ -135,6 +135,48 @@ test('a generated hover pseudo reports an absent Before border colour', (t) => {
   assert.match(md, /border-color.*\(gone\).*\x60red\x60/);
 });
 
+test('a hover-only pseudo does not borrow its host border', (t) => {
+  const target = control + '::before';
+  const { md, html } = report(t, (head) =>
+    makeMap({
+      elements: { [control]: entry('button', {}) },
+      defaults: { button: { 'border-top-style': 'outset', 'border-top-width': '2px' } },
+      states: {
+        [control]: {
+          hover: {
+            [target]: {
+              content: '"Label"',
+              color: head ? 'blue' : 'black',
+              ...colors(head ? 'blue' : 'black'),
+              'border-top-style': 'none',
+            },
+          },
+        },
+      },
+    }),
+  );
+  assert.match(md, /border-color[^\n]*\(follows \x60color\x60\)/, 'Markdown labels the undrawn border');
+  assert.match(html, /border-color<\/code>[^<]*\(follows /, 'HTML labels the undrawn border');
+});
+
+test('hover that generates a black marker retains its colour row', (t) => {
+  const { md, html } = report(t, (head) =>
+    makeMap({
+      elements: { [panel]: entry('section', { display: 'block' }) },
+      defaults: { section: { color: 'black' } },
+      states: head
+        ? { [panel]: { hover: { [panel]: { display: 'list-item' }, [panel + '::marker']: { color: 'black' } } } }
+        : {},
+    }),
+  );
+  assert.equal((md.match(/^\| .*::marker color.*\(gone\).*black/gm) ?? []).length, 1, 'Markdown marker row');
+  assert.equal(
+    (html.match(/<tr>[^\n]*?::marker color<\/code>.*?\(gone\).*?black/g) ?? []).length,
+    1,
+    'HTML marker row',
+  );
+});
+
 for (const mixed of [false, true]) {
   test(`${mixed ? 'mixed resting and hover' : 'state-only'} rows appear once in Markdown and HTML`, (t) => {
     const { md, html } = report(t, (head) => {
