@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
   affectedSurfaces,
+  changedPathsFromNameStatus,
   classifyStyleChange,
   explainAffectedSurfaces,
   isCssModule,
@@ -41,16 +43,34 @@ test('isCssModule: a .module. file name with any non-code extension, in any case
     assert.equal(isCssModule(file), false, file);
 });
 // The old pattern retried from every `.module.` start: about 7 s at 40,000 repeats and minutes
-// at 200,000. The linear search takes under a millisecond, so the 5 s limit has a wide margin.
-test(
-  'isCssModule: a name made of repeated .module. parts gets an answer, not a regex backtrack',
-  { timeout: 5000 },
-  () => {
-    assert.equal(isCssModule(`${'.module.'.repeat(200_000)}ts`), false);
-    assert.equal(isCssModule(`${'.module.'.repeat(200_000)}/`), false);
-    assert.equal(isCssModule(`${'.module.'.repeat(200_000)}css`), true);
-  },
-);
+// at 200,000. The linear search takes under a millisecond. The check runs in a child process
+// that is killed after 5 s, because a synchronous backtrack would block a test-runner timeout.
+test('isCssModule: a name made of repeated .module. parts gets an answer, not a regex backtrack', () => {
+  const script = `
+    const { isCssModule } = await import(${JSON.stringify(new URL('../dist/affected-surfaces.js', import.meta.url).href)});
+    const name = '.module.'.repeat(200_000);
+    console.log(JSON.stringify([isCssModule(name + 'ts'), isCssModule(name + '/'), isCssModule(name + 'css')]));
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    timeout: 5000,
+  });
+  assert.equal(result.signal, null, 'the name check did not finish within 5 s');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), [false, false, true]);
+});
+test('changedPathsFromNameStatus: a renamed stylesheet lists both paths; a copy lists only its destination', () => {
+  const record = (...fields) => `${fields.join('\0')}\0`;
+  assert.deepEqual(changedPathsFromNameStatus(record('R100', 'Card.module.css', 'Tile.module.css')), [
+    'Card.module.css',
+    'Tile.module.css',
+  ]);
+  assert.deepEqual(changedPathsFromNameStatus(record('C100', 'Card.module.css', 'Card.ts')), ['Card.ts']);
+  assert.deepEqual(changedPathsFromNameStatus(record('R090', 'Card.ts', 'Tile.ts', 'M', 'a b.css')), [
+    'Tile.ts',
+    'a b.css',
+  ]);
+});
 test('classify: colocated CSS-in-JS component is scoped', () => {
   assert.equal(
     classifyStyleChange('Button.tsx', read("import styled from 'styled-components';\nexport const B=styled.button``;")),
