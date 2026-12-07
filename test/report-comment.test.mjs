@@ -797,3 +797,8 @@ test('a text-only comment keeps the text beside images in a before/after row', (
   assert.match(comment, /red/);
   assert.match(comment, /blue/);
 });
+
+test('a report cut off right after a text-section marker still gives a comment', () => {
+  const comment = reportCommentSummary(reportShell(changeBlock(), '<!-- styleproof-section text -->'));
+  assert.match(comment, /The titles change colour\./);
+});

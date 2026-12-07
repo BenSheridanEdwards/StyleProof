@@ -56,7 +56,9 @@ const sectionTitle = (title: string): string => title.replace(NEW_SURFACE_MARKER
 
 /** True when this heading opens a change section or a new-surface section. */
 function isCommentSection(lines: string[], i: number): boolean {
-  if (isCompactSection(lines[i]) || lines[i] === TEXT_SECTION_START || isNewSurfaceHeading(lines[i])) return true;
+  // A text-section marker opens a section only when a title follows it; a cut-off report can end on it.
+  const textSection = lines[i] === TEXT_SECTION_START && i + 1 < lines.length;
+  if (isCompactSection(lines[i]) || textSection || isNewSurfaceHeading(lines[i])) return true;
   if (!lines[i].startsWith('### ')) return false;
   const data = lines.slice(i + 1).find((l) => l.trim()) ?? '';
   return isSectionMetaLine(data);
