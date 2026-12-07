@@ -1277,7 +1277,7 @@ test('styleproof-affected: every state sharing an entry is recaptured for entry 
  * #1516: a Next app with Cart and Products pages, committed twice. `modules` is the head's graph, committed
  * with the base so only the source edit changes. `edit` makes the head commit; the verdict is returned.
  */
-function nextAppVerdict({ nextConfig, files, modules, edit }) {
+function nextAppVerdict({ files, modules, setup = () => {}, edit }) {
   const repo = mkTmp('styleproof-affected-next-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   const write = (name, content) => {
@@ -1285,8 +1285,8 @@ function nextAppVerdict({ nextConfig, files, modules, edit }) {
     fs.writeFileSync(path.join(repo, name), content);
   };
   try {
-    if (nextConfig) write('next.config.mjs', nextConfig);
     for (const [name, content] of Object.entries(files)) write(name, content);
+    setup({ repo });
     write(
       'styleproof.surfaces.json',
       JSON.stringify({ cart: 'pages/cart.page.tsx', products: 'pages/products.page.tsx' }),
@@ -1322,19 +1322,53 @@ const NEXT_GRAPH = [
   { source: 'pages/products.page.tsx', dependencies: [] },
   { source: 'components/Nav.tsx', dependencies: [] },
 ];
-const PAGE_TSX_CONFIG = "export default { pageExtensions: ['page.tsx'] };\n";
 const editNav = ({ write }) => write('components/Nav.tsx', 'export const Nav = 2;\n');
 
-test('styleproof-affected: an edit only a pageExtensions wrapper imports re-captures all (#1516)', () => {
-  const res = nextAppVerdict({ nextConfig: PAGE_TSX_CONFIG, files: NEXT_APP, modules: NEXT_GRAPH, edit: editNav });
+test('styleproof-affected: an edit only pages/_app.page.tsx imports re-captures all, with no Next config (#1516)', () => {
+  const res = nextAppVerdict({ files: NEXT_APP, modules: NEXT_GRAPH, edit: editNav });
   assert.equal(res.status, 3, res.stderr);
   assert.deepEqual(res.recapture, ['cart', 'products']);
   assert.deepEqual(res.changed, ['components/Nav.tsx']);
 });
 
-test('styleproof-affected: a pageExtensions wrapper renamed away re-captures all (#1516)', () => {
+// The Next configs from the first review of #1516: reading text could not tell what each one sets.
+// No config is read now, so the wrapper's place decides and every one re-captures all.
+const SETTINGS_GRAPH = [
+  ...NEXT_GRAPH.filter((m) => m.source !== 'pages/cart.page.tsx'),
+  { source: 'pages/cart.page.tsx', dependencies: [{ resolved: 'settings.mjs' }] },
+  { source: 'settings.mjs', dependencies: [] },
+];
+for (const [name, files, modules, setup, edit] of [
+  [
+    'a list changed after the literal',
+    {
+      'next.config.mjs':
+        "const cfg = { pageExtensions: ['tsx'] };\nObject.values(cfg)[0].push('page.tsx');\nexport default cfg;\n",
+    },
+    NEXT_GRAPH,
+  ],
+  ['an escaped key', { 'next.config.mjs': "export default { 'page\\u0045xtensions': ['page.tsx'] };\n" }, NEXT_GRAPH],
+  [
+    'a symlink to a list only Cart imports',
+    { 'settings.mjs': "export default { pageExtensions: ['page.tsx'] };\n" },
+    SETTINGS_GRAPH,
+    ({ repo }) => fs.symlinkSync('settings.mjs', path.join(repo, 'next.config.mjs')),
+    (ctx) => {
+      editNav(ctx);
+      // The list Next would read drops `page.tsx`; only Cart imports the file that holds it.
+      ctx.write('settings.mjs', "export default { pageExtensions: ['tsx'] };\n");
+    },
+  ],
+]) {
+  test(`styleproof-affected: a Nav edit under _app.page.tsx re-captures all whatever the Next config, ${name} (#1516)`, () => {
+    const res = nextAppVerdict({ files: { ...NEXT_APP, ...files }, modules, setup, edit: edit ?? editNav });
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.reuse, []);
+  });
+}
+
+test('styleproof-affected: pages/_app.page.tsx renamed away re-captures all (#1516)', () => {
   const res = nextAppVerdict({
-    nextConfig: PAGE_TSX_CONFIG,
     files: NEXT_APP,
     modules: [
       { source: 'pages/cart.page.tsx', dependencies: [] },
@@ -1352,23 +1386,8 @@ test('styleproof-affected: a pageExtensions wrapper renamed away re-captures all
   assert.ok(res.changed.includes('pages/_app.page.tsx'), res.changed.join(', '));
 });
 
-test('styleproof-affected: pageExtensions that only running the Next config gives re-captures all (#1516)', () => {
+test('styleproof-affected: a page-imported styles/layout.css.ts stays scoped (#1516)', () => {
   const res = nextAppVerdict({
-    nextConfig: "import base from './base.mjs';\nexport default { pageExtensions: base.pageExtensions };\n",
-    files: NEXT_APP,
-    modules: NEXT_GRAPH,
-    edit: editNav,
-  });
-  assert.equal(res.status, 3, res.stderr);
-  assert.equal(
-    res.reason,
-    'next.config.mjs sets pageExtensions in a form selective remap cannot read without running it, so selective remap cannot tell which files are Next wrappers such as _app and layout; write pageExtensions as a plain array of strings',
-  );
-});
-
-test('styleproof-affected: a page-imported layout.css.ts stays scoped without pageExtensions (#1516)', () => {
-  const res = nextAppVerdict({
-    nextConfig: 'export default { reactStrictMode: true };\n',
     files: {
       ...NEXT_APP,
       'pages/cart.page.tsx': "import { root } from '../styles/layout.css';\n",

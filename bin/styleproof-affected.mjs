@@ -20,7 +20,6 @@ import {
   loadAffectedInputs,
   loadAffectedSurfaces,
   nameStatusOf,
-  nextPageExtensions,
   openedPath,
   osRealpath,
   parseRawDiff,
@@ -170,10 +169,6 @@ function isSymlink(abs) {
   }
 }
 
-// The Next config's pageExtensions name its wrappers (`pages/_app.page.tsx`). Read as text, never run.
-const next = nextPageExtensions(root);
-const pageExtensions = next.extensions;
-
 let changedFiles = opts.changed;
 // Set when the verdict must be 'all' whatever the graph says. Its text is the verdict's reason.
 let incomplete;
@@ -209,9 +204,7 @@ if (changedFiles.length === 0) {
     else if (status.status !== 0) failClosed('the working tree could not be checked');
     else {
       const records = parseRawDiff(diff.stdout);
-      changedFiles = changedPathsFromNameStatus(nameStatusOf(records), pageExtensions).map((f) =>
-        rootRelative(prefix, f),
-      );
+      changedFiles = changedPathsFromNameStatus(nameStatusOf(records)).map((f) => rootRelative(prefix, f));
 
       // Committed: a capture reads the files on disk, so they must be the commit compared. The graph
       // may be regenerated before this runs, and the verdict may be redirected into an untracked file.
@@ -248,11 +241,7 @@ if (changedFiles.length === 0) {
   }
 }
 
-if (next.reason) failClosed(next.reason);
-
-const result = incomplete
-  ? 'all'
-  : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile, pageExtensions });
+const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
 // Otherwise name a changed file the graph does not list, when the planner gives 'all' only because it
 // cannot place such files. The planner places dependency targets too, so a target counts as listed.
@@ -262,14 +251,7 @@ const unlisted =
   !incomplete &&
   !culprit &&
   !changedFiles.every(isListed) &&
-  affectedSurfaces({
-    changedFiles: changedFiles.filter(isListed),
-    surfaces,
-    graph,
-    files,
-    readFile,
-    pageExtensions,
-  }) !== 'all'
+  affectedSurfaces({ changedFiles: changedFiles.filter(isListed), surfaces, graph, files, readFile }) !== 'all'
     ? changedFiles.find((f) => !isListed(f))
     : undefined;
 const reason =

@@ -370,63 +370,6 @@ function plainFileDistrust(input: RemapTrustInput, touched: string[]): string | 
   return undefined;
 }
 
-/** The Next config names Next reads (`next.config.cjs` too, though Next ignores it, since reading more only widens). */
-const NEXT_CONFIGS = ['next.config.js', 'next.config.mjs', 'next.config.cjs', 'next.config.ts', 'next.config.mts'];
-
-/** `pageExtensions: [ 'a', "b", ]`, followed by the end of its property. Quoted keys are allowed. */
-const PAGE_EXTENSIONS_LIST = /(['"]?)\bpageExtensions\1\s*:\s*\[([^\]]*)\](?=\s*[,}])/g;
-const PLAIN_STRING = /^(['"])([^'"\\`$\n]*)\1$/;
-
-const NOT_WRAPPERS = 'so selective remap cannot tell which files are Next wrappers such as _app and layout';
-
-/** The strings a config's `pageExtensions` lists, or undefined when any mention is not a plain array of strings. */
-function plainPageExtensions(src: string): string[] | undefined {
-  const lists = [...src.matchAll(PAGE_EXTENSIONS_LIST)];
-  if ((src.match(/\bpageExtensions\b/g)?.length ?? 0) !== lists.length) return undefined;
-
-  // One trailing comma leaves an empty last item; any other empty item is not a plain list.
-  const items = lists.flatMap((m) => {
-    const parts = m[2]!.split(',').map((item) => item.trim());
-    return parts.at(-1) === '' && parts.length > 1 ? parts.slice(0, -1) : parts;
-  });
-  const values = items.map((item) => PLAIN_STRING.exec(item)?.[2]);
-  return values.every((v) => v !== undefined) ? (values as string[]) : undefined;
-}
-
-/** One Next config's `pageExtensions`, or why it cannot be read as plain data. */
-function configPageExtensions(file: string, name: string): string[] | { reason: string } {
-  let src: string;
-  try {
-    if (!fs.statSync(file).isFile()) return { reason: `${name} is not a regular file, ${NOT_WRAPPERS}` };
-    src = fs.readFileSync(file, 'utf8');
-  } catch {
-    return { reason: `${name} could not be read, ${NOT_WRAPPERS}` };
-  }
-
-  return (
-    plainPageExtensions(src) ?? {
-      reason: `${name} sets pageExtensions in a form selective remap cannot read without running it, ${NOT_WRAPPERS}; write pageExtensions as a plain array of strings`,
-    }
-  );
-}
-
-/**
- * The `pageExtensions` the Next config at the capture root lists, read as text and never run, so that
- * selective remap knows `pages/_app.page.tsx` as a wrapper. A config that mentions `pageExtensions` in
- * any other form than a plain array of string literals gives a reason too: the verdict is `all`.
- */
-export function nextPageExtensions(root: string): { extensions: string[]; reason?: string } {
-  const extensions: string[] = [];
-  for (const name of NEXT_CONFIGS) {
-    const file = path.join(root, name);
-    if (!fs.existsSync(file) && !isSymlink(file)) continue;
-    const read = configPageExtensions(file, name);
-    if (!Array.isArray(read)) return { extensions: [], ...read };
-    extensions.push(...read);
-  }
-  return { extensions };
-}
-
 const UNDER_ANOTHER_NAME = 'so a change may reach it under another name';
 
 /**
