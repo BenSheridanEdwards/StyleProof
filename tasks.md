@@ -110,16 +110,14 @@ breaks. Ordered by what a user meets first.
   blocked merge on three renderer defects (a grouped crop can miss every changed element, fixed on main by #1440; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
-- Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
-  [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442), replayed onto main.
 - The job summary step must not fail the run when its rewrite fails ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489), from the #1456 review): branch `fix/job-summary-fallback`, in review.
 - #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, local only (not on GitHub yet; keeps why a hidden
   element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
-  `fix/report-one-css-fold`, local only (not on GitHub yet, so it cannot be reviewed there), built on #1442. Gap 4 follows on top of it.
-- Merge order for the report pull requests that touch the same renderer code: #1442,
-  then `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
+  `fix/report-one-css-fold`, local only (not on GitHub yet, so it cannot be reviewed there), built on #1442 (now merged). Gap 4 follows on top of it.
+- Merge order for the report pull requests that touch the same renderer code (after #1442, merged):
+  `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
 - Blocking 10.0.0 (label `blocks-10.0.0`): [#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445)
   (a changed file outside the capture root can alias a file inside it; [pull request #1486](https://github.com/BenSheridanEdwards/StyleProof/pull/1486)),
@@ -169,6 +167,11 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442):
+  "Also in view" names each changed element once, groups same-named ones, names a state-only change only
+  under its state's crop, and "1 of N" counts elements with the same selector and text (gap 6, names and
+  counts; main 34085478d).
 
 - 2026-12-07: merged [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472): a PR
   comment without an image host keeps each Where caption and says once that the crops are in the full
