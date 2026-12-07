@@ -12,6 +12,7 @@ import { decodeSectionMeta } from '../dist/report/section-meta.js';
 import { sha256 } from '../dist/node-util.js';
 import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
 import { stampCertifyingFixture } from './certifying-fixture.mjs';
+import { writeFoldReferenceCaptures } from './fold-reference-fixture.mjs';
 
 /**
  * Gap 4: a change identical on several pages shows as one section. Every page renders as without
@@ -857,5 +858,27 @@ test('an "Also in view" entry the later copy lists more often is an extra entry'
     assert.equal(sectionsTitled(folded.md, 'Save button').length, 2, folded.md);
   } finally {
     rmTmp(fixture.root);
+  }
+});
+
+test("unfolded output is main's own: byte for byte what a build of main 7d795f58a wrote", () => {
+  // An independent reference: a shared regression in the folded and unfolded runs cannot pass here.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-reference-'));
+  try {
+    const captures = writeFoldReferenceCaptures(root);
+    const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+    const out = (name, options) => {
+      const outDir = path.join(root, name);
+      report({ ...captures, outDir, layout: 'visual-first', ...options });
+      return (file) => fs.readFileSync(path.join(outDir, file));
+    };
+    const unfolded = out('unfolded', { foldPages: false });
+    const folded = out('folded', {});
+    for (const file of ['report.md', 'report.html', 'report.json'])
+      assert.ok(unfolded(file).equals(reference(file)), `${file} differs from main's`);
+    assert.ok(folded('report.json').equals(reference('report.json')), "folded report.json differs from main's");
+    assert.match(folded('report.md').toString(), BOTH_PAGES);
+  } finally {
+    rmTmp(root);
   }
 });
