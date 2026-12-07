@@ -180,7 +180,7 @@ test('a state layer captured on one side only gets a plain line, not an unnamed 
   const layer = sections['Interaction states not compared'];
   assert.ok(layer, Object.keys(sections).join(', '));
   assert.match(layer, /^The forced `:checked` state was captured on head only, so it was not compared\./m);
-  assert.match(md, /\*\*1 distinct change\*\*/, 'no element is counted for it');
+  assert.match(md, /^\*\*1 change to review\*\* on `home` at 1280px wide\.$/m, 'no element is counted for it');
   // QA3-04: the fold uses the same words and counts no element either.
   const shown = layer.replace(/<!-- styleproof-[^\n]*-->/g, '');
   assert.doesNotMatch(shown, /\(surface\)|element restyled|Interactive-state changes|forced-state capture/);
