@@ -823,7 +823,7 @@ test('a comment with hosted crops or no crops has no crops notice', () => {
   assert.equal(notices(reportCommentSummary(reportShell(changeBlock()))), 0);
 });
 
-test('a table the report did not write as a crop pair keeps its rows and adds no notice', () => {
+test('a table the report did not write as a crop pair keeps its rows', () => {
   const tables = [
     ['| ![a](crops/a.png) | |', '| - | - |', '| color | red |'],
     ['| Property | Value |', '| - | - |', '| ![a](crops/a.png) | |', '| color | red |'],
@@ -831,7 +831,8 @@ test('a table the report did not write as a crop pair keeps its rows and adds no
   ];
   for (const table of tables) {
     const comment = reportCommentSummary(reportShell(changeBlock(table.join('\n'))));
-    assert.equal(notices(comment), 0, table.join('\n'));
+    // Its rows stay; the crop image the filter drops from it is what the notice reports.
+    assert.equal(notices(comment), 1, table.join('\n'));
     assert.match(comment, /red/);
   }
 });
@@ -876,4 +877,17 @@ test('the crops notice fits beside every section that fits, and never costs one'
   const plain = roomy.replace(`\n\n${NOTICE}`, '');
   const tight = reportCommentSummary(markdown, { maxChars: plain.length });
   assert.equal(tight, plain);
+});
+
+test('Where-shaped text inside an HTML attribute stays as written and adds no notice', () => {
+  const body = `<div title='before\n\n<img src="crops/map.png"><br><sub>Where: literal</sub>\n\nafter'>example</div>`;
+  const comment = reportCommentSummary(reportShell(changeBlock(body)));
+  assert.equal(notices(comment), 0);
+  assert.ok(comment.includes('<img src="crops/map.png"><br><sub>Where: literal</sub>'), comment);
+});
+
+test('a code span that closes inside a pair row adds no notice', () => {
+  const body =
+    'See `example\n| Before | After |\n| --- | --- |\n| <img src="crops/a.png"> | <img src="crops/b.png" alt="`"> |\n\nEnd.';
+  assert.equal(notices(reportCommentSummary(reportShell(changeBlock(body)))), 0);
 });

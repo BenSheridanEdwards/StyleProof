@@ -210,58 +210,68 @@ function readReferenceDefinition(text: string, start: number) {
   return reference.test(text) ? { kept: '', end: reference.lastIndex } : null;
 }
 
+/** Whether an `<img>` tag's one `src` is a report crop. */
+function cropSource(tag: string): boolean {
+  const srcs = [...htmlAttributes(tag)].filter((attribute) => /^src$/i.test(attribute[1]));
+  return srcs.length === 1 && Boolean((srcs[0][2] ?? srcs[0][3] ?? srcs[0][4])?.startsWith('crops/'));
+}
+
+/**
+ * A Where map line whose crop the filter dropped keeps only its caption. The line is matched by
+ * position, and only when the filter itself replaced the map, so text the filter left alone
+ * (a code span, an attribute value) stays as written.
+ */
+function withoutDroppedMaps(raw: string[], filtered: string[]): string[] {
+  if (raw.length !== filtered.length) return filtered;
+  return filtered.map((line, i) => {
+    const where = WHERE_LINE.exec(raw[i]);
+    // The filter drops the map tag with its `<br>` and leaves one space.
+    return where && line === ` <sub>${where[2]}</sub>` ? `<sub>${where[2]}</sub>` : line;
+  });
+}
+
+/** Whether the text-only filter drops a report crop image from this section's body. */
+function dropsCrop(section: Section): boolean {
+  let dropped = false;
+  filterKeptImages(withoutHtmlComments(section.body), '', false, false, section.compact, () => {
+    dropped = true;
+  });
+  return dropped;
+}
+
 function filterKeptImages(
   lines: string[],
   imageBase: string,
   keepUnverified: boolean,
   allowTiles = false,
   compact = false,
+  onCropDropped?: () => void,
 ): string[] {
   if (keepUnverified && !compact) return lines;
   const text = lines.join('\n');
   return rewriteInlineMarkup(
     text,
-    (tag) => rewriteTag(tag, imageBase),
+    (tag) => {
+      const kept = rewriteTag(tag, imageBase);
+      if (onCropDropped && kept === ' ' && /^<img\b/i.test(tag) && cropSource(tag)) onCropDropped();
+      return kept;
+    },
     (start) => {
-      if (text[start] === '!') return rewriteMarkdownImage(text, start, imageBase, allowTiles);
+      if (text[start] === '!') {
+        const image = rewriteMarkdownImage(text, start, imageBase, allowTiles);
+        const dest = readParenDest(text, readBrackets(text, start + 1));
+        if (onCropDropped && image?.kept === ' ' && dest?.url.startsWith('crops/')) onCropDropped();
+        return image;
+      }
       return readReferenceDefinition(text, start) ?? (compact ? rewriteCropLink(text, start, imageBase) : null);
     },
   ).split('\n');
 }
 
 /** Omit the generated image pair rows and their state label in text-only mode. */
-/** The report writes each crop as `<img src="crops/…" …>`; a hosted or other image is not one. */
-const isCropImage = (tag: string) => tag.startsWith('<img src="crops/');
-// A Markdown blank line holds only spaces and tabs.
-const blank = (line: string | undefined) => line === undefined || /^[ \t]*$/.test(line);
-
-/** A Where map line with a crop, as a paragraph of its own (so not inside a code span). */
-function whereCrop(body: string[], i: number): boolean {
-  const where = WHERE_LINE.exec(body[i]);
-  return Boolean(where && isCropImage(where[1]) && blank(body[i - 1]) && blank(body[i + 1]));
-}
-
-/** The row of a whole before/after table of two crops: header, delimiter, this row, then a blank line. */
-function cropPairRow(body: string[], i: number): boolean {
-  return (
-    body[i - 2] === '| Before | After |' &&
-    body[i - 1] === '| --- | --- |' &&
-    isImagePairRow(body[i]) &&
-    blank(body[i + 1]) &&
-    body[i].slice(2, -2).split(' | ').every(isCropImage)
-  );
-}
-
-/** A line the report wrote to show crops: the row of a crop pair table, or a Where map line. */
-function cropLine(_line: string, i: number, body: string[]): boolean {
-  return cropPairRow(body, i) || whereCrop(body, i);
-}
-
 function textOnlyLine(line: string, body: string[], i: number): string | null {
   // The table header, delimiter and an image-only row go; a row with text beside its images stays.
   if (PAIR_ROW.test(line) && (!line.startsWith('| <img ') || isImagePairRow(line))) return null;
-  // A Where map line on its own keeps its caption without the map.
-  if (whereCrop(body, i)) return `<sub>${WHERE_LINE.exec(line)![2]}</sub>`;
   // A state label stays only when it heads a note, not a pair table.
   if (
     STATE_LABEL.test(line) &&
@@ -297,7 +307,8 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const keepUnverified = Boolean(images && keepImages && !imageBase);
   const mapped = mapSectionLines(body, images, imageBase, keepUnverified);
   const raw = [title, ...mapped.filter((l): l is string => l !== null)];
-  return finalizeBlock(filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact));
+  const filtered = filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact);
+  return finalizeBlock(images ? filtered : withoutDroppedMaps(raw, filtered));
 }
 
 /** Re-strip comments and approval boxes after image tags have been removed, so fragments cannot join. */
@@ -406,7 +417,7 @@ export function reportCommentSummary(
   const suffix = omission ? `\n\n${omission}` : '';
   const maxChars = options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS;
   const plain = cutToBudget(withOpening(opening), maxChars, suffix);
-  const dropsCrops = !images && changes.some((s) => withoutHtmlComments(s.body).some(cropLine));
+  const dropsCrops = !images && changes.some(dropsCrop);
   if (!dropsCrops) return plain.text;
   // Say once where the crops are, but never at the cost of a change section.
   const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), maxChars, suffix);
