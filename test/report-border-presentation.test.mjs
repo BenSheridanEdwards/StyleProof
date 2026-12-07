@@ -354,3 +354,35 @@ test('a pseudo missing from the resting capture keeps its independent CSS row', 
   assert.match(html, /border-color<\/code>/);
   assert.doesNotMatch(md, /border-color[^\n]*follows/);
 });
+
+test('a drawn independent top border leaves its three undrawn follower rows', (t) => {
+  const { md } = report(t, (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: {
+        [panel]: entry('section', {
+          color,
+          ...border(color),
+          'border-top-style': 'solid',
+          'border-top-width': '1px',
+          'border-top-color': head ? 'yellow' : 'green',
+        }),
+      },
+    });
+  });
+  assert.match(md, /border-top-color[^\n]*green[^\n]*yellow/);
+  assert.doesNotMatch(md, /border-top-color[^\n]*follows/);
+  for (const side of ['right', 'bottom', 'left']) assert.match(md, new RegExp(`border-${side}-color[^\\n]*follows`));
+});
+
+test('an asymmetric pseudo keeps the raw state placeholder in its CSS row', (t) => {
+  const { md } = report(t, (head) =>
+    makeMap({
+      elements: {
+        [panel]: entry('section', {}, head ? { pseudo: { '::before': { content: '"Label"', color: 'blue' } } } : {}),
+      },
+      states: { [panel]: { hover: { [pseudo]: head ? { opacity: '0.5' } : { color: 'red' } } } },
+    }),
+  );
+  assert.match(md, /:hover ::before color[^\n]*red[^\n]*\(state no longer changes it\)/);
+});

@@ -777,10 +777,12 @@ export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding
 
 function visualPropertySummary(maps: [StyleMap, StyleMap]) {
   return (finding: Exclude<Finding, { kind: 'dom' }>, props = finding.props) => {
-    const styles = hasBorderColor(finding) ? capturedStyles(maps, finding) : [];
-    const drawn = drawsBorder(styles);
     const target = subjectPath(finding);
     const pseudo = pseudoOf(finding);
+    const missingPseudo = pseudo && maps.some((map) => !map.elements[target]?.pseudo?.[pseudo]);
+    const resolveState = isStateFinding(finding) && !missingPseudo;
+    const styles = hasBorderColor(finding) ? capturedStyles(maps, finding) : [];
+    const drawn = drawsBorder(styles);
     const follows = (prop: PropChange) =>
       styles.length > 0 &&
       styles.every((style) => {
@@ -790,17 +792,21 @@ function visualPropertySummary(maps: [StyleMap, StyleMap]) {
     const followers = new Set(
       props.filter((prop) => BORDER_COLOR.test(prop.prop) && follows(prop)).map((prop) => prop.prop),
     );
+    const allSidesFollow = BORDER_SIDES.every((side) => followers.has(`border-${side}-color`));
+    const undrawn = (prop: string) => {
+      if (!drawn) return true;
+      if (allSidesFollow) return false;
+      const side = BORDER_SIDES.find((side) => prop === `border-${side}-color`);
+      return side !== undefined && !styles.some((style) => drawsBorderSide(style, `border-${side}`));
+    };
     const resolved = props.map((prop) =>
-      isStateFinding(finding) && /(?:^|-)color$/.test(prop.prop)
+      resolveState && /(?:^|-)color$/.test(prop.prop)
         ? { ...prop, before: resting(maps, target, 0, prop, pseudo), after: resting(maps, target, 1, prop, pseudo) }
         : prop,
     );
     return summarizePropsWithFollowOns(
       resolved,
-      (prop) =>
-        !drawn &&
-        (followers.has(prop.prop) ||
-          (prop.prop === 'border-color' && BORDER_SIDES.every((side) => followers.has(`border-${side}-color`)))),
+      (prop) => undrawn(prop.prop) && (followers.has(prop.prop) || (prop.prop === 'border-color' && allSidesFollow)),
     );
   };
 }
