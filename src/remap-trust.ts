@@ -300,23 +300,11 @@ export type RemapTrustInput = {
 };
 
 /**
- * A specifier with a URL scheme (letters, digits, `+`, `-` or `.` after a first letter), such as
- * `virtual:pwa-register` or `https://cdn.example/x.js`: never a path. `app_ui:theme` is not one.
+ * Why an unresolved import makes the verdict `all`, and what the reader can do about it. The reason does
+ * not guess what the import is: `virtual:theme` may be a bundler virtual module or a tsconfig alias.
  */
-const HAS_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-
-/** What an unresolved specifier with a scheme is, in the reason's words. */
-function schemeKind(specifier: string): string {
-  return specifier.startsWith('virtual:') ? 'a bundler virtual module' : 'an import with a URL scheme';
-}
-
-/** Why an unresolved import makes the verdict `all`, and what the reader can do about it. */
 function unresolvedReason({ from, specifier }: UnresolvedImport): string {
-  const head = `${logSafeName(from)} imports ${logSafeName(specifier)}`;
-  const unseen = 'so a page may reach a changed file through it unseen';
-  return HAS_SCHEME.test(specifier)
-    ? `${head}, ${schemeKind(specifier)} the graph cannot resolve, ${unseen}; a page that imports one re-captures every surface on every run`
-    : `${head}, which the graph could not resolve, ${unseen}; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
+  return `${logSafeName(from)} imports ${logSafeName(specifier)}, which the graph could not resolve, so a page may reach a changed file through it unseen; every surface is re-captured while it stays unresolved. If it is a path alias, give dependency-cruiser your tsConfig or webpackConfig; a bundler virtual module or a URL never resolves`;
 }
 
 /**

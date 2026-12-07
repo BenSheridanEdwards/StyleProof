@@ -1203,7 +1203,7 @@ test('tryComputeAffectedVerdict: a Windows drive-relative graph name re-captures
 });
 
 const UNRESOLVED_REASON = (from, specifier) =>
-  `${from} imports ${specifier}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
+  `${from} imports ${specifier}, which the graph could not resolve, so a page may reach a changed file through it unseen; every surface is re-captured while it stays unresolved. If it is a path alias, give dependency-cruiser your tsConfig or webpackConfig; a bundler virtual module or a URL never resolves`;
 
 test('tryComputeAffectedVerdict: a page reaching a changed file only through an unresolved alias re-captures all (#1508)', () => {
   withCiRepo('styleproof-ci-unresolved-alias-', ({ graph, write, commit, surfaces, verdict }) => {
@@ -1225,18 +1225,9 @@ test('tryComputeAffectedVerdict: a page reaching a changed file only through an 
   });
 });
 
-const UNSEEN = 'so a page may reach a changed file through it unseen';
-const EVERY_RUN = 'a page that imports one re-captures every surface on every run';
-for (const [specifier, said] of [
-  ['virtual:pwa-register', `a bundler virtual module the graph cannot resolve, ${UNSEEN}; ${EVERY_RUN}`],
-  ['https://cdn.example/widget.js', `an import with a URL scheme the graph cannot resolve, ${UNSEEN}; ${EVERY_RUN}`],
-  // `_` cannot appear in a URL scheme, so this is an alias and keeps the tsConfig advice.
-  [
-    'app_ui:theme',
-    `which the graph could not resolve, ${UNSEEN}; give dependency-cruiser your tsConfig or webpackConfig so it resolves`,
-  ],
-]) {
-  test(`tryComputeAffectedVerdict: an unresolved ${specifier} gets its own reason (#1508)`, () => {
+// One reason for every unresolved import: `virtual:theme` can be a virtual module or a tsconfig alias.
+for (const specifier of ['virtual:pwa-register', 'https://cdn.example/widget.js', 'app_ui:theme']) {
+  test(`tryComputeAffectedVerdict: an unresolved ${specifier} gets the unresolved-import reason (#1508)`, () => {
     withCiRepo('styleproof-ci-unresolved-scheme-', ({ graph, write, commit, surfaces, verdict }) => {
       graph([
         { source: 'src/Home.tsx', dependencies: [{ resolved: specifier, couldNotResolve: true }] },
@@ -1250,7 +1241,7 @@ for (const [specifier, said] of [
       const headSha = commit();
       assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
         verdict: 'all',
-        reason: `src/Home.tsx imports ${specifier}, ${said}`,
+        reason: UNRESOLVED_REASON('src/Home.tsx', specifier),
       });
     });
   });

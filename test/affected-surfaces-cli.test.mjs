@@ -794,7 +794,7 @@ test('styleproof-affected: --base re-captures all when the graph has an unresolv
     assert.equal(res.status, 3, res.stderr);
     assert.equal(
       res.reason,
-      `${from} imports @/lib/x, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`,
+      `${from} imports @/lib/x, which the graph could not resolve, so a page may reach a changed file through it unseen; every surface is re-captured while it stays unresolved. If it is a path alias, give dependency-cruiser your tsConfig or webpackConfig; a bundler virtual module or a URL never resolves`,
     );
   });
 });
