@@ -1142,3 +1142,156 @@ test('tryComputeAffectedVerdict: affected.graph through a missing folder is unre
     assert.match(res.reason, /^affected\.graph unreadable \(missing\/\.\.\/graph\.json\)/);
   });
 });
+
+test('tryComputeAffectedVerdict: a graph name that climbs out of the root and back in re-captures all (#1497)', () => {
+  withCiRepo('styleproof-ci-climb-back-', ({ graph, write, commit, surfaces, verdict }) => {
+    // The checkout folder is `repo`: `../repo/src/Price.tsx` is the same file as `src/Price.tsx`.
+    graph([
+      { source: 'src/Home.tsx' },
+      { source: 'src/Dashboard.tsx', dependencies: [{ resolved: '../repo/src/Price.tsx' }] },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: 'all',
+      reason:
+        "../repo/src/Price.tsx is not one plain path from the capture root (it has a '..', '.' or empty segment), so a change may reach it under another name",
+    });
+  });
+});
+
+test('tryComputeAffectedVerdict: a graph name with a backslash re-captures all, since Windows reads it as a separator', () => {
+  withCiRepo('styleproof-ci-backslash-', ({ graph, write, commit, surfaces, verdict }) => {
+    graph([
+      { source: 'src/Home.tsx' },
+      { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'src\\Price.tsx' }] },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: 'all',
+      reason:
+        'src\\Price.tsx has a backslash, which Windows reads as a separator, so a change may reach it under another name',
+    });
+  });
+});
+
+test('tryComputeAffectedVerdict: a graph name spelled differently from the file on disk re-captures all (#1497)', (t) => {
+  withCiRepo('styleproof-ci-case-', ({ repo, graph, write, commit, surfaces, verdict }) => {
+    if (!fs.existsSync(path.join(repo, 'SRC/Price.tsx'))) {
+      t.skip('the file system is case-sensitive, so SRC/Price.tsx is another file');
+      return;
+    }
+    graph([
+      { source: 'src/Home.tsx' },
+      { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'SRC/Price.tsx' }] },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: 'all',
+      reason: 'SRC/Price.tsx is spelled src/Price.tsx on disk, so a change may reach it under another name',
+    });
+  });
+});
+
+for (const [name, setup, reason] of [
+  [
+    'a symlink to settings outside the checkout',
+    ({ repo }) => {
+      const outside = path.join(path.dirname(repo), 'shared-config.json');
+      fs.writeFileSync(outside, JSON.stringify({ affected: { graph: 'graph.json' } }));
+      fs.symlinkSync(outside, path.join(repo, 'styleproof.config.json'));
+    },
+    'styleproof.config.json is a symlink, so the selective-remap settings may be another file',
+  ],
+  [
+    'not tracked',
+    ({ write }) => {
+      write('styleproof.config.json', JSON.stringify({ affected: { graph: 'graph.json' } }));
+      write('.gitignore', 'styleproof.config.json\n');
+    },
+    'styleproof.config.json is not tracked, so its base version cannot be compared',
+  ],
+])
+  test(
+    `tryComputeAffectedVerdict: styleproof.config.json supplying the graph and ${name} re-captures all (#1498)`,
+    { skip: process.platform === 'win32' },
+    () => {
+      withCiRepo('styleproof-ci-config-json-plain-', (ctx) => {
+        const { write, commit, surfaces, verdict } = ctx;
+        // The map comes from styleproof.affected.json; only the graph comes from styleproof.config.json.
+        write('styleproof.affected.json', JSON.stringify({ surfaces }));
+        setup(ctx);
+        const baseSha = commit();
+        write('src/Price.tsx', 'export const p = 2;\n');
+        const headSha = commit();
+        const affected = { graph: 'graph.json' };
+        assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+          verdict: 'all',
+          reason,
+        });
+      });
+    },
+  );
+
+test('tryComputeAffectedVerdict: a tracked, unchanged styleproof.config.json supplying the graph stays scoped', () => {
+  withCiRepo('styleproof-ci-config-json-graph-', ({ write, commit, surfaces, verdict }) => {
+    write('styleproof.affected.json', JSON.stringify({ surfaces }));
+    write('styleproof.config.json', JSON.stringify({ affected: { graph: 'graph.json' } }));
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const affected = { graph: 'graph.json' };
+    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+      verdict: ['pricing'],
+      reason: '',
+    });
+  });
+});
+
+test(
+  'tryComputeAffectedVerdict: a symlinked styleproof.config.json that only turns selective remap on re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-config-json-switch-', ({ repo, write, commit, surfaces, verdict }) => {
+      write('styleproof.affected.json', JSON.stringify({ graph: 'graph.json', surfaces }));
+      const outside = path.join(path.dirname(repo), 'shared-config.json');
+      fs.writeFileSync(outside, JSON.stringify({ affected: { selectiveRemap: true } }));
+      fs.symlinkSync(outside, path.join(repo, 'styleproof.config.json'));
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const affected = { selectiveRemap: true };
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+        verdict: 'all',
+        reason: 'styleproof.config.json is a symlink, so the selective-remap settings may be another file',
+      });
+    });
+  },
+);
+
+test('tryComputeAffectedVerdict: a styleproof.affected.json that only turns selective remap on must be tracked (#1499)', () => {
+  withCiRepo('styleproof-ci-settings-switch-', ({ write, commit, surfaces, verdict }) => {
+    write('styleproof.config.json', JSON.stringify({ affected: { graph: 'graph.json', surfaces } }));
+    write('styleproof.affected.json', JSON.stringify({ selectiveRemap: true }));
+    write('.gitignore', 'styleproof.affected.json\n');
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const affected = { graph: 'graph.json', surfaces };
+    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+      verdict: 'all',
+      reason: 'styleproof.affected.json is not tracked, so its base version cannot be compared',
+    });
+  });
+});
