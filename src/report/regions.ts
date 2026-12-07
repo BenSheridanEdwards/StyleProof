@@ -357,7 +357,7 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     pngs: a.pngs,
     seq: a.seq,
     box: a.region,
-    details: a.changes(findings.filter((f) => f.kind !== 'state' && !a.cg.rep.findings.includes(f))).details,
+    details: a.changes(findings.filter((f) => !a.cg.rep.findings.includes(f))).details,
     alsoInView: a.pngs[0] && a.pngs[1] ? foreignChangeCaption(a, a.pngs[0], a.pngs[1]) : undefined,
   });
   return {

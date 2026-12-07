@@ -32,6 +32,10 @@ for (const [name, options] of [
   ['independent border colour', { independent: true }],
   ['undrawn hover border', { hover: true, follows: true }],
   ['drawn hover border', { hover: true, drawn: true }],
+  ['unchanged hover rule draws the resting colour change', { hoverDrawn: true }],
+  ['folded hover width', { hover: true, width: true }],
+  ['added hover rule with an independent top side', { hover: true, added: true, splitSide: true }],
+  ['matching checkboxes', { hover: true, owners: true, matching: true }],
 ]) {
   test(`visual-first report handles ${name}`, (t) => {
     const root = mkTmp('styleproof-border-followers-');
@@ -63,9 +67,13 @@ for (const [name, options] of [
       for (const prop of Object.keys(changes).filter((prop) => prop !== 'color')) {
         resting[prop] = options.removed ? 'rgb(0, 128, 0)' : resting.color;
       }
+      if (options.splitSide) resting['border-top-color'] = 'rgb(0, 128, 0)';
       if (options.removed) delete resting.color;
       const hover =
-        (options.added && before) || (options.removed && !before) ? {} : { [target]: { ...changes, ...border } };
+        (options.added && before) || (options.removed && !before)
+          ? {}
+          : { [target]: { ...changes, ...border, ...(options.width ? { width: before ? '80px' : '100px' } : {}) } };
+      const controlTag = options.matching ? 'input' : 'button';
       const map = makeMap({
         ...(options.defaults
           ? { defaults: { a: { ...drawing, 'border-top-width': '2px', 'border-top-style': 'outset' } } }
@@ -83,8 +91,18 @@ for (const [name, options] of [
           ...(options.owners
             ? {
                 [second]: { tag: 'a', cls: 'nav-link', rect: [20, 50, 100, 20], style: drawing },
-                [open]: { tag: 'button', cls: 'toggle', text: 'Open', rect: [20, 80, 100, 20] },
-                [close]: { tag: 'button', cls: 'toggle', text: 'Close', rect: [20, 110, 100, 20] },
+                [open]: {
+                  tag: controlTag,
+                  cls: 'toggle',
+                  text: options.matching ? '' : 'Open',
+                  rect: [20, 80, 100, 20],
+                },
+                [close]: {
+                  tag: controlTag,
+                  cls: 'toggle',
+                  text: options.matching ? '' : 'Close',
+                  rect: [20, 110, 100, 20],
+                },
               }
             : {}),
           ...(options.mixed
@@ -98,14 +116,14 @@ for (const [name, options] of [
               }
             : {}),
         },
-        ...(options.hover
+        ...(options.hover || options.hoverDrawn
           ? {
               states: options.owners
                 ? {
-                    [open]: { hover: { [target]: { ...changes, ...painted } } },
-                    [close]: { hover: { [second]: { ...changes, ...painted } } },
+                    [open]: { [options.matching ? 'checked' : 'hover']: { [target]: { ...changes, ...painted } } },
+                    [close]: { [options.matching ? 'checked' : 'hover']: { [second]: { ...changes, ...painted } } },
                   }
-                : { [target]: { hover } },
+                : { [target]: { hover: options.hoverDrawn ? { [target]: painted } : hover } },
             }
           : {}),
       });
@@ -123,6 +141,15 @@ for (const [name, options] of [
       foldDetailsAt: 0,
     });
     const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    if (options.width) {
+      assert.equal((md.match(/^\| .*width.*80px.*100px.*$/gm) ?? []).length, 1, md);
+      return;
+    }
+    if (options.splitSide) {
+      assert.match(md, /^\| `:hover border-top-color` \|/m);
+      assert.match(md, /^\| `:hover border-right-color` \(follows/m);
+      return;
+    }
     if (options.singleTable) {
       assert.match(md, /Show the CSS/);
       assert.doesNotMatch(md, /Show all \d+ property changes/);
@@ -132,6 +159,10 @@ for (const [name, options] of [
     }
     if (options.owners) {
       const sentences = md.split('\n').filter((line) => /border colour/.test(line));
+      if (options.matching) {
+        assert.equal(sentences.length, 1, sentences.join('\n'));
+        return;
+      }
       assert.equal(sentences.length, 2, sentences.join('\n'));
       assert.match(sentences[0], /Open button/);
       assert.match(sentences[1], /Close button/);
