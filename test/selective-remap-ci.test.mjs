@@ -1389,3 +1389,50 @@ test('tryComputeAffectedVerdict: a styleproof.affected.json that only turns sele
     });
   });
 });
+
+/**
+ * #1516: a Next app with a custom `pageExtensions` names its wrapper `pages/_app.page.tsx`. Cart and
+ * Products are the surfaces; only the wrapper imports Nav. No Next config is read. The graph is the
+ * head's, committed with the base, so only the source edit changes between the commits.
+ */
+function withNextCiRepo(prefix, body) {
+  withCiRepo(prefix, ({ write, git, graph, commit, verdict }) => {
+    write('pages/_app.page.tsx', "import { Nav } from '../components/Nav';\n");
+    write('pages/cart.page.tsx', '');
+    write('pages/products.page.tsx', '');
+    write('components/Nav.tsx', 'export const Nav = 1;\n');
+    const surfaces = { cart: 'pages/cart.page.tsx', products: 'pages/products.page.tsx' };
+    const affected = { graph: 'graph.json', surfaces };
+    body({ write, git, graph, commit, run: (baseSha, headSha) => verdict({ baseSha, headSha, affected }) });
+  });
+}
+
+test('tryComputeAffectedVerdict: an edit only pages/_app.page.tsx imports re-captures all (#1516)', () => {
+  withNextCiRepo('styleproof-ci-next-wrapper-', ({ write, graph, commit, run }) => {
+    graph([
+      { source: 'pages/_app.page.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+      { source: 'pages/cart.page.tsx' },
+      { source: 'pages/products.page.tsx' },
+      { source: 'components/Nav.tsx' },
+    ]);
+    const baseSha = commit();
+    write('components/Nav.tsx', 'export const Nav = 2;\n');
+    assert.deepEqual(run(baseSha, commit()).verdict, 'all');
+  });
+});
+
+test('tryComputeAffectedVerdict: pages/_app.page.tsx renamed away re-captures all (#1516)', () => {
+  withNextCiRepo('styleproof-ci-next-wrapper-rename-', ({ write, git, graph, commit, run }) => {
+    graph([
+      { source: 'pages/cart.page.tsx' },
+      { source: 'pages/products.page.tsx', dependencies: [{ resolved: 'components/Frame.tsx' }] },
+      { source: 'components/Frame.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+      { source: 'components/Nav.tsx' },
+    ]);
+    const baseSha = commit();
+    git('mv', 'pages/_app.page.tsx', 'components/Frame.tsx');
+    write('pages/products.page.tsx', "import '../components/Frame';\n");
+    // Cart lost the wrapper without importing anything that changed.
+    assert.deepEqual(run(baseSha, commit()).verdict, 'all');
+  });
+});

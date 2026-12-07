@@ -88,6 +88,36 @@ test('changedPathsFromNameStatus: a conventional wrapper renamed away lists its 
     'components/ShopFrame.tsx',
   ]);
 });
+test('changedPathsFromNameStatus: a Next wrapper with a pageExtensions name renamed away lists its old path (#1516)', () => {
+  const record = (...fields) => `${fields.join('\0')}\0`;
+  for (const wrapper of [
+    'pages/_app.page.tsx',
+    'src/pages/_document.page.ts',
+    'app/shop/layout.page.tsx',
+    'packages/web/app/template.page.jsx',
+    'pages/_app.mdx',
+    'pages/_app.page..tsx',
+    // The cost of not reading the config: vanilla-extract styles beside an app layout count too.
+    'app/layout.css.ts',
+  ]) {
+    assert.deepEqual(changedPathsFromNameStatus(record('R091', wrapper, 'components/Frame.tsx')), [
+      wrapper,
+      'components/Frame.tsx',
+    ]);
+  }
+  // Outside `pages/` and `app/`, a file that shares a wrapper's base name stays ordinary.
+  for (const file of [
+    'styles/layout.css.ts',
+    'components/App.test.tsx',
+    'src/layout.stories.tsx',
+    'lib/_app.page.tsx',
+    // At the top of the capture root, outside `pages/` and `app/`, these stay ordinary too.
+    'layout.css.ts',
+    '_app.page.tsx',
+  ]) {
+    assert.deepEqual(changedPathsFromNameStatus(record('R100', file, 'components/x.tsx')), ['components/x.tsx']);
+  }
+});
 test('classify: colocated CSS-in-JS component is scoped', () => {
   assert.equal(
     classifyStyleChange('Button.tsx', read("import styled from 'styled-components';\nexport const B=styled.button``;")),
@@ -430,6 +460,54 @@ for (const wrapper of [
     assert.equal(affectedSurfaces({ ...f, changedFiles: [wrapper] }), 'all');
   });
 }
+// #1516: a custom `pageExtensions` names Next's wrappers `_app.page.tsx`, `layout.page.tsx` and so on.
+// They count by where Next looks for them, with no config read.
+for (const wrapper of [
+  'src/pages/_app.page.tsx',
+  'src/pages/_document.page.tsx',
+  'src/app/layout.page.tsx',
+  'src/app/shop/template.page.tsx',
+  // `pageExtensions` may list `mdx`, or an extension with an empty segment.
+  'src/pages/_app.mdx',
+  'src/pages/_app.page..tsx',
+]) {
+  test(`a change reaching ${wrapper} outside a surface → full re-capture (#1516)`, () => {
+    const f = withLayout(wrapper);
+    assert.equal(affectedSurfaces({ ...f, changedFiles: ['src/components/Nav.tsx'] }), 'all');
+    assert.equal(affectedSurfaces({ ...f, changedFiles: [wrapper] }), 'all');
+  });
+}
+/** The fixture with Pricing importing `styles`, which a test and a story import as well. */
+const withPricingStyles = (styles) => {
+  const f = fixture();
+  const added = {
+    [styles]: "import {style} from '@vanilla-extract/css';\nexport const root=style({padding:8});",
+    'src/widgets/App.test.tsx': "import {root} from '../styles/layout.css';",
+    'src/widgets/layout.stories.tsx': "import {root} from '../styles/layout.css';",
+  };
+  const readFile = f.readFile;
+  f.readFile = (p) => added[p] ?? readFile(p);
+  f.files.push(...Object.keys(added));
+  f.graph.push(
+    { from: 'src/pages/Pricing.tsx', to: styles },
+    { from: 'src/widgets/App.test.tsx', to: styles },
+    { from: 'src/widgets/layout.stories.tsx', to: styles },
+  );
+  return f;
+};
+test('ordinary files sharing a wrapper name outside pages/ and app/ stay scoped (#1516)', () => {
+  const f = withPricingStyles('src/styles/layout.css.ts');
+  assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['src/styles/layout.css.ts'] })), ['pricing']);
+});
+test('a layout.css.ts at the top of the capture root stays scoped, as on main (#1516)', () => {
+  const f = withPricingStyles('layout.css.ts');
+  assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['layout.css.ts'] })), ['pricing']);
+});
+test('a layout.css.ts inside app/ counts as a Next wrapper: a change to it re-captures all (#1516)', () => {
+  // The documented cost of recognising wrappers without reading the Next config.
+  const f = withPricingStyles('src/app/layout.css.ts');
+  assert.equal(affectedSurfaces({ ...f, changedFiles: ['src/app/layout.css.ts'] }), 'all');
+});
 test('a changed file the graph cannot place → full re-capture (fail closed)', () => {
   assert.equal(run(['src/lib/orphan.ts']), 'all');
 });
