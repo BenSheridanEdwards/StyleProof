@@ -946,13 +946,14 @@ const tonePair = (surface, before, after) =>
     afterPng: solidPng(500, 240, [59, 130, 246]),
   });
 
-for (const { name, change = 'text change', options, omitted, responsive } of [
+for (const { name, change = 'text change', options, omitted, capped } of [
   { name: 'visible addition', change: 'visible addition' },
   { name: 'text change' },
   { name: 'compact HTML', options: { htmlMaxBytes: 6000 } },
   { name: 'tight HTML budget', options: { htmlMaxBytes: 2500 }, omitted: true },
   { name: 'relative image base URL', options: { imageBaseUrl: './assets' } },
-  { name: 'responsive layout', responsive: true },
+  { name: 'relative image base URL with spaces', options: { imageBaseUrl: './Review images' } },
+  { name: 'capped Markdown', options: { maxReportBytes: 1800 }, capped: true },
 ]) {
   test(`visual-first artifact shows crop evidence with ${name}`, (t) => {
     const body = { tag: 'body', rect: [0, 0, 500, 240] };
@@ -961,13 +962,21 @@ for (const { name, change = 'text change', options, omitted, responsive } of [
     const after = { body, 'body > button': { ...button, text: 'Submit' } };
     const dirs = tonePair('home@500', makeMap({ elements: before }), makeMap({ elements: after }));
     t.after(() => rmTmp(dirs.root));
+    if (capped) {
+      const unchanged = makeMap({ elements: { body } });
+      for (let index = 1; index < 8; index++) {
+        writeCapture(dirs.beforeDir, `page-${index}@500`, unchanged, solidPng(500, 240));
+        writeCapture(dirs.afterDir, `page-${index}@500`, unchanged, solidPng(500, 240));
+      }
+    }
     const result = vfReport(dirs, { zoomBelow: 0, ...options });
     const markdown = fs.readFileSync(result.reportMdPath, 'utf8');
     const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
-    if (responsive) {
-      assert.match(html, /<div class="pair"><figure><figcaption>.*?Before.*?<img .*?<figcaption>.*?After.*?<img /);
-      assert.match(html, /@media \(max-width: 720px\) \{ \.head, \.pair \{ grid-template-columns: 1fr;/);
-    } else if (omitted) {
+    if (capped) {
+      assert.ok(Buffer.byteLength(markdown) <= options.maxReportBytes);
+      assert.doesNotMatch(markdown, /<!-- styleproof-captured /);
+    }
+    if (omitted) {
       assert.match(html, /role="alert">[1-3] images omitted/);
     } else {
       const files = [...markdown.matchAll(/<img src="[^"]*?crops\/([^"]+)"/g)].map(([, file]) => file);

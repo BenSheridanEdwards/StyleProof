@@ -224,8 +224,11 @@ const decodeAttribute = (value: string) =>
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
 const attr = (value: string | number) => escapeHtml(String(value));
-const safeCrop = (src: string) =>
-  /^[^"<>\s\\]+$/.test(src) && isSafeUrl(src) && (CROP_SUFFIX.test(src) || /^https?:\/\//.test(src));
+const safeCrop = (src: string) => {
+  // Encode spaces in the base URL while keeping the crop filename checks strict.
+  const normalized = src.replace(/^(.*)(\/crops\/)/, (_url, prefix, crops) => prefix.replaceAll(' ', '%20') + crops);
+  return /^[^"<>\s\\]+$/.test(normalized) && isSafeUrl(src) && (CROP_SUFFIX.test(src) || /^https?:\/\//.test(src));
+};
 
 // Accept only the image attributes emitted by the report's crop and Where map writers.
 const GENERATED_IMAGE = /^<img src="([^"<>]+)" width="(?:320|340)" alt="[^"<>]*">$/;
@@ -665,7 +668,11 @@ ${body}
 </body>
 </html>
 `;
-  const visual = /<!-- styleproof-(?:section |captured )/.test(markdown) || options?.layout === 'visual-first';
+  // The Markdown cap can drop the metadata while keeping complete visual evidence blocks.
+  const visual =
+    options?.layout === 'visual-first' ||
+    /<!-- styleproof-(?:section |captured )/.test(markdown) ||
+    lines.some((_line, index) => visualImageBlock(lines, index) !== null);
   if (visual) page = pageHtml(renderPage(lines));
   if (visual && options) return embedVisual(compactVisual(page, lines, maxBytes), options.outDir, maxBytes);
   if (!options) return page;
