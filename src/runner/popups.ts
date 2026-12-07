@@ -1,3 +1,4 @@
+import { teardownCapture } from './teardown.js';
 import type { Page } from '@playwright/test';
 import { trackScriptReach, type ScriptReachTracker } from '../capture/script-reach.js';
 import {
@@ -50,9 +51,17 @@ async function openPopupCandidate(
   pristine: ReadonlySet<string>,
   captureText: boolean | undefined,
 ): Promise<PopupOpenResult> {
-  await page.setViewportSize(viewport);
-  await page.keyboard.press('Escape').catch(() => {});
-  await surface.go(page);
+  await teardownCapture(`${surface.key}@${viewport.width}`, false, [['route cleanup', () => surface.cleanup?.(page)]]);
+  const resetPage = async (): Promise<void> => {
+    await page.setViewportSize(viewport);
+    await page.keyboard.press('Escape').catch(() => {});
+  };
+  if (surface.goWithSetup) {
+    await surface.goWithSetup(page, resetPage);
+  } else {
+    await resetPage();
+    await surface.go(page);
+  }
   const reset = await snapshot(page, {
     popupSelector: options.overlays,
     captureText,
@@ -219,6 +228,7 @@ export async function capturePopupSurfaces(
   const options = resolvePopupCaptureOptions(surface.popups ?? s.popups);
   if (!options.enabled || options.max === 0) return;
 
+  await teardownCapture(`${surface.key}@${viewport.width}`, false, [['route cleanup', () => surface.cleanup?.(page)]]);
   // Armed before go() so Chromium keeps linked stylesheets' text for every popup's ledger.
   const servedRules = s.captureReach ? await trackServedRules(page) : undefined;
   try {

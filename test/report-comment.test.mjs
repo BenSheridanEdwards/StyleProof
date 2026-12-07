@@ -775,9 +775,10 @@ test('compact comments keep the retained summaries and report omission count', (
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'blue' } } } },
   ]);
   const markdown = mixedReport(t, { maxReportBytes: 850 }, undefined, extra);
+  // Read each line up to its first HTML comment, where the section markers sit.
   const retained = markdown
-    .replace(/<!--[^>]*-->/g, '')
     .split('\n')
+    .map((line) => line.split('<!--')[0])
     .filter((line) => /^- `.* · .*|^_…and \d+ more section/.test(line));
   assert.ok(
     retained.some((line) => line.startsWith('- ')),
