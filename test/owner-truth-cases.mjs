@@ -14,6 +14,7 @@ const inp = (n, cls = 'opt', tag = 'input', text) => ({
 });
 const lab = (n, cls = 'opt-label', text = `Option ${n}`) => ({
   tag: 'label',
+  style: Object.fromEntries(['top', 'right', 'bottom', 'left'].map((side) => [`border-${side}-style`, 'none'])),
   cls,
   text,
   rect: [60, 20 + n * 40, 100, 20],

@@ -13,6 +13,7 @@ import {
 } from '../change-groups.js';
 import {
   SURFACE_SUBJECT,
+  visualPresentation,
   buildChangeSections,
   cssDetailLines,
   renderChangeSection,
@@ -173,7 +174,10 @@ export function groupBySignature(ctx: RenderCtx, prepared: PreparedSurface[]): C
 
   const signatures = prepared.map((p) => ({ surface: p.sd.surface, findings: p.findings, folded: p.folded }));
 
-  return groupByWidth(signatures).map((g) => {
+  return groupByWidth(
+    signatures,
+    ctx.layout === 'visual-first' ? (p) => visualPresentation(presentationMaps(ctx, p.surface), p.findings) : undefined,
+  ).map((g) => {
     const members = g.surfaces.map((s) => bySurface.get(s)!);
     const rep = members.reduce((best, p) => (isBetterRepresentative(score(p), score(best)) ? p : best));
 
@@ -347,7 +351,7 @@ function regionImages(stateOnly: boolean, resting: CropImages, states: Record<st
 }
 
 function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
-  const section = buildChangeSections(a.g.findings ?? findings, [a.mapA, a.mapB])[0];
+  const section = buildChangeSections(a.g.findings ?? findings, [a.mapA, a.mapB], true)[0];
   const rendered = renderChangeSection(a.ctx, {
     section,
     cropsAllowed: a.cropsAllowed,
@@ -356,7 +360,7 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     pngs: a.pngs,
     seq: a.seq,
     box: a.region,
-    details: a.changes(findings.filter((f) => f.kind === 'state' || !a.cg.rep.findings.includes(f))).details,
+    details: a.changes(findings.filter((f) => !a.cg.rep.findings.includes(f))).details,
     alsoInView: (windows) => foreignChangeCaption(a, windows),
   });
   return {
@@ -430,9 +434,15 @@ function renderRegion(a: RegionArgs) {
   return rendered;
 }
 
+function foldedInRegion(finding: Finding, group: Group): boolean {
+  return group.title
+    ? group.paths.includes(subjectPath(finding))
+    : group.paths.some((root) => isSameOrDescendant(finding.path, root));
+}
+
 function renderRoutedRegion(a: RegionArgs) {
   if (a.g.title && a.ctx.layout === 'visual-first') {
-    const findings = [...(a.g.findings ?? []), ...(a.cg.rep.folded ?? []).filter((f) => a.g.paths.includes(f.path))];
+    const findings = [...(a.g.findings ?? []), ...(a.cg.rep.folded ?? []).filter((f) => foldedInRegion(f, a.g))];
     return renderTitledRegion(a, findings);
   }
   return renderRegion(a);
@@ -512,7 +522,7 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   }
   let groups =
     ctx.layout === 'visual-first'
-      ? buildChangeSections(findings, [mapA, mapB]).map((section) => ({
+      ? buildChangeSections(findings, [mapA, mapB], true).map((section) => ({
           ...collapseGroups(
             section.paths.map((p) => ({
               paths: [p],
@@ -551,7 +561,7 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   });
   const regions = rendered.map((r) => r.regionJson);
   // Keep reflow ancestors in one capped table outside the crop budget.
-  const outside = folded.filter((f) => !groups.some((g) => g.paths.some((root) => isSameOrDescendant(f.path, root))));
+  const outside = folded.filter((f) => !groups.some((g) => foldedInRegion(f, g)));
 
   const outsideMd = outside.length
     ? ['', '### Folded size/position rows outside the crops', '', surfaceList, ...flat(changes(outside))]
@@ -601,7 +611,7 @@ export function sectionSummary(
   for (const cg of groups) {
     // A group with only folded size/position rows renders one block.
     const sections = cg.rep.findings.length
-      ? buildChangeSections(cg.rep.findings, presentationMaps(ctx, cg.rep.sd.surface))
+      ? buildChangeSections(cg.rep.findings, presentationMaps(ctx, cg.rep.sd.surface), ctx.layout === 'visual-first')
       : [];
     sectionCount += Math.max(1, sections.length);
     // A state layer captured on one side is a change to review, but not an element.
