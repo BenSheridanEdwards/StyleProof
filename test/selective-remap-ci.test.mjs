@@ -1239,7 +1239,8 @@ test('tryComputeAffectedVerdict: an unresolved virtual module gives the unresolv
     const headSha = commit();
     assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
       verdict: 'all',
-      reason: UNRESOLVED_REASON('src/Home.tsx', 'virtual:pwa-register'),
+      reason:
+        'src/Home.tsx imports virtual:pwa-register, a bundler virtual module the graph cannot resolve, so a page may reach a changed file through it unseen; a page that imports one re-captures every surface on every run',
     });
   });
 });
@@ -1247,7 +1248,14 @@ test('tryComputeAffectedVerdict: an unresolved virtual module gives the unresolv
 test('tryComputeAffectedVerdict: Node built-ins in the graph stay scoped (#1508)', () => {
   withCiRepo('styleproof-ci-core-module-', ({ graph, write, commit, surfaces, verdict }) => {
     graph([
-      { source: 'src/Home.tsx', dependencies: [{ resolved: 'fs', coreModule: true }] },
+      // Real graphs mark a built-in coreModule only; one that also says couldNotResolve is still a built-in.
+      {
+        source: 'src/Home.tsx',
+        dependencies: [
+          { resolved: 'fs', coreModule: true },
+          { resolved: 'worker_threads', coreModule: true, couldNotResolve: true },
+        ],
+      },
       { source: 'src/Dashboard.tsx' },
       { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
       { source: 'src/Price.tsx' },
