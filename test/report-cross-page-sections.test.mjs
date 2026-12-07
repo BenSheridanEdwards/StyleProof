@@ -359,3 +359,40 @@ test('merging never hides a button name or element path a page section shows', (
     rmTmp(fixture.root);
   }
 });
+
+test('the page with a before/after pair shows a merged section', () => {
+  // Screenshots exist only for pricing; home comes first in render order.
+  const png = solidPng(400, 300);
+  const page = (own, head) =>
+    makeMap({
+      elements: {
+        'body > button': {
+          tag: 'button',
+          cls: 'btn',
+          text: 'Save',
+          rect: [20, 20, 100, 30],
+          style: { color: head ? '#ff0000' : '#000000' },
+        },
+        [`body > ${own}`]: { tag: own, rect: [20, 100, 300, 40], style: { 'font-size': head ? '20px' : '16px' } },
+      },
+    });
+  const fixture = pairFixture({ surface: 'home@1280', before: page('h1', false), after: page('h1', true) });
+  writeCapture(fixture.beforeDir, 'pricing@1280', page('p', false), png);
+  writeCapture(fixture.afterDir, 'pricing@1280', page('p', true), png);
+  try {
+    const { md, json } = read(fixture);
+    const save = section(md, 'Save button');
+    assert.equal(headings(md).filter((h) => h === '### Save button').length, 1, md);
+    assert.match(save, /^_On home @ 1280 · pricing @ 1280_$/m, save);
+    assert.match(
+      save,
+      /<img src="crops\/pricing-1280-\d+-before\.png"[^>]*> \| <img src="crops\/pricing-1280-\d+-after\.png"/,
+      save,
+    );
+    const home = json.surfaces.find((s) => s.representative === 'home@1280');
+    const copy = home.regions.find((r) => r.paths[0] === 'body > button');
+    assert.equal(copy.shownIn.representative, 'pricing@1280');
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
