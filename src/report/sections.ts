@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
@@ -593,6 +594,22 @@ export function isRegularFile(file: string): boolean {
 }
 
 /**
+ * Replace `file`'s directory entry with `content`: written to a new temporary file in the same
+ * directory, then renamed over it, so nothing is written through an existing file (a hard link to
+ * another report file, say).
+ */
+export function replaceFile(file: string, content: string): void {
+  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
+  fs.writeFileSync(temp, content, { flag: 'wx' });
+  try {
+    fs.renameSync(temp, file);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/**
  * report.html for the report.md already on disk (gap 4). report.md and report.html share the
  * artifact budget, so they fold together or not at all. With a twin (`twin`, main's report.md),
  * the folded HTML is kept only when its budget cuts nothing. Otherwise, including when it throws,
@@ -613,8 +630,8 @@ export function artifactHtml(
     } catch {
       // The folded report.html could not fit its budget at all: main's pair decides.
     }
-    fs.writeFileSync(files.md, twin);
-    fs.rmSync(files.twin);
+    replaceFile(files.md, twin);
+    fs.unlinkSync(files.twin);
   }
   return render(twin ?? markdown).text;
 }
@@ -636,9 +653,10 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
 
   fs.writeFileSync(reportMdPath, markdown);
   fs.writeFileSync(reportJsonPath, serialized);
-  // A report with no twin removes a twin file an earlier report left; anything else is left alone.
-  if (twin !== undefined) fs.writeFileSync(twinPath, twin);
-  else if (isRegularFile(twinPath)) fs.rmSync(twinPath);
+  // The twin replaces the entry (never written through it); a report with no twin unlinks a stale
+  // twin file an earlier report left, and leaves anything else with its name alone.
+  if (twin !== undefined) replaceFile(twinPath, twin);
+  else if (isRegularFile(twinPath)) fs.unlinkSync(twinPath);
 
   if (!a.deferHtml) {
     const render = (text: string) => {

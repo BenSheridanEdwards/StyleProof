@@ -847,10 +847,15 @@ runs:
           "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}' \
           >> styleproof-report/report.md
         # A report folded across pages keeps its unfolded twin in step for the HTML and comment fallbacks.
+        # It is rewritten through a new file renamed over it, never appended through its entry.
         if [ -f styleproof-report/report.unfolded.md ] && [ ! -L styleproof-report/report.unfolded.md ]; then
-          printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \
-            "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}' \
-            >> styleproof-report/report.unfolded.md
+          twin_tmp="$(mktemp styleproof-report/.report.unfolded.md.XXXXXX)"
+          {
+            cat styleproof-report/report.unfolded.md
+            printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \
+              "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}'
+          } > "$twin_tmp"
+          mv -f "$twin_tmp" styleproof-report/report.unfolded.md
         fi
 
     # overwrite: artifact names are immutable per run, so re-running this job in

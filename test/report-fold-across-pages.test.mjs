@@ -1337,3 +1337,21 @@ test("when report.html cannot render, report.md and report.json on disk are main
     rmTmp(root);
   }
 });
+
+test('a report.unfolded.md hard-linked to report.json is replaced, never written through', () => {
+  const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-hard-link-'));
+  try {
+    const outDir = path.join(root, 'out');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'report.json'), '{}\n');
+    fs.linkSync(path.join(outDir, 'report.json'), path.join(outDir, 'report.unfolded.md'));
+    report({ ...writeFoldReferenceCaptures(root), outDir, layout: 'visual-first' });
+    const json = fs.readFileSync(path.join(outDir, 'report.json'));
+    assert.ok(json.equals(reference('report.json')), "report.json is main's");
+    JSON.parse(json.toString());
+    assert.ok(fs.readFileSync(path.join(outDir, 'report.unfolded.md')).equals(reference('report.md')));
+  } finally {
+    rmTmp(root);
+  }
+});
