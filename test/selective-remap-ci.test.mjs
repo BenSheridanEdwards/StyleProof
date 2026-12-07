@@ -12,6 +12,7 @@ import {
   resolveSelectiveRemapOptIn,
   scopedBaseAuthoringKeys,
   selectiveCaptureEnv,
+  headCaptureEnv,
   surfaceKeyFromArtifactName,
   surfaceMatchesOnlySet,
   tryComputeAffectedVerdict,
@@ -420,6 +421,26 @@ test('selectiveCaptureEnv: full mode yields no capture env overrides', () => {
     selectiveCaptureEnv({ mode: 'full', optIn: false, recapture: ALL, reuse: [], reason: 'opt-in off' }, '/tmp/base'),
     {},
   );
+});
+
+test('headCaptureEnv: a full plan drops a capture filter inherited from the caller', () => {
+  const inherited = { PATH: '/bin', STYLEPROOF_ONLY_SURFACES: 'home', STYLEPROOF_REUSE_FROM: '/old/base' };
+  const env = headCaptureEnv(
+    inherited,
+    { mode: 'full', optIn: true, recapture: ALL, reuse: [], reason: 'a CSS Module changed' },
+    '/maps/base',
+  );
+  assert.deepEqual(env, { PATH: '/bin' });
+  assert.equal(inherited.STYLEPROOF_ONLY_SURFACES, 'home', 'the caller env is not mutated');
+});
+
+test('headCaptureEnv: a selective plan replaces an inherited capture filter', () => {
+  const env = headCaptureEnv(
+    { PATH: '/bin', STYLEPROOF_ONLY_SURFACES: 'home', STYLEPROOF_REUSE_FROM: '/old/base' },
+    { mode: 'selective', optIn: true, recapture: ['dashboard'], reuse: ['home', 'pricing'], reason: '' },
+    '/maps/base',
+  );
+  assert.deepEqual(env, { PATH: '/bin', STYLEPROOF_ONLY_SURFACES: 'dashboard', STYLEPROOF_REUSE_FROM: '/maps/base' });
 });
 
 test('selectiveCaptureEnv: selective mode sets ONLY_SURFACES and REUSE_FROM', () => {

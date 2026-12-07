@@ -175,6 +175,11 @@ function buildReverseGraph(
   return rev;
 }
 
+/** An iterator (it has `next`) can be read only once; arrays and sets can be read again. */
+function isOneShot(iterable: Iterable<string>): boolean {
+  return typeof (iterable as Partial<Iterator<string>>).next === 'function';
+}
+
 /**
  * The declared surfaces a change could have altered, or `'all'`. Any surface not
  * in the returned set is provably unaffected and may reuse its committed base map.
@@ -182,10 +187,12 @@ function buildReverseGraph(
 export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces {
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
-  // Read the change list first and once: it may be a one-shot iterable, the very iterator
-  // passed as `files`, or a lazy view of it. A changed CSS Module then always reaches step 1.
-  const changedFiles = [...input.changedFiles];
-  const files = input.files === input.changedFiles ? changedFiles : [...input.files];
+  // Read `files` first and in full: the dependency scan needs every file. `changedFiles` may be
+  // the same iterator (reuse the list) or a one-shot view that reading `files` drained; an empty
+  // change list from a one-shot iterator cannot be trusted, so fail closed.
+  const files = [...input.files];
+  const changedFiles = input.changedFiles === input.files ? files : [...input.changedFiles];
+  if (changedFiles.length === 0 && isOneShot(input.changedFiles)) return 'all';
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
   for (const orig of [...files, ...changedFiles]) {

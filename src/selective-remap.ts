@@ -280,6 +280,22 @@ export function selectiveCaptureEnv(plan: SelectiveRemapPlan, baseMapsDir: strin
   };
 }
 
+/**
+ * The head capture's environment: the caller's, minus any capture filter it set, plus the plan's.
+ * A full plan must not inherit `STYLEPROOF_ONLY_SURFACES` or `STYLEPROOF_REUSE_FROM`, or the
+ * capture would skip surfaces the plan re-captures and reuse their stale base maps.
+ */
+export function headCaptureEnv(
+  inherited: Record<string, string | undefined>,
+  plan: SelectiveRemapPlan,
+  baseMapsDir: string,
+): Record<string, string | undefined> {
+  const env = { ...inherited };
+  delete env.STYLEPROOF_ONLY_SURFACES;
+  delete env.STYLEPROOF_REUSE_FROM;
+  return Object.assign(env, selectiveCaptureEnv(plan, baseMapsDir));
+}
+
 export type AffectedVerdictAttempt = {
   surfaces: Record<string, string>;
   verdict: AffectedSurfaces | null;

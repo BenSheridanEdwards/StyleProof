@@ -212,6 +212,14 @@ test('a lazy view of files passed as changedFiles still re-captures every surfac
   const changedFiles = shared.filter((p) => p === 'src/components/PriceTable.module.css');
   assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles }), 'all');
 });
+test('a lazy view of files as changedFiles keeps every file for the dynamic-import scan', () => {
+  const f = fixture();
+  f.readFile = (p) =>
+    p === 'src/pages/Dashboard.tsx' ? 'const which=pick;\nconst D=lazy(()=>import(which));' : fixture().readFile(p);
+  const shared = f.files.values();
+  const changedFiles = shared.filter((p) => p === 'src/widgets/Isolated.tsx');
+  assert.equal(affectedSurfaces({ ...f, files: shared, changedFiles }), 'all');
+});
 test('a .module.ts code file stays selective (it is not a CSS Module)', () => {
   assert.equal(
     classifyStyleChange('src/components/Card.module.ts', () => 'export const x = 1;'),

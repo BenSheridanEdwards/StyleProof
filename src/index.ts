@@ -72,6 +72,7 @@ export {
   parseOnlySurfacesEnv,
   resolveSelectiveRemapOptIn,
   selectiveCaptureEnv,
+  headCaptureEnv,
   surfaceKeyFromArtifactName,
   surfaceKeysInMapDir,
   surfaceMatchesOnlySet,

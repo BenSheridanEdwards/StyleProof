@@ -49,7 +49,7 @@ import {
   formatSelectiveRemapPlan,
   resolveSelectiveRemapOptIn,
   scopedBaseAuthoringKeys,
-  selectiveCaptureEnv,
+  headCaptureEnv,
   surfaceKeysInMapDir,
   tryComputeAffectedVerdict,
 } from '../dist/selective-remap.js';
@@ -777,14 +777,14 @@ try {
     const loadedForSelective = await loadStyleProofConfigWithLocationAsync(consumerCwd);
     const selectivePlan = planHeadSelectiveRemap(path.join(root, 'base'), consumerCwd, loadedForSelective);
     log(formatSelectiveRemapPlan(selectivePlan));
-    const selectiveEnv = selectiveCaptureEnv(selectivePlan, path.join(root, 'base'));
+    const headEnv = headCaptureEnv(env, selectivePlan, path.join(root, 'base'));
     const status = await withOverlay(consumerCwd, spec, 'head capture', (dirtyAllow) =>
       captureMap(
         NAME,
         ['--spec', spec, '--dir', 'head', '--base-dir', root, '--sha', head, uploadFlag, ...dirtyAllow],
         {
           cwd: consumerCwd,
-          env: { ...env, ...replay, ...selectiveEnv, STYLEPROOF_BASE_MAPS: path.join(root, 'base') },
+          env: { ...headEnv, ...replay, STYLEPROOF_BASE_MAPS: path.join(root, 'base') },
         },
       ),
     );
