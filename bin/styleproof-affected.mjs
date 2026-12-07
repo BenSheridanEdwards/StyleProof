@@ -12,6 +12,7 @@ import {
   unboundedStyleChange,
   describeUnboundedStyleChange,
   explainAffectedSurfaces,
+  explainedAffectedSurfaces,
   logSafeName,
 } from '../dist/affected-surfaces.js';
 import {
@@ -241,7 +242,9 @@ if (changedFiles.length === 0) {
   }
 }
 
-const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+const { result, reason: wrapperReason } = incomplete
+  ? { result: 'all' }
+  : explainedAffectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
 // Otherwise name a changed file the graph does not list, when the planner gives 'all' only because it
 // cannot place such files. The planner places dependency targets too, so a target counts as listed.
@@ -257,6 +260,7 @@ const unlisted =
 const reason =
   incomplete ||
   (culprit && describeUnboundedStyleChange(culprit)) ||
+  wrapperReason ||
   (unlisted && `${logSafeName(unlisted)} is not in the dependency graph`);
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {

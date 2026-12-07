@@ -1276,8 +1276,15 @@ test('styleproof-affected: every state sharing an entry is recaptured for entry 
 /**
  * #1516: a Next app with Cart and Products pages, committed twice. `modules` is the head's graph, committed
  * with the base so only the source edit changes. `edit` makes the head commit; the verdict is returned.
+ * `surfaces` replaces the default Cart and Products surfaces map.
  */
-function nextAppVerdict({ files, modules, setup = () => {}, edit }) {
+function nextAppVerdict({
+  files,
+  modules,
+  setup = () => {},
+  edit,
+  surfaces = { cart: 'pages/cart.page.tsx', products: 'pages/products.page.tsx' },
+}) {
   const repo = mkTmp('styleproof-affected-next-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   const write = (name, content) => {
@@ -1287,10 +1294,7 @@ function nextAppVerdict({ files, modules, setup = () => {}, edit }) {
   try {
     for (const [name, content] of Object.entries(files)) write(name, content);
     setup({ repo });
-    write(
-      'styleproof.surfaces.json',
-      JSON.stringify({ cart: 'pages/cart.page.tsx', products: 'pages/products.page.tsx' }),
-    );
+    write('styleproof.surfaces.json', JSON.stringify(surfaces));
     write('dc.json', JSON.stringify({ modules }));
     git('init', '-q', '-b', 'main');
     git('config', 'user.email', 'a@b.c');
@@ -1407,4 +1411,66 @@ test('styleproof-affected: a page-imported styles/layout.css.ts stays scoped (#1
   });
   assert.equal(res.status, 0, res.stderr);
   assert.deepEqual([res.recapture, res.reuse], [['cart'], ['products']]);
+});
+
+// #1518: plain Next names, with a `preview` surface on `pages/_app.tsx` itself. Nav renders around Cart
+// and Products through `_app`, so a Nav edit must not let them reuse their maps.
+const PREVIEW_APP = {
+  'pages/_app.tsx': "import { Nav } from '../components/Nav';\n",
+  'pages/cart.tsx': "import { Badge } from '../components/Badge';\n",
+  'pages/products.tsx': '',
+  'components/Nav.tsx': 'export const Nav = 1;\n',
+  'components/Badge.tsx': 'export const Badge = 1;\n',
+};
+const PREVIEW_GRAPH = [
+  { source: 'pages/_app.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+  { source: 'pages/cart.tsx', dependencies: [{ resolved: 'components/Badge.tsx' }] },
+  { source: 'pages/products.tsx', dependencies: [] },
+  { source: 'components/Nav.tsx', dependencies: [] },
+  { source: 'components/Badge.tsx', dependencies: [] },
+];
+const PREVIEW_SURFACES = { preview: 'pages/_app.tsx', cart: 'pages/cart.tsx', products: 'pages/products.tsx' };
+
+test('styleproof-affected: a Nav edit under pages/_app.tsx re-captures all when _app is a surface (#1518)', () => {
+  const res = nextAppVerdict({ files: PREVIEW_APP, modules: PREVIEW_GRAPH, surfaces: PREVIEW_SURFACES, edit: editNav });
+  assert.equal(res.status, 3, res.stderr);
+  assert.deepEqual([res.recapture, res.reuse], [['cart', 'preview', 'products'], []]);
+  assert.equal(
+    res.reason,
+    'components/Nav.tsx reaches pages/_app.tsx, a conventional wrapper and the entry of surface preview, which can render around every page without a page importing it, so every surface is re-captured',
+  );
+});
+
+test('styleproof-affected: an edit only Cart imports stays scoped beside an _app surface (#1518)', () => {
+  const res = nextAppVerdict({
+    files: PREVIEW_APP,
+    modules: PREVIEW_GRAPH,
+    surfaces: PREVIEW_SURFACES,
+    edit: ({ write }) => write('components/Badge.tsx', 'export const Badge = 2;\n'),
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual([res.recapture, res.reuse], [['cart'], ['preview', 'products']]);
+});
+
+test('styleproof-affected: an SPA with src/App.tsx as a surface re-captures all for a Nav edit App imports (#1518)', () => {
+  const res = nextAppVerdict({
+    files: {
+      'src/App.tsx': "import { Nav } from './Nav';\nimport './pages/Cart';\n",
+      'src/Nav.tsx': 'export const Nav = 1;\n',
+      'src/pages/Cart.tsx': '',
+    },
+    modules: [
+      { source: 'src/App.tsx', dependencies: [{ resolved: 'src/Nav.tsx' }, { resolved: 'src/pages/Cart.tsx' }] },
+      { source: 'src/Nav.tsx', dependencies: [] },
+      { source: 'src/pages/Cart.tsx', dependencies: [] },
+    ],
+    surfaces: { home: 'src/App.tsx', cart: 'src/pages/Cart.tsx' },
+    edit: ({ write }) => write('src/Nav.tsx', 'export const Nav = 2;\n'),
+  });
+  assert.equal(res.status, 3, res.stderr);
+  assert.deepEqual(res.reuse, []);
+  assert.match(
+    res.reason,
+    /^src\/Nav\.tsx reaches src\/App\.tsx, a conventional wrapper and the entry of surface home,/,
+  );
 });

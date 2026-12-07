@@ -8,6 +8,7 @@ import {
   classifyStyleChange,
   describeUnboundedStyleChange,
   explainAffectedSurfaces,
+  explainedAffectedSurfaces,
   isCssModule,
 } from '../dist/affected-surfaces.js';
 
@@ -507,6 +508,98 @@ test('a layout.css.ts inside app/ counts as a Next wrapper: a change to it re-ca
   // The documented cost of recognising wrappers without reading the Next config.
   const f = withPricingStyles('src/app/layout.css.ts');
   assert.equal(affectedSurfaces({ ...f, changedFiles: ['src/app/layout.css.ts'] }), 'all');
+});
+// #1518: a wrapper that is itself a surface entry still renders around every other page. A Next app
+// with plain names: a `preview` surface on `pages/_app.tsx`, which imports Nav, plus Cart and
+// Products pages. Cart alone imports Badge and the vanilla-extract `styles/layout.css.ts`.
+const nextWithPreview = () => {
+  const sources = {
+    'pages/_app.tsx': "import {Nav} from '../components/Nav';",
+    'pages/cart.tsx': "import {Badge} from '../components/Badge';\nimport {root} from '../styles/layout.css';",
+    'pages/products.tsx': '',
+    'components/Nav.tsx': 'export function Nav(){return null}',
+    'components/Badge.tsx': 'export function Badge(){return null}',
+    'styles/layout.css.ts': "import {style} from '@vanilla-extract/css';\nexport const root=style({padding:8});",
+  };
+  return {
+    surfaces: { preview: 'pages/_app.tsx', cart: 'pages/cart.tsx', products: 'pages/products.tsx' },
+    graph: [
+      { from: 'pages/_app.tsx', to: 'components/Nav.tsx' },
+      { from: 'pages/cart.tsx', to: 'components/Badge.tsx' },
+      { from: 'pages/cart.tsx', to: 'styles/layout.css.ts' },
+    ],
+    files: Object.keys(sources),
+    readFile: (p) => sources[p],
+  };
+};
+test('a change reaching pages/_app.tsx re-captures all, also when _app is a surface entry (#1518)', () => {
+  const f = nextWithPreview();
+  assert.equal(affectedSurfaces({ ...f, changedFiles: ['components/Nav.tsx'] }), 'all');
+  assert.equal(affectedSurfaces({ ...f, changedFiles: ['pages/_app.tsx'] }), 'all');
+  assert.deepEqual(explainedAffectedSurfaces({ ...f, changedFiles: ['components/Nav.tsx'] }), {
+    result: 'all',
+    reason:
+      'components/Nav.tsx reaches pages/_app.tsx, a conventional wrapper and the entry of surface preview, which can render around every page without a page importing it, so every surface is re-captured',
+  });
+  assert.deepEqual(explainedAffectedSurfaces({ ...f, changedFiles: ['pages/_app.tsx'] }), {
+    result: 'all',
+    reason:
+      'pages/_app.tsx is a conventional wrapper and the entry of surface preview, which can render around every page without a page importing it, so every surface is re-captured',
+  });
+});
+test('a direct edit to an unimported pages/_app.tsx names the wrapper in its reason (#1518)', () => {
+  // Next loads `_app` by convention, so no source file imports it and it is not a surface entry.
+  const f = nextWithPreview();
+  f.surfaces = { cart: 'pages/cart.tsx', products: 'pages/products.tsx' };
+  assert.deepEqual(explainedAffectedSurfaces({ ...f, changedFiles: ['pages/_app.tsx'] }), {
+    result: 'all',
+    reason:
+      'pages/_app.tsx is a conventional wrapper, which can render around every page without a page importing it, so every surface is re-captured',
+  });
+});
+test('a change reaching only an ordinary page entry stays scoped beside an _app surface (#1518)', () => {
+  const f = nextWithPreview();
+  assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['components/Badge.tsx'] })), ['cart']);
+  assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['pages/products.tsx'] })), ['products']);
+  assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['styles/layout.css.ts'] })), ['cart']);
+});
+test('a renamed-away pages/_app.tsx that was a surface entry re-captures all (#1515, #1518)', () => {
+  // The head: `_app` became a Frame that only Products imports, and the preview surface is dropped.
+  const f = nextWithPreview();
+  const readFile = f.readFile;
+  f.readFile = (p) => (p === 'pages/_app.tsx' ? undefined : p === 'components/Frame.tsx' ? '' : readFile(p));
+  f.files = [...f.files.filter((p) => p !== 'pages/_app.tsx'), 'components/Frame.tsx'];
+  f.graph = [
+    ...f.graph.filter((e) => e.from !== 'pages/_app.tsx'),
+    { from: 'pages/products.tsx', to: 'components/Frame.tsx' },
+    { from: 'components/Frame.tsx', to: 'components/Nav.tsx' },
+  ];
+  const changed = changedPathsFromNameStatus('R090\0pages/_app.tsx\0components/Frame.tsx\0');
+  assert.deepEqual(changed, ['pages/_app.tsx', 'components/Frame.tsx']);
+  // Cart lost the wrapper without importing anything that changed.
+  assert.equal(
+    affectedSurfaces({
+      ...f,
+      surfaces: { cart: 'pages/cart.tsx', products: 'pages/products.tsx' },
+      changedFiles: changed,
+    }),
+    'all',
+  );
+  // With the stale preview surface still declared, the verdict is all too.
+  assert.equal(affectedSurfaces({ ...f, changedFiles: changed }), 'all');
+});
+test('an SPA whose surface entry is src/App.tsx re-captures all for a change reaching App (#1518)', () => {
+  // The cost the reference states: App wraps every route, so any change reaching App reaches them all.
+  const f = withLayout('src/App.tsx');
+  f.surfaces = { ...f.surfaces, app: 'src/App.tsx' };
+  assert.equal(affectedSurfaces({ ...f, changedFiles: ['src/components/Nav.tsx'] }), 'all');
+  assert.equal(affectedSurfaces({ ...f, changedFiles: ['src/App.tsx'] }), 'all');
+  assert.match(
+    explainedAffectedSurfaces({ ...f, changedFiles: ['src/components/Nav.tsx'] }).reason,
+    /^src\/components\/Nav\.tsx reaches src\/App\.tsx, a conventional wrapper and the entry of surface app,/,
+  );
+  // A page-only change still stops at its page: App's surface re-captures because App imports the page.
+  assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['src/widgets/Isolated.tsx'] })), ['app', 'pricing']);
 });
 test('a changed file the graph cannot place → full re-capture (fail closed)', () => {
   assert.equal(run(['src/lib/orphan.ts']), 'all');

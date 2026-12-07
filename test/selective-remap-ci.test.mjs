@@ -1436,3 +1436,24 @@ test('tryComputeAffectedVerdict: pages/_app.page.tsx renamed away re-captures al
     assert.deepEqual(run(baseSha, commit()).verdict, 'all');
   });
 });
+
+test('tryComputeAffectedVerdict: a Nav edit under pages/_app.tsx re-captures all when _app is a surface (#1518)', () => {
+  withCiRepo('styleproof-ci-app-surface-', ({ write, graph, commit, verdict }) => {
+    write('pages/_app.tsx', "import { Nav } from '../components/Nav';\n");
+    write('pages/cart.tsx', '');
+    write('components/Nav.tsx', 'export const Nav = 1;\n');
+    graph([
+      { source: 'pages/_app.tsx', dependencies: [{ resolved: 'components/Nav.tsx' }] },
+      { source: 'pages/cart.tsx' },
+      { source: 'components/Nav.tsx' },
+    ]);
+    const baseSha = commit();
+    write('components/Nav.tsx', 'export const Nav = 2;\n');
+    const affected = { graph: 'graph.json', surfaces: { preview: 'pages/_app.tsx', cart: 'pages/cart.tsx' } };
+    assert.deepEqual(verdict({ baseSha, headSha: commit(), affected }), {
+      verdict: 'all',
+      reason:
+        'components/Nav.tsx reaches pages/_app.tsx, a conventional wrapper and the entry of surface preview, which can render around every page without a page importing it, so every surface is re-captured',
+    });
+  });
+});
