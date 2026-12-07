@@ -118,25 +118,25 @@ breaks. Ordered by what a user meets first.
 - Merge order for the report pull requests that touch the same renderer code (after #1442, merged):
   `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
-- Blocking 10.0.0 (label `blocks-10.0.0`):
-  [#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446) (`styleproof-affected --base` lists
-  committed changes but reads working-tree contents; [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484)), [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487) (an untracked surfaces map,
-  such as one generated in CI, can point a reused key at a different page), [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492) (a surfaces
-  map an executable config imports from another file can change unseen) and [#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)
-  (a capture root outside Git's reported worktree skips path rebasing). Each can make selective remap
-  reuse a stale map. Decision (Chief of Staff, 7 Dec, as for #1430: over-capture is the only acceptable
-  cost): #1484 changes shape to one strict rule. Selective remap runs only when everything it reads is
-  tracked, inside the capture root, not reached through a symlink and not produced by an executable
-  config; anything else captures every surface and says why in one line. The remaining remap blockers
-  close against that rule where it covers them. Next, a follow-up pull request applies the rule to the
-  library entry point `styleproof-ci` uses, closing #1485, #1491 and #1492. Decision (Chief of Staff, 7 Dec):
-  `affected.surfaces` may also be a path to a JSON file, resolved from the config's folder as
-  `affected.graph` is. Selective remap in CI runs only when that file is tracked, unchanged, inside the
-  root and not a symlink, and the config file is unchanged; an inline map in a config that runs code
-  (`.ts`, `.mjs`, `.js`) gives `all` with a reason that names the fix. This is a
-  10.0.0 behaviour change: the follow-up must document it in `docs/REFERENCE.md` and `CHANGELOG.md`. It also covers the alias cases added to #1491 and
+- Blocking 10.0.0 (label `blocks-10.0.0`): [#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)
+  (a capture root outside Git's reported worktree skips path rebasing),
+  [#1491](https://github.com/BenSheridanEdwards/StyleProof/issues/1491) (a file read through a symlink and by
+  its own path re-captures only one importer), [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492)
+  (a surfaces map an executable config imports from another file can change unseen) and
   [#1494](https://github.com/BenSheridanEdwards/StyleProof/issues/1494) (a config path through `link/..` is
-  resolved lexically).
+  resolved lexically). Each can make selective remap reuse a stale map. #1484 fixed them for
+  `styleproof-affected` with one strict rule (Chief of Staff's decision, as for #1430: over-capture is the
+  only acceptable cost): selective remap runs only when everything it reads is tracked, inside the capture
+  root, not reached through a symlink and not produced by an executable config; anything else captures
+  every surface and says why in one line. Next, branch `fix/selective-remap-strict-ci` (local only, not on
+  GitHub yet) applies the rule to the library entry point `styleproof-ci` uses and closes all four.
+  Decision (Chief of Staff, 7 Dec): `affected.surfaces` may also be a path to a JSON file, resolved from
+  the config's folder as `affected.graph` is. Selective remap in CI runs only when that file is tracked,
+  unchanged, inside the root and not a symlink, and the config file is unchanged; an inline map in a
+  config that runs code (`.ts`, `.mjs`, `.js`) gives `all` with a reason that names the fix. This is a
+  10.0.0 behaviour change: the follow-up must document it in `docs/REFERENCE.md` and `CHANGELOG.md`. If two
+  review rounds on it still find symlink cases, any symlink reachable from a graph path gives `all`, with
+  no exemptions.
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
@@ -166,10 +166,9 @@ breaks. Ordered by what a user meets first.
   resting change that a state override hides).
 - Selective remap follow-ups found by the independent reviews of #1484 and #1486, reproduced on main, not
   blocking: `styleproof-affected --base` can miss a change hidden by `assume-unchanged` or `skip-worktree`
-  ([#1476](https://github.com/BenSheridanEdwards/StyleProof/issues/1476)), an ignored file the capture serves ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), an unreadable directory ([#1478](https://github.com/BenSheridanEdwards/StyleProof/issues/1478)), a Git
-  clean filter ([#1482](https://github.com/BenSheridanEdwards/StyleProof/issues/1482)) or a new untracked asset a page fetches ([#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488)); with no merge base it gives
-  a usage error, not `all` ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)); and a file imported both through a symlink and by its own path
-  re-captures only one importer ([#1491](https://github.com/BenSheridanEdwards/StyleProof/issues/1491)).
+  ([#1476](https://github.com/BenSheridanEdwards/StyleProof/issues/1476)), an ignored file the capture serves ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), an unreadable directory ([#1478](https://github.com/BenSheridanEdwards/StyleProof/issues/1478)) or a Git
+  clean filter ([#1482](https://github.com/BenSheridanEdwards/StyleProof/issues/1482)); with no merge base it gives a usage error, not `all`
+  ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)).
 - [#1490](https://github.com/BenSheridanEdwards/StyleProof/issues/1490): a text-only PR comment keeps each crop's "Also in view" caption without its state (from the
   #1442 review; reproduces on main, not blocking).
 
@@ -178,6 +177,13 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484):
+  `styleproof-affected --base` gives a scoped verdict only when everything it reads can be compared with
+  the base, else re-captures every surface with a reason
+  ([#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446),
+  [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487),
+  [#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488); main a0d5504fc).
 
 - 2026-12-07: merged [pull request #1493](https://github.com/BenSheridanEdwards/StyleProof/pull/1493): the
   Action's job summary step falls back instead of failing the run when its rewrite fails
