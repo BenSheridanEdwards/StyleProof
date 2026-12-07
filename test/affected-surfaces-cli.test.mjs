@@ -382,6 +382,657 @@ test('styleproof-affected: --base keeps a code-only rename selective and names t
   }
 });
 
+// #1446: a --base verdict is trusted only when everything it reads is committed, inside --root,
+// read under its own name and declared in plain data. Anything else re-captures every surface.
+function withBaseRepo(prefix, fn) {
+  const repo = mkTmp(prefix);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    git('commit', '-q', '--allow-empty', '-m', 'head');
+    const verdict = (args = ['--surfaces', 'surfaces.json'], env = {}) => {
+      const res = spawnSync(
+        process.execPath,
+        [AFFECTED, '--graph', 'graph.depcruise.json', ...args, '--base', 'main~1', '--json'],
+        { cwd: repo, encoding: 'utf8', env: { ...process.env, ...env } },
+      );
+      return { status: res.status, stderr: res.stderr, ...JSON.parse(res.stdout || '{}') };
+    };
+    fn({ repo, git, verdict });
+  } finally {
+    rmTmp(repo);
+  }
+}
+
+/** Add `from → to` edges to the fixture graph and write it back. */
+function addEdges(repo, edges, file = 'graph.depcruise.json') {
+  const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+  for (const [from, to] of edges) {
+    let mod = graph.modules.find((m) => m.source === from);
+    if (!mod) graph.modules.push((mod = { source: from, dependencies: [] }));
+    mod.dependencies.push({ resolved: to, dynamic: false });
+    if (!graph.modules.some((m) => m.source === to)) graph.modules.push({ source: to, dependencies: [] });
+  }
+  fs.writeFileSync(path.join(repo, file), JSON.stringify(graph));
+}
+
+const GLOBAL_HERO = [
+  "import { createGlobalStyle } from 'styled-components';",
+  "import styles from './Hero.module.css';",
+  '',
+  'export const Global = createGlobalStyle`body { margin: 0 }`;',
+  '',
+  'export function Hero() {',
+  '  return <section className={styles.hero}>hero</section>;',
+  '}',
+  '',
+].join('\n');
+
+const UNCOMMITTED = 'so a capture would read files this comparison does not list';
+
+test('styleproof-affected: --base re-captures all when a global style edit is not committed yet', () => {
+  withBaseRepo('styleproof-affected-uncommitted-', ({ repo, verdict }) => {
+    fs.writeFileSync(path.join(repo, 'src/components/Hero.tsx'), GLOBAL_HERO);
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.reuse, []);
+    assert.equal(res.reason, `src/components/Hero.tsx has uncommitted changes, ${UNCOMMITTED}`);
+  });
+});
+
+test('styleproof-affected: --base re-captures all when any file is untracked', () => {
+  withBaseRepo('styleproof-affected-untracked-', ({ repo, verdict }) => {
+    // A new asset a page fetches at run time is not in the graph, so any untracked file counts.
+    fs.mkdirSync(path.join(repo, 'public'));
+    fs.writeFileSync(path.join(repo, 'public/theme.json'), '{"brand":"purple"}\n');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, `public/theme.json is not tracked, ${UNCOMMITTED}`);
+  });
+});
+
+test('styleproof-affected: --base re-captures all when a file is only removed from the index', () => {
+  withBaseRepo('styleproof-affected-uncached-', ({ git, verdict }) => {
+    git('rm', '-q', '--cached', 'src/components/Chart.tsx');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, `src/components/Chart.tsx has uncommitted changes, ${UNCOMMITTED}`);
+  });
+});
+
+test('styleproof-affected: --base re-captures all when a submodule has an uncommitted edit', () => {
+  withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
+    const sub = mkTmp('styleproof-affected-submodule-src-');
+    try {
+      const subGit = (...args) => execFileSync('git', args, { cwd: sub, stdio: 'pipe' });
+      subGit('init', '-q', '-b', 'main');
+      subGit('config', 'user.email', 'a@b.c');
+      subGit('config', 'user.name', 'test');
+      fs.writeFileSync(path.join(sub, 'theme.css'), 'body { color: black; }\n');
+      subGit('add', '-A');
+      subGit('commit', '-q', '-m', 'theme');
+      git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'theme');
+      git('config', 'submodule.theme.ignore', 'dirty');
+      git('commit', '-q', '-m', 'add theme');
+      git('commit', '-q', '--allow-empty', '-m', 'head');
+      fs.writeFileSync(path.join(repo, 'theme/theme.css'), 'body { color: red; }\n');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(res.reason, `theme has uncommitted changes, ${UNCOMMITTED}`);
+    } finally {
+      rmTmp(sub);
+    }
+  });
+});
+
+// The documented recipe: a regenerated, untracked graph and the JSON verdict redirected to a file
+// inside the repository, which the shell creates before the command starts.
+function recipe(repo) {
+  fs.copyFileSync(path.join(repo, 'graph.depcruise.json'), path.join(repo, 'dc.json'));
+  const out = fs.openSync(path.join(repo, 'verdict.json'), 'w');
+  try {
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8', stdio: ['ignore', out, 'pipe'] },
+    );
+    return {
+      status: res.status,
+      stderr: res.stderr,
+      ...JSON.parse(fs.readFileSync(path.join(repo, 'verdict.json'), 'utf8') || '{}'),
+    };
+  } finally {
+    fs.closeSync(out);
+    fs.rmSync(path.join(repo, 'dc.json'));
+    fs.rmSync(path.join(repo, 'verdict.json'));
+  }
+}
+
+test('styleproof-affected: the documented recipe stays scoped with its graph and verdict in the repository', () => {
+  withBaseRepo('styleproof-affected-recipe-', ({ repo, git }) => {
+    const clean = recipe(repo);
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.deepEqual(clean.changed, []);
+    assert.deepEqual(clean.recapture, []);
+
+    fs.appendFileSync(path.join(repo, 'src/components/Chart.tsx'), '\nexport const tick = 1;\n');
+    git('commit', '-q', '-am', 'chart');
+    const res = recipe(repo);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(res.changed, ['src/components/Chart.tsx']);
+    assert.deepEqual(res.recapture, ['dashboard']);
+  });
+});
+
+test('styleproof-affected: a tracked graph regenerated before the run stays scoped, also outside --root', () => {
+  withBaseRepo('styleproof-affected-graph-regenerated-', ({ repo, git }) => {
+    // The repository tracks an older graph at its top; the package is app/.
+    const app = path.join(repo, 'app');
+    fs.mkdirSync(app);
+    for (const entry of ['src', 'surfaces.json']) fs.renameSync(path.join(repo, entry), path.join(app, entry));
+    fs.writeFileSync(path.join(repo, 'graph.json'), '{"modules":[]}\n');
+    fs.rmSync(path.join(repo, 'graph.depcruise.json'));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    fs.copyFileSync(path.join(FIXTURE, 'graph.depcruise.json'), path.join(repo, 'graph.json'));
+    const res = run(['--graph', '../graph.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'], app);
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).changed, []);
+  });
+});
+
+test('styleproof-affected: a regenerated graph that a page reads is an uncommitted change', () => {
+  withBaseRepo('styleproof-affected-graph-input-', ({ repo, git, verdict }) => {
+    addEdges(repo, [['src/pages/Home.tsx', 'graph.depcruise.json']]);
+    git('commit', '-q', '-am', 'home reads the graph');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    fs.appendFileSync(path.join(repo, 'graph.depcruise.json'), '\n');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, `graph.depcruise.json has uncommitted changes, ${UNCOMMITTED}`);
+  });
+});
+
+test('styleproof-affected: a file moved onto the --graph path is an uncommitted change', () => {
+  withBaseRepo('styleproof-affected-rename-onto-graph-', ({ repo, git }) => {
+    // Home reads src/data.json, whose bytes happen to be a valid graph; it is moved to dc.json.
+    addEdges(repo, [['src/pages/Home.tsx', 'src/data.json']], 'src/data.json');
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    git('mv', 'src/data.json', 'dc.json');
+    const res = run(['--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'], repo);
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(JSON.parse(res.stdout).reason, `src/data.json has uncommitted changes, ${UNCOMMITTED}`);
+  });
+});
+
+test('styleproof-affected: an untracked verdict file is allowed only when it is this run’s own output', () => {
+  withBaseRepo('styleproof-affected-own-output-', ({ repo, verdict }) => {
+    fs.writeFileSync(path.join(repo, 'verdict.json'), '{}\n');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, `verdict.json is not tracked, ${UNCOMMITTED}`);
+  });
+});
+
+test('styleproof-affected: a committed change outside --root re-captures all', () => {
+  withBaseRepo('styleproof-affected-outside-', ({ repo, git }) => {
+    const app = path.join(repo, 'app');
+    fs.mkdirSync(app);
+    for (const entry of ['src', 'surfaces.json', 'graph.depcruise.json'])
+      fs.renameSync(path.join(repo, entry), path.join(app, entry));
+    fs.writeFileSync(path.join(repo, 'NOTES.md'), 'notes\n');
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.appendFileSync(path.join(repo, 'NOTES.md'), 'more\n');
+    git('commit', '-q', '-am', 'notes');
+    const res = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      app,
+    );
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(JSON.parse(res.stdout).reason, 'NOTES.md changed outside --root, so the graph cannot place it');
+  });
+});
+
+test('styleproof-affected: --root outside the worktree Git reports re-captures all', () => {
+  withBaseRepo('styleproof-affected-root-outside-git-', ({ repo, verdict }) => {
+    fs.mkdirSync(path.join(repo, 'other'));
+    const res = verdict(['--surfaces', 'surfaces.json'], {
+      GIT_DIR: path.join(repo, '.git'),
+      GIT_WORK_TREE: path.join(repo, 'other'),
+    });
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, '--root is outside the Git worktree, so changed paths cannot be placed in it');
+  });
+});
+
+test('styleproof-affected: a committed symlink change re-captures all', { skip: process.platform === 'win32' }, () => {
+  withBaseRepo('styleproof-affected-symlink-', ({ repo, git, verdict }) => {
+    fs.symlinkSync('components', path.join(repo, 'src/parts'));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.rmSync(path.join(repo, 'src/parts'));
+    fs.symlinkSync('pages', path.join(repo, 'src/parts'));
+    git('commit', '-q', '-am', 'repoint');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'src/parts is a symlink that changed, so it may redirect what a page reads');
+  });
+});
+
+test(
+  'styleproof-affected: a file a page reads through a symlink re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-aliased-', ({ repo, git, verdict }) => {
+      // Dashboard imports viewer-data.json, a link to data.json, which Pricing imports by name.
+      fs.writeFileSync(path.join(repo, 'src/data.json'), '{"rows":1}\n');
+      fs.symlinkSync('data.json', path.join(repo, 'src/viewer-data.json'));
+      addEdges(repo, [
+        ['src/pages/Pricing.tsx', 'src/data.json'],
+        ['src/pages/Dashboard.tsx', 'src/viewer-data.json'],
+      ]);
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.writeFileSync(path.join(repo, 'src/data.json'), '{"rows":2}\n');
+      git('commit', '-q', '-am', 'more rows');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(
+        res.reason,
+        'src/viewer-data.json is read through a symlink, so a change may reach it under another name',
+      );
+    });
+  },
+);
+
+test('styleproof-affected: a committed change to the surfaces map re-captures all, even when a page imports it', () => {
+  withBaseRepo('styleproof-affected-surfaces-changed-', ({ repo, git, verdict }) => {
+    addEdges(repo, [['src/pages/Dashboard.tsx', 'surfaces.json']]);
+    git('commit', '-q', '-am', 'dashboard reads the map');
+    fs.writeFileSync(
+      path.join(repo, 'surfaces.json'),
+      JSON.stringify({ ...SURFACES, home: 'src/pages/Dashboard.tsx' }),
+    );
+    git('commit', '-q', '-am', 'remap home');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'surfaces.json changed, so a capture key may name a different page');
+  });
+});
+
+test('styleproof-affected: a surfaces map that is not tracked re-captures all, even when ignored', () => {
+  withBaseRepo('styleproof-affected-surfaces-untracked-', ({ repo, git, verdict }) => {
+    // Generated in CI and ignored, so it has no base version to compare.
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'styleproof.surfaces.json\n');
+    git('add', '.gitignore');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.writeFileSync(path.join(repo, 'styleproof.surfaces.json'), JSON.stringify(SURFACES));
+    const res = verdict(['--surfaces', 'styleproof.surfaces.json']);
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'styleproof.surfaces.json is not tracked, so its base version cannot be compared');
+  });
+});
+
+test(
+  'styleproof-affected: a surfaces map read through a symlink re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-surfaces-link-', ({ repo, git, verdict }) => {
+      fs.symlinkSync('surfaces.json', path.join(repo, 'map.json'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      const res = verdict(['--surfaces', 'map.json']);
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(res.reason, 'map.json is a symlink, so the surfaces map may be another file');
+    });
+  },
+);
+
+test('styleproof-affected: a surfaces map from a config that runs code re-captures all', () => {
+  withBaseRepo('styleproof-affected-config-code-', ({ repo, git, verdict }) => {
+    fs.writeFileSync(
+      path.join(repo, 'styleproof.config.mjs'),
+      `export default { affected: { surfaces: ${JSON.stringify(SURFACES)} } };\n`,
+    );
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    const res = verdict([]);
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(
+      res.reason,
+      'the surfaces map comes from styleproof.config.mjs, which runs code, so what it reads cannot be listed',
+    );
+  });
+});
+
+test('styleproof-affected: a changed affected.surfaces map in styleproof.config.json re-captures all', () => {
+  withBaseRepo('styleproof-affected-config-json-', ({ repo, git, verdict }) => {
+    const config = (surfaces) => JSON.stringify({ affected: { surfaces } });
+    fs.writeFileSync(path.join(repo, 'styleproof.config.json'), config(SURFACES));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    const clean = verdict([]);
+    assert.equal(clean.status, 0, clean.stderr);
+    fs.writeFileSync(
+      path.join(repo, 'styleproof.config.json'),
+      config({ ...SURFACES, home: 'src/pages/Dashboard.tsx' }),
+    );
+    git('commit', '-q', '-am', 'remap home');
+    const res = verdict([]);
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'styleproof.config.json changed, so a capture key may name a different page');
+  });
+});
+
+test('styleproof-affected: a StyleProof config added, removed or renamed re-captures all', () => {
+  withBaseRepo('styleproof-affected-config-renamed-', ({ repo, git, verdict }) => {
+    fs.writeFileSync(path.join(repo, 'styleproof.config.ts'), 'export default {};\n');
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('mv', 'styleproof.config.ts', 'src/settings.ts');
+    git('commit', '-q', '-m', 'move the config away');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'styleproof.config.ts changed, so the settings this run uses may differ');
+  });
+});
+
+test('styleproof-affected: a regenerated graph that also holds the surfaces map is an uncommitted change', () => {
+  withBaseRepo('styleproof-affected-graph-is-config-', ({ repo, git }) => {
+    // styleproof.config.json holds the graph's modules, the surfaces map, and names itself as the graph.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    const config = (surfaces) =>
+      JSON.stringify({ modules: graph.modules, affected: { graph: 'styleproof.config.json', surfaces } });
+    fs.writeFileSync(path.join(repo, 'styleproof.config.json'), config(SURFACES));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    fs.writeFileSync(
+      path.join(repo, 'styleproof.config.json'),
+      config({ ...SURFACES, home: 'src/pages/Dashboard.tsx' }),
+    );
+    const res = spawnSync(process.execPath, [AFFECTED, '--base', 'main~1', '--json'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(JSON.parse(res.stdout).reason, `styleproof.config.json has uncommitted changes, ${UNCOMMITTED}`);
+  });
+});
+
+test(
+  'styleproof-affected: a graph path outside --root read through a symlink re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-aliased-outside-', ({ repo, git }) => {
+      // The package is app/; Home imports ../shared/Chart.tsx, where shared links to app/src/components.
+      const app = path.join(repo, 'app');
+      fs.mkdirSync(app);
+      for (const entry of ['src', 'surfaces.json', 'graph.depcruise.json'])
+        fs.renameSync(path.join(repo, entry), path.join(app, entry));
+      fs.symlinkSync('app/src/components', path.join(repo, 'shared'));
+      addEdges(app, [['src/pages/Home.tsx', '../shared/Chart.tsx']]);
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.appendFileSync(path.join(app, 'src/components/Chart.tsx'), '\nexport const tick = 1;\n');
+      git('commit', '-q', '-am', 'chart');
+      const res = run(
+        ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        app,
+      );
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(
+        JSON.parse(res.stdout).reason,
+        '../shared/Chart.tsx is read through a symlink, so a change may reach it under another name',
+      );
+    });
+  },
+);
+
+test(
+  'styleproof-affected: a --root through link/.. reads its graph from where Git runs',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-root-dotdot-', ({ repo, git }) => {
+      // The package is packages/; link points at packages/sub, so link/.. is packages/ for Git and the
+      // operating system. The repository top holds a different graph that places Chart under Home.
+      const pkg = path.join(repo, 'packages');
+      fs.mkdirSync(path.join(pkg, 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(pkg, 'sub/.keep'), '');
+      for (const entry of ['src', 'surfaces.json', 'graph.depcruise.json'])
+        fs.renameSync(path.join(repo, entry), path.join(pkg, entry));
+      fs.copyFileSync(path.join(pkg, 'surfaces.json'), path.join(repo, 'surfaces.json'));
+      const top = JSON.parse(fs.readFileSync(path.join(pkg, 'graph.depcruise.json'), 'utf8'));
+      for (const m of top.modules) m.dependencies = m.dependencies.filter((d) => !d.resolved.endsWith('Chart.tsx'));
+      top.modules
+        .find((m) => m.source === 'src/pages/Home.tsx')
+        .dependencies.push({ resolved: 'src/components/Chart.tsx' });
+      fs.writeFileSync(path.join(repo, 'graph.depcruise.json'), JSON.stringify(top));
+      fs.symlinkSync('packages/sub', path.join(repo, 'link'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.appendFileSync(path.join(pkg, 'src/components/Chart.tsx'), '\nexport const tick = 1;\n');
+      git('commit', '-q', '-am', 'chart');
+      const viaLink = run(
+        [
+          '--root',
+          'link/..',
+          '--graph',
+          'graph.depcruise.json',
+          '--surfaces',
+          'surfaces.json',
+          '--base',
+          'main~1',
+          '--json',
+        ],
+        repo,
+      );
+      const direct = run(
+        [
+          '--root',
+          'packages',
+          '--graph',
+          'graph.depcruise.json',
+          '--surfaces',
+          'surfaces.json',
+          '--base',
+          'main~1',
+          '--json',
+        ],
+        repo,
+      );
+      assert.equal(viaLink.status, direct.status, viaLink.stderr);
+      assert.deepEqual(JSON.parse(viaLink.stdout).recapture, JSON.parse(direct.stdout).recapture);
+      assert.deepEqual(JSON.parse(direct.stdout).recapture, ['dashboard']);
+    });
+  },
+);
+
+test(
+  'styleproof-affected: --graph and --surfaces through link/.. are read where the operating system opens them',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-flag-dotdot-', ({ repo, git }) => {
+      // link points at packages/sub, so link/../graph.json is packages/graph.json; the repository
+      // top holds a graph.json and a map.json that are not valid inputs.
+      fs.mkdirSync(path.join(repo, 'packages/sub'), { recursive: true });
+      fs.writeFileSync(path.join(repo, 'packages/sub/.keep'), '');
+      fs.copyFileSync(path.join(repo, 'graph.depcruise.json'), path.join(repo, 'packages/graph.json'));
+      fs.copyFileSync(path.join(repo, 'surfaces.json'), path.join(repo, 'packages/map.json'));
+      fs.writeFileSync(path.join(repo, 'graph.json'), '{}\n');
+      fs.writeFileSync(path.join(repo, 'map.json'), '{}\n');
+      fs.symlinkSync('packages/sub', path.join(repo, 'link'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      const res = run(
+        ['--graph', 'link/../graph.json', '--surfaces', 'link/../map.json', '--base', 'main~1', '--json'],
+        repo,
+      );
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(JSON.parse(res.stdout).recapture, []);
+    });
+  },
+);
+
+test(
+  'styleproof-affected: a node_modules link to tracked workspace source re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-workspace-link-', ({ repo, git, verdict }) => {
+      // Home imports packages/theme/colors.json; Pricing imports it through node_modules/theme.
+      fs.mkdirSync(path.join(repo, 'packages/theme'), { recursive: true });
+      fs.writeFileSync(path.join(repo, 'packages/theme/colors.json'), '{"brand":"blue"}\n');
+      fs.mkdirSync(path.join(repo, 'node_modules'));
+      fs.symlinkSync('../packages/theme', path.join(repo, 'node_modules/theme'));
+      fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n');
+      addEdges(repo, [
+        ['src/pages/Home.tsx', 'packages/theme/colors.json'],
+        ['src/pages/Pricing.tsx', 'node_modules/theme/colors.json'],
+      ]);
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.writeFileSync(path.join(repo, 'packages/theme/colors.json'), '{"brand":"red"}\n');
+      git('commit', '-q', '-am', 'red');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(
+        res.reason,
+        'node_modules/theme/colors.json is read through a symlink, so a change may reach it under another name',
+      );
+    });
+  },
+);
+
+test('styleproof-affected: --base fails closed when Git cannot check the working tree', () => {
+  withBaseRepo('styleproof-affected-unlistable-', ({ verdict }) => {
+    // An unreadable index stops `git status`; the commits still resolve.
+    const res = verdict(['--surfaces', 'surfaces.json'], { GIT_INDEX_FILE: '/dev/null' });
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'the working tree could not be checked');
+  });
+});
+
+test(
+  'styleproof-affected: --base fails closed when Git cannot list the committed changes',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-diff-fails-', ({ repo, verdict }) => {
+      // A git wrapper that fails `diff` only; every other git command runs as usual.
+      const bin = path.join(repo, '.fake-git');
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.fake-git/\n');
+      const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+      fs.writeFileSync(
+        path.join(bin, 'git'),
+        `#!/bin/sh\nfor a in "$@"; do [ "$a" = diff ] && { echo 'diff failed' >&2; exit 128; }; done\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const res = verdict(['--surfaces', 'surfaces.json'], { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(res.reason, 'the changed files could not be listed');
+    });
+  },
+);
+
+test(
+  'styleproof-affected: a checkout whose folder name ends in a space reads as clean',
+  { skip: process.platform === 'win32' },
+  () => {
+    const tmp = mkTmp('styleproof-affected-space-');
+    const repo = path.join(tmp, 'app ');
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+    try {
+      fs.cpSync(FIXTURE, repo, { recursive: true });
+      fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'a@b.c');
+      git('config', 'user.name', 'test');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'base');
+      git('commit', '-q', '--allow-empty', '-m', 'head');
+      const res = run(
+        ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        repo,
+      );
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(JSON.parse(res.stdout).changed, []);
+    } finally {
+      rmTmp(tmp);
+    }
+  },
+);
+
+test('styleproof-affected: a committed file the graph does not list forces all and is named', () => {
+  withBaseRepo('styleproof-affected-unlisted-', ({ repo, git, verdict }) => {
+    fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'scratch');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.changed, ['src/scratch.ts']);
+    assert.equal(res.reason, 'src/scratch.ts is not in the dependency graph');
+  });
+});
+
+test('styleproof-affected: the reason names the unlisted file, not a listed dependency target', () => {
+  withBaseRepo('styleproof-affected-target-', ({ repo, git, verdict }) => {
+    // Home imports palette.json, which the graph lists only as a target.
+    addEdges(repo, [['src/pages/Home.tsx', 'src/palette.json']]);
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules = graph.modules.filter((m) => m.source !== 'src/palette.json');
+    fs.writeFileSync(path.join(repo, 'graph.depcruise.json'), JSON.stringify(graph));
+    fs.writeFileSync(path.join(repo, 'src/palette.json'), '{"brand":"red"}\n');
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.writeFileSync(path.join(repo, 'src/palette.json'), '{"brand":"blue"}\n');
+    fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'palette and scratch');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.changed, ['src/palette.json', 'src/scratch.ts']);
+    assert.equal(res.reason, 'src/scratch.ts is not in the dependency graph');
+  });
+});
+
+test('styleproof-affected: an unlisted file is not blamed when the planner gives all for another cause', () => {
+  withBaseRepo('styleproof-affected-reason-other-cause-', ({ repo, git, verdict }) => {
+    // Pricing loads a module by a computed name, so reachability cannot be trusted whatever changed.
+    fs.appendFileSync(path.join(repo, 'src/pages/Pricing.tsx'), '\nexport const load = (name) => import(name);\n');
+    git('commit', '-q', '-am', 'computed import');
+    fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'scratch');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.ok(!(res.reason ?? '').includes('scratch'), JSON.stringify(res));
+  });
+});
+
+test(
+  'styleproof-affected: a reason escapes control characters in a file name',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-newline-name-', ({ repo, verdict }) => {
+      fs.writeFileSync(path.join(repo, 'src/odd\nname.ts'), 'export const x = 1;\n');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(res.reason, `src/odd\\u000aname.ts is not tracked, ${UNCOMMITTED}`);
+    });
+  },
+);
+
 test('styleproof-affected: --base never reads a changed file outside --root as the package file of the same name', () => {
   const repo = mkTmp('styleproof-affected-outside-root-');
   const app = path.join(repo, 'app');
