@@ -18,7 +18,7 @@ import { pageBoxes, writeWhereMap, whereReceipt, whereMapLine, type WhereMap } f
 import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
 import { codeValue, escapeHtmlAttribute } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
-import { restingStyleLayer, type Finding, type PropChange } from '../diff.js';
+import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, sectionText, type SectionSubject, sectionTitle, shortText } from './section-title.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
@@ -892,7 +892,7 @@ function absentRestingPseudo(map: StyleMap, entry: ElementEntry, pseudo: string)
 function restingStyle(map: StyleMap, other: StyleMap, target: string, pseudo?: string) {
   const entry = map.elements[target];
   if (!entry || (pseudo && absentRestingPseudo(map, entry, pseudo))) return {};
-  const [overrides, defaults] = restingStyleLayer(map, other, entry, pseudo ?? null);
+  const [overrides, defaults] = layer(map, other, entry, pseudo ?? null);
   return { ...defaults, ...overrides };
 }
 
