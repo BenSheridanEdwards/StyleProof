@@ -22,7 +22,7 @@ import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, type SectionSubject, sectionTitle } from './section-title.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
-import { rectToBox, screenshotRectOf, unionRects, visible } from './geometry.js';
+import { intersects, rectToBox, screenshotRectOf, unionRects, visible } from './geometry.js';
 
 export const SURFACE_SUBJECT = '(surface)';
 
@@ -384,6 +384,8 @@ type SectionInput = {
   details: string[];
   cropsAllowed?: boolean;
   alsoInView?: (windows: [Box, Box]) => string | undefined;
+  /** Paths of changed elements in other sections, which can paint over a member. */
+  otherChanges?: string[];
 };
 function sectionId(registry: SectionRegistry, title: string): string {
   const slug =
@@ -606,6 +608,16 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   // The caption claims no order, only that the member shown changed.
   const shows = (side: 0 | 1, path: string) =>
     isExposed(maps[side], path, pngs[side].height) && !hiddenByAncestor(maps[side], path);
+  // Another changed element over a member would change its pixels for it, so that member cannot be the one shown.
+  const overlapped = (path: string) =>
+    (input.otherChanges ?? []).some(
+      (other) =>
+        !path.startsWith(`${other} > `) &&
+        ([0, 1] as const).some((side) => {
+          const [mine, theirs] = [rect(side, path), rect(side, other)];
+          return mine && theirs && visible(rectToBox(mine)) && intersects(rectToBox(mine), rectToBox(theirs));
+        }),
+    );
   const exposedAt = (side: 0 | 1, path: string) => (shows(side, path) ? rect(side, path) : undefined);
   const shownAt = (path: string) =>
     [exposedAt(1, path), exposedAt(0, path)].map((r) => r && rectToBox(r)).find(visible);
@@ -616,7 +628,7 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
     section.paths.indexOf(l) - section.paths.indexOf(r);
   for (const path of [...section.paths].sort(byShown)) {
     // A member hidden on both sides cannot be the one the pair shows, whatever paints over it.
-    if (!shows(0, path) && !shows(1, path)) continue;
+    if ((!shows(0, path) && !shows(1, path)) || overlapped(path)) continue;
     const frame = memberFrame(ctx, [rect(0, path), rect(1, path)], pngs);
     if (frame) return frame;
   }

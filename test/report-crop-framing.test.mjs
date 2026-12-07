@@ -59,6 +59,16 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
             }
           : {}),
         ...(variant === 'context' ? { 'body > article:nth-child(1)': { rect: [0, 50, 320, 420] } } : {}),
+        ...(variant === 'covered-badge'
+          ? {
+              'body > span:nth-child(9)': {
+                tag: 'span',
+                cls: 'badge',
+                rect: [24, 80, 100, 40],
+                style: { 'background-color': `rgb(${red}, 7, 0)` },
+              },
+            }
+          : {}),
         ...Object.fromEntries(
           boxes.map((rect, index) => [
             member(index),
@@ -121,6 +131,12 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         }
       }
     }
+    if (variant === 'covered-badge') {
+      // An opaque badge that changes colour, laid exactly over the first card.
+      for (let y = 80; y < 120; y++) {
+        for (let x = 24; x < 124; x++) png.data.set([red, 7, 0, 255], (y * png.width + x) * 4);
+      }
+    }
     if (['hidden-badge', 'opacity-badge'].includes(variant)) {
       // A separately changing badge painted over the hidden first card's rectangle.
       for (let y = 84; y < 96; y++) {
@@ -176,9 +192,16 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
   const group = regions.find((region) => region.paths.length === beforeBoxes.length);
   const shownMember = Number(
     hiddenFirst ||
-      ['opacity', 'opacity-badge', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(
-        variant,
-      ),
+      [
+        'opacity',
+        'opacity-badge',
+        'covered-badge',
+        'hover-moved-opacity',
+        'clipped',
+        'scroller',
+        'expanded',
+        'offscreen',
+      ].includes(variant),
   );
   const pixels = (side, red, member = shownMember) => {
     if (!group.images[side]) return 0;
@@ -471,6 +494,16 @@ test('a changing badge over a card hidden by its wrapper cannot make it the memb
     [24, 3100, 100, 30],
   ];
   const report = groupedReport(t, boxes, boxes, { variant: 'opacity-badge' });
+  assert.deepEqual(report.counts, [4000, 4000]);
+});
+
+test('an opaque changing element over a card cannot make it the member shown', (t) => {
+  const boxes = [
+    [24, 80, 100, 40],
+    [24, 1600, 100, 40],
+    [24, 3100, 100, 30],
+  ];
+  const report = groupedReport(t, boxes, boxes, { variant: 'covered-badge' });
   assert.deepEqual(report.counts, [4000, 4000]);
 });
 

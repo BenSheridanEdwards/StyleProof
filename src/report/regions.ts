@@ -362,6 +362,7 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     box: a.region,
     details: a.changes(findings.filter((f) => !a.cg.rep.findings.includes(f))).details,
     alsoInView: (windows) => foreignChangeCaption(a, windows),
+    otherChanges: a.groups.filter((other) => other !== a.g).flatMap((other) => (other.findings ?? []).map(subjectPath)),
   });
   return {
     md: [...rendered.md, ...spacingLines(a.spacing)],
