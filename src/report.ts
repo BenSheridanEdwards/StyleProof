@@ -362,6 +362,7 @@ function renderContentLayer(
       renderChromeMd: () => [],
       globalChrome: 0,
       total: 0,
+      reviewable: false,
     };
   }
   // Content chrome hosts only over paired surfaces — unpaired co-hosts must not
@@ -390,6 +391,8 @@ function renderContentLayer(
     renderChromeMd,
     globalChrome,
     total: contentCount + globalChrome,
+    // Visible additions and removals gate the check, so the section is not wholly advisory.
+    reviewable: elevatedVisibleStructure > 0,
   };
 }
 
@@ -490,7 +493,7 @@ function renderReportBody(
   if (contentMd.length > 0) {
     md.detail(
       contentMd,
-      `- ${content.contentCount} advisory content/structure change(s); full image evidence remains in the published report artifacts.`,
+      `- ${content.contentCount}${content.reviewable ? '' : ' advisory'} content/structure change(s); full image evidence remains in the published report artifacts.`,
     );
   }
   const reachBlock =

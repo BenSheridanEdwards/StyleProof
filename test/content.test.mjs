@@ -1141,3 +1141,28 @@ test('a visual-first PR comment keeps the note that content changes are advisory
   assert.match(comment, /Save.*Submit|Submit[\s\S]*Save|Save[\s\S]*Submit/);
   assert.match(comment, /\*\*Advisory only\*\*/);
 });
+
+test('a capped report does not call a reviewable element addition advisory', (t) => {
+  const body = { tag: 'body', rect: [0, 0, 480, 240] };
+  const span = { tag: 'span', cls: 'label', rect: [200, 80, 40, 20], text: 'New' };
+  const dirs = pairFixture({
+    surface: 'budget@480',
+    before: makeMap({ elements: { body } }),
+    after: makeMap({ elements: { body, 'body > span:nth-child(1)': span } }),
+    beforePng: solidPng(480, 240, [240, 240, 240]),
+    afterPng: solidPng(480, 240, [220, 220, 220]),
+  });
+  t.after(() => rmTmp(dirs.root));
+  const result = generateStyleMapReport({
+    beforeDir: dirs.beforeDir,
+    afterDir: dirs.afterDir,
+    outDir: path.join(dirs.root, 'out'),
+    includeContent: true,
+    layout: 'visual-first',
+    maxReportBytes: 900,
+    zoomBelow: 0,
+  });
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  assert.match(md, /1 content\/structure change\(s\); full image evidence remains/);
+  assert.doesNotMatch(md, /advisory content\/structure change/);
+});
