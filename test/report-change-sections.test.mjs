@@ -74,7 +74,9 @@ test('visual-first sections describe the elements changed in each crop', async (
       );
     });
     await t.test('hover retains visible resting changes', () => {
-      const [, hover] = section('Acme link').split('**While hovered**');
+      const [rest, hover] = section('Acme link').split('**While hovered**');
+      // The nav links change only on hover: the resting crop does not name them.
+      assert.doesNotMatch(captions(rest).join(''), /a\.nav-link/);
       assert.match(captions(hover ?? '').join(''), /Get started button/);
       assert.match(captions(hover ?? '').join(''), /`a.nav-link` ×2 \(Nav links\)/);
     });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { makeMap, memoryReportFixture, pairFixture, solidPng, rmTmp } from './helpers.mjs';
+import { makeMap, pairFixture, solidPng, rmTmp } from './helpers.mjs';
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
 
 const caret = 'body > header:nth-child(1) > span:nth-child(1)';
@@ -56,37 +56,47 @@ test('visual-first crops name foreign changes inside the expanded window', () =>
 });
 
 test('a crop names the changed label only when the label is in view', async (t) => {
+  // The checkbox owns a `:checked` rule that restyles the label: the caption names the target
+  // (the label), never the owner, and only in a crop of that state.
   const checkbox = 'body > input:nth-child(2)';
   const label = 'body > label:nth-child(3)';
   for (const labelY of [30, 350])
-    await t.test(`label at y=${labelY}`, (t) => {
+    await t.test(`label at y=${labelY}`, () => {
       const map = (after) =>
         makeMap({
           elements: {
             [caret]: { tag: 'span', cls: 'caret', rect: [150, 16, 12, 16], style: { color: after ? 'blue' : 'red' } },
             [checkbox]: { tag: 'input', cls: 'opt', rect: [110, 18, 16, 16] },
-            // A resting change: a crop names only changes visible in its own state (#1442).
-            [label]: {
-              tag: 'label',
-              cls: 'choice',
-              rect: [130, labelY, 60, 20],
-              style: { color: after ? 'green' : 'purple' },
-            },
+            [label]: { tag: 'label', cls: 'choice', rect: [130, labelY, 60, 20], style: { color: 'black' } },
+          },
+          states: {
+            [caret]: { checked: { [caret]: { color: after ? 'orange' : 'gray' } } },
+            [checkbox]: { checked: { [label]: { color: after ? 'green' : 'purple' } } },
           },
         });
-      const dirs = memoryReportFixture(
-        t,
-        'page@900',
-        [map(false), map(true)],
-        [solidPng(900, 500), solidPng(900, 500)],
-      );
-      const result = report({ ...dirs, layout: 'visual-first' });
-      const section = fs
-        .readFileSync(result.reportMdPath, 'utf8')
-        .split(/^### /m)
-        .find((part) => part.startsWith('Caret'));
-      assert.doesNotMatch(section, /Also in view:.*input\.opt/);
-      if (labelY === 30) assert.match(section, /Also in view:.*label\.choice/);
-      else assert.doesNotMatch(section, /Also in view:.*label\.choice/);
+      const png = solidPng(900, 500);
+      const dirs = pairFixture({
+        surface: 'page@900',
+        before: map(false),
+        after: map(true),
+        beforePng: png,
+        afterPng: png,
+      });
+      try {
+        for (const dir of [dirs.beforeDir, dirs.afterDir]) fs.writeFileSync(`${dir}/page@900.checked.png`, png);
+        const result = report({ ...dirs, layout: 'visual-first' });
+        const section = fs
+          .readFileSync(result.reportMdPath, 'utf8')
+          .split(/^### /m)
+          .find((part) => part.startsWith('Caret'));
+        const [rest, checked] = section.split(/\*\*While checked\*\*/);
+        assert.ok(checked, 'the caret section has a :checked crop');
+        assert.doesNotMatch(section, /Also in view:.*input\.opt/);
+        assert.doesNotMatch(rest, /Also in view:.*label\.choice/, 'a resting crop never names a :checked change');
+        if (labelY === 30) assert.match(checked, /Also in view:.*label\.choice/);
+        else assert.doesNotMatch(checked, /Also in view:.*label\.choice/);
+      } finally {
+        rmTmp(dirs.root);
+      }
     });
 });
