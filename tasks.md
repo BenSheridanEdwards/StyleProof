@@ -104,14 +104,16 @@ breaks. Ordered by what a user meets first.
   [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442).
 - Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
 - #1423 blockers: [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440) (grouped
-  crop) and branch `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
+  crop) and local branch `fix/report-json-keeps-no-crop-reason`, not yet pushed (also keeps each section's page
+  when no Where map is shown).
 - Gap 9, the self-check failure: [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443).
   Turning `captureReach` on in setup follows once it merges.
 - Review fixes for [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430) (CSS Module
-  global selectors; any changed `.module.*` stylesheet now re-captures every surface) and
+  global selectors; through the CLI and CI, any changed `.module.*` stylesheet now re-captures every surface;
+  #1463 is the library exception) and
   [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
-  `fix/report-one-css-fold`, built on #1440 and #1442. Gap 4 follows on top of it.
+  `fix/report-one-css-fold` (local, not yet pushed), built on #1440 and #1442. Gap 4 follows on top of it.
 - Merge order for the report pull requests that touch the same renderer code: #1440, then #1442,
   then `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
@@ -139,8 +141,10 @@ breaks. Ordered by what a user meets first.
   before/after header when a row keeps text), [#1465](https://github.com/BenSheridanEdwards/StyleProof/issues/1465)
   (a fence inside a list item hides later crop images from the job summary filter),
   [#1467](https://github.com/BenSheridanEdwards/StyleProof/issues/1467) (the job summary drops a line that starts
-  with a hosted image, with its text) and [#1468](https://github.com/BenSheridanEdwards/StyleProof/issues/1468)
-  (a comment without an image host drops compact-row crop links without the crops notice).
+  with a hosted image, with its text), [#1468](https://github.com/BenSheridanEdwards/StyleProof/issues/1468)
+  (a comment without an image host drops compact-row crop links without the crops notice) and
+  [#1469](https://github.com/BenSheridanEdwards/StyleProof/issues/1469) ("Also in view" uses resting locations
+  for hover and focus crops).
 - [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host): branch
   `fix/report-comment-without-image-host`, stacked on #1456; its pull request opens once its review is clean.
 
