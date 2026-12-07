@@ -547,6 +547,16 @@ test('a change reaching pages/_app.tsx re-captures all, also when _app is a surf
       'pages/_app.tsx is a conventional wrapper and the entry of surface preview, which can render around every page without a page importing it, so every surface is re-captured',
   });
 });
+test('a direct edit to an unimported pages/_app.tsx names the wrapper in its reason (#1518)', () => {
+  // Next loads `_app` by convention, so no source file imports it and it is not a surface entry.
+  const f = nextWithPreview();
+  f.surfaces = { cart: 'pages/cart.tsx', products: 'pages/products.tsx' };
+  assert.deepEqual(explainedAffectedSurfaces({ ...f, changedFiles: ['pages/_app.tsx'] }), {
+    result: 'all',
+    reason:
+      'pages/_app.tsx is a conventional wrapper, which can render around every page without a page importing it, so every surface is re-captured',
+  });
+});
 test('a change reaching only an ordinary page entry stays scoped beside an _app surface (#1518)', () => {
   const f = nextWithPreview();
   assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['components/Badge.tsx'] })), ['cart']);

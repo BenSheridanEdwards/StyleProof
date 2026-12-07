@@ -306,6 +306,9 @@ function changeReach(
   staticTargets: Set<string>,
   rev: Map<string, Set<string>>,
 ): { files: Set<string> } | { wrapper: string } | 'all' {
+  // A changed wrapper renders around every page whether or not anything imports it (Next loads
+  // `pages/_app.tsx` by convention), so name it before the ownership checks below.
+  if (isWrapper(f)) return { wrapper: f };
   // Context recovery may widen a resolved dependency, but cannot establish
   // ownership of an otherwise unplaced change (including CSS url()/font assets).
   if (!entryFiles.has(f) && !staticTargets.has(f)) return 'all';
