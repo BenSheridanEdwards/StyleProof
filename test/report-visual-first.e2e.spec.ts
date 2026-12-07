@@ -71,9 +71,7 @@ test('a shop pull request reads as three visual changes with clean crops and a t
       'Add to basket buttons',
     ]);
     expect(md).toContain('All 3 cards change padding from `16px` to `24px`.');
-    expect(md).toContain(
-      'All 3 card titles (Lamp, Chair, Rug) change border colour from dark indigo to dark red and text colour from dark indigo to dark red.',
-    );
+    expect(md).toContain('All 3 card titles (Lamp, Chair, Rug) change text colour from dark indigo to dark red.');
     expect(md).toContain(
       'On all 3 Add to basket buttons, the background changes from dark indigo to red when hovered, and the outline colour changes from `#faa000` to `#00a050` when focused.',
     );
@@ -111,6 +109,14 @@ test('a shop pull request reads as three visual changes with clean crops and a t
     await expect(page.locator('section.change svg.map')).toHaveCount(3);
     await expect(page.locator('nav.toc a')).toHaveText(['Cards', 'Card titles', 'Add to basket buttons']);
     await expect(page.locator('details.more.css[open]')).toHaveCount(0);
+    const titleCss = page.locator('#card-titles details.more.css');
+    await titleCss.getByText('Show the CSS', { exact: true }).click();
+    await expect(
+      titleCss
+        .getByRole('row')
+        .filter({ hasText: /border-color.*follows color/ })
+        .first(),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Dark' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(page.getByRole('button', { name: 'Dark' })).toHaveAttribute('aria-pressed', 'true');
