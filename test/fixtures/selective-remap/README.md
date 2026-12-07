@@ -5,7 +5,7 @@ shared and colocated components) used by `test/selective-remap-recipe.test.mjs` 
 prove the full opt-in selective-remap pipeline end to end:
 
 ```
-git diff --name-status -z  →  dependency-cruiser graph  →  affectedSurfaces()  →
+git diff --no-relative --name-status -z  →  dependency-cruiser graph  →  affectedSurfaces()  →
 capture only the returned subset, reuse committed base maps for the rest
 ```
 

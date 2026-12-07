@@ -220,6 +220,15 @@ test('a lazy view of files as changedFiles keeps every file for the dynamic-impo
   const changedFiles = shared.filter((p) => p === 'src/widgets/Isolated.tsx');
   assert.equal(affectedSurfaces({ ...f, files: shared, changedFiles }), 'all');
 });
+test('a change iterator that also reads the files iterator re-captures every surface', () => {
+  const base = fixture();
+  const shared = base.files.values();
+  function* changedFiles() {
+    for (const p of shared) if (p.endsWith('.module.css')) yield p;
+    yield 'src/pages/Home.tsx';
+  }
+  assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles: changedFiles() }), 'all');
+});
 test('a .module.ts code file stays selective (it is not a CSS Module)', () => {
   assert.equal(
     classifyStyleChange('src/components/Card.module.ts', () => 'export const x = 1;'),

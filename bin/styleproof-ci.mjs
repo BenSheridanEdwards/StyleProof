@@ -50,6 +50,7 @@ import {
   resolveSelectiveRemapOptIn,
   scopedBaseAuthoringKeys,
   headCaptureEnv,
+  withoutCaptureFilters,
   surfaceKeysInMapDir,
   tryComputeAffectedVerdict,
 } from '../dist/selective-remap.js';
@@ -635,7 +636,7 @@ async function captureColdBase() {
         '--tolerate-surface-failures',
         ...dirtyAllow,
       ],
-      { cwd: coldBaseCwd, env: { ...env, PATH: binFirstPath(coldBaseCwd) } },
+      { cwd: coldBaseCwd, env: { ...withoutCaptureFilters(env), PATH: binFirstPath(coldBaseCwd) } },
     ),
   );
   if (status === 0) {

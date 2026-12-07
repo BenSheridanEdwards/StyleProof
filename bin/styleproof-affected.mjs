@@ -102,7 +102,7 @@ const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
 if (changedFiles.length === 0) {
-  const diff = spawnSync('git', ['diff', '--name-status', '-z', `${baseRef}...HEAD`], {
+  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', `${baseRef}...HEAD`], {
     cwd: root,
     encoding: 'utf8',
   });

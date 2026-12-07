@@ -13,6 +13,7 @@ import {
   scopedBaseAuthoringKeys,
   selectiveCaptureEnv,
   headCaptureEnv,
+  withoutCaptureFilters,
   surfaceKeyFromArtifactName,
   surfaceMatchesOnlySet,
   tryComputeAffectedVerdict,
@@ -432,6 +433,22 @@ test('headCaptureEnv: a full plan drops a capture filter inherited from the call
   );
   assert.deepEqual(env, { PATH: '/bin' });
   assert.equal(inherited.STYLEPROOF_ONLY_SURFACES, 'home', 'the caller env is not mutated');
+});
+
+test('withoutCaptureFilters: drops the filters in any letter case (Windows env is case-insensitive)', () => {
+  assert.deepEqual(
+    withoutCaptureFilters({ Path: 'C:\\bin', Styleproof_Only_Surfaces: 'home', styleproof_reuse_from: '/old/base' }),
+    { Path: 'C:\\bin' },
+  );
+});
+
+test('headCaptureEnv: a full plan drops mixed-case inherited filters', () => {
+  const env = headCaptureEnv(
+    { PATH: '/bin', Styleproof_Only_Surfaces: 'home', Styleproof_Reuse_From: '/old/base' },
+    { mode: 'full', optIn: true, recapture: ALL, reuse: [], reason: 'a CSS Module changed' },
+    '/maps/base',
+  );
+  assert.deepEqual(env, { PATH: '/bin' });
 });
 
 test('headCaptureEnv: a selective plan replaces an inherited capture filter', () => {

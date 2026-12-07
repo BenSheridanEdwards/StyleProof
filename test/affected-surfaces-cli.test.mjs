@@ -282,6 +282,36 @@ test('styleproof-affected: --base re-captures all surfaces for a local-only CSS 
   }
 });
 
+test('styleproof-affected: --base sees a shared CSS Module outside --root even with diff.relative', () => {
+  const repo = mkTmp('styleproof-affected-git-');
+  const app = path.join(repo, 'app');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, app, { recursive: true });
+    fs.writeFileSync(path.join(app, 'surfaces.json'), JSON.stringify(SURFACES));
+    fs.mkdirSync(path.join(repo, 'shared'));
+    fs.writeFileSync(path.join(repo, 'shared/Tokens.module.css'), '.token{color:red}\n');
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('config', 'diff.relative', 'true');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    fs.appendFileSync(path.join(repo, 'shared/Tokens.module.css'), 'h1{margin:1px}\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'restyle shared tokens');
+
+    const res = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      app,
+    );
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).reuse, []);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
 test('styleproof-affected: --base re-captures all surfaces when a CSS Module is renamed away', () => {
   const repo = mkTmp('styleproof-affected-rename-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });

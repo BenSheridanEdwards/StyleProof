@@ -290,10 +290,20 @@ export function headCaptureEnv(
   plan: SelectiveRemapPlan,
   baseMapsDir: string,
 ): Record<string, string | undefined> {
-  const env = { ...inherited };
-  delete env.STYLEPROOF_ONLY_SURFACES;
-  delete env.STYLEPROOF_REUSE_FROM;
-  return Object.assign(env, selectiveCaptureEnv(plan, baseMapsDir));
+  return Object.assign(withoutCaptureFilters(inherited), selectiveCaptureEnv(plan, baseMapsDir));
+}
+
+const CAPTURE_FILTERS = new Set(['STYLEPROOF_ONLY_SURFACES', 'STYLEPROOF_REUSE_FROM']);
+
+/**
+ * The caller's environment without `STYLEPROOF_ONLY_SURFACES` or `STYLEPROOF_REUSE_FROM` in any
+ * letter case (Windows reads environment names case-insensitively). Every CI capture starts from
+ * this, so only the selective plan can narrow a capture or seed it from stored maps.
+ */
+export function withoutCaptureFilters(
+  inherited: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(inherited).filter(([key]) => !CAPTURE_FILTERS.has(key.toUpperCase())));
 }
 
 export type AffectedVerdictAttempt = {
@@ -342,7 +352,7 @@ export function tryComputeAffectedVerdict(options: {
   );
   const files = cruise.modules.map((m) => m.source);
 
-  const diff = spawnSync('git', ['diff', '--name-status', '-z', options.baseSha, options.headSha], {
+  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', options.baseSha, options.headSha], {
     cwd: options.root,
     encoding: 'utf8',
   });

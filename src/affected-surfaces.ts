@@ -18,7 +18,8 @@
 export type ModuleEdge = { from: string; to: string; dynamic?: boolean };
 
 export type AffectedSurfacesInput = {
-  /** Repo-relative paths the change touched (as they appear in the graph). */
+  /** Repo-relative paths the change touched (as they appear in the graph). Pass an array or set:
+   *  two distinct one-shot iterators for this and `files` make the verdict `'all'`. */
   changedFiles: Iterable<string>;
   /** Declared surfaces: capture key → the surface's entry module path. */
   surfaces: Record<string, string>;
@@ -188,11 +189,14 @@ export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
   // Read `files` first and in full: the dependency scan needs every file. `changedFiles` may be
-  // the same iterator (reuse the list) or a one-shot view that reading `files` drained; an empty
-  // change list from a one-shot iterator cannot be trusted, so fail closed.
+  // the same iterator (reuse the list). Two distinct one-shot iterators may share a source, so
+  // reading one can drain part of the other: neither list can be trusted, so fail closed. An empty
+  // change list from a one-shot iterator may have been drained the same way.
   const files = [...input.files];
-  const changedFiles = input.changedFiles === input.files ? files : [...input.changedFiles];
-  if (changedFiles.length === 0 && isOneShot(input.changedFiles)) return 'all';
+  const sameInput = input.changedFiles === input.files;
+  const changedFiles = sameInput ? files : [...input.changedFiles];
+  if (!sameInput && isOneShot(input.changedFiles) && (isOneShot(input.files) || changedFiles.length === 0))
+    return 'all';
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
   for (const orig of [...files, ...changedFiles]) {
