@@ -94,12 +94,12 @@ export function classifyStyleChange(file: string, readFile: (p: string) => strin
   return src != null && scoped(src) ? 'scope' : 'all';
 }
 
-/** Explain why a changed file with an unbounded classification requires a full re-capture. */
 /** Git gives raw names; escape control characters and line or paragraph separators as
  *  \uXXXX, so a name cannot break the log line in any viewer. */
 export const logSafeName = (file: string): string =>
   file.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
+/** Explain why a changed file with an unbounded classification requires a full re-capture. */
 export function describeUnboundedStyleChange(file: string): string {
   const name = logSafeName(file);
   return isCssModule(file)
@@ -270,13 +270,6 @@ function changeReach(
 
 /** A changed file whose kind participates in style scope (stylesheet, code, config, or single-file component). */
 const isStyleOrCode = (f: string) => isStyleSheet(f) || isCode(f) || isConfig(f) || isSfc(f);
-
-/**
- * Whether a file's kind can change what a page renders: a stylesheet or CSS Module, code, a
- * design-system config, or a single-file component. Data, docs and tool output (`verdict.json`,
- * `notes.txt`) cannot, unless code imports them, which changes that code too.
- */
-export const isRenderInput = (f: string) => isStyleOrCode(f) || isCssModule(f);
 
 /** Step 1's test: a CSS Module, or a style/code change whose scope escapes its importers. */
 function escapesImporters(file: string, read: (p: string) => string | undefined): boolean {

@@ -10,109 +10,71 @@ import {
   affectedSurfaces,
   canonicalPath,
   changedPathsFromNameStatus,
-  isRenderInput,
   unboundedStyleChange,
   describeUnboundedStyleChange,
-  logSafeName,
   explainAffectedSurfaces,
+  logSafeName,
 } from '../dist/affected-surfaces.js';
-import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs';
+import { defineCli, exitWhenDrained, fail, readJson } from './cli.mjs';
 
 const NAME = 'styleproof-affected';
-// Room for the changed and untracked file lists of a large repository (the default is 1 MiB).
+// Room for the changed-file and status lists of a large repository (the default is 1 MiB).
 const GIT_LIST_BYTES = 256 * 1024 * 1024;
 
-const gitList = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_LIST_BYTES });
-
-/** The paths `git diff --name-status -z` reports as deleted, and each rename's source by its destination. */
-function deletionsAndRenames(output) {
-  const fields = output.split('\0');
-  const deleted = new Set();
-  const renamedFrom = new Map();
-  for (let i = 0; i < fields.length - 1;) {
-    const status = fields[i++];
-    if (status === 'D') deleted.add(fields[i]);
-    if (status?.startsWith('R')) renamedFrom.set(fields[i + 1], fields[i]);
-    if (status) i += /^[RC]/.test(status) ? 2 : 1;
-  }
-  return { deleted, renamedFrom };
-}
-
-/** Whether `file` (from the repository top) differs between `base` and HEAD, or cannot be told. */
-function committedChange(base, file, top) {
-  const r = spawnSync('git', ['diff', '--quiet', '--no-renames', base, 'HEAD', '--', file], {
-    cwd: top,
-    env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' },
-  });
-  return r.status !== 0;
-}
-
-/** The mode and object of `file` in commit `base`, or undefined when it has no such entry. */
-function baseEntry(base, file, top) {
-  const r = spawnSync('git', ['ls-tree', '-z', '--full-tree', base, '--', file], {
-    cwd: top,
+/** Run Git with literal pathspecs, so a path is never read as a pattern. */
+const git = (args, cwd) =>
+  spawnSync('git', args, {
+    cwd,
     encoding: 'utf8',
+    maxBuffer: GIT_LIST_BYTES,
     env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' },
   });
-  // A file name may itself hold a tab: the record splits at its first one only.
-  const record = (r.status === 0 ? r.stdout : '').split('\0')[0];
-  const tab = record.indexOf('\t');
-  const meta = tab < 0 ? '' : record.slice(0, tab);
-  const name = tab < 0 ? undefined : record.slice(tab + 1);
-  const [mode, , oid] = meta.split(' ');
-  return name === file ? { mode, oid } : undefined;
-}
 
-/** A file removed from the index but still on disk (`git rm --cached`, or a staged rename's source)
- *  is listed both as removed and as untracked. When it is a regular file with the merge base's bytes, and was one there too
- *  (a symlink's object is its target's name), no page changed: count it in neither list. */
-function unchangedOnDisk(base, removed, untracked, top) {
-  const same = (f) => {
-    const entry = baseEntry(base, f, top);
-    if (!entry?.mode?.startsWith('100')) return false;
-    let stat;
-    try {
-      stat = fs.lstatSync(path.join(top, f));
-    } catch {
-      return false;
-    }
-    return stat.isFile() && gitOutput(['hash-object', '--', f], top) === entry.oid;
-  };
-  return new Set(untracked.filter((f) => removed.has(f) && same(f)));
-}
-
-/** `file` (resolved from `root`) as a path from the repository top, in Git's `/` form. */
-function fromTop(top, root, file, realpath) {
-  return path
-    .relative(top, realpath(path.resolve(root, file)))
-    .split(path.sep)
-    .join('/');
-}
-
-/** Every name `file` is read through, from the repository top in Git's `/` form: the path given
- *  and each file symlink it passes through to the file it ends at. Folders are resolved. */
-function linkChain(top, root, file, realpath) {
-  const names = [];
-  let at = path.resolve(root, file);
-  for (let hops = 0; hops < 40; hops++) {
-    const named = path.join(realpath(path.dirname(at)), path.basename(at));
-    names.push(path.relative(top, named).split(path.sep).join('/'));
-    if (!isSymlink(named)) break;
-    // Join without normalising: `alias/..` must climb from where `alias` really points.
-    const target = fs.readlinkSync(named);
-    at = path.isAbsolute(target) ? target : `${path.dirname(named)}${path.sep}${target}`;
-  }
-  return names;
-}
-
-function isSymlink(file) {
+/** The operating system's realpath (Node's own collapses `link/..` before following `link`), or undefined. */
+function realpath(p) {
   try {
-    return fs.lstatSync(file).isSymbolicLink();
+    return fs.realpathSync.native(p);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The records of `git diff --raw -z`: both modes, the status, and its one or two paths. */
+function rawRecords(output) {
+  const fields = output.split('\0');
+  const records = [];
+  for (let i = 0; i < fields.length - 1;) {
+    const meta = fields[i++];
+    if (!meta.startsWith(':')) continue;
+    const [oldMode, newMode, , , status] = meta.slice(1).split(' ');
+    const count = /^[RC]/.test(status) ? 2 : 1;
+    records.push({ modes: [oldMode, newMode], status, paths: fields.slice(i, i + count) });
+    i += count;
+  }
+  return records;
+}
+
+/** The entries of `git status --porcelain=v1 -z --no-renames`: a two-letter code and a path. */
+function statusEntries(output) {
+  return output
+    .split('\0')
+    .filter(Boolean)
+    .map((entry) => ({ code: entry.slice(0, 2), path: entry.slice(3) }));
+}
+
+/** Whether `p` is a file that this process's standard output writes into. */
+function isOwnOutput(p) {
+  try {
+    const out = fs.fstatSync(1);
+    const file = fs.statSync(p);
+    return out.isFile() && out.dev === file.dev && out.ino === file.ino;
   } catch {
     return false;
   }
 }
 
+/** Whether `p` names a StyleProof config file in any folder. */
+const isStyleProofConfig = (p) => /(^|\/)styleproof\.config\.[^/]+$/.test(p);
 const cli = defineCli({
   name: NAME,
   alias: 'affected',
@@ -130,7 +92,7 @@ const cli = defineCli({
     surface: { value: 'k=path', help: 'one mapping entry inline; merges over the rest.', repeat: true },
     base: {
       value: 'ref',
-      help: 'derive changed files from the merge base of <ref> and HEAD to the working tree, uncommitted and untracked files included (config: affected.base)',
+      help: 'derive changed files from git diff --name-status <ref>...HEAD (config: affected.base)',
     },
     changed: {
       value: 'path',
@@ -196,119 +158,132 @@ const graph = cruise.modules.flatMap((m) =>
   (m.dependencies ?? []).map((d) => ({ from: m.source, to: d.resolved, dynamic: d.dynamic })),
 );
 const files = cruise.modules.map((m) => m.source);
+
 // Every path the graph places: its modules and their dependency targets.
 const inGraph = new Set([...files, ...graph.map((e) => e.to)].filter(Boolean).map(canonicalPath));
 
+// Read against the physical root: `../shared/x` is computed from it, and through a symlinked
+// root it would name a different file.
+const readRoot = realpath(root) ?? path.resolve(root);
+const readFile = (p) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
+
 let changedFiles = opts.changed;
-// Set when the verdict must be 'all' whatever the graph says: the changed-file list is incomplete,
-// or the surfaces map itself changed. Its text is the verdict's reason.
+// Set when the verdict must be 'all' whatever the graph says. Its text is the verdict's reason.
 let incomplete;
+const failClosed = (reason) => {
+  incomplete ??= reason;
+};
 if (changedFiles.length === 0) {
-  // Contents are read from the working tree, so list changes up to the working tree too: from the
-  // merge base (as <ref>...HEAD would) to the files on disk, uncommitted and untracked ones included.
-  const mergeBase = spawnSync('git', ['merge-base', baseRef, 'HEAD'], { cwd: root, encoding: 'utf8' });
+  // A --base verdict is trusted only when everything it reads is committed, inside --root, read
+  // under its own name and declared in plain data. Anything else re-captures every surface, and
+  // the first reason found is reported.
+  const mergeBase = git(['merge-base', baseRef, 'HEAD'], root);
   if (mergeBase.status !== 0) usageError(`git merge-base ${baseRef} HEAD failed\n${(mergeBase.stderr || '').trim()}`);
   const base = mergeBase.stdout.trim();
-  // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
-  // prefix (realpath both sides: macOS temp dirs are symlinked).
   // Strip only Git's closing newline: a folder name may end in a space.
-  const topRun = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
-  const toplevel = topRun.status === 0 ? topRun.stdout.replace(/\n$/, '') || undefined : undefined;
-  if (!toplevel) incomplete = 'the repository top could not be found';
-  // Submodule settings such as `ignore = dirty` must not hide an edit inside a submodule.
-  const diff = gitList(['diff', '--no-relative', '--ignore-submodules=none', '--name-status', '-z', base], root);
-  if (diff.status !== 0) incomplete ??= 'the changed files could not be listed';
-  // From the repository top with no pathspec, so a setting such as GIT_LITERAL_PATHSPECS cannot narrow it.
-  const untracked = toplevel && gitList(['ls-files', '--others', '--exclude-standard', '-z'], toplevel);
-  if (untracked?.status !== 0) incomplete ??= 'the untracked files could not be listed';
-  // An untracked file counts when its kind can change a page (code, a stylesheet, a design
-  // config). Other new files, such as this command's own redirected output (`> verdict.json`),
-  // cannot change a page unless changed code imports them.
-  // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
-  let deleted;
-  let renamedFrom = new Map();
-  let same = new Set();
-  if (!incomplete) {
-    const allNew = untracked.stdout.split('\0').filter(Boolean);
-    // Git lists an untracked nested repository as one folder entry, so its files cannot be judged.
-    const nested = allNew.find((f) => f.endsWith('/'));
-    if (nested)
-      incomplete = `${logSafeName(nested)} is an untracked nested repository, so its files could not be listed`;
-    ({ deleted, renamedFrom } = deletionsAndRenames(diff.stdout));
-    // A path gone from the index (deleted, or a rename's source) that is back on disk was in the
-    // base, so a page may still read it: it counts whatever its kind, unless its bytes are the base's.
-    const removed = new Set([...deleted, ...renamedFrom.values()]);
-    same = unchangedOnDisk(base, removed, allNew, toplevel);
-    // A file committed since the base but then removed from the index only (`git rm --cached`) has no
-    // record in the diff, as it is in neither the base nor the index; it is in HEAD, so it counts too.
-    const others = allNew.filter((f) => !isRenderInput(f) && !removed.has(f));
-    const headFiles = others.length
-      ? gitList(['ls-tree', '-r', '-z', '--name-only', '--full-tree', 'HEAD'], toplevel)
-      : undefined;
-    if (headFiles && headFiles.status !== 0) incomplete ??= 'the committed files could not be listed';
-    const inHead = new Set(headFiles?.status === 0 ? headFiles.stdout.split('\0') : []);
-    const newFiles = allNew.filter((f) => isRenderInput(f) || removed.has(f) || inHead.has(f));
-    const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
-    changedFiles = [...new Set(listed)];
-  }
-  // The operating system's realpath: Node's own collapses `link/..` before following `link`.
-  const realpath = (p) => {
+  const topRun = git(['rev-parse', '--show-toplevel'], root);
+  const top = topRun.status === 0 ? realpath(topRun.stdout.replace(/\n$/, '')) : undefined;
+  const prefix = top ? path.relative(top, readRoot).split(path.sep).join('/') : '';
+  const isOutside = (p) => p === '..' || p.startsWith('../') || path.isAbsolute(p);
+  // Git prints paths from the repository top; the graph's paths are from --root.
+  const toRoot = (f) => (prefix ? path.posix.relative(prefix, f) : f);
+  const fromTop = (abs) => {
+    const dir = realpath(path.dirname(abs)) ?? path.dirname(abs);
+    return path
+      .relative(top, path.join(dir, path.basename(abs)))
+      .split(path.sep)
+      .join('/');
+  };
+  const isSymlink = (abs) => {
     try {
-      return fs.realpathSync.native(p);
+      return fs.lstatSync(abs).isSymbolicLink();
     } catch {
-      return path.resolve(p);
+      return false;
     }
   };
-  const top = toplevel ? realpath(toplevel) : realpath(root);
-  const prefix = toplevel ? path.relative(top, realpath(root)).split(path.sep).join('/') : '';
-  // Rebase every repository path onto --root: an outside file becomes `../shared/x`, so it can
-  // never be read as the root's own `shared/x`.
-  const rebases = prefix && prefix !== '..' && !prefix.startsWith('../');
-  const onRoot = (f) => (rebases ? path.posix.relative(prefix, f) : f);
-  // The dependency graph is this command's own input, often regenerated in the working tree just
-  // before it runs. Skip that uncommitted regeneration only: a committed change is judged as on
-  // `main`, and so is a graph that is a symlink or that the graph itself lists as a page's input.
-  const graphFile = fromTop(top, root, graphPath, realpath);
-  if (
-    !isSymlink(path.resolve(root, graphPath)) &&
-    !inGraph.has(canonicalPath(onRoot(graphFile))) &&
-    !committedChange(base, graphFile, top)
-  ) {
-    changedFiles = changedFiles.filter((f) => f !== graphFile);
+  if (!top) failClosed('the repository top could not be found');
+  else if (isOutside(prefix)) failClosed('--root is outside the Git worktree, so changed paths cannot be placed in it');
+  else {
+    // Submodule settings such as `ignore = dirty` must not hide a change inside a submodule.
+    const diff = git(['diff', '--no-relative', '--ignore-submodules=none', '--raw', '-z', base, 'HEAD'], top);
+    const status = git(
+      [
+        '--no-optional-locks',
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--no-renames',
+        '--untracked-files=all',
+        '--ignore-submodules=none',
+      ],
+      top,
+    );
+    if (diff.status !== 0) failClosed('the changed files could not be listed');
+    else if (status.status !== 0) failClosed('the working tree could not be checked');
+    else {
+      const records = rawRecords(diff.stdout);
+      const nameStatus = records.map((r) => [r.status, ...r.paths].join('\0')).join('\0');
+      changedFiles = changedPathsFromNameStatus(nameStatus ? `${nameStatus}\0` : '').map(toRoot);
+      const touched = records.flatMap((r) => r.paths);
+
+      // 1. Committed: a capture reads the files on disk, so they must be the commit compared. The
+      //    graph may be regenerated before this runs (unless a page reads it), and the verdict may
+      //    be redirected into an untracked file.
+      const graphFile = path.resolve(readRoot, graphPath);
+      const graphTop = fromTop(graphFile);
+      const graphIsInput = isSymlink(graphFile) || inGraph.has(canonicalPath(toRoot(graphTop)));
+      const dirty = statusEntries(status.stdout).find(
+        ({ code, path: p }) => !(p === graphTop && !graphIsInput) && !(code === '??' && isOwnOutput(path.join(top, p))),
+      );
+      if (dirty) {
+        const state = dirty.code === '??' ? 'is not tracked' : 'has uncommitted changes';
+        failClosed(`${logSafeName(dirty.path)} ${state}, so a capture would read files this comparison does not list`);
+      }
+
+      // 2. Inside --root: the graph places only the package's own files.
+      const outside = touched.find((f) => isOutside(toRoot(f)));
+      if (outside) failClosed(`${logSafeName(outside)} changed outside --root, so the graph cannot place it`);
+
+      // 3. Under its own name: through a symlink, one file is read under names the graph does not link.
+      const link = records.find((r) => r.modes.includes('120000'));
+      if (link)
+        failClosed(`${logSafeName(link.paths.at(-1))} is a symlink that changed, so it may redirect what a page reads`);
+      const aliased = [...inGraph].find((p) => {
+        if (isOutside(p) || p.split('/').includes('node_modules')) return false;
+        const abs = path.join(readRoot, p);
+        const real = realpath(abs);
+        return real !== undefined && real !== abs;
+      });
+      if (aliased)
+        failClosed(`${logSafeName(aliased)} is read through a symlink, so a change may reach it under another name`);
+
+      // 4. Plain data: the surfaces map is a tracked file, unchanged since the base, read under its own
+      //    name, and not built by a config that runs code.
+      const fromConfig = !opts.surfaces && affectedConfig.surfaces && configFile;
+      if (fromConfig && !configFile.endsWith('.json')) {
+        failClosed(
+          `the surfaces map comes from ${logSafeName(configFile)}, which runs code, so what it reads cannot be listed`,
+        );
+      }
+      const mapFile = opts.surfaces
+        ? path.resolve(root, opts.surfaces)
+        : fromConfig
+          ? path.join(configDir, configFile)
+          : undefined;
+      if (mapFile) {
+        const mapName = logSafeName(opts.surfaces || configFile);
+        const mapTop = fromTop(mapFile);
+        const tracked = git(['ls-files', '--error-unmatch', '--', mapTop], top).status === 0;
+        if (isSymlink(mapFile)) failClosed(`${mapName} is a symlink, so the surfaces map may be another file`);
+        else if (!tracked) failClosed(`${mapName} is not tracked, so its base version cannot be compared`);
+        else if (touched.includes(mapTop)) failClosed(`${mapName} changed, so a capture key may name a different page`);
+      }
+      const config = touched.find(isStyleProofConfig);
+      if (config) failClosed(`${logSafeName(config)} changed, so the settings this run uses may differ`);
+    }
   }
-  // A file renamed onto the graph path was removed from where the app read it, whether or not the
-  // graph is skipped: keep its old path, unless it is back on disk with the base's bytes.
-  const source = renamedFrom.get(graphFile);
-  if (source && !same.has(source)) changedFiles = [...new Set([...changedFiles, source])];
-  // A changed surfaces map may point a key at a different page, whatever imports the map. Git may
-  // list the map by any name it is read through, so check each symlink on the way too. A map from
-  // the config file's `affected.surfaces` lives in that file.
-  const surfacesSource =
-    opts.surfaces || (affectedConfig.surfaces && configFile ? path.join(configDir, configFile) : undefined);
-  const surfacesFiles = surfacesSource
-    ? [fromTop(top, root, surfacesSource, realpath), ...linkChain(top, root, surfacesSource, realpath)]
-    : [];
-  if (surfacesFiles.some((f) => changedFiles.includes(f))) {
-    incomplete ??= `${logSafeName(opts.surfaces || configFile)} changed, so a capture key may name a different page`;
-  }
-  // Any other changed symlink, such as a repointed folder link, can redirect what a page or the
-  // surfaces map reads under names the graph does not list.
-  const changedLink = changedFiles.find((f) => isSymlink(path.join(top, f)));
-  if (changedLink)
-    incomplete ??= `${logSafeName(changedLink)} is a symlink that changed, so it may redirect what a page reads`;
-  changedFiles = changedFiles.map(onRoot);
 }
 
-// Read against the physical root: `../shared/x` was computed from it, and through a symlinked
-// root it would name a different file.
-const readRoot = (() => {
-  try {
-    return fs.realpathSync(root);
-  } catch {
-    return root;
-  }
-})();
-const readFile = (p) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
 const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
 // Otherwise name a changed file the graph does not list, when the planner gives 'all' only because it
@@ -316,6 +291,7 @@ const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFi
 const isListed = (f) => inGraph.has(canonicalPath(f));
 const unlisted =
   result === 'all' &&
+  !incomplete &&
   !culprit &&
   !changedFiles.every(isListed) &&
   affectedSurfaces({ changedFiles: changedFiles.filter(isListed), surfaces, graph, files, readFile }) !== 'all'
