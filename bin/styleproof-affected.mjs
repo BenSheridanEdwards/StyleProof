@@ -23,16 +23,18 @@ const GIT_LIST_BYTES = 256 * 1024 * 1024;
 
 const gitList = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_LIST_BYTES });
 
-/** The paths `git diff --name-status -z` reports as deleted. */
-function deletedPaths(output) {
+/** The paths `git diff --name-status -z` reports as deleted, and each rename's source by its destination. */
+function deletionsAndRenames(output) {
   const fields = output.split('\0');
   const deleted = new Set();
+  const renamedFrom = new Map();
   for (let i = 0; i < fields.length - 1;) {
     const status = fields[i++];
     if (status === 'D') deleted.add(fields[i]);
+    if (status?.startsWith('R')) renamedFrom.set(fields[i + 1], fields[i]);
     if (status) i += /^[RC]/.test(status) ? 2 : 1;
   }
-  return deleted;
+  return { deleted, renamedFrom };
 }
 
 /** The mode and object of `file` in commit `base`, or undefined when it has no such entry. */
@@ -197,7 +199,9 @@ if (changedFiles.length === 0) {
   const base = mergeBase.stdout.trim();
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
-  const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
+  // Strip only Git's closing newline: a folder name may end in a space.
+  const topRun = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
+  const toplevel = topRun.status === 0 ? topRun.stdout.replace(/\n$/, '') || undefined : undefined;
   if (!toplevel) incomplete = 'the repository top could not be found';
   const diff = gitList(['diff', '--no-relative', '--name-status', '-z', base], root);
   if (diff.status !== 0) incomplete ??= 'the changed files could not be listed';
@@ -208,12 +212,15 @@ if (changedFiles.length === 0) {
   // config). Other new files, such as this command's own redirected output (`> verdict.json`),
   // cannot change a page unless changed code imports them.
   // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
+  let deleted;
+  let renamedFrom = new Map();
   if (!incomplete) {
     const allNew = untracked.stdout.split('\0').filter(Boolean);
     // Git lists an untracked nested repository as one folder entry, so its files cannot be judged.
     const nested = allNew.find((f) => f.endsWith('/'));
     if (nested) incomplete = `${nested} is an untracked nested repository, so its files could not be listed`;
-    const same = unchangedOnDisk(base, deletedPaths(diff.stdout), allNew, toplevel);
+    ({ deleted, renamedFrom } = deletionsAndRenames(diff.stdout));
+    const same = unchangedOnDisk(base, deleted, allNew, toplevel);
     const newFiles = allNew.filter((f) => isRenderInput(f));
     const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
     changedFiles = [...new Set(listed)];
@@ -231,7 +238,9 @@ if (changedFiles.length === 0) {
   // own coordinates, before --root is applied, so a graph outside --root is recognised too.
   const top = toplevel ? realpath(toplevel) : realpath(root);
   const graphFiles = new Set([fromTop(top, root, graphPath, realpath), ...linkChain(top, root, graphPath, realpath)]);
-  changedFiles = changedFiles.filter((f) => !graphFiles.has(f));
+  // A file renamed onto the graph path was removed from where the app read it: keep its old path.
+  const renamedOntoGraph = [...graphFiles].map((f) => renamedFrom.get(f)).filter(Boolean);
+  changedFiles = [...new Set([...changedFiles.filter((f) => !graphFiles.has(f)), ...renamedOntoGraph])];
   // A changed surfaces map may point a key at a different page, whatever imports the map. Git may
   // list the map by any name it is read through, so check each symlink on the way too.
   const surfacesFiles = opts.surfaces

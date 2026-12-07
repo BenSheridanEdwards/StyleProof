@@ -808,6 +808,59 @@ test('styleproof-affected: an untracked nested repository forces all', () => {
   });
 });
 
+test('styleproof-affected: a file renamed onto the --graph path still counts as removed', () => {
+  withBaseRepo('styleproof-affected-rename-graph-', ({ repo, git }) => {
+    // Home fetches src/data.json, whose bytes happen to be a valid graph; a commit renames it to dc.json.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Home.tsx')
+      .dependencies.push({ resolved: 'src/data.json', dynamic: false });
+    graph.modules.push({ source: 'src/data.json', dependencies: [] });
+    fs.writeFileSync(path.join(repo, 'src/data.json'), JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('mv', 'src/data.json', 'dc.json');
+    git('commit', '-q', '-m', 'rename');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, ['src/data.json']);
+    assert.deepEqual(verdict.recapture, ['home']);
+  });
+});
+
+test(
+  'styleproof-affected: a checkout whose folder name ends in a space reads as clean',
+  { skip: process.platform === 'win32' },
+  () => {
+    const tmp = mkTmp('styleproof-affected-space-');
+    const repo = path.join(tmp, 'app ');
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+    try {
+      fs.cpSync(FIXTURE, repo, { recursive: true });
+      fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'a@b.c');
+      git('config', 'user.name', 'test');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'base');
+      git('commit', '-q', '--allow-empty', '-m', 'head');
+      const res = run(
+        ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        repo,
+      );
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(JSON.parse(res.stdout).changed, []);
+    } finally {
+      rmTmp(tmp);
+    }
+  },
+);
+
 test(
   'styleproof-affected: an index-only removal of a file with a tab in its name changes nothing',
   { skip: process.platform === 'win32' },
