@@ -27,6 +27,7 @@ import {
   intersects,
   outermost,
   paddedRect,
+  rectToBox,
   screenshotRectOf,
   union,
   unionVisibleBoxes,
@@ -34,7 +35,7 @@ import {
   isSameOrDescendant,
   type Box,
 } from './geometry.js';
-import { cropWindow, cropNote, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
+import { cropNote, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
 import { codeValue } from '../code-span.js';
 import { cropChangeParts, oneSidedDomPaths, regionHeading, type CropChanges } from './markdown.js';
 import {
@@ -257,7 +258,7 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
     rectsA: rectsOf(marked.before, mapA),
     rectsB: rectsOf(marked.after, mapB),
     labels: state ? { left: `base :${state}`, right: `head :${state}` } : undefined,
-    alsoInView: a.ctx.layout === 'visual-first' ? foreignChangeCaption(a, pngA, pngB) : undefined,
+    alsoInView: (windows) => foreignChangeCaption(a, windows),
     captions: {
       annotated: `magenta boxes mark each change${changedLabel}`,
       zoom: (factor) => `magnified ${factor}× — change too small to see at 1:1${changedLabel}`,
@@ -266,17 +267,18 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
 }
 
 /** Name other sections whose changed pixels share this crop window. */
-function foreignChangeCaption(a: RegionArgs, pngA: PNG, pngB: PNG): string | undefined {
-  const box = visible(a.g.before) && visible(a.g.after) ? union(a.g.before, a.g.after) : a.region;
-  if (!box) return undefined;
-  const { aligned } = cropWindow(a.ctx, box, pngA, pngB);
+function foreignChangeCaption(a: RegionArgs, windows: [Box, Box]): string | undefined {
   const names = a.groups
     .filter((other) => other !== a.g)
     .flatMap((other) =>
       (other.findings ?? []).flatMap((finding) => {
-        const changed = elementBox(a.ctx, [a.mapA, a.mapB], finding.path);
-        const entry = a.mapB.elements[finding.path] ?? a.mapA.elements[finding.path];
-        if (!changed || !entry || !intersects(aligned, changed)) return [];
+        const subject = subjectPath(finding);
+        const entry = a.mapB.elements[subject] ?? a.mapA.elements[subject];
+        const inView = [a.mapA, a.mapB].some((map, side) => {
+          const rect = screenshotRectOf(map.elements[subject]);
+          return rect && intersects(windows[side], rectToBox(rect));
+        });
+        if (!entry || !inView) return [];
         return [`${codeValue(shortElementName(entry))} (${other.title ?? 'another section'})`];
       }),
     );
@@ -360,7 +362,8 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     seq: a.seq,
     box: a.region,
     details: a.changes(findings.filter((f) => !a.cg.rep.findings.includes(f))).details,
-    alsoInView: a.pngs[0] && a.pngs[1] ? foreignChangeCaption(a, a.pngs[0], a.pngs[1]) : undefined,
+    alsoInView: (windows) => foreignChangeCaption(a, windows),
+    otherChanges: a.groups.filter((other) => other !== a.g).flatMap((other) => (other.findings ?? []).map(subjectPath)),
   });
   // Spacing rows go inside the section, before its closing marker.
   const at = rendered.md.at(-1) === SECTION_END ? rendered.md.length - 1 : rendered.md.length;
