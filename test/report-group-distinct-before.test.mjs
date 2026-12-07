@@ -146,7 +146,11 @@ test('members that change identically still share one section', (t) => {
   assert.equal(sections(atRest).length, 1);
   assert.deepEqual(rest.paths, [first, second]);
   assert.equal(
-    rest.text.replace(/<!--[^>]*-->\n/g, ''),
+    // Drop the section's metadata comment lines; every other line is compared as written.
+    rest.text
+      .split('\n')
+      .filter((line) => !(line.startsWith('<!-- styleproof-') && line.endsWith(' -->')))
+      .join('\n'),
     [
       'Save buttons',
       '',
