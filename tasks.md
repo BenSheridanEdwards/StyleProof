@@ -68,8 +68,6 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gap 4 (group identical changes across pages): after the rest of gap 6 (In progress below) lands,
-  since they share its code.
 - Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
   `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
   well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
@@ -120,9 +118,16 @@ breaks. Ordered by what a user meets first.
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
+- Gap 4 (one change = one section across pages): branch `fix/report-fold-across-pages`, a fresh design
+  after review round 5 of [#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509): every page
+  renders as on main and only the rendered report folds identical sections, so report.json and the crops
+  stay main's. Follow-ups, not in it: [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512)
+  (the same change on different elements on two pages) and
+  [#1514](https://github.com/BenSheridanEdwards/StyleProof/issues/1514) (a section whose elements changed by
+  different amounts never folds across pages).
 - Merge order for the report pull requests that touch the same renderer code: gap 4
-  ([#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509)), then #1423; each rebased on the
-  one before and reviewed again at the rebased head.
+  (`fix/report-fold-across-pages`), then #1423; each rebased on the one before and reviewed again at the
+  rebased head.
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
