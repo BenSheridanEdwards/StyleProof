@@ -790,3 +790,10 @@ test('compact comments keep the retained summaries and report omission count', (
   const comment = reportCommentSummary(markdown);
   for (const line of retained) assert.ok(comment.includes(line), `Missing ${line} from ${comment}`);
 });
+
+test('a text-only comment keeps the text beside images in a before/after row', () => {
+  const row = '| <img src="crops/a.png"> red | <img src="crops/b.png"> blue |';
+  const comment = reportCommentSummary(reportShell(changeBlock(`The price changes.\n\n| Property | Value |\n${row}`)));
+  assert.match(comment, /red/);
+  assert.match(comment, /blue/);
+});

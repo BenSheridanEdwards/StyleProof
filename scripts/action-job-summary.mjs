@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { PAIR_ROW, WHERE_LINE } from '../dist/report/section-meta.js';
+import { isImagePairRow, WHERE_LINE } from '../dist/report/section-meta.js';
 
 // The job summary cannot show files under crops/. The report writes its crops in three
 // shapes, each on lines of their own:
 // - a line that opens with a Markdown image (main's rule drops every such line);
-// - a Before/After table whose one row holds two <img> tags;
-// - a Where map line, `<img …><br><sub>caption</sub>`.
+// - a Before/After table whose one row holds two <img> tags and nothing else;
+// - a Where map line, `<img …><br><sub>caption</sub>`, as a paragraph of its own.
 // The summary drops the first two when their images are crops and keeps the Where caption.
 // Every other line is kept as written, and so is fenced code.
 const lines = readFileSync(process.argv[2], 'utf8')
@@ -13,11 +13,13 @@ const lines = readFileSync(process.argv[2], 'utf8')
   .filter((line) => !line.startsWith('!['));
 
 const isCrop = (cell) => cell.startsWith('<img src="crops/');
+const blank = (line) => line === undefined || !line.trim();
 
 function cropTableAt(index) {
-  const [header, delimiter, row] = lines.slice(index, index + 3);
-  if (header !== '| Before | After |' || delimiter !== '| --- | --- |' || !row || !PAIR_ROW.test(row)) return false;
-  return row.slice(2, -2).split(' | ').every(isCrop);
+  const [header, delimiter, row, after] = lines.slice(index, index + 4);
+  if (header !== '| Before | After |' || delimiter !== '| --- | --- |' || !row || !isImagePairRow(row)) return false;
+  // The table ends after its one row, and both images are crops.
+  return !after?.startsWith('|') && row.slice(2, -2).split(' | ').every(isCrop);
 }
 
 /** A fence opener's marker; a backtick run followed by another backtick is a code span, not a fence. */
@@ -38,7 +40,8 @@ for (let index = 0; index < lines.length; index++) {
     continue;
   }
   fence = fenceMarker(line);
-  const where = fence ? null : WHERE_LINE.exec(line);
+  const alone = blank(lines[index - 1]) && blank(lines[index + 1]);
+  const where = fence || !alone ? null : WHERE_LINE.exec(line);
   if (!fence && cropTableAt(index)) index += 2;
   else if (where && isCrop(where[1])) output.push(`<sub>${where[2]}</sub>`);
   else output.push(line);

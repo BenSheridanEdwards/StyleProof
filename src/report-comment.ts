@@ -9,6 +9,7 @@ import {
   COMPACT_SECTION_MARKER,
   isSectionMetaLine,
   moreSectionsLine,
+  isImagePairRow,
   PAIR_ROW,
   SECTION_END,
   STATE_LABEL,
@@ -229,7 +230,8 @@ function filterKeptImages(
 
 /** Omit the generated image pair rows and their state label in text-only mode. */
 function textOnlyLine(line: string, body: string[], i: number): string | null {
-  if (PAIR_ROW.test(line)) return null;
+  // The table header, delimiter and an image-only row go; a row with text beside its images stays.
+  if (PAIR_ROW.test(line) && (!line.startsWith('| <img ') || isImagePairRow(line))) return null;
   // A state label stays only when it heads a note, not a pair table.
   if (
     STATE_LABEL.test(line) &&

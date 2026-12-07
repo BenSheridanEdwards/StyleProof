@@ -335,6 +335,18 @@ test('a code span on a line of its own does not hide the next crop table as fenc
   assert.match(summary, /^After the table$/m);
 });
 
+test('a Before/After table with text beside its images, or more rows, is kept whole', () => {
+  const captioned =
+    '| Before | After |\n| --- | --- |\n| <img src="crops/b.png"> Old price | <img src="crops/a.png"> New price |';
+  const longer = `${cropTable}\n| 10px | 20px |`;
+  for (const table of [captioned, longer]) assert.ok(jobSummary(`${table}\n`).includes(table), table);
+});
+
+test('a Where-shaped line inside a multi-line code span is kept as written', () => {
+  const report = 'See `\n<img src="crops/map.png"><br><sub>Where: Title</sub>\n` for the shape.\n';
+  assert.equal(jobSummary(report), report);
+});
+
 test('a Before/After table with a hosted image is kept whole', () => {
   const hosted = cropTable.replace('crops/a.png', 'https://example.test/a.png');
   assert.ok(jobSummary(`${hosted}\n`).includes(hosted));
