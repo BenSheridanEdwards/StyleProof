@@ -73,6 +73,21 @@ test('changedPathsFromNameStatus: a renamed stylesheet lists both paths; a copy 
     'a b.css',
   ]);
 });
+test('changedPathsFromNameStatus: a conventional wrapper renamed away lists its old path (#1457)', () => {
+  const record = (...fields) => `${fields.join('\0')}\0`;
+  assert.deepEqual(changedPathsFromNameStatus(record('R087', 'app/shop/layout.tsx', 'components/ShopFrame.tsx')), [
+    'app/shop/layout.tsx',
+    'components/ShopFrame.tsx',
+  ]);
+  assert.deepEqual(changedPathsFromNameStatus(record('R100', 'src/routes/+layout.svelte', 'src/lib/Frame.svelte')), [
+    'src/routes/+layout.svelte',
+    'src/lib/Frame.svelte',
+  ]);
+  // A copy leaves the wrapper in place, unchanged.
+  assert.deepEqual(changedPathsFromNameStatus(record('C100', 'app/shop/layout.tsx', 'components/ShopFrame.tsx')), [
+    'components/ShopFrame.tsx',
+  ]);
+});
 test('classify: colocated CSS-in-JS component is scoped', () => {
   assert.equal(
     classifyStyleChange('Button.tsx', read("import styled from 'styled-components';\nexport const B=styled.button``;")),

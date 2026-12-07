@@ -284,8 +284,10 @@ export function unboundedStyleChange(changedFiles: string[], readFile: (p: strin
 
 /**
  * Changed paths from `git diff --name-status -z`. A rename or copy lists its destination.
- * A rename also lists its source when that was a stylesheet: a stylesheet renamed away
- * still changed every page it styled. A copy leaves its source in place, unchanged.
+ * A rename also lists its source when that was a stylesheet or a conventional wrapper: a
+ * stylesheet renamed away still changed every page it styled, and a wrapper such as
+ * `app/shop/layout.tsx` renamed away no longer wraps pages that never imported it. A copy
+ * leaves its source in place, unchanged.
  */
 export function changedPathsFromNameStatus(output: string): string[] {
   const fields = output.split('\0');
@@ -296,7 +298,7 @@ export function changedPathsFromNameStatus(output: string): string[] {
     if (/^[RC]/.test(status)) {
       const from = fields[i++]!;
       const to = fields[i++]!;
-      if (status.startsWith('R') && (isStyleSheet(from) || isCssModule(from))) paths.push(from);
+      if (status.startsWith('R') && (isStyleSheet(from) || isCssModule(from) || isWrapper(from))) paths.push(from);
       paths.push(to);
     } else {
       paths.push(fields[i++]!);
