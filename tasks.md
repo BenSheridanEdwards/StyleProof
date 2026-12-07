@@ -68,8 +68,6 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gap 4 (group identical changes across pages): after the rest of gap 6 (In progress below) lands,
-  since they share its code.
 - Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
   `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
   well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
@@ -109,6 +107,8 @@ breaks. Ordered by what a user meets first.
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
+- Gap 4 (group identical changes across pages): pull request
+  [#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509), branch `fix/report-group-across-pages`.
 - Merge order for the report pull requests that touch the same renderer code: gap 4
   ([#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509)), then #1423; each rebased on the
   one before and reviewed again at the rebased head.
