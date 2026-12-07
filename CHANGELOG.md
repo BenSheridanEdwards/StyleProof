@@ -10,9 +10,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Visual-first HTML report captions now separate Before and After from hover and whole-page labels.
 - Visual-first reports and PR comments show a single change count in the summary.
 - `styleproof setup`'s generated capture specs show a commented `productState` example and point to the comparability contract, so a new adopter can clear the product-state warning.
-- Route state recipes remove unconsumed one-shot mocks after capture or breakpoint detection and before self-check/popup reopens, so later surfaces on a shared crawl page keep their own network state (#1417).
-- Route state recipes, including `stateRecipeGo` variants, remove unconsumed one-shot mocks after capture or breakpoint detection and before self-check/popup reopens, so later surfaces on a shared crawl page keep their own network state (#1417).
-- Route state recipes, including `stateRecipeGo` variants, remove unconsumed one-shot mocks after capture or breakpoint detection and before self-check/popup reopens, including after failed registration, so later surfaces see their own network responses. Cleanup errors omit driver details and preserve the original capture failure (#1417).
 - Route state recipes, including `stateRecipeGo` variants, disarm and remove their own unconsumed one-shot mocks after capture or breakpoint detection and before self-check/popup reopens, including after failed registration, so later surfaces see their own network responses. Teardown warnings omit driver details, and teardown preserves the original capture or breakpoint detection failure (#1417).
 
 - Visual-first HTML reports embed the Where maps and before/after crops for structure and content changes.
