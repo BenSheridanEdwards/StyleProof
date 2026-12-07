@@ -669,8 +669,8 @@ runs:
     # Mirror the report onto the run page so the verdict and summary tables are
     # readable without downloading the artifact. Crop paths are relative to the
     # report directory and cannot resolve there. Keep their captions and text.
-    # This step is cosmetic: if the rewrite fails, drop image-only lines instead
-    # and never fail the run.
+    # This step is cosmetic: if the rewrite (or its temporary file) fails, warn
+    # and drop image-only lines instead, so a rewrite failure never fails the run.
     - name: Publish the report to the job summary
       if: always()
       shell: bash
