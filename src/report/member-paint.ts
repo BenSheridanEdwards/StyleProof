@@ -2,9 +2,6 @@ import type { PNG } from 'pngjs';
 import type { ElementEntry, StyleMap } from '../capture.js';
 import type { Box } from './geometry.js';
 
-/** How far an element paints past each edge of its border box: top, right, bottom, left. */
-type Extent = [number, number, number, number];
-
 /** Top-level comma-separated parts of a computed value, keeping commas inside `rgb(…)`. */
 function topLevelParts(value: string): string[] {
   const parts = [''];
@@ -18,21 +15,29 @@ function topLevelParts(value: string): string[] {
   return parts;
 }
 
-/** The extent of one outer computed shadow (`rgb(…) 2px 4px 6px 0px`); an inset shadow paints inside. */
-function shadowExtent(shadow: string): Extent {
+/** `box` grown by `by` on every side, or null when that leaves nothing. */
+function grown(box: Box, by: number): Box | null {
+  const out = { x: box.x - by, y: box.y - by, w: box.w + 2 * by, h: box.h + 2 * by };
+  return out.w > 0 && out.h > 0 ? out : null;
+}
+
+/** The box one outer computed shadow (`rgb(…) 2px 4px 6px 0px`) paints; an inset shadow paints inside. */
+function shadowBox(border: Box, shadow: string): Box | null {
   const words = shadow.trim().split(/\s+/);
   const lengths = words.filter((word) => /^-?[\d.]+(?:e-?\d+)?px$/.test(word)).map(Number.parseFloat);
-  if (words.includes('inset') || lengths.length < 2) return [0, 0, 0, 0];
+  if (words.includes('inset') || lengths.length < 2) return null;
   const [x, y, blur = 0, spread = 0] = lengths;
-  const reach = blur + spread;
-  return [reach - y, reach + x, reach + y, reach - x];
+  const reach = Math.ceil(Math.max(0, blur) + spread);
+  return grown({ ...border, x: border.x + x, y: border.y + y }, reach);
 }
 
 /**
- * How far an element paints past its border box, from its captured styles: its outline
- * (`outline-width` + `outline-offset`) and its outer `box-shadow`s (#1466).
+ * The boxes an element paints outside its border box, from its captured styles: its outline
+ * (`outline-width` + `outline-offset` out) and each outer `box-shadow`, each its own box (#1466).
+ * A shadow offset away from the element leaves the gap between them unpainted.
  */
-function paintExtent(map: StyleMap, entry: ElementEntry): Extent {
+export function paintedBoxes(map: StyleMap, entry: ElementEntry | undefined, border: Box): Box[] {
+  if (!entry) return [];
   const value = (prop: string) => entry.style[prop] ?? map.defaults[entry.tag]?.[prop];
   const style = value('outline-style');
   const outline =
@@ -40,17 +45,8 @@ function paintExtent(map: StyleMap, entry: ElementEntry): Extent {
       ? (Number.parseFloat(value('outline-width') ?? '') || 0) + (Number.parseFloat(value('outline-offset') ?? '') || 0)
       : 0;
   const shadow = value('box-shadow');
-  const shadows = shadow && shadow !== 'none' ? topLevelParts(shadow).map(shadowExtent) : [];
-  return [0, 1, 2, 3].map((edge) =>
-    Math.ceil(shadows.reduce((most, extent) => Math.max(most, extent[edge]), Math.max(0, outline))),
-  ) as Extent;
-}
-
-/** The element's border box grown by what it paints outside it. */
-export function paintBox(map: StyleMap, entry: ElementEntry | undefined, box: Box): Box {
-  if (!entry) return box;
-  const [top, right, bottom, left] = paintExtent(map, entry);
-  return { x: box.x - left, y: box.y - top, w: box.w + left + right, h: box.h + top + bottom };
+  const shadows = shadow && shadow !== 'none' ? topLevelParts(shadow).map((part) => shadowBox(border, part)) : [];
+  return [outline > 0 ? grown(border, Math.ceil(outline)) : null].concat(shadows).filter((box) => box !== null);
 }
 
 /** The part of `box` inside `frame`, or null when they do not meet. */

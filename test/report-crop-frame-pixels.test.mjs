@@ -36,14 +36,6 @@ const within =
   (col, row) =>
     col >= x && col < x + w && row >= y && row < y + h;
 
-/**
- * Render the visual-first report for a tall group of two cards. `paint` names what changes: an
- * `outline` (4px wide, 2px out), a `box-shadow` (6px spread), or the card `fill` under a changing
- * `badge` (`covered-first`: the first card's badge covers all of it), or the card `fill` with an
- * unchanged shadow cast 2000px below it (`far-shadow`), or only the colour of that far shadow
- * (`far-shadow-colour`). Each card carries its index in the green
- * channel, so a crop's pixels say which it shows.
- */
 /** Each case's card style on the side painted `red`. */
 const STYLES = {
   fill: (red) => ({ 'background-color': `rgb(${red}, 0, 0)` }),
@@ -59,20 +51,51 @@ const STYLES = {
     'box-shadow': 'rgb(0, 0, 0) 0px 2000px 0px 0px',
   }),
   'far-shadow-colour': (red) => ({ 'box-shadow': `rgb(${red}, 0, 0) 0px 2000px 0px 0px` }),
+  'near-shadow': (red) => ({
+    'background-color': `rgb(${red}, 0, 0)`,
+    'box-shadow': 'rgb(0, 0, 0) 0px 60px 0px 0px',
+  }),
+  'moving-far-shadow': (red) => ({ 'box-shadow': `rgb(${red}, 0, 0) 0px 2000px 0px 0px` }),
 };
+/** A 12px-wide changed sibling at x=2 beside each card, casting a sharp shadow 160px to its right. */
+const sibling = (index) => `body > aside:nth-child(${index + 3})`;
+const siblingBox = ([, y, , h]) => [2, y, 12, h];
 
+/**
+ * Render the visual-first report for a tall group of two cards. `paint` names what changes: an
+ * `outline` (4px wide, 2px out), a `box-shadow` (6px spread), or the card `fill` under a changing
+ * `badge` (`covered-first`: the first card's badge covers all of it), or the card `fill` with an
+ * unchanged shadow cast 2000px below it (`far-shadow`), or only the colour of that far shadow
+ * (`far-shadow-colour`). `near-shadow`: the `fill`, with an unchanged shadow 60px below.
+ * `moving-far-shadow`: a transparent card moving from y=80 to y=3080, only the colour of its far
+ * shadow changing. `offset-sibling`: the `fill`, beside a changed sibling whose shadow lies past the
+ * card. Each card carries its index in the green channel, so a crop's pixels say which it shows.
+ */
 function cardReport(t, paint) {
   const sides = [30, 150].map((red) => {
     const elements = {};
     const png = PNG.sync.read(solidPng(WIDTH, HEIGHT));
-    for (const [index, box] of CARDS.entries()) {
+    const boxes = paint === 'moving-far-shadow' && red === 150 ? [[24, 3080, 100, 40], CARDS[1]] : CARDS;
+    for (const [index, box] of boxes.entries()) {
       const style = (STYLES[paint] ?? STYLES.fill)(red);
       elements[card(index)] = { tag: 'article', cls: 'card', rect: box, style };
       if (paint === 'outline') fill(png, grow(box, 6), [red, index, 0], within(grow(box, 2)));
       if (paint === 'box-shadow') fill(png, grow(box, 6), [red, index, 0], within(box));
-      if (paint === 'far-shadow-colour') fill(png, [box[0], box[1] + 2000, box[2], box[3]], [red, index, 0]);
-      // The card's own body: unchanged when only its outline or shadow changes, changed otherwise.
-      fill(png, box, 'background-color' in style ? [red, index, 0] : [60, 60, 60]);
+      if (['far-shadow-colour', 'moving-far-shadow'].includes(paint))
+        fill(png, [box[0], box[1] + 2000, box[2], box[3]], [red, index, 0]);
+      if (paint === 'near-shadow') fill(png, [box[0], box[1] + 60, box[2], box[3]], [0, 0, 0]);
+      // The card's own body: unchanged when only its outline or shadow changes, changed otherwise;
+      // the moving card is transparent.
+      if (paint !== 'moving-far-shadow') fill(png, box, 'background-color' in style ? [red, index, 0] : [60, 60, 60]);
+      if (paint === 'offset-sibling') {
+        elements[sibling(index)] = {
+          tag: 'aside',
+          rect: siblingBox(box),
+          style: { 'background-color': `rgb(0, 0, ${red})`, 'box-shadow': 'rgb(0, 0, 0) 160px 0px 0px 0px' },
+        };
+        fill(png, siblingBox(box), [0, 0, red]);
+        fill(png, [162, box[1], 12, box[3]], [0, 0, 0]);
+      }
       if (['badge', 'covered-first'].includes(paint)) {
         elements[badge(index)] = {
           tag: 'span',
@@ -94,15 +117,16 @@ function cardReport(t, paint) {
   const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
   const group = regions.find((region) => region.paths.includes(card(0)));
+  const crop = (side) => PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
   // Pixels of card `index` in each side's crop, in that side's changing colour.
   const pixels = (index) =>
     ['before', 'after'].map((side, at) => {
-      const { data } = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
+      const { data } = crop(side);
       return data.filter(
         (value, i) => i % 4 === 0 && value === sides[at].red && data[i + 1] === index && data[i + 2] === 0,
       ).length;
     });
-  return { pixels, paths: group.paths, markdown: fs.readFileSync(result.reportMdPath, 'utf8') };
+  return { sides, crop, pixels, paths: group.paths, markdown: fs.readFileSync(result.reportMdPath, 'utf8') };
 }
 
 // The 4px outline 2px outside a 100 × 40 card: 112 × 52 less 104 × 44.
@@ -154,4 +178,34 @@ test('a card whose only change is a shadow cast far outside its crop is not clai
   // crop as written shows a card's change: the pair keeps the group frame and claims no card.
   const report = cardReport(t, 'far-shadow-colour');
   assert.doesNotMatch(report.markdown, /Showing one changed/);
+});
+
+test('an unchanged shadow does not move a crop that already showed the changed card', (t) => {
+  // The first card's fill changes; its shadow, 60px below, does not. The crop centres on the card's
+  // own 12px-padded box, 68 to 132, so it cuts 320 × 180 from y=10, as before #1466.
+  const report = cardReport(t, 'near-shadow');
+  for (const [at, side] of ['before', 'after'].entries()) {
+    const [crop, source] = [report.crop(side), report.sides[at].png];
+    assert.deepEqual([crop.width, crop.height], [WIDTH, 180]);
+    const rows = source.data.subarray(10 * WIDTH * 4, (10 + 180) * WIDTH * 4);
+    assert.ok(crop.data.equals(rows), `${side} crop is rows 10 to 190 of its screenshot`);
+  }
+  assert.deepEqual(report.pixels(0), [100 * 40, 100 * 40]);
+});
+
+test('a moved card whose changed shadow lies outside both crops is not claimed as shown', (t) => {
+  // The transparent first card moves from y=80 to y=3080; only its shadow, 2000px below, changes
+  // colour. Neither card's crop holds a changed pixel, so the pair claims no card.
+  const report = cardReport(t, 'moving-far-shadow');
+  assert.deepEqual(report.paths.toSorted(), [card(0), card(1)]);
+  assert.doesNotMatch(report.markdown, /Showing one changed/);
+});
+
+test("a changed sibling's offset shadow does not cover a card in the gap beside it", (t) => {
+  // Each card, x=24 to 124, sits between a changed 12px sibling at x=2 and that sibling's shadow at
+  // x=162: neither paints over the card, so the pair frames the first card, all of it on both sides.
+  const report = cardReport(t, 'offset-sibling');
+  assert.deepEqual(report.paths, [card(0), card(1)]);
+  assert.deepEqual(report.pixels(0), [100 * 40, 100 * 40]);
+  assert.match(report.markdown, /Showing one changed card/);
 });

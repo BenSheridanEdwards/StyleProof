@@ -31,8 +31,8 @@ import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, sectionText, type SectionSubject, sectionTitle, shortText } from './section-title.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
-import { intersects, rectToBox, screenshotRectOf, unionRects, visible } from './geometry.js';
-import { clip, differs, paintBox } from './member-paint.js';
+import { intersects, rectToBox, screenshotRectOf, union, unionRects, visible } from './geometry.js';
+import { clip, differs, paintedBoxes } from './member-paint.js';
 
 export const SURFACE_SUBJECT = '(surface)';
 
@@ -564,16 +564,14 @@ function contains(frame: Box, box: Box): boolean {
   );
 }
 
-/** A member's location on one side: its border box, and that box grown by what it paints outside it. */
-type MemberAt = { border: Box; paint: Box };
+/**
+ * A member's location on one side: its border box, and each box it paints outside it (its outline,
+ * each shadow), kept apart so the gap between a member and an offset shadow is not its paint.
+ */
+type MemberAt = { border: Box; painted: Box[] };
 
-/** What a member paints past its border box on one side, per edge: top, right, bottom, left. */
-const overhang = ({ border, paint }: MemberAt) => [
-  border.y - paint.y,
-  paint.x + paint.w - border.x - border.w,
-  paint.y + paint.h - border.y - border.h,
-  border.x - paint.x,
-];
+/** Every box the member paints, its border box first. */
+const paintsOf = (at: MemberAt): Box[] => [at.border].concat(at.painted);
 
 /** `area` cut to every frame, or null when nothing of it is left. */
 const within = (area: Box, frames: Box[]) =>
@@ -583,15 +581,27 @@ const within = (area: Box, frames: Box[]) =>
 const back = (box: Box, [dx, dy]: [number, number]): Box => ({ ...box, x: box.x - dx, y: box.y - dy });
 
 /**
+ * Whether any of `areas`, cut to `frames`, shows different pixels in `before` than in `after` moved
+ * by `shift`, outside `skip`: the pixels another change paints are not the member's own.
+ */
+function differsIn(areas: Box[], frames: Box[], shift: [number, number], skip: Box[], [before, after]: [PNG, PNG]) {
+  return areas.some((area) => {
+    const part = within(area, frames);
+    return !!part && differs(part, shift, skip, before, after);
+  });
+}
+
+/**
  * Whether the member changed visibly between its base location and its head location: the two
  * crops, as written, show different pixels at the member, or it moved or resized where the
- * screenshots differ. Pixels another change paints (`cover`, per side) are not the member's own.
+ * screenshots differ inside each crop. Pixels another change paints (`cover`, per side) are not
+ * the member's own.
  */
 function changedBetween(
   [left, right]: [MemberAt, MemberAt],
   cover: [Box[], Box[]],
   written: [Box, Box],
-  [before, after]: [PNG, PNG],
+  pngs: [PNG, PNG],
 ): boolean {
   const [x0, y0, x1, y1] = [left.border.x, left.border.y, right.border.x, right.border.y].map(Math.floor);
   const shift: [number, number] = [x1 - x0, y1 - y0];
@@ -599,23 +609,25 @@ function changedBetween(
     Math.ceil(Math.min(left.border.w, right.border.w)),
     Math.ceil(Math.min(left.border.h, right.border.h)),
   ];
-  // Grow the compared area by the most the member paints past each edge on either side (#1466).
-  const [top, rightEdge, bottom, leftEdge] = overhang(left).map((reach, edge) =>
-    Math.max(reach, overhang(right)[edge]),
+  // The member's box, and what it paints outside it on either side (#1466), in base coordinates.
+  const areas = [{ x: x0, y: y0, w, h }].concat(
+    left.painted,
+    right.painted.map((box) => back(box, shift)),
   );
-  const grown = { x: x0 - leftEdge, y: y0 - top, w: w + leftEdge + rightEdge, h: h + top + bottom };
   const skip = cover[0].concat(cover[1].map((box) => back(box, shift)));
-  const area = within(grown, [written[0], back(written[1], shift)]);
-  if (area && differs(area, shift, skip, before, after)) return true;
+  if (differsIn(areas, [written[0], back(written[1], shift)], shift, skip, pngs)) return true;
   // It looks the same at both locations. A move or resize shows only where both screenshots
   // differ, so a member that paints nothing (an invisible wrapper) can move without a visible change.
+  // Only a difference inside that side's crop counts: the pair shows nothing else.
   const moved =
     x0 !== x1 ||
     y0 !== y1 ||
     Math.ceil(left.border.w) !== Math.ceil(right.border.w) ||
     Math.ceil(left.border.h) !== Math.ceil(right.border.h);
   const both = cover[0].concat(cover[1]);
-  return moved && [left, right].some((side) => differs(side.paint, [0, 0], both, before, after));
+  return (
+    moved && ([left, right] as const).some((side, at) => differsIn(paintsOf(side), [written[at]], [0, 0], both, pngs))
+  );
 }
 
 function onCanvas(box: Box, before: PNG, after: PNG): Box | null {
@@ -702,7 +714,8 @@ function writtenShowsMembers(
       return onCanvas({ x, y, w, h }, png, png);
     };
     const border = project(box);
-    return border && { border, paint: project(paintBox(frame.maps[side], entry, box)) ?? border };
+    const painted = paintedBoxes(frame.maps[side], entry, box).map(project);
+    return border && { border, painted: painted.filter((b) => b !== null) };
   };
   const [before, after] = written;
   if (!before || !after) return false;
@@ -719,7 +732,7 @@ const whole = (png: PNG): Box => ({ x: 0, y: 0, w: png.width, h: png.height });
 
 /** A member's footprint: a bare box paints nothing outside itself. */
 const asMember = (at: Box | MemberAt | null): MemberAt | null =>
-  at && ('border' in at ? at : { border: at, paint: at });
+  at && ('border' in at ? at : { border: at, painted: [] });
 
 /**
  * Whether a written pair shows a member's change, from its footprint on each side: its box and what
@@ -736,7 +749,7 @@ export function pairShowsMember(
   oneOrigin: boolean,
 ): boolean {
   const [l, r] = [asMember(left), asMember(right)];
-  const atSamePlace = (at: MemberAt) => differs(at.paint, [0, 0], [], before, after);
+  const atSamePlace = (at: MemberAt) => differsIn(paintsOf(at), [], [0, 0], [], [before, after]);
   if (oneOrigin) return [l, r].some((at) => at !== null && atSamePlace(at));
   if (l && r) return changedBetween([l, r], [[], []], [whole(before), whole(after)], [before, after]);
   const only = l ?? r;
@@ -793,6 +806,9 @@ function groupFit(
   return slid && exposed() ? slid : undefined;
 }
 
+/** The box that holds everything the member paints on one side. */
+const reachOf = (at: MemberAt): Box => at.painted.reduce(union, at.border);
+
 function memberFrame(
   ctx: RenderCtx,
   locations: [MemberAt | undefined, MemberAt | undefined],
@@ -804,42 +820,53 @@ function memberFrame(
   const sides = locations.map((at, side) => {
     if (!at || !visible(at.border)) return undefined;
     const border = onCanvas(at.border, pngs[side], pngs[side]);
-    return border && { border, paint: onCanvas(at.paint, pngs[side], pngs[side]) ?? border };
+    return border && { border, painted: at.painted };
   });
   if (sides.includes(null)) return;
   const shown = sides.filter((at) => at !== undefined && at !== null);
   if (!shown.length) return;
-  // Frame what the member paints, its outline and shadow too (#1466), unless that crop would cut the member itself.
-  const frameOf = (paint: Box, border: Box, pngA: PNG, pngB: PNG) => {
-    const painted = pad(paint, ctx.padBy);
-    return cropContains(ctx, border, painted, pngA, pngB) ? painted : pad(border, ctx.padBy);
-  };
   const bounds = shown.map((at) => at.border).reduce((all, box) => unionVisibleBoxes(all, box)!);
-  const paints = shown.map((at) => at.paint).reduce((all, paint) => unionVisibleBoxes(all, paint)!);
-  const box = frameOf(paints, bounds, before, after);
+  const box = pad(bounds, ctx.padBy);
+  // The crop centres on the member's own box, as before. Only when that crop shows none of its
+  // changed pixels does it centre on everything the member paints, its outline and shadows (#1466).
+  const paints = shown.some((at) => at.painted.length > 0);
+  const reach = paints && onCanvas(shown.map(reachOf).reduce(union), before, after);
+  const frames = reach ? [box, pad(reach, ctx.padBy)] : [box];
   // Its own pixels must differ inside both crops as written, outside what another change paints (#1470).
-  const changed = () => {
-    const written = writtenRects(ctx, { box, pngA: before, pngB: after });
-    const both = cover[0].concat(cover[1]);
-    return shown.some((at) => {
-      const area = within(at.paint, written);
-      return !!area && differs(area, [0, 0], both, before, after);
-    });
-  };
-  if (cropContains(ctx, bounds, box, before, after)) return changed() ? { box } : undefined;
+  const both = cover[0].concat(cover[1]);
+  const showsChange = (frame: Box) =>
+    cropContains(ctx, bounds, frame, before, after) &&
+    differsIn(
+      shown.flatMap(paintsOf),
+      writtenRects(ctx, { box: frame, pngA: before, pngB: after }),
+      [0, 0],
+      both,
+      pngs,
+    );
+  if (cropContains(ctx, bounds, box, before, after)) {
+    const frame = frames.find(showsChange);
+    return frame && { box: frame };
+  }
   const [left, right] = shown;
   if (!right) return;
-  const sideBoxes: [Box, Box] = [
-    frameOf(left.paint, left.border, before, before),
-    frameOf(right.paint, right.border, after, after),
-  ];
   // Each side is cut at its own location, so compare the member's pixels at those two locations.
-  if (
-    cropContains(ctx, left.border, sideBoxes[0], before, before) &&
-    cropContains(ctx, right.border, sideBoxes[1], after, after) &&
-    changedBetween([left, right], cover, writtenRects(ctx, { box, sideBoxes, pngA: before, pngB: after }), pngs)
-  )
-    return { box, sideBoxes };
+  const sideFrames: [Box, Box][] = [[pad(left.border, ctx.padBy), pad(right.border, ctx.padBy)]];
+  if (paints) {
+    const sideReach = (at: MemberAt, png: PNG) => pad(onCanvas(reachOf(at), png, png) ?? at.border, ctx.padBy);
+    sideFrames.push([sideReach(left, before), sideReach(right, after)]);
+  }
+  const sideBoxes = sideFrames.find(
+    (frame) =>
+      cropContains(ctx, left.border, frame[0], before, before) &&
+      cropContains(ctx, right.border, frame[1], after, after) &&
+      changedBetween(
+        [left, right],
+        cover,
+        writtenRects(ctx, { box, sideBoxes: frame, pngA: before, pngB: after }),
+        pngs,
+      ),
+  );
+  return sideBoxes && { box, sideBoxes };
 }
 
 /** Whether an ancestor in the map hides the element with `opacity: 0`, which its own style does not show. */
@@ -854,26 +881,32 @@ function hiddenByAncestor(map: StyleMap, path: string): boolean {
 
 type PlaceOf = (side: 0 | 1, path: string) => MemberAt | undefined;
 
-/** Where each element is on a side, memoised: its border box, grown by its outline and shadow (#1466). */
+/** Where each element is on a side, memoised: its border box and the boxes it paints outside it (#1466). */
 function memberPlaces(maps: [StyleMap, StyleMap]): PlaceOf {
   const places = [new Map<string, MemberAt | undefined>(), new Map<string, MemberAt | undefined>()];
   return (side, path) => {
     if (places[side].has(path)) return places[side].get(path);
     const location = screenshotRectOf(maps[side].elements[path]);
     const border = location && rectToBox(location);
-    const place = border && { border, paint: paintBox(maps[side], maps[side].elements[path], border) };
+    const place = border && { border, painted: paintedBoxes(maps[side], maps[side].elements[path], border) };
     places[side].set(path, place);
     return place;
   };
 }
 
-/** On each side, what other changed elements paint over the member: they change pixels for it. */
+/**
+ * On each side, the boxes other changed elements paint over the member: they change pixels for it.
+ * Each box is kept apart (its border box, its outline, each shadow), never their hull, so a shadow
+ * offset past the member does not cover it (#1470).
+ */
 function coverOf(at: PlaceOf, path: string, others: string[]): [Box[], Box[]] {
   const side = (index: 0 | 1) => {
-    const mine = at(index, path)?.paint;
+    const mine = at(index, path);
+    if (!mine || !visible(mine.border)) return [];
+    const reaches = (box: Box) => paintsOf(mine).some((own) => intersects(own, box));
     return others.flatMap((other) => {
-      const theirs = !path.startsWith(`${other} > `) && at(index, other)?.paint;
-      return mine && theirs && visible(mine) && intersects(mine, theirs) ? [theirs] : [];
+      const theirs = !path.startsWith(`${other} > `) && at(index, other);
+      return theirs ? paintsOf(theirs).filter(reaches) : [];
     });
   };
   return [side(0), side(1)];
