@@ -689,6 +689,46 @@ test('text that looks like a crop path is compared, not masked', () => {
   }
 });
 
+test('the missing-crop count counts a folded section once', () => {
+  // One crop per page: each page's own change (at the top) gets it, so the Save button below has
+  // none on either page, and its two cropless copies fold.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, 10),
+    'body > button': saveButton(head, { rect: [20, 200, 100, 30] }),
+  }));
+  try {
+    const { folded, unfolded } = both(fixture, { maxCrops: 1 });
+    assert.match(unfolded.md, /^✂️ \*\*2 changes are missing crops\*\*/m, unfolded.md);
+    assert.equal(sectionsTitled(folded.md, 'Save button').length, 1, folded.md);
+    assert.match(folded.md, /^\*\*3 changes to review\*\*/m);
+    assert.match(folded.md, /^✂️ \*\*1 change is missing crops\*\*, .*\(1 on `?home/m, folded.md);
+    assert.match(folded.md, /It is still listed and counted/);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test("the downscaled-crop count leaves out a folded copy's crops", () => {
+  // Large, incompressible screenshots: each crop is halved to fit the per-file limit. One crop per
+  // page goes to the Save button (first), which folds; each page's own change gets none.
+  const fixture = pagePair(
+    (page, head) => ({
+      ...ownChange(page, head, 700),
+      'body > button': saveButton(head, { rect: [20, 20, 760, 560] }),
+    }),
+    { screenshot: (page, suffix) => (suffix ? null : noisyPng(800, 800, page === 'home' ? 1 : 2)) },
+  );
+  try {
+    const { folded, unfolded } = both(fixture, { maxCrops: 1, maxCropBytes: 20_000_000 });
+    const count = (md) => Number(/^_(\d+) crop\(s\) downscaled/m.exec(md)?.[1] ?? 0);
+    assert.equal(sectionsTitled(folded.md, 'Save button').length, 1, folded.md);
+    assert.ok(count(folded.md) > 0, folded.md);
+    assert.equal(count(unfolded.md), 2 * count(folded.md), unfolded.md);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
 test('copies whose whole-page evidence differs stay apart', () => {
   // The Save button is hidden, so neither page has a crop; only the whole-page pair is shown, and
   // pricing's page is twice as tall as home's.

@@ -678,12 +678,9 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ]);
   }
 
-  if (ctx.crops.downscaled > 0) {
-    md.append([
-      '',
-      `_${ctx.crops.downscaled} crop(s) downscaled to fit the per-image byte limit; these images are smaller than 1:1._`,
-    ]);
-  }
+  const downscaledLines = (n: number) =>
+    n > 0 ? ['', `_${n} crop(s) downscaled to fit the per-image byte limit; these images are smaller than 1:1._`] : [];
+  const downscaledBlock = md.append(downscaledLines(ctx.crops.downscaled));
 
   // Evidence (failures/warnings only) collapses by default under the fold.
   const certIssues = certificationLines(
@@ -767,23 +764,26 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
       : [];
 
   if (ctx.sections) finishSections(ctx, md);
-  // Fold from the final rendered sections (whole-page evidence attached), then give the headline the
-  // sections left.
-  if (ctx.layout === 'visual-first' && opts.foldPages !== false)
-    foldPagesInto(ctx, md, changed.pages, {
-      opening,
-      folded: (f) =>
-        reportOpening(
-          headlineParts(headlineInput(f), true),
-          visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
-        ),
-    });
+  // Fold from the final rendered sections (whole-page evidence attached), then give every count the
+  // reader sees, the headline, the missing-crop line and the downscaled note, the sections left.
+  const fold =
+    ctx.layout === 'visual-first' && opts.foldPages !== false
+      ? foldPagesInto(ctx, md, changed.pages, {
+          opening,
+          folded: (f) =>
+            reportOpening(
+              headlineParts(headlineInput(f), true),
+              visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
+            ),
+        })
+      : undefined;
+  if (fold?.downscaled && downscaledBlock)
+    downscaledBlock.full = downscaledLines(ctx.crops.downscaled - fold.downscaled);
   if (ctx.layout === 'visual-first') {
-    const gaps = cropGapLines(ctx.cropGaps ?? [], {
-      maxCrops: ctx.maxCrops,
-      maxFiles: ctx.crops.maxFiles,
-      maxBytes: ctx.crops.maxBytes,
-    });
+    const gaps = cropGapLines(
+      (ctx.cropGaps ?? []).filter((gap) => !fold?.gaps.has(gap)),
+      { maxCrops: ctx.maxCrops, maxFiles: ctx.crops.maxFiles, maxBytes: ctx.crops.maxBytes },
+    );
     for (const [i, line] of gaps.entries()) md.lines.splice(gapIndex + i, 0, line);
   }
   if (ctx.sections) md.append([capturedComment(ctx, reach)]);

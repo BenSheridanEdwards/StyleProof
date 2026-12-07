@@ -36,9 +36,17 @@ export type SectionMeta = {
 };
 /**
  * One rendered change section's page (as its label reads), surface, every element path, and its
- * findings exactly as captured (properties, values, which element's state changed which).
+ * findings exactly as captured (properties, values, which element's state changed which); and what
+ * it added to the report-wide counts: its missing-crop entries and its downscaled crops.
  */
-export type SectionCopy = { surface: string; page: string; paths: string[]; findings: string };
+export type SectionCopy = {
+  surface: string;
+  page: string;
+  paths: string[];
+  findings: string;
+  gaps: object[];
+  downscaled: number;
+};
 export type SectionRegistry = {
   metas: SectionMeta[];
   /** Per meta index, for change sections only: folding across pages reads it; report.json never does. */

@@ -232,8 +232,11 @@ export class ReportMarkdown {
   }
 
   /** Queue lines kept in either layout while they fit: a heading or a closing note. */
-  append(lines: string[]): void {
-    if (lines.length > 0) this.blocks.push({ full: lines });
+  append(lines: string[]): Block | undefined {
+    if (!lines.length) return undefined;
+    const block = { full: lines };
+    this.blocks.push(block);
+    return block;
   }
 
   /** Queue full detail and the one-line summary that replaces it past the budget. */

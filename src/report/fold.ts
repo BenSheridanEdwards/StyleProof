@@ -47,6 +47,10 @@ export type FoldResult = {
   sections: number;
   /** Elements of folded copies already counted on the kept copy (same path and own text). */
   duplicateElements: number;
+  /** Missing-crop entries of folded copies: the kept copy's entry already counts the change. */
+  gaps: Set<object>;
+  /** Downscaled crops of folded copies, which the report no longer shows. */
+  downscaled: number;
 };
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -254,5 +258,11 @@ export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBloc
     for (const copy of later) for (let i = copy.start; i <= copy.end; i++) editsOf(edits, copy.page.block).drop.add(i);
   }
   applyEdits(edits);
-  return { sections: folds.size, duplicateElements };
+  const folded = [...folds.keys()];
+  return {
+    sections: folds.size,
+    duplicateElements,
+    gaps: new Set(folded.flatMap((copy) => copy.info.gaps)),
+    downscaled: folded.reduce((n, copy) => n + copy.info.downscaled, 0),
+  };
 }

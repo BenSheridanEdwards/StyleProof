@@ -929,12 +929,20 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
     return renderSurfaceLayerSection(ctx, input, page);
   const summarize = ctx.layout === 'visual-first' ? visualPropertySummary(maps) : undefined;
   const paths = section.paths;
+  const counted = { gaps: ctx.cropGaps?.length ?? 0, downscaled: ctx.crops.downscaled };
   const pairs = sectionPairs(ctx, input);
   const where = sectionWhereMaps(ctx, input, Boolean(pairs.images.after));
   const ref = registerSection(ctx, section, input, pairs, where);
   if (ref) {
     const findings = JSON.stringify(section.findings.map((f) => JSON.stringify(f)).sort());
-    ctx.sections!.copies.set(ctx.sections!.metas.length - 1, { surface: input.surface, page, paths, findings });
+    ctx.sections!.copies.set(ctx.sections!.metas.length - 1, {
+      surface: input.surface,
+      page,
+      paths,
+      findings,
+      gaps: ctx.cropGaps?.slice(counted.gaps) ?? [],
+      downscaled: ctx.crops.downscaled - counted.downscaled,
+    });
   }
   const boxes = (side: 0 | 1) =>
     paths.reduce<Box | null>((box, p) => unionVisibleBoxes(box, paddedRect(maps[side].elements[p], ctx.padBy)), null);

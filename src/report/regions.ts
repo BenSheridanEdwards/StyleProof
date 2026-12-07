@@ -637,7 +637,7 @@ export function sectionSummary(
   changedRules?: number,
   surfaceKeyOf: (captureKey: string) => string | undefined = () => undefined,
   oneSided: string[] = [],
-  fold: FoldResult = { sections: 0, duplicateElements: 0 },
+  fold: Pick<FoldResult, 'sections' | 'duplicateElements'> = { sections: 0, duplicateElements: 0 },
 ): { sectionCount: number; scope: string } {
   let sectionCount = 0;
   let elements = 0;
