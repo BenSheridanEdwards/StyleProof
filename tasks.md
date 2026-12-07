@@ -132,7 +132,11 @@ breaks. Ordered by what a user meets first.
 - Follow-ups found by the independent reviews, reproduced on main, not blocking: [#1448](https://github.com/BenSheridanEdwards/StyleProof/issues/1448) (a section
   grouped across widths names one width's label), [#1449](https://github.com/BenSheridanEdwards/StyleProof/issues/1449) ("Also in view" names elements with opacity 0),
   [#1450](https://github.com/BenSheridanEdwards/StyleProof/issues/1450) (a recipe on a closed page outside a capture does not say the page is closed) and [#1451](https://github.com/BenSheridanEdwards/StyleProof/issues/1451) (a
-  rule moved between stylesheets gets a generic reach error).
+  rule moved between stylesheets gets a generic reach error), [#1459](https://github.com/BenSheridanEdwards/StyleProof/issues/1459) (a larger `htmlMaxBytes` can drop
+  every image from the HTML report) and [#1460](https://github.com/BenSheridanEdwards/StyleProof/issues/1460) (with `captureReach`, a renderer swap can make an
+  unchanged stylesheet count as unreadable).
+- Test reliability: [#1458](https://github.com/BenSheridanEdwards/StyleProof/issues/1458) (the residual-naming test asserted CPU time and failed under load on hosted
+  runners); fixed in its own pull request by asserting the bounded work instead.
 
 ## Waiting
 
