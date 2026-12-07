@@ -188,6 +188,17 @@ test('a state layer captured on one side only gets a plain line, not an unnamed 
   assert.doesNotMatch(html, /\(surface\)|Element paths/, 'report.html lists no pseudo element path');
   assert.match(layer, /^Forced-state layers captured on one side only$/m);
   assert.match(layer, /^\| `:checked` \| not captured \| captured \|$/m);
+  const regions = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0].regions;
+  assert.deepEqual(
+    regions.map((r) => r.reason),
+    ['The forced `:checked` state was captured on head only, so it was not compared.'],
+    'report.json says why the section has no crop',
+  );
+  assert.match(
+    html,
+    /<p class="line">The forced <code>:checked<\/code> state was captured on head only, so it was not compared\.<\/p><p class="page">On home @ 1280<\/p>/,
+    'the card keeps the explanation as its line and names the page below it',
+  );
 });
 
 for (const [added, expected] of [

@@ -812,7 +812,7 @@ function renderSurfaceLayerSection(ctx: RenderCtx, input: SectionInput, page: st
       '### Interaction states not compared',
       ...(ref ? [ref] : []),
       '',
-      `On ${page}`,
+      `_On ${page}_`,
       '',
       stateLayerLine(section.findings),
       ...pairs.md,
@@ -824,9 +824,26 @@ function renderSurfaceLayerSection(ctx: RenderCtx, input: SectionInput, page: st
       before: null,
       after: null,
       images: pairs.images,
-      ...(pairs.omitted ? { cropOmitted: pairs.omitted } : {}),
+      ...(pairs.omitted
+        ? { cropOmitted: pairs.omitted }
+        : pairs.images.after
+          ? {}
+          : { reason: stateLayerLine(section.findings) }),
     },
   };
+}
+
+/** The Where map lines, or in the visual-first layout the page label when no map is shown. */
+function placeLines(ctx: RenderCtx, where: WhereMap[], title: string, page: string, visualFirst: boolean): string[] {
+  if (visualFirst && !where.length) return ['', `_On ${page}_`];
+  return where.flatMap((map) => ['', whereMapLine(ctx, map, title, page)]);
+}
+
+/** Why the section has no crop: the budget or crop cap, else (visual-first) the first missing pair's reason. */
+function cropGap(pairs: SectionPairs, visualFirst: boolean) {
+  if (pairs.omitted) return { cropOmitted: pairs.omitted };
+  const shown = pairs.images.after || Object.values(pairs.stateImages).some((p) => p.after);
+  return visualFirst && !shown ? pairs.evidence : {};
 }
 
 export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
@@ -837,7 +854,6 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
   const summarize = ctx.layout === 'visual-first' ? visualPropertySummary(maps) : undefined;
   const paths = section.paths;
   const pairs = sectionPairs(ctx, input);
-  const shown = Boolean(pairs.images.after || Object.values(pairs.stateImages).some((p) => p.after));
   const where = sectionWhereMaps(ctx, input, Boolean(pairs.images.after));
   const ref = registerSection(ctx, section, input, pairs, where);
   const boxes = (side: 0 | 1) =>
@@ -849,9 +865,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       ...(ref ? [ref] : []),
       '',
       sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
-      ...(where.length || !summarize
-        ? where.flatMap((map) => ['', whereMapLine(ctx, map, section.title, page)])
-        : ['', `On ${page}`]),
+      ...placeLines(ctx, where, section.title, page, Boolean(summarize)),
       ...pairs.md,
       ...cssDetailLines(section.findings, summarize),
       ...input.details,
@@ -871,7 +885,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       ...(pairs.size ? { size: pairs.size } : {}),
       ...(Object.keys(pairs.stateImages).length ? { stateImages: pairs.stateImages } : {}),
       ...(where.length ? { where: where.map(whereReceipt) } : {}),
-      ...(pairs.omitted ? { cropOmitted: pairs.omitted } : summarize && !shown ? pairs.evidence : {}),
+      ...cropGap(pairs, Boolean(summarize)),
     },
   };
 }
