@@ -64,7 +64,7 @@ export const shortText = (text: string): string | null => {
 };
 
 /** The text every element shares, when they all share one short text. */
-function sharedText(texts: string[]): string | null {
+export function sharedText(texts: string[]): string | null {
   const cleaned = texts.map(shortText);
   return cleaned.length > 0 && cleaned.every((t) => t !== null && t === cleaned[0]) ? cleaned[0] : null;
 }

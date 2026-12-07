@@ -21,6 +21,7 @@ import {
   subjectPath,
 } from './change-sections.js';
 import { annotationPaths } from './annotation-paths.js';
+import { crossPageRole, type SectionAcross, type SectionShownIn } from './cross-page.js';
 import { claimSpacing, siblingSpacingChanges, spacingLines, type SiblingSpacingChange } from './sibling-spacing.js';
 import {
   containerOf,
@@ -53,7 +54,17 @@ import {
 
 /** Crop regions for one change group, rendered top-to-bottom with their crops. */
 
-type Group = { title?: string; findings?: Finding[]; paths: string[]; before: Box | null; after: Box | null };
+type Group = {
+  title?: string;
+  findings?: Finding[];
+  paths: string[];
+  before: Box | null;
+  after: Box | null;
+  /** The same change in other change groups, shown in this section (gap 4). */
+  across?: SectionAcross;
+  /** Shown once in another group's section instead (gap 4). */
+  shownIn?: SectionShownIn;
+};
 
 function groupForPath(pathKey: string, a: StyleMap, b: StyleMap, padBy: number): Group {
   return {
@@ -367,9 +378,14 @@ function regionImages(stateOnly: boolean, resting: CropImages, states: Record<st
 }
 
 function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
-  const section = buildChangeSections(a.g.findings ?? findings, [a.mapA, a.mapB], true)[0];
+  const built = buildChangeSections(a.g.findings ?? findings, [a.mapA, a.mapB], true)[0];
+  const { across } = a.g;
+  const section = across
+    ? { ...built, title: across.title, noun: across.noun, sameSelectorCount: across.sameSelectorCount }
+    : built;
   const rendered = renderChangeSection(a.ctx, {
     section,
+    ...(across ? { across } : {}),
     cropsAllowed: a.cropsAllowed,
     surface: a.cg.rep.sd.surface,
     maps: [a.mapA, a.mapB],
@@ -544,25 +560,35 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
       findingCount,
     };
   }
-  let groups =
+  let groups: Group[] =
     ctx.layout === 'visual-first'
-      ? buildChangeSections(findings, [mapA, mapB], true).map((section) => ({
-          ...collapseGroups(
-            section.paths.map((p) => ({
-              paths: [p],
-              before: frameBox(ctx, [mapA, mapA], p),
-              after: frameBox(ctx, [mapB, mapB], p),
-            })),
-          )[0],
-          findings: section.findings,
-          title: section.title,
-        }))
+      ? buildChangeSections(findings, [mapA, mapB], true).map((section) => {
+          const { across, shownIn } = crossPageRole(ctx, sd.surface, section);
+          return {
+            ...collapseGroups(
+              section.paths.map((p) => ({
+                paths: [p],
+                before: frameBox(ctx, [mapA, mapA], p),
+                after: frameBox(ctx, [mapB, mapB], p),
+              })),
+            )[0],
+            findings: section.findings,
+            title: across?.title ?? shownIn?.title ?? section.title,
+            ...(across ? { across } : {}),
+            ...(shownIn ? { shownIn } : {}),
+          };
+        })
       : groupRegions(changedPaths, mapA, mapB, ctx.padBy);
   if (ctx.layout !== 'visual-first' && groups.length > ctx.maxCrops) groups = collapseGroups(groups);
   const topY = (g: Group) => (visible(g.after) ? g.after.y : visible(g.before) ? g.before.y : Infinity);
   groups.sort((l, r) => topY(l) - topY(r));
   const claimed = new Set<SiblingSpacingChange>();
-  const rendered = groups.map((g, index) => {
+  // A section shown in another group's section is not rendered here; it still names itself in
+  // "Also in view" captions, and report.json says where it is shown.
+  const shownHere = groups.filter((g) => !g.shownIn);
+  const rendered = groups.map((g) => {
+    if (g.shownIn) return { md: [], regionJson: { paths: g.paths, shownIn: g.shownIn } };
+    const index = shownHere.indexOf(g);
     const region = visible(g.after) ? g.after : g.before;
     const own = claimSpacing(spacing, g.paths, claimed);
 
@@ -643,9 +669,14 @@ export function sectionSummary(
     const sections = cg.rep.findings.length
       ? buildChangeSections(cg.rep.findings, presentationMaps(ctx, cg.rep.sd.surface), ctx.layout === 'visual-first')
       : [];
-    sectionCount += Math.max(1, sections.length);
+    // A change shown once for several groups (gap 4) counts once, with every element it covers.
+    const shown = sections.map((s) => ({ s, ...crossPageRole(ctx, cg.rep.sd.surface, s) })).filter((s) => !s.shownIn);
+    sectionCount += cg.rep.findings.length ? shown.length : 1;
     // A state layer captured on one side is a change to review, but not an element.
-    elements += sections.reduce((n, s) => n + (s.paths[0] === SURFACE_SUBJECT ? 0 : s.paths.length), 0);
+    elements += shown.reduce(
+      (n, { s, across }) => n + (s.paths[0] === SURFACE_SUBJECT ? 0 : (across?.texts.length ?? s.paths.length)),
+      0,
+    );
   }
   return {
     sectionCount,

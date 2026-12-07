@@ -1,4 +1,5 @@
 import type { SectionRegistry } from './section-meta.js';
+import type { CrossPagePlan } from './cross-page.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
@@ -41,6 +42,8 @@ export type ReportLayout = 'legacy' | 'visual-first';
 
 export type RenderCtx = {
   sections?: SectionRegistry;
+  /** Visual-first only: sections changed the same way in several change groups, shown once. */
+  crossPage?: CrossPagePlan;
   layout: ReportLayout;
   beforeDir: string;
   afterDir: string;

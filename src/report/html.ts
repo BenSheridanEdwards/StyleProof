@@ -371,7 +371,8 @@ function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
       decodeAttribute(parts.wheres[i]?.caption ?? ''),
     ),
   );
-  const page = parts.page && !figures.length ? `<p class="page">On ${inline(parts.page)}</p>` : '';
+  // With a Where map the page line is written only for a change shown once for several pages (gap 4).
+  const page = parts.page ? `<p class="page">On ${inline(parts.page)}</p>` : '';
   const [selector, ...cssRest] = (() => {
     const first = parts.css.findIndex((l) => l.trim());
     return first < 0 ? [''] : [parts.css[first], ...parts.css.slice(first + 1)];

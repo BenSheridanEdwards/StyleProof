@@ -348,6 +348,8 @@ export function renderChangedSections(
     const rendered = renderChangeGroup(ctx, group, out.seq);
     out.json.push(rendered.json);
     totalFindings += rendered.findingCount;
+    // Every section of this group is shown in an earlier group's sections (gap 4).
+    if (!rendered.md.some(Boolean)) continue;
     const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
     if (groups.chrome.includes(group)) banner = [];
     out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));

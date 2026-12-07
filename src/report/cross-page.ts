@@ -1,0 +1,135 @@
+import type { StyleMap } from '../capture.js';
+import { prettyLabel } from '../change-groups.js';
+import { SURFACE_SUBJECT, buildChangeSections, type ChangeSection } from './change-sections.js';
+import { sectionNoun, sectionText, sectionTitle, shortText } from './section-title.js';
+import { presentationMaps, type ChangeGroup, type RenderCtx } from './shared.js';
+
+/**
+ * One change = one section across pages (gap 4). Change groups collapse surfaces whose findings are
+ * identical as a whole; a change that is identical on two pages whose other findings differ would
+ * otherwise get one section per page. A section changed the same way (same selector, state shape
+ * and summarised values) in several groups is shown once, by the group rendered first, and names
+ * every element and surface it covers. Sections that differ in any value or property stay apart.
+ */
+
+/** One group's copy of a section: where it was captured and the maps it was read from. */
+type Member = { surfaces: string[]; maps: [StyleMap, StyleMap]; section: ChangeSection };
+
+/** What a shown section covers across every group it stands for. */
+export type SectionAcross = {
+  title: string;
+  noun: string;
+  /** Own text of each distinct element (an element on several surfaces counts once). */
+  texts: string[];
+  sameSelectorCount: number;
+  /** Each element's size change on each surface, for a size claim that holds everywhere. */
+  sizes: Array<{ dw: number; dh: number } | undefined>;
+  /** Every capture key the change is on, the shown group's first. */
+  surfaces: string[];
+};
+
+/** Where a later group's copy is shown instead: that section's representative surface, paths and title. */
+export type SectionShownIn = { representative: string; paths: string[]; title: string };
+
+export type CrossPagePlan = {
+  across: Map<string, SectionAcross>;
+  shownIn: Map<string, SectionShownIn>;
+};
+
+const slot = (surface: string, section: Pick<ChangeSection, 'paths'>): string => `${surface}\0${section.paths[0]}`;
+const textOf = (maps: [StyleMap, StyleMap], path: string): string =>
+  (maps[1].elements[path] ?? maps[0].elements[path])?.text ?? '';
+/** An element is the same on two surfaces when its path and own text match. */
+const identity = (path: string, text: string): string => `${path}\0${text.replace(/\s+/g, ' ').trim()}`;
+
+const entryOf = ({ maps, section }: Member) => maps[1].elements[section.paths[0]] ?? maps[0].elements[section.paths[0]];
+
+/** Own text of each distinct element across the members, in member order. */
+function distinctTexts(members: Member[]): string[] {
+  const elements = new Map<string, string>();
+  for (const { maps, section } of members)
+    for (const p of section.paths) {
+      const text = textOf(maps, p);
+      if (!elements.has(identity(p, text))) elements.set(identity(p, text), text);
+    }
+  return [...elements.values()];
+}
+
+/** Elements with the section's selector label (and short text, for a text-derived noun) on every page shown. */
+function sameSelectorElements(members: Member[], selector: string, text: string | null): number {
+  const same = new Set<string>();
+  for (const { maps, section } of members) {
+    const page = maps[1].elements[section.paths[0]] ? maps[1] : maps[0];
+    for (const [p, e] of Object.entries(page.elements))
+      if (prettyLabel(p, e.cls) === selector && (!text || shortText(e.text ?? '') === text))
+        same.add(identity(p, e.text ?? ''));
+  }
+  return same.size;
+}
+
+function sizesOf(members: Member[]): SectionAcross['sizes'] {
+  return members.flatMap(({ maps, section }) =>
+    section.paths.map((p) => {
+      const [a, b] = [maps[0].elements[p]?.rect, maps[1].elements[p]?.rect];
+      return a && b ? { dw: b[2] - a[2], dh: b[3] - a[3] } : undefined;
+    }),
+  );
+}
+
+function acrossOf(members: Member[]): SectionAcross {
+  const [first] = members;
+  const entry = entryOf(first);
+  const texts = distinctTexts(members);
+  const subject = { tag: entry?.tag ?? '', cls: entry?.cls ?? '', path: first.section.paths[0], texts };
+  const sameSelectorCount = Math.max(
+    sameSelectorElements(members, first.section.selector, sectionText(subject)),
+    texts.length,
+  );
+  const full = { ...subject, count: texts.length, sameSelectorCount };
+  return {
+    title: sectionTitle(full),
+    noun: sectionNoun(full),
+    texts,
+    sameSelectorCount,
+    sizes: sizesOf(members),
+    surfaces: [...new Set(members.flatMap((m) => m.surfaces))],
+  };
+}
+
+/** Plan which groups' sections merge, in render order: the first group with a change shows it. */
+export function planCrossPageSections(ctx: RenderCtx, groups: ChangeGroup[]): CrossPagePlan {
+  const byKey = new Map<string, Array<Member & { surface: string }>>();
+  for (const cg of groups) {
+    if (!cg.rep.findings.length) continue;
+    const maps = presentationMaps(ctx, cg.rep.sd.surface);
+    const sections = buildChangeSections(cg.rep.findings, maps, true);
+    const keys = sections.map((s) => s.key);
+    for (const section of sections) {
+      // A key split in one group (owners not shared) and surface-wide state layers stay per page.
+      if (section.paths[0] === SURFACE_SUBJECT || keys.indexOf(section.key) !== keys.lastIndexOf(section.key)) continue;
+      const members = byKey.get(section.key) ?? [];
+      members.push({ surface: cg.rep.sd.surface, surfaces: cg.surfaces, maps, section });
+      byKey.set(section.key, members);
+    }
+  }
+  const plan: CrossPagePlan = { across: new Map(), shownIn: new Map() };
+  for (const members of byKey.values()) {
+    if (members.length < 2) continue;
+    const [shown, ...rest] = members;
+    const across = acrossOf(members);
+    plan.across.set(slot(shown.surface, shown.section), across);
+    for (const member of rest)
+      plan.shownIn.set(slot(member.surface, member.section), {
+        representative: shown.surface,
+        paths: shown.section.paths,
+        title: across.title,
+      });
+  }
+  return plan;
+}
+
+/** The section's cross-page role: shown for several groups (`across`), shown in another group (`shownIn`), or neither. */
+export function crossPageRole(ctx: RenderCtx, surface: string, section: Pick<ChangeSection, 'paths'>) {
+  const key = slot(surface, section);
+  return { across: ctx.crossPage?.across.get(key), shownIn: ctx.crossPage?.shownIn.get(key) };
+}

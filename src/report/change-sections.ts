@@ -10,8 +10,10 @@ import {
   isExposed,
   screenshotPair,
   formatSurfaceWithContext,
+  formatSurfaceListWithContext,
   stateLocationMap,
 } from './shared.js';
+import type { SectionAcross } from './cross-page.js';
 import {
   renderCropPair,
   cropNote,
@@ -80,6 +82,8 @@ export type ChangeSection = {
   findings: Finding[];
   /** Pairs to show: resting first when anything changed at rest, then each forced state. */
   states: PairState[];
+  /** What the elements share, without their page: equal for sections that changed the same way on any page. */
+  key: string;
 };
 
 /**
@@ -240,9 +244,9 @@ export function buildChangeSections(
     ]);
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
-  return [...groups.values()]
-    .flatMap((paths) => byOwnerSharing(paths, bySubject))
-    .map((paths) => {
+  return [...groups]
+    .flatMap(([key, paths]) => byOwnerSharing(paths, bySubject).map((split) => ({ key, paths: split })))
+    .map(({ key, paths }) => {
       const entry = entryOf(maps, paths[0]);
       const selector = prettyLabel(paths[0], entry?.cls ?? '');
       const own = paths.flatMap((p) => bySubject.get(p)!);
@@ -267,6 +271,7 @@ export function buildChangeSections(
         sameSelectorCount: Math.max(sameSelectorCount, paths.length),
         findings: own,
         states: [...(own.some((f) => f.kind !== 'state') ? (['rest'] as const) : []), ...states],
+        key,
       };
     });
 }
@@ -469,6 +474,8 @@ type SectionInput = {
   alsoInView?: (windows: [Box, Box], state: PairState) => string | undefined;
   /** Paths of changed elements in other sections, which can paint over a member. */
   otherChanges?: string[];
+  /** The same change in other change groups, shown here once (gap 4). */
+  across?: SectionAcross;
 };
 function sectionId(registry: SectionRegistry, title: string): string {
   const slug =
@@ -909,10 +916,21 @@ function renderSurfaceLayerSection(ctx: RenderCtx, input: SectionInput, page: st
   };
 }
 
-/** The Where map lines, or in the visual-first layout the page label when no map is shown. */
-function placeLines(ctx: RenderCtx, where: WhereMap[], title: string, page: string, visualFirst: boolean): string[] {
-  if (visualFirst && !where.length) return ['', `_On ${page}_`];
-  return where.flatMap((map) => ['', whereMapLine(ctx, map, title, page)]);
+/**
+ * The Where map lines, or in the visual-first layout the page label when no map is shown. A section
+ * that stands for the same change on other surfaces (`every`) always ends with the label naming them all.
+ */
+function placeLines(
+  ctx: RenderCtx,
+  where: WhereMap[],
+  title: string,
+  page: string,
+  visualFirst: boolean,
+  every?: string,
+): string[] {
+  if (visualFirst && !where.length) return ['', `_On ${every ?? page}_`];
+  const maps = where.flatMap((map) => ['', whereMapLine(ctx, map, title, page)]);
+  return every ? [...maps, '', `_On ${every}_`] : maps;
 }
 
 /** Why the section has no crop: the budget or crop cap, else (visual-first) the first missing pair's reason. */
@@ -940,8 +958,15 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       `### ${section.title}`,
       ...(ref ? [ref] : []),
       '',
-      sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
-      ...placeLines(ctx, where, section.title, page, Boolean(summarize)),
+      sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize, input.across),
+      ...placeLines(
+        ctx,
+        where,
+        section.title,
+        page,
+        Boolean(summarize),
+        input.across && formatSurfaceListWithContext(ctx, input.across.surfaces),
+      ),
       ...pairs.md,
       ...(summarize ? visualCssDetails(section, summarize) : cssDetailLines(section.findings)),
       ...input.details,
@@ -956,6 +981,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       ...(Object.keys(pairs.stateImages).length ? { stateImages: pairs.stateImages } : {}),
       ...(where.length ? { where: where.map(whereReceipt) } : {}),
       ...cropGap(pairs, Boolean(summarize)),
+      ...(input.across ? { surfaces: input.across.surfaces } : {}),
     },
   };
 }
