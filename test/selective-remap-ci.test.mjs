@@ -76,6 +76,55 @@ test('CI capture plan re-captures all surfaces for a local-only CSS Module edit'
   }
 });
 
+test('CI capture plan never reads a changed file outside the root as the package file of the same name', () => {
+  const repo = mkTmp();
+  const root = path.join(repo, 'app');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const write = (name, content) => {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), content);
+  };
+  const commit = () => {
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+    return git('rev-parse', 'HEAD');
+  };
+  try {
+    git('init', '-q');
+    write('app/Home.tsx', '');
+    write('app/About.tsx', '');
+    write('app/shared/Theme.tsx', 'export const t = 1;\n');
+    write('shared/Theme.tsx', 'export const s = 1;\n');
+    write(
+      'app/graph.json',
+      JSON.stringify({
+        modules: [
+          { source: 'Home.tsx', dependencies: [{ resolved: 'shared/Theme.tsx' }] },
+          { source: 'About.tsx', dependencies: [{ resolved: '../shared/Theme.tsx' }] },
+          { source: 'shared/Theme.tsx' },
+          { source: '../shared/Theme.tsx' },
+        ],
+      }),
+    );
+    const baseSha = commit();
+    write(
+      'shared/Theme.tsx',
+      "import { createGlobalStyle } from 'styled-components';\nexport const G = createGlobalStyle`body { margin: 0 }`;\n",
+    );
+    const headSha = commit();
+    const { verdict } = tryComputeAffectedVerdict({
+      root,
+      baseSha,
+      headSha,
+      configDir: root,
+      affected: { graph: 'graph.json', surfaces: { Home: 'Home.tsx', About: 'About.tsx' } },
+    });
+    assert.equal(verdict, 'all');
+  } finally {
+    rmTmp(repo);
+  }
+});
+
 // ── resolveSelectiveRemapOptIn ───────────────────────────────────────────────
 
 test('resolveSelectiveRemapOptIn: default is OFF (fail-closed full remap)', () => {

@@ -109,7 +109,7 @@ if (changedFiles.length === 0) {
   if (diff.status !== 0) usageError(`git diff --name-status ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
   changedFiles = changedPathsFromNameStatus(diff.stdout);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
-  // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
+  // prefix (realpath both sides: macOS temp dirs are symlinked).
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
   if (toplevel) {
     const realpath = (p) => {
@@ -120,7 +120,9 @@ if (changedFiles.length === 0) {
       }
     };
     const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
-    if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
+    // Rebase every repository path onto --root: an outside file becomes `../shared/x`, so it can
+    // never be read as the root's own `shared/x`.
+    if (prefix && !prefix.startsWith('..')) changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
   }
 }
 

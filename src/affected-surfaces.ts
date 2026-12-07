@@ -145,7 +145,9 @@ function contextDir(arg: string, fromDir: string): string | null | 'unbounded' {
   // A head ending in a `.`/`..` segment (`../widgets/..${s}`) can climb out of any directory: fail closed.
   if (/^\.{1,2}$/.test(prefix.slice(cut))) return 'unbounded';
   // A head that ends inside a filename (`../widgets/card-`) is rooted at its directory.
-  return normalizeDir(fromDir, prefix.slice(0, cut));
+  const dir = normalizeDir(fromDir, prefix.slice(0, cut));
+  // A directory above the root (`..`) can lead back into it under any name: fail closed.
+  return dir === '..' || dir.startsWith('../') ? 'unbounded' : dir;
 }
 
 /** Recover computed `import()`s the resolver dropped as bundler context-module edges; `'unbounded'` when any has no static prefix. */

@@ -746,3 +746,20 @@ test('affectedSurfaces does not alias a file outside the root onto a file inside
   assert.equal(canonicalPath('src/../../shared/Theme.tsx'), '../shared/Theme.tsx');
   assert.equal(canonicalPath('src/pages/../Theme.tsx'), 'src/Theme.tsx');
 });
+
+test('affectedSurfaces fails closed on a computed import rooted above the root', () => {
+  // In a package named `app`, import(`../${name}.ts`) with name = 'app/card' loads the package's own card.ts.
+  const sources = {
+    'home.ts': 'export const load = (name) => import(`../${name}.ts`);\n',
+    'pricing.ts': "import './card';\n",
+    'card.ts': 'export const card = 1;\n',
+  };
+  const verdict = affectedSurfaces({
+    changedFiles: ['card.ts'],
+    surfaces: { home: 'home.ts', pricing: 'pricing.ts' },
+    graph: [{ from: 'pricing.ts', to: 'card.ts' }],
+    files: Object.keys(sources),
+    readFile: (p) => sources[p],
+  });
+  assert.equal(verdict, 'all');
+});
