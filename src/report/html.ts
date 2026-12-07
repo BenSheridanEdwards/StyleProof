@@ -195,10 +195,10 @@ const blockReaders: BlockReader[] = [
   },
 ];
 
-function renderBlocks(lines: string[]): string[] {
+function renderBlocks(lines: string[], imageBlock?: BlockReader): string[] {
   const out: string[] = [];
   for (let i = 0; i < lines.length;) {
-    const block = blockReaders.map((read) => read(lines, i)).find((b) => b !== null);
+    const block = imageBlock?.(lines, i) ?? blockReaders.map((read) => read(lines, i)).find((b) => b !== null);
     if (!block) throw new Error('unreachable: the paragraph reader accepts every line');
     if (block.html) out.push(block.html);
     i = block.next;
@@ -206,12 +206,14 @@ function renderBlocks(lines: string[]): string[] {
   return out;
 }
 
+const CROP_SUFFIX = /(?:^|\/)crops\/([^/\\\s"<>]+\.png)$/;
+
 function readCropDataUrl(src: string, outDir: string, maxBytes: number): string | null {
-  const target = src.match(/(?:^|\/)crops\/([^/]+\.png)$/);
+  const target = src.match(CROP_SUFFIX);
   if (!target) return null;
   const filename = path.join(outDir, 'crops', target[1]);
-  if (!fs.existsSync(filename)) return null;
-  if ((fs.statSync(filename).size * 4) / 3 > maxBytes) return null;
+  const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
+  if (!stat?.isFile() || (stat.size * 4) / 3 > maxBytes) return null;
   return `data:image/png;base64,${fs.readFileSync(filename).toString('base64')}`;
 }
 
@@ -222,7 +224,38 @@ const decodeAttribute = (value: string) =>
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
 const attr = (value: string | number) => escapeHtml(String(value));
-const safeCrop = (src: string) => /^(?:crops\/[^/"<>\s]+\.png|https?:\/\/[^"<>\s]+)$/.test(src) && isSafeUrl(src);
+const safeCrop = (src: string) => {
+  // Encode spaces in the base URL while keeping the crop filename checks strict.
+  const normalized = src.replace(/^(.*)(\/crops\/)/, (_url, prefix, crops) => prefix.replaceAll(' ', '%20') + crops);
+  return /^[^"<>\s\\]+$/.test(normalized) && isSafeUrl(src) && (CROP_SUFFIX.test(src) || /^https?:\/\//.test(src));
+};
+
+// Accept only the image attributes emitted by the report's crop and Where map writers.
+const GENERATED_IMAGE = /^<img src="([^"<>]+)" width="(?:320|340)" alt="[^"<>]*">$/;
+const isGeneratedImage = (tag: string) => {
+  const match = tag.match(GENERATED_IMAGE);
+  return match !== null && safeCrop(decodeAttribute(match[1]));
+};
+
+const visualImageBlock: BlockReader = (lines, i) => {
+  const where = lines[i].match(WHERE_LINE);
+  if (where && isGeneratedImage(where[1])) {
+    return {
+      html: `<figure class="where">${where[1]}<figcaption>${inline(where[2])}</figcaption></figure>`,
+      next: i + 1,
+    };
+  }
+  if (lines[i] !== '| Before | After |' || lines[i + 1] !== '| --- | --- |') return null;
+  const pair = lines[i + 2]?.match(/^\| (<img [^|]*) \| (<img [^|]*) \|$/);
+  if (!pair || !pair.slice(1).every(isGeneratedImage)) return null;
+  const side = (label: string, image: string) =>
+    `<figure><figcaption><span class="side">${label}</span></figcaption>${image.replace('<img ', '<img class="shot" ')}</figure>`;
+  return {
+    html: `<div class="pair">${side('Before', pair[1])}${side('After', pair[2])}</div>`,
+    next: i + 3,
+  };
+};
+
 const stateWords = (state: string) =>
   state === 'rest' ? '' : STATE_WORDS[state] ? `while ${STATE_WORDS[state]}` : `in :${state}`;
 function whereFigure(meta: SectionMeta, index: number, alt: string, caption: string): string {
@@ -402,7 +435,7 @@ function pageBody(lines: string[], start: number, notes: string[]): PageBody {
   const body: PageBody = { html: [], cards: [], captured: null };
   let generic = [...notes];
   const flush = () => {
-    if (generic.length) body.html.push(renderBlocks(generic).join('\n'));
+    if (generic.length) body.html.push(renderBlocks(generic, visualImageBlock).join('\n'));
     generic = [];
   };
   for (let i = start; i < lines.length; i++) {
@@ -457,6 +490,14 @@ const LIGHT =
 const DARK =
   '--bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038; --link: #8ab4ff; --focus: #8ab4ff; --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --ring: #e0119d; --dim: rgb(255 255 255 / .5);';
 
+const EVIDENCE_STYLE = `
+.head, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+figure { margin: 0; }
+.shot, .map { width: 100%; height: auto; }
+.side { font-weight: bold; }
+@media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
+img { max-width: 100%; }
+`;
 const STYLE = `
 :root { color-scheme: light; ${LIGHT} }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; ${DARK} } }
@@ -478,14 +519,8 @@ nav.toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
 nav.toc a { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: inherit; text-decoration: none; background: var(--panel); font-size: .9rem; }
 nav.toc a:focus-visible { outline: 2px solid var(--focus); }
 section.change, section.coverage { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-top: 20px; }
-.head, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-figure { margin: 0; }
-.shot, .map { width: 100%; height: auto; }
-.side { font-weight: bold; }
-.more { margin-top: 16px; }
+${EVIDENCE_STYLE}.more { margin-top: 16px; }
 .sw { display: inline-block; width: 1em; height: 1em; margin-right: 6px; }
-@media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
-img { max-width: 100%; }
 .table-scroll { display: block; inline-size: max-content; max-inline-size: 100%; overflow-x: auto; }
 .table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .table-scroll code { overflow-wrap: break-word; }
@@ -551,13 +586,22 @@ function embedVisual(page: string, outDir: string, maxBytes: number): string {
       `<main><svg width="0" height="0" aria-hidden="true"><defs>${defs.join('')}</defs></svg>`,
     );
   if (omitted) page = page.replace('<main>', `<main>${banner(omitted)}`);
+  // With no image left, the pair layout style and the viewport tag (both only lay out images)
+  // are the first bytes to go, so a report that fits on main never fails here.
+  if (!defs.length && !page.includes('<img ') && Buffer.byteLength(page) > maxBytes) {
+    page = page.replace(`<style>${EVIDENCE_STYLE}</style>`, '').replace(VIEWPORT_META, '');
+  }
   if (Buffer.byteLength(page) > maxBytes) throw new Error('HTML byte budget cannot fit report text');
   return page;
 }
 
-function compactVisual(page: string, body: string, maxBytes: number): string {
+const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+
+function compactVisual(page: string, lines: string[], maxBytes: number): string {
   if (Buffer.byteLength(page) <= maxBytes) return page;
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><title>StyleProof report</title><main>${body}</main></html>`;
+  const body = renderBlocks(lines, visualImageBlock).join('\n');
+  const evidenceStyle = body.includes('class="pair"') ? `<style>${EVIDENCE_STYLE}</style>` : '';
+  return `<!doctype html><html lang="en"><meta charset="utf-8">${VIEWPORT_META}<title>StyleProof report</title>${evidenceStyle}<main>${body}</main></html>`;
 }
 
 function pageHtml(body: string): string {
@@ -586,7 +630,8 @@ export function renderReportHtml(
 ): string {
   const maxBytes = options?.maxBytes ?? 2_000_000;
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('HTML byte budget must be a positive integer');
-  const body = renderBlocks(markdown.split('\n')).join('\n');
+  const lines = markdown.split('\n');
+  const body = renderBlocks(lines).join('\n');
   let page = `<!doctype html>
 <html lang="en">
 <head>
@@ -630,9 +675,13 @@ ${body}
 </body>
 </html>
 `;
-  const visual = /<!-- styleproof-(?:section |captured )/.test(markdown) || options?.layout === 'visual-first';
-  if (visual) page = pageHtml(renderPage(markdown.split('\n')));
-  if (visual && options) return embedVisual(compactVisual(page, body, maxBytes), options.outDir, maxBytes);
+  // The Markdown cap can drop the metadata while keeping complete visual evidence blocks.
+  const visual =
+    options?.layout === 'visual-first' ||
+    /<!-- styleproof-(?:section |captured )/.test(markdown) ||
+    lines.some((_line, index) => visualImageBlock(lines, index) !== null);
+  if (visual) page = pageHtml(renderPage(lines));
+  if (visual && options) return embedVisual(compactVisual(page, lines, maxBytes), options.outDir, maxBytes);
   if (!options) return page;
   const images = [...page.matchAll(/<img src="([^"]*)" alt="([^"]*)" loading="lazy">/g)];
   const captions = images.map((image) => `<span>${image[2]} (image omitted)</span>`);
