@@ -128,9 +128,11 @@ breaks. Ordered by what a user meets first.
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
   out of the Before crop) and [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (renaming a
-  conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps) and
+  conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps),
   [#1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466) (a grouped crop misses a change painted
-  outside the border box, such as an outline or box-shadow).
+  outside the border box, such as an outline or box-shadow) and
+  [#1470](https://github.com/BenSheridanEdwards/StyleProof/issues/1470) (a grouped crop falls back to an empty
+  frame when every member is partly overlapped by another change).
 - Follow-ups found by the independent reviews, reproduced on main, not blocking: [#1448](https://github.com/BenSheridanEdwards/StyleProof/issues/1448) (a section
   grouped across widths names one width's label), [#1449](https://github.com/BenSheridanEdwards/StyleProof/issues/1449) ("Also in view" names elements with opacity 0),
   [#1450](https://github.com/BenSheridanEdwards/StyleProof/issues/1450) (a recipe on a closed page outside a capture does not say the page is closed) and [#1451](https://github.com/BenSheridanEdwards/StyleProof/issues/1451) (a
