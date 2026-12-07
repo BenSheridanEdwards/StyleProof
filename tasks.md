@@ -124,7 +124,9 @@ breaks. Ordered by what a user meets first.
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
   out of the Before crop) and [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (renaming a
-  conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps).
+  conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps) and
+  [#1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466) (a grouped crop misses a change painted
+  outside the border box, such as an outline or box-shadow).
 - Follow-ups found by the independent reviews, reproduced on main, not blocking: [#1448](https://github.com/BenSheridanEdwards/StyleProof/issues/1448) (a section
   grouped across widths names one width's label), [#1449](https://github.com/BenSheridanEdwards/StyleProof/issues/1449) ("Also in view" names elements with opacity 0),
   [#1450](https://github.com/BenSheridanEdwards/StyleProof/issues/1450) (a recipe on a closed page outside a capture does not say the page is closed) and [#1451](https://github.com/BenSheridanEdwards/StyleProof/issues/1451) (a
@@ -134,8 +136,11 @@ breaks. Ordered by what a user meets first.
   images inside table cells stay broken in the job summary) and [#1463](https://github.com/BenSheridanEdwards/StyleProof/issues/1463)
   (`affectedSurfaces` arguments that share one custom iterator can hide a CSS Module change),
   [#1464](https://github.com/BenSheridanEdwards/StyleProof/issues/1464) (a comment without an image host drops a
-  before/after header when a row keeps text) and [#1465](https://github.com/BenSheridanEdwards/StyleProof/issues/1465)
-  (a fence inside a list item hides later crop images from the job summary filter).
+  before/after header when a row keeps text), [#1465](https://github.com/BenSheridanEdwards/StyleProof/issues/1465)
+  (a fence inside a list item hides later crop images from the job summary filter),
+  [#1467](https://github.com/BenSheridanEdwards/StyleProof/issues/1467) (the job summary drops a line that starts
+  with a hosted image, with its text) and [#1468](https://github.com/BenSheridanEdwards/StyleProof/issues/1468)
+  (a comment without an image host drops compact-row crop links without the crops notice).
 - [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host): branch
   `fix/report-comment-without-image-host`, stacked on #1456; its pull request opens once its review is clean.
 
