@@ -17,14 +17,20 @@ const divider = (index, parent = 'body') => `${parent} > hr:nth-child(${index + 
  * on each side, the second stays at y=1696. `card` wraps the second divider in an enclosing box,
  * which widens the crop's context frame below it. `overlay` lays another changed element over both.
  * `heights` sets each side's screenshot height. With `hover`, the dividers are hidden at rest and
- * change colour only on hover, where the hover capture's map and screenshot show them.
+ * change colour only on hover, where the hover capture's map and screenshot show them. `second` may
+ * give each side's y, `wrap` wraps the first divider in a box, and `maxCropBytes` sets the crop budget.
  */
-function dividerReport(t, firsts, { card, second = 1696, overlay = false, heights = [HEIGHT, HEIGHT], hover } = {}) {
+function dividerReport(
+  t,
+  firsts,
+  { card, second = 1696, overlay = false, heights = [HEIGHT, HEIGHT], hover, wrap, maxCropBytes } = {},
+) {
   const sides = firsts.map((first, side) => {
     const red = side ? 150 : 30;
-    const rects = [first, second].map((y) => [0, y, WIDTH, 4]);
+    const rects = [first, Array.isArray(second) ? second[side] : second].map((y) => [0, y, WIDTH, 4]);
     const parent = card ? 'body > section:nth-child(2)' : 'body';
-    const paths = [divider(0), divider(card ? 0 : 1, parent)];
+    const wrapper = 'body > div:nth-child(1)';
+    const paths = [divider(0, wrap ? wrapper : 'body'), divider(card ? 0 : 1, parent)];
     const colour = { 'border-top-color': `rgb(${hover ? 0 : red}, 0, 0)` };
     const map = (shown) =>
       makeMap({
@@ -33,6 +39,7 @@ function dividerReport(t, firsts, { card, second = 1696, overlay = false, height
           : {},
         elements: {
           ...(card ? { [parent]: { tag: 'section', rect: card } } : {}),
+          ...(wrap ? { [wrapper]: { tag: 'div', rect: wrap } } : {}),
           // A separately changed, unpainted strip over the right edge of both dividers.
           ...(overlay
             ? {
@@ -78,7 +85,7 @@ function dividerReport(t, firsts, { card, second = 1696, overlay = false, height
       fs.writeFileSync(path.join(dir, 'page@320.hover.png'), PNG.sync.write(s.hoverPng));
     }
   }
-  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first', maxCropBytes });
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
   const group = regions.find((region) => region.paths.length === 2);
   const crop = (side) => PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
@@ -161,6 +168,38 @@ test('a context box past the end of the shorter screenshot still moves to hold b
   // Before is 1,710px tall and the wrapper ends at y=1,721, so the context box runs past Before's end;
   // a 320 × 1,600 crop at y=100 fits both screenshots and holds both dividers.
   const report = dividerReport(t, [100, 112], { card: [0, 1600, WIDTH, 121], heights: [1710, HEIGHT] });
+  assert.deepEqual(report.pixels, [
+    [wholeDivider, wholeDivider],
+    [wholeDivider, wholeDivider],
+  ]);
+});
+
+test('each side is held as its own screenshot cuts the crop, not as the shorter one shows the group', (t) => {
+  // Before is 1,650px tall, After 2,400px. The first divider sits in a wrapper from y=60 to y=140;
+  // the second moves from y=1,646 to y=1,696. A crop asked for at y=100 is cut at y=50 on Before.
+  const report = dividerReport(t, [100, 100], {
+    wrap: [0, 60, WIDTH, 80],
+    second: [1646, 1696],
+    heights: [1650, HEIGHT],
+  });
+  assert.deepEqual(report.pixels, [
+    [wholeDivider, wholeDivider],
+    [wholeDivider, wholeDivider],
+  ]);
+});
+
+test('a moved pair over the crop budget falls back to one divider, as main shows', (t) => {
+  // 6,000 bytes fit the 320 × 180 pair around the first divider but not the 320 × 1,600 pair.
+  const report = dividerReport(t, [100, 112], { maxCropBytes: 6000 });
+  assert.deepEqual(
+    report.pixels.map(([first]) => first),
+    [wholeDivider, wholeDivider],
+  );
+  assert.match(report.markdown, /Showing one changed/);
+});
+
+test('a moved pair within the crop budget still shows both dividers', (t) => {
+  const report = dividerReport(t, [100, 112], { maxCropBytes: 20_000 });
   assert.deepEqual(report.pixels, [
     [wholeDivider, wholeDivider],
     [wholeDivider, wholeDivider],
