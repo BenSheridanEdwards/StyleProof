@@ -119,7 +119,8 @@ export function canonicalPath(p: string): string {
   const out: string[] = [];
   for (const seg of p.split('/')) {
     if (seg === '' || seg === '.') continue;
-    if (seg === '..') out.pop();
+    // A leading `..` names a file outside the root; keep it, so `../shared/x` never aliases `shared/x`.
+    if (seg === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop();
     else out.push(seg);
   }
   return out.join('/');
