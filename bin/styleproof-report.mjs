@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
 import { renderArtifactHtmlChecked } from '../dist/report/html.js';
-import { foldedUnlessCut, UNFOLDED_REPORT_MD } from '../dist/report/sections.js';
+import { foldedUnlessCut, isRegularFile, UNFOLDED_REPORT_MD } from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 
@@ -125,7 +125,7 @@ fs.writeFileSync(
 const sourceBindingFailed = sourceBinding.status !== 'bound';
 // A report folded across pages keeps its unfolded twin (report.unfolded.md) the same as main's report.md.
 const twinPath = path.join(path.dirname(result.reportMdPath), UNFOLDED_REPORT_MD);
-const reportFiles = [result.reportMdPath, ...(fs.existsSync(twinPath) ? [twinPath] : [])];
+const reportFiles = [result.reportMdPath, ...(isRegularFile(twinPath) ? [twinPath] : [])];
 if (sourceBindingFailed) {
   for (const file of reportFiles) {
     const markdown = fs.readFileSync(file, 'utf8');

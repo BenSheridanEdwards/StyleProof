@@ -1191,3 +1191,36 @@ test("a fold writes report.unfolded.md byte for byte as main's report.md, and no
     rmTmp(root);
   }
 });
+
+test('a directory named report.unfolded.md is left alone and no twin is written', () => {
+  const nothingFolds = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > button': saveButton(head, {
+      style: { color: head ? (page === 'home' ? '#ff0000' : '#00ff00') : '#000000' },
+    }),
+  }));
+  const folds = pagePair(sharedSave);
+  try {
+    for (const [fixture, options] of [
+      [nothingFolds, { layout: 'legacy' }],
+      [nothingFolds, { layout: 'visual-first' }],
+      [folds, { layout: 'visual-first' }],
+    ]) {
+      const outDir = path.join(fixture.root, `out-${options.layout}`);
+      const occupied = path.join(outDir, 'report.unfolded.md');
+      fs.mkdirSync(occupied, { recursive: true });
+      fs.writeFileSync(path.join(occupied, 'keep.txt'), 'kept');
+      const result = report({ ...fixture, outDir, ...options });
+      assert.ok(fs.lstatSync(occupied).isDirectory(), 'the directory is still there');
+      assert.equal(fs.readFileSync(path.join(occupied, 'keep.txt'), 'utf8'), 'kept');
+      if (fixture === folds) {
+        // With no place for a twin, nothing folds: report.md is main's.
+        const plain = run(fixture, path.join(fixture.root, 'plain'), { foldPages: false });
+        assert.equal(fs.readFileSync(result.reportMdPath, 'utf8'), plain.md);
+      }
+    }
+  } finally {
+    rmTmp(nothingFolds.root);
+    rmTmp(folds.root);
+  }
+});

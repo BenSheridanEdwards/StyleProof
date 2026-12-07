@@ -577,6 +577,21 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
 /** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
 export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
 
+/** What is at `file` without following a symlink, or undefined when nothing is. */
+function entryAt(file: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** Whether a regular file is at `file`: a directory or symlink with the twin's name is never a twin. */
+export function isRegularFile(file: string): boolean {
+  return entryAt(file)?.isFile() ?? false;
+}
+
 /**
  * An output built from report.md and cut to a budget of its own, when report.md is folded across
  * pages (gap 4): the folded build when its budget cuts nothing (then folding has only removed exact
@@ -603,17 +618,21 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   const reportMdPath = path.join(a.outDir, 'report.md');
   const reportJsonPath = path.join(a.outDir, 'report.json');
   const reportHtmlPath = path.join(a.outDir, 'report.html');
-  const markdown = a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
+  // Folded across pages, report.md has its unfolded twin for outputs with a budget of their own. A
+  // twin can be written only where no directory or link has its name: otherwise nothing folds.
+  const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
+  const twinFree = !entryAt(twinPath) || isRegularFile(twinPath);
+  const folded = a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
+  const twinMd = a.unfoldedMd && twinFree ? a.unfoldedMd : undefined;
+  const shippedMd = a.unfoldedMd && !twinFree ? a.unfoldedMd : a.md;
+  const markdown = a.unfoldedMd && !twinFree ? `${a.unfoldedMd.join('\n')}\n` : folded;
   const serialized = JSON.stringify(json, null, 2);
 
   fs.writeFileSync(reportMdPath, markdown);
   fs.writeFileSync(reportJsonPath, serialized);
-  // Folded across pages: outputs cut to a budget of their own fall back to the unfolded report.md.
-  // A report with no twin removes any left by an earlier report in the same directory.
-  const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
-  const unfolded = a.unfoldedMd ? `${a.unfoldedMd.join('\n')}\n` : undefined;
-  if (unfolded !== undefined) fs.writeFileSync(twinPath, unfolded);
-  else if (fs.existsSync(twinPath)) fs.rmSync(twinPath);
+  // A report with no twin removes a twin file an earlier report left; anything else is left alone.
+  if (twinMd) fs.writeFileSync(twinPath, `${twinMd.join('\n')}\n`);
+  else if (isRegularFile(twinPath)) fs.rmSync(twinPath);
 
   if (!a.deferHtml) {
     const html = (text: string) => {
@@ -626,7 +645,7 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
       });
       return { text: rendered.html, cut: rendered.cut };
     };
-    fs.writeFileSync(reportHtmlPath, foldedUnlessCut(html, a.md.join('\n'), a.unfoldedMd?.join('\n')));
+    fs.writeFileSync(reportHtmlPath, foldedUnlessCut(html, shippedMd.join('\n'), twinMd?.join('\n')));
   }
   return { reportMdPath, reportJsonPath, reportHtmlPath };
 }

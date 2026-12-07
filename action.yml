@@ -847,7 +847,7 @@ runs:
           "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}' \
           >> styleproof-report/report.md
         # A report folded across pages keeps its unfolded twin in step for the HTML and comment fallbacks.
-        if [ -f styleproof-report/report.unfolded.md ]; then
+        if [ -f styleproof-report/report.unfolded.md ] && [ ! -L styleproof-report/report.unfolded.md ]; then
           printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \
             "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}' \
             >> styleproof-report/report.unfolded.md
@@ -871,11 +871,11 @@ runs:
         import { pathToFileURL } from 'node:url';
 
         const { renderReportHtmlChecked, renderArtifactHtmlChecked } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
-        const { foldedUnlessCut } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
+        const { foldedUnlessCut, isRegularFile } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
         const dir = 'styleproof-report';
         const markdown = fs.readFileSync(`${dir}/report.md`, 'utf8');
         // A report folded across pages: when this budget cuts the folded HTML, use the unfolded twin's.
-        const unfolded = fs.existsSync(`${dir}/report.unfolded.md`) ? fs.readFileSync(`${dir}/report.unfolded.md`, 'utf8') : undefined;
+        const unfolded = isRegularFile(`${dir}/report.unfolded.md`) ? fs.readFileSync(`${dir}/report.unfolded.md`, 'utf8') : undefined;
         const render = (text) => {
           const rendered = process.env.REPORT_STORAGE === 'branch'
             ? renderReportHtmlChecked(text)
@@ -1040,7 +1040,9 @@ runs:
           const { reportCommentSummary } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/report-comment.js`);
           // A report folded across pages: the comment, cut to its budget, falls back to the unfolded twin.
           const unfoldedPath = 'styleproof-report/report.unfolded.md';
-          const unfolded = fs.existsSync(unfoldedPath) ? fs.readFileSync(unfoldedPath, 'utf8') : undefined;
+          // Only a regular file is a twin; a directory or link with its name is never read.
+          const { isRegularFile } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`);
+          const unfolded = isRegularFile(unfoldedPath) ? fs.readFileSync(unfoldedPath, 'utf8') : undefined;
           const summary = fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase: delivery.imageBase ?? undefined, unfolded }) : '## 🗺️ StyleProof report';
 
           const requireApproval = (process.env.STYLEPROOF_REQUIRE_APPROVAL || '').toLowerCase() === 'true';
