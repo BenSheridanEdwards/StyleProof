@@ -734,6 +734,9 @@ manifest; those need `liveStates` fixtures, per the
 
 ### State recipes: explicit interaction, transient, and network-error variants
 
+A recipe applied from a page event dispatched outside a capture's async context belongs to the capture open when it is applied.
+If the handler defers installation until a later capture is open, that later capture owns the recipe and removes it at teardown.
+
 For states that must be driven as **independent, named captures** (not multi-step
 choreography), StyleProof exports a typed **state recipe** contract and wires it
 through `Surface.stateRecipes` (and the same field on crawl capture options):

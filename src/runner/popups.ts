@@ -52,9 +52,16 @@ async function openPopupCandidate(
   captureText: boolean | undefined,
 ): Promise<PopupOpenResult> {
   await teardownCapture(`${surface.key}@${viewport.width}`, false, [['route cleanup', () => surface.cleanup?.(page)]]);
-  await page.setViewportSize(viewport);
-  await page.keyboard.press('Escape').catch(() => {});
-  await surface.go(page);
+  const resetPage = async (): Promise<void> => {
+    await page.setViewportSize(viewport);
+    await page.keyboard.press('Escape').catch(() => {});
+  };
+  if (surface.goWithSetup) {
+    await surface.goWithSetup(page, resetPage);
+  } else {
+    await resetPage();
+    await surface.go(page);
+  }
   const reset = await snapshot(page, {
     popupSelector: options.overlays,
     captureText,

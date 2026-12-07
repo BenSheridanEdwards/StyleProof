@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import { AsyncResource } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -373,6 +374,61 @@ test('an Escape-triggered request gets the fresh response during popup reset', a
   };
   await capturePopupSurfaces(page, expanded, VIEWPORT, { ...settings, popups: true });
   assert.deepEqual(responses, [202]);
+});
+
+test('a recipe installed during popup reset cannot mock the next surface', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const requestStatus = routeFixture(page);
+  const [expanded] = expandSurfaceVariants(surface);
+  page.evaluate = async (_snapshot, args) =>
+    args.relocatePath
+      ? { keys: [], found: false }
+      : { keys: [], candidates: [{ index: 0, path: 'button', label: 'Open' }] };
+  let installation;
+  page.once('load', () => {
+    installation = applyStateRecipe(page, recipe);
+  });
+  page.keyboard = {
+    press: async () => {
+      page.emit('load');
+      await installation;
+    },
+  };
+  await capturePopupSurfaces(page, expanded, VIEWPORT, { ...settings, popups: true });
+  await expanded.cleanup(page);
+  assert.equal(await requestStatus(), 202);
+});
+
+test('standalone mocks release their handlers after the caller removes them', () => {
+  const result = execFileSync(
+    process.execPath,
+    [
+      '--expose-gc',
+      '--input-type=module',
+      '-e',
+      `
+    import { applyStateRecipe } from ${JSON.stringify(new URL('../dist/state-recipes.js', import.meta.url).href)};
+    const recipe = ${JSON.stringify(recipe)};
+    const handlers = new Map();
+    const page = {
+      route: async (url, handler) => handlers.set(url, handler),
+      unroute: async (url) => handlers.delete(url),
+    };
+    const removed = [];
+    for (let index = 0; index < 50; index++) {
+      await applyStateRecipe(page, recipe);
+      removed.push(new WeakRef(handlers.get(recipe.urlPattern)));
+      await page.unroute(recipe.urlPattern);
+    }
+    await new Promise(setImmediate);
+    globalThis.gc();
+    console.log(removed.filter((handler) => handler.deref()).length);
+    await page.unroute(recipe.urlPattern);
+  `,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(Number(result), 0, 'removed mocks retaining their handlers');
 });
 
 test('declared recipe route registration reports only action and key', async (t) => {

@@ -436,10 +436,16 @@ async function driveInteraction(page: Page, recipe: InteractionStateRecipe): Pro
 }
 
 type RecipeRoute = { disarm: () => void; remove: () => Promise<void> };
-type RecipeScope = { closed: boolean; pending: Set<RecipeRoute> };
+type RecipeScope = { closed: boolean; pending: Set<WeakRef<RecipeRoute>> };
 
 const captureRecipeRoutes = new AsyncLocalStorage<{ page: Page; scope: RecipeScope }>();
 const openCaptureScopes = new WeakMap<Page, RecipeScope>();
+// Playwright owns the handler. Once it drops the handler, the pending set
+// must not keep the registration alive.
+const releasedRecipeRoutes = new FinalizationRegistry<{
+  pending: RecipeScope['pending'];
+  reference: WeakRef<RecipeRoute>;
+}>(({ pending, reference }) => pending.delete(reference));
 const standaloneRecipeRoutes = new WeakMap<Page, RecipeScope>();
 
 function newRecipeScope(): RecipeScope {
@@ -448,7 +454,7 @@ function newRecipeScope(): RecipeScope {
 
 async function closeRecipeScope(scope: RecipeScope): Promise<void> {
   scope.closed = true;
-  const routes = [...scope.pending];
+  const routes = [...scope.pending].flatMap((reference) => reference.deref() ?? []);
   for (const route of routes) route.disarm();
   const removals = await Promise.allSettled(routes.map((route) => route.remove()));
   for (const removal of removals) {
@@ -469,6 +475,7 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
   capture: Capture,
 ): {
   go: (page: Page) => Promise<void>;
+  goWithSetup: (page: Page, setup?: () => Promise<void>) => Promise<void>;
   cleanup: (page: Page) => Promise<void>;
 } {
   const scopes = new WeakMap<Page, RecipeScope>();
@@ -482,16 +489,17 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
       if (openCaptureScopes.get(page) === scope) openCaptureScopes.delete(page);
     }
   };
-  return {
-    go: async (page) => {
-      if (scopes.has(page)) await cleanup(page);
-      const scope = newRecipeScope();
-      scopes.set(page, scope);
-      openCaptureScopes.set(page, scope);
-      await captureRecipeRoutes.run({ page, scope }, () => capture.go(page));
-    },
-    cleanup,
+  const goWithSetup = async (page: Page, setup?: () => Promise<void>): Promise<void> => {
+    if (scopes.has(page)) await cleanup(page);
+    const scope = newRecipeScope();
+    scopes.set(page, scope);
+    openCaptureScopes.set(page, scope);
+    await captureRecipeRoutes.run({ page, scope }, async () => {
+      if (setup) await setup();
+      await capture.go(page);
+    });
   };
+  return { go: goWithSetup, goWithSetup, cleanup };
 }
 
 function recipeScopeFor(page: Page): RecipeScope {
@@ -518,7 +526,8 @@ export async function installStateRecipeRoute(page: Page, recipe: RouteStateReci
   const registration: RecipeRoute = {
     disarm: () => {
       armed = false;
-      scope.pending.delete(registration);
+      scope.pending.delete(reference);
+      releasedRecipeRoutes.unregister(reference);
     },
     remove: async () => {
       try {
@@ -528,7 +537,9 @@ export async function installStateRecipeRoute(page: Page, recipe: RouteStateReci
       }
     },
   };
-  scope.pending.add(registration);
+  const reference = new WeakRef(registration);
+  scope.pending.add(reference);
+  releasedRecipeRoutes.register(registration, { pending: scope.pending, reference }, reference);
   try {
     await page.route(recipe.urlPattern, handler, { times: 1 });
   } catch {
