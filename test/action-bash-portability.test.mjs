@@ -419,3 +419,9 @@ for (const bytes of ['', '0', '00', '-1', '1.5', 'abc', '1;id', '900719925474099
     if (result.status) assert.match(result.stderr, /report-max-bytes must be a positive integer/);
   });
 }
+
+test('a Before/After table inside a <pre> block is kept as written', () => {
+  // Blank lines do not end a <pre> block, so the table shape inside it is text.
+  const report = `<pre>\n\n${cropTable}\n\n</pre>\n\n${cropTable}\n\nAfter\n`;
+  assert.equal(jobSummary(report), `<pre>\n\n${cropTable}\n\n</pre>\n\n\nAfter\n`);
+});
