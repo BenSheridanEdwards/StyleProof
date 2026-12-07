@@ -87,7 +87,7 @@ import {
   type BaselineInfo,
   cropGapLines,
 } from './report/headline.js';
-import { countShownChanges, groupBySignature, sectionSummary } from './report/regions.js';
+import { countShownChanges, groupBySignature, sectionSummary, sectionsInRenderOrder } from './report/regions.js';
 import { planCrossPageSections } from './report/cross-page.js';
 import {
   assessReach,
@@ -437,7 +437,10 @@ function presentSurfaces(
   const changeGroups = groupBySignature(ctx, paired);
   const chrome = classifyChrome(changeGroups, surfacePaths, surfaceKeyOf);
   // One change = one section across pages, planned in render order (chrome first).
-  if (ctx.layout === 'visual-first') ctx.crossPage = planCrossPageSections(ctx, [...chrome.chrome, ...chrome.rest]);
+  if (ctx.layout === 'visual-first')
+    ctx.crossPage = planCrossPageSections(ctx, [...chrome.chrome, ...chrome.rest], (sections, maps) =>
+      sectionsInRenderOrder(ctx, sections, maps),
+    );
   return { prepared, missing, certifyingShown, changeGroups, chrome, shown: countShownChanges(changeGroups) };
 }
 

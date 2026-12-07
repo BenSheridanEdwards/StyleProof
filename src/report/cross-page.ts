@@ -43,6 +43,9 @@ export type CrossPagePlan = {
   shownIn: Map<string, SectionShownIn>;
 };
 
+/** A group's visual-first sections in the order the renderer renders them. */
+export type RenderOrder = (sections: ChangeSection[], maps: [StyleMap, StyleMap]) => ChangeSection[];
+
 const slot = (surface: string, section: Pick<ChangeSection, 'paths'>): string => `${surface}\0${section.paths[0]}`;
 const textOf = (maps: [StyleMap, StyleMap], path: string): string =>
   (maps[1].elements[path] ?? maps[0].elements[path])?.text ?? '';
@@ -76,10 +79,12 @@ function mergeKey(
 }
 
 /**
- * How many of the section's pairs (at rest and in each state) its page can render: both screenshots
- * exist and show a changed element, as renderChangeSection requires before cropping.
+ * How many of the section's pairs (at rest and in each state) its page would show: none past the
+ * group's crop limit, else those whose screenshots exist and show a changed element, as
+ * renderChangeSection requires before cropping.
  */
-function shownPairs(ctx: RenderCtx, { surface, maps, section }: Member): number {
+function shownPairs(ctx: RenderCtx, { surface, maps, section }: Member, index: number): number {
+  if (index >= ctx.maxCrops) return 0;
   return section.states.filter((state) => {
     const pngs = screenshotPair(ctx, surface, state === 'rest' ? '' : `.${state}`);
     return Boolean(pngs[0] && pngs[1]) && hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs);
@@ -87,15 +92,20 @@ function shownPairs(ctx: RenderCtx, { surface, maps, section }: Member): number 
 }
 
 /**
- * Plan which groups' sections merge. The copy with the best visual evidence shows the change, and
- * the first in render order among equals.
+ * Plan which groups' sections merge. The copy whose page would show the most before/after pairs
+ * shows the change, and the first in render order among equals.
  */
-export function planCrossPageSections(ctx: RenderCtx, groups: ChangeGroup[]): CrossPagePlan {
+export function planCrossPageSections(
+  ctx: RenderCtx,
+  groups: ChangeGroup[],
+  inRenderOrder: RenderOrder,
+): CrossPagePlan {
   const byKey = new Map<string, Member[]>();
+  const indexOf = new Map<Member, number>();
   for (const cg of groups) {
     if (!cg.rep.findings.length) continue;
     const maps = presentationMaps(ctx, cg.rep.sd.surface);
-    const sections = buildChangeSections(cg.rep.findings, maps, true);
+    const sections = inRenderOrder(buildChangeSections(cg.rep.findings, maps, true), maps);
     // A section that sibling spacing lines attach to stays per page: those lines are the page's own.
     const spacing = siblingSpacingChanges(ctx.load(ctx.beforeDir, cg.rep.sd.surface), maps[1]);
     const keys = sections.map((s) =>
@@ -107,6 +117,7 @@ export function planCrossPageSections(ctx: RenderCtx, groups: ChangeGroup[]): Cr
       // group (owners not shared) stay per page.
       if (section.paths[0] === SURFACE_SUBJECT || key === null || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
       const member = { surface: cg.rep.sd.surface, surfaces: cg.surfaces, maps, section };
+      indexOf.set(member, i);
       const members = byKey.get(key) ?? [];
       members.push(member);
       byKey.set(key, members);
@@ -115,7 +126,7 @@ export function planCrossPageSections(ctx: RenderCtx, groups: ChangeGroup[]): Cr
   const plan: CrossPagePlan = { across: new Map(), shownIn: new Map() };
   for (const candidates of byKey.values()) {
     if (candidates.length < 2) continue;
-    const pairs = new Map(candidates.map((m) => [m, shownPairs(ctx, m)]));
+    const pairs = new Map(candidates.map((m) => [m, shownPairs(ctx, m, indexOf.get(m)!)]));
     const shown = candidates.reduce((best, m) => (pairs.get(m)! > pairs.get(best)! ? m : best));
     plan.across.set(slot(shown.surface, shown.section), {
       surfaces: [...new Set(candidates.flatMap((m) => m.surfaces))],

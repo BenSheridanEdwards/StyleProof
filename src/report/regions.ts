@@ -157,6 +157,16 @@ function sectionCropGroup(ctx: RenderCtx, section: ChangeSection, [mapA, mapB]: 
 
 const topY = (g: Group) => (visible(g.after) ? g.after.y : visible(g.before) ? g.before.y : Infinity);
 
+/** A group's visual-first sections in the order renderChangeGroup renders them (top to bottom). */
+export function sectionsInRenderOrder(
+  ctx: RenderCtx,
+  sections: ChangeSection[],
+  maps: [StyleMap, StyleMap],
+): ChangeSection[] {
+  const top = new Map(sections.map((section) => [section, topY(sectionCropGroup(ctx, section, maps))]));
+  return [...sections].sort((l, r) => top.get(l)! - top.get(r)!);
+}
+
 /** Collapse every group into one merged frame (past maxCrops). */
 function collapseGroups(groups: Group[]): Group[] {
   const [first, ...rest] = groups;

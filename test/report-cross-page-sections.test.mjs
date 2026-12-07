@@ -511,3 +511,25 @@ test('the same target changed by hovering a different trigger on each page stays
     rmTmp(fixture.root);
   }
 });
+
+test('the copy the crop limit would show is the one a merged section shows', () => {
+  // With one crop per page, the shared button is second on home (no crop) and first on pricing.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, page === 'home' ? 10 : 200),
+    'body > button': {
+      tag: 'button',
+      cls: 'btn',
+      text: 'Save',
+      rect: [20, page === 'home' ? 120 : 20, 100, 30],
+      style: { color: head ? '#ff0000' : '#000000' },
+    },
+  }));
+  try {
+    const md = fs.readFileSync(report({ ...fixture, layout: 'visual-first', maxCrops: 1 }).reportMdPath, 'utf8');
+    const save = section(md, 'Save button');
+    assert.match(save, /^_On home @ 1280 · pricing @ 1280_$/m, md);
+    assert.match(save, /<img src="crops\/pricing-1280-\d+-before\.png"/, save);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
