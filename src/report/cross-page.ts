@@ -8,9 +8,9 @@ import { claimSpacing, siblingSpacingChanges } from './sibling-spacing.js';
 /**
  * One change = one section across pages (gap 4). Change groups collapse surfaces whose findings are
  * identical as a whole; a change that is identical on two pages whose other findings differ would
- * otherwise get one section per page. A section that would render the same on each page (same
- * selector, Show the CSS rows, sentence values resolved on each page, size change and folded rows)
- * is shown once, by the group rendered first, and names every element and surface it covers. Any
+ * otherwise get one section per page. A section over the same elements (path and own text) that
+ * would render the same on each page (exact properties and values, Show the CSS rows, sentence
+ * values resolved on each page, size change and folded rows) is shown once, by the group rendered first, and names every element and surface it covers. Any
  * difference keeps the sections apart.
  */
 
@@ -107,9 +107,14 @@ export function planCrossPageSections(ctx: RenderCtx, groups: ChangeGroup[]): Cr
     const sections = buildChangeSections(cg.rep.findings, maps, true);
     // A section that sibling spacing lines attach to stays per page: those lines are the page's own.
     const spacing = siblingSpacingChanges(ctx.load(ctx.beforeDir, cg.rep.sd.surface), maps[1]);
-    const keys = sections.map((s) =>
-      claimSpacing(spacing, s.paths, new Set()).length ? null : sectionEvidenceKey(s, maps, cg.rep.folded ?? []),
-    );
+    const keys = sections.map((s) => {
+      const evidence = claimSpacing(spacing, s.paths, new Set()).length
+        ? null
+        : sectionEvidenceKey(s, maps, cg.rep.folded ?? []);
+      // Only the same elements (path and own text) merge, so the shown section names every element,
+      // and lists every element path, exactly as each page's own section would.
+      return evidence && JSON.stringify([evidence, s.paths.map((p) => identity(p, textOf(maps, p))).sort()]);
+    });
     sections.forEach((section, i) => {
       const key = keys[i];
       // Surface-wide state layers, sections whose elements render differently, and a key split in

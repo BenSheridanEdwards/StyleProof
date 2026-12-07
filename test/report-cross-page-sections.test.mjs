@@ -10,7 +10,7 @@ import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.m
  * Gap 4: one change = one section across pages. Two pages share a restyled button; each page also
  * has a change of its own, so the pages' findings differ and they are two change groups.
  */
-function twoPages({ homeButton = '#ff0000', pricingButton = '#ff0000', pricingText = 'Buy' } = {}) {
+function twoPages({ homeButton = '#ff0000', pricingButton = '#ff0000', pricingText = 'Save' } = {}) {
   const png = solidPng(400, 300);
   const page = (own, ownStyle, buttonColor, text) =>
     makeMap({
@@ -48,19 +48,34 @@ const read = (fixture, layout = 'visual-first') => {
 const headings = (md) => md.match(/^### .+$/gm) ?? [];
 const section = (md, title) => md.split(/^### /m).find((part) => part.startsWith(`${title}\n`)) ?? '';
 
-test('an identical change on two pages is one section that names both pages and every element', () => {
+test('an identical change on two pages is one section that names both pages', () => {
   const fixture = twoPages();
   try {
     const { md, html } = read(fixture);
     assert.deepEqual(
       headings(md).filter((h) => /button/i.test(h)),
-      ['### Buttons'],
+      ['### Save button'],
       md,
     );
-    const buttons = section(md, 'Buttons');
-    assert.match(buttons, /^Both buttons \(Save, Buy\) change text colour from black to red\.$/m);
-    assert.match(buttons, /^_On home @ 1280 · pricing @ 1280_$/m);
+    const save = section(md, 'Save button');
+    assert.match(save, /^The Save button changes text colour from black to red\.$/m);
+    assert.match(save, /^_On home @ 1280 · pricing @ 1280_$/m);
     assert.match(html, /<p class="page">On home @ 1280 · pricing @ 1280<\/p>/);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('different elements changed the same way on two pages keep their own sections and names', () => {
+  const fixture = twoPages({ pricingText: 'Buy' });
+  try {
+    const { md } = read(fixture);
+    assert.deepEqual(
+      headings(md).filter((h) => /button/i.test(h)),
+      ['### Save button', '### Buy button'],
+      md,
+    );
+    assert.doesNotMatch(md, /^_On home @ 1280 · pricing @ 1280_$/m);
   } finally {
     rmTmp(fixture.root);
   }
@@ -96,9 +111,9 @@ test('the headline counts a change shown once for several pages once', () => {
   const fixture = twoPages();
   try {
     const { md } = read(fixture);
-    // The shared button change, the heading and the paragraph.
+    // The shared button change, the heading and the paragraph; the button counts once.
     assert.equal(headings(md).length, 3, md);
-    assert.match(md, /^\*\*3 changes to review\*\* on `home` and `pricing` at 1280px wide: 4 elements\.$/m);
+    assert.match(md, /^\*\*3 changes to review\*\* on `home` and `pricing` at 1280px wide: 3 elements\.$/m);
   } finally {
     rmTmp(fixture.root);
   }
@@ -120,7 +135,7 @@ test('report.json keeps every finding per surface and says where a merged sectio
     const shown = bySurface['home@1280'].regions.find((r) => r.paths[0] === 'body > button');
     assert.deepEqual(shown.surfaces, ['home@1280', 'pricing@1280']);
     const folded = bySurface['pricing@1280'].regions.find((r) => r.paths[0] === 'body > button');
-    assert.deepEqual(folded.shownIn, { representative: 'home@1280', paths: ['body > button'], title: 'Buttons' });
+    assert.deepEqual(folded.shownIn, { representative: 'home@1280', paths: ['body > button'], title: 'Save button' });
   } finally {
     rmTmp(fixture.root);
   }
@@ -221,7 +236,7 @@ test("report.json keeps a merged page's own region fields beside shownIn", () =>
     const { json } = read(fixture);
     const pricing = json.surfaces.find((s) => s.representative === 'pricing@1280');
     const region = pricing.regions.find((r) => r.paths[0] === 'body > button');
-    assert.deepEqual(region.shownIn, { representative: 'home@1280', paths: ['body > button'], title: 'Buttons' });
+    assert.deepEqual(region.shownIn, { representative: 'home@1280', paths: ['body > button'], title: 'Save button' });
     assert.deepEqual(region.before, { x: 8, y: 8, w: 124, h: 54 });
     assert.deepEqual(region.after, { x: 8, y: 8, w: 124, h: 54 });
     for (const side of ['before', 'after']) {
@@ -290,6 +305,56 @@ test('the same padding row from different fifth longhands stays one section per 
     const sections = saveSections(md);
     assert.equal(sections.length, 2, md);
     for (const one of sections) assert.match(one, /^\| `padding` \(5 longhands\) \|/m, one);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('merging never hides a button name or element path a page section shows', () => {
+  // Two identically restyled buttons per page: Save and Cancel on home, Buy and Compare on pricing,
+  // and a change of each page's own (a heading or paragraph), so the pages are two change groups.
+  const png = solidPng(400, 300);
+  const page = (texts, head) =>
+    makeMap({
+      elements: Object.fromEntries([
+        [
+          texts[0] === 'Save' ? 'body > h1' : 'body > p',
+          {
+            tag: texts[0] === 'Save' ? 'h1' : 'p',
+            rect: [20, 100, 300, 40],
+            style: { 'font-size': head ? '20px' : '16px' },
+          },
+        ],
+        ...texts.map((text, i) => [
+          `body > button:nth-child(${i + 1})`,
+          {
+            tag: 'button',
+            cls: 'btn',
+            text,
+            rect: [20 + i * 120, 20, 100, 30],
+            style: { color: head ? '#ff0000' : '#000000' },
+          },
+        ]),
+      ]),
+    });
+  const fixture = pairFixture({
+    surface: 'home@1280',
+    before: page(['Save', 'Cancel'], false),
+    after: page(['Save', 'Cancel'], true),
+    beforePng: png,
+    afterPng: png,
+  });
+  writeCapture(fixture.beforeDir, 'pricing@1280', page(['Buy', 'Compare'], false), png);
+  writeCapture(fixture.afterDir, 'pricing@1280', page(['Buy', 'Compare'], true), png);
+  try {
+    const { md, html } = read(fixture);
+    for (const names of ['Save, Cancel', 'Buy, Compare'])
+      assert.match(md, new RegExp(`^Both buttons \\(${names}\\) change text colour from black to red\\.$`, 'm'), md);
+    // Each page keeps its own section, whose Element paths in report.html list its buttons.
+    const buttonPaths = html.match(
+      /<details class="paths">.*?button:nth-child\(1\).*?button:nth-child\(2\).*?<\/details>/g,
+    );
+    assert.equal(buttonPaths?.length, 2, html);
   } finally {
     rmTmp(fixture.root);
   }
