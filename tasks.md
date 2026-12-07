@@ -95,8 +95,8 @@ breaks. Ordered by what a user meets first.
 - [Issue #1319](https://github.com/BenSheridanEdwards/StyleProof/issues/1319): GitHub ignores `.gitattributes` `merge=union` for `CHANGELOG.md`.
 - Docs pass after 10.0.0 work settles: selective remap's `git diff --no-relative` needs Git 2.28 or later, so
   say the minimum Git version where the docs list requirements (from the #1430 review).
-- Decide whether the Where map should be drawn for a single changed element with no before/after pair, as
-  it now is for a group with no pair (from the #1440 review); record the answer on #1470 or a new issue.
+- [Issue #1473](https://github.com/BenSheridanEdwards/StyleProof/issues/1473): draw the Where map for a single
+  changed element with no before/after pair, as for a group (from the #1440 review; not blocking).
 - [Issue #1471](https://github.com/BenSheridanEdwards/StyleProof/issues/1471): the PR comment drops a
   paragraph after an unfinished image label (reproduces on main; not blocking).
 
@@ -111,15 +111,14 @@ breaks. Ordered by what a user meets first.
 - Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
   [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442).
 - Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
-- #1423 blockers: [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440) (grouped
-  crop) and local branch `fix/report-json-keeps-no-crop-reason`, not yet pushed (also keeps each section's page
-  when no Where map is shown).
+- #1423 blockers: local branch `fix/report-json-keeps-no-crop-reason`, not yet pushed (keeps why a hidden
+  element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, the self-check failure: [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443).
   Turning `captureReach` on in setup follows once it merges.
 - Review fixes for [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
-  `fix/report-one-css-fold` (local, not yet pushed), built on #1440 and #1442. Gap 4 follows on top of it.
-- Merge order for the report pull requests that touch the same renderer code: #1440, then #1442,
+  `fix/report-one-css-fold` (local, not yet pushed), built on #1442. Gap 4 follows on top of it.
+- Merge order for the report pull requests that touch the same renderer code: #1442,
   then `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
 - Blocking 10.0.0 (label `blocks-10.0.0`): [#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445)
@@ -160,6 +159,10 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440): a
+  changed group too tall for one crop frames one visible changed member, and the Where map marks them all
+  (a #1423 blocker; main add062312).
 
 - 2026-12-07: merged [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430): through
   the CLI and CI, any changed `.module.*` stylesheet re-captures every surface (#1413; main 808b9cd10). #1463
