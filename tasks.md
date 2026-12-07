@@ -107,7 +107,7 @@ breaks. Ordered by what a user meets first.
 - This tracker refresh: [pull request #1447](https://github.com/BenSheridanEdwards/StyleProof/pull/1447)
   (written directly, no T3 thread).
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
-  blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
+  blocked merge on three renderer defects (a grouped crop can miss every changed element, fixed on main by #1440; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
