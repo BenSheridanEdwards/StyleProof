@@ -135,10 +135,12 @@ breaks. Ordered by what a user meets first.
   [#1450](https://github.com/BenSheridanEdwards/StyleProof/issues/1450) (a recipe on a closed page outside a capture does not say the page is closed) and [#1451](https://github.com/BenSheridanEdwards/StyleProof/issues/1451) (a
   rule moved between stylesheets gets a generic reach error), [#1459](https://github.com/BenSheridanEdwards/StyleProof/issues/1459) (a larger `htmlMaxBytes` can drop
   every image from the HTML report) and [#1460](https://github.com/BenSheridanEdwards/StyleProof/issues/1460) (with `captureReach`, a renderer swap can make an
-  unchanged stylesheet count as unreadable).
+  unchanged stylesheet count as unreadable), [#1462](https://github.com/BenSheridanEdwards/StyleProof/issues/1462) (reference-style crop
+  images inside table cells stay broken in the job summary) and [#1463](https://github.com/BenSheridanEdwards/StyleProof/issues/1463)
+  (`affectedSurfaces` arguments that share one custom iterator can hide a CSS Module change).
 - Test reliability: [#1458](https://github.com/BenSheridanEdwards/StyleProof/issues/1458) (the residual-naming test asserted CPU time and failed under load on hosted
-  runners). The fix asserts the bounded work instead, on branch `fix/test-residual-naming-bounded-work`, in its
-  own pull request.
+  runners). [Pull request #1461](https://github.com/BenSheridanEdwards/StyleProof/pull/1461) asserts the bounded
+  work instead.
 
 ## Waiting
 
