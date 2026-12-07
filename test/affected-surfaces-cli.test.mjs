@@ -466,6 +466,16 @@ test('styleproof-affected: --base judges a committed change by the file on disk,
   });
 });
 
+test('styleproof-affected: --base never reuses a capture key whose surface entry changed', () => {
+  withBaseRepo('styleproof-affected-remapped-key-', ({ repo, verdict }) => {
+    // home now names the dashboard page; its base map belongs to a different page.
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify({ ...SURFACES, home: SURFACES.dashboard }));
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.ok(!res.reuse.includes('home'), JSON.stringify(res));
+  });
+});
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });

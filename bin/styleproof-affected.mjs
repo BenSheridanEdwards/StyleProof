@@ -16,6 +16,8 @@ import {
 import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs';
 
 const NAME = 'styleproof-affected';
+// Room for the changed and untracked file lists of a large repository (the default is 1 MiB).
+const GIT_LIST_BYTES = 256 * 1024 * 1024;
 const cli = defineCli({
   name: NAME,
   alias: 'affected',
@@ -101,6 +103,8 @@ const graph = cruise.modules.flatMap((m) =>
 const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
+// Set when the changed-file list is known to be incomplete: the verdict then fails closed.
+let incomplete;
 if (changedFiles.length === 0) {
   // Contents are read from the working tree, so list changes up to the working tree too: from the
   // merge base (as <ref>...HEAD would) to the files on disk, uncommitted and untracked ones included.
@@ -110,14 +114,19 @@ if (changedFiles.length === 0) {
   const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', base], {
     cwd: root,
     encoding: 'utf8',
+    maxBuffer: GIT_LIST_BYTES,
   });
   if (diff.status !== 0) usageError(`git diff --name-status ${base} failed\n${(diff.stderr || '').trim()}`);
   const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', ':/'], {
     cwd: root,
     encoding: 'utf8',
+    maxBuffer: GIT_LIST_BYTES,
   });
-  if (untracked.status !== 0) usageError(`git ls-files --others failed\n${(untracked.stderr || '').trim()}`);
-  changedFiles = [...changedPathsFromNameStatus(diff.stdout), ...untracked.stdout.split('\0').filter(Boolean)];
+  if (untracked.status !== 0) incomplete = 'the untracked files could not be listed';
+  changedFiles = [
+    ...changedPathsFromNameStatus(diff.stdout),
+    ...(incomplete ? [] : untracked.stdout.split('\0').filter(Boolean)),
+  ];
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
@@ -132,16 +141,17 @@ if (changedFiles.length === 0) {
     const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
     if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
   }
-  // The graph and surfaces files are this command's own inputs, often regenerated in the working
-  // tree before it runs; they are not app code, so a change to them is not a change to judge.
-  const inputs = new Set([graphPath, opts.surfaces].filter(Boolean).map((p) => path.resolve(root, p)));
-  changedFiles = changedFiles.filter((f) => !inputs.has(path.resolve(root, f)));
+  // The dependency graph is this command's own input, often regenerated in the working tree before
+  // it runs; it is not app code, so a change to it is not a change to judge. The surfaces map stays
+  // listed: a key mapped to a different entry must not reuse its base map.
+  const graphFile = path.resolve(root, graphPath);
+  changedFiles = changedFiles.filter((f) => path.resolve(root, f) !== graphFile);
 }
 
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
-const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-const culprit = result === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
-const reason = culprit && describeUnboundedStyleChange(culprit);
+const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
+const reason = incomplete || (culprit && describeUnboundedStyleChange(culprit));
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {
   console.error(explanation);
