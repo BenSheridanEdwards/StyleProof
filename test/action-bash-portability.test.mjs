@@ -339,7 +339,13 @@ test('a Before/After table with text beside its images, or more rows, is kept wh
   const captioned =
     '| Before | After |\n| --- | --- |\n| <img src="crops/b.png"> Old price | <img src="crops/a.png"> New price |';
   const longer = `${cropTable}\n| 10px | 20px |`;
-  for (const table of [captioned, longer]) assert.ok(jobSummary(`${table}\n`).includes(table), table);
+  const pipeless = `${cropTable}\n10px | 20px`;
+  for (const table of [captioned, longer, pipeless]) assert.ok(jobSummary(`${table}\n`).includes(table), table);
+});
+
+test('a line of non-breaking spaces does not end a paragraph around a Where-shaped line', () => {
+  const report = 'See `\n\u00a0\n<img src="crops/map.png"><br><sub>Where: Title</sub>\n\u00a0\n` for the shape.\n';
+  assert.equal(jobSummary(report), report);
 });
 
 test('a Where-shaped line inside a multi-line code span is kept as written', () => {

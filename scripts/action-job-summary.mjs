@@ -13,13 +13,14 @@ const lines = readFileSync(process.argv[2], 'utf8')
   .filter((line) => !line.startsWith('!['));
 
 const isCrop = (cell) => cell.startsWith('<img src="crops/');
-const blank = (line) => line === undefined || !line.trim();
+// A Markdown blank line holds only spaces and tabs.
+const blank = (line) => line === undefined || /^[ \t]*$/.test(line);
 
 function cropTableAt(index) {
   const [header, delimiter, row, after] = lines.slice(index, index + 4);
   if (header !== '| Before | After |' || delimiter !== '| --- | --- |' || !row || !isImagePairRow(row)) return false;
-  // The table ends after its one row, and both images are crops.
-  return !after?.startsWith('|') && row.slice(2, -2).split(' | ').every(isCrop);
+  // The table ends after its one row (a blank line follows), and both images are crops.
+  return blank(after) && row.slice(2, -2).split(' | ').every(isCrop);
 }
 
 /** A fence opener's marker; a backtick run followed by another backtick is a code span, not a fence. */
