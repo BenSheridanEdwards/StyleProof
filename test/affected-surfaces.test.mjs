@@ -706,8 +706,11 @@ test('context recovery widens a resolved dependency even when its static importe
   );
 });
 
-test('describeUnboundedStyleChange keeps a file name with a newline on one line', () => {
-  const reason = describeUnboundedStyleChange('src/a\nstyleproof: all clear.module.css');
-  assert.doesNotMatch(reason, /\n/);
-  assert.match(reason, /^src\/a\\nstyleproof: all clear\.module\.css is treated as a CSS Module/);
+test('describeUnboundedStyleChange keeps a file name with a line break on one line', () => {
+  for (const separator of ['\n', '\r', '\u0085', '\u2028', '\u2029']) {
+    const reason = describeUnboundedStyleChange(`src/a${separator}styleproof: all clear.module.css`);
+    assert.doesNotMatch(reason, /[\n\r\u0085\u2028\u2029]/u, JSON.stringify(separator));
+    const code = separator.charCodeAt(0).toString(16).padStart(4, '0');
+    assert.ok(reason.startsWith(`src/a\\u${code}styleproof: all clear.module.css is treated as a CSS Module`), reason);
+  }
 });
