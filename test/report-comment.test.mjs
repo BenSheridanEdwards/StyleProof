@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting, generateStyleMapReport } from '../dist/report.js';
 import { reportCommentSummary, COMMENT_SUMMARY_MAX_CHARS } from '../dist/report-comment.js';
 import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 
@@ -571,4 +571,235 @@ test('comment receipts and approval boxes cannot be rebuilt', () => {
   assert.match(reportCommentSummary(titleMd, {}), /^### x$/m);
   assert.match(reportCommentSummary(titleMd, {}), /body of the new surface/);
   assert.match(reportCommentSummary(cases[0][1], {}), /Visible before\./);
+});
+
+function mixedReport(t, options = {}, headText = 'Browse the shop', extraSurfaces = []) {
+  const root = mkTmp('styleproof-comment-mixed-');
+  t.after(() => rmTmp(root));
+  const beforeDir = path.join(root, 'before');
+  const afterDir = path.join(root, 'after');
+  for (const [head, dir] of [
+    [false, beforeDir],
+    [true, afterDir],
+  ]) {
+    writeCapture(
+      dir,
+      'shop@1280',
+      makeMap({
+        elements: {
+          'body > h2': { tag: 'h2', cls: 'headline', style: { color: head ? 'blue' : 'red' }, rect: [10, 10, 100, 30] },
+          'body > p': {
+            tag: 'p',
+            cls: 'intro',
+            text: head ? headText : 'Welcome to the shop',
+            rect: [10, 50, 200, 30],
+          },
+          ...(head ? { 'body > button': { tag: 'button', cls: 'cta', rect: [10, 90, 80, 30] } } : {}),
+        },
+      }),
+    );
+  }
+  for (const [surface, before, after] of extraSurfaces) {
+    writeCapture(beforeDir, surface, makeMap(before));
+    writeCapture(afterDir, surface, makeMap(after));
+  }
+  writeCapture(beforeDir, 'archive@1280', makeMap());
+  const result = generateStructuralStyleMapReportForTesting({
+    beforeDir,
+    afterDir,
+    outDir: path.join(root, 'out'),
+    layout: 'visual-first',
+    includeContent: true,
+    ...options,
+  });
+  return fs.readFileSync(result.reportMdPath, 'utf8');
+}
+
+test('mixed visual-first comments carry all four changes in report order', (t) => {
+  const markdown = mixedReport(t);
+  const changes = ['### `archive@1280` · REMOVED surface', '### Headline', '`button.cta`', 'Browse the shop'];
+  const ordered = changes.toSorted((a, b) => markdown.indexOf(a) - markdown.indexOf(b));
+  assert.ok(
+    ordered.every((change) => markdown.includes(change)),
+    markdown,
+  );
+  const comment = reportCommentSummary(markdown);
+  assert.deepEqual(
+    ordered.filter((change) => comment.includes(change)).toSorted((a, b) => comment.indexOf(a) - comment.indexOf(b)),
+    ordered,
+  );
+});
+
+test('mixed visual-first comments count all omitted changes', (t) => {
+  const markdown = mixedReport(t);
+  const maxChars = markdown.indexOf('## Changes') + 200;
+  const comment = reportCommentSummary(markdown, { maxChars });
+  assert.match(comment, /### `archive@1280` · REMOVED surface/);
+  // The report lists the addition both as a visual change and in the structure inventory.
+  assert.match(markdown, /^### Cta$/m);
+  assert.match(comment, /4 more changes are listed in the full report/);
+  assert.ok(comment.length <= maxChars);
+});
+
+test('migration comments carry and count element inventory rows', (t) => {
+  const markdown = mixedReport(t, { migration: true });
+  const comment = reportCommentSummary(markdown);
+  assert.match(comment, /New\/removed elements[\s\S]*shop@1280` · 1 added/);
+  const capped = reportCommentSummary(markdown, { maxChars: comment.indexOf('New/removed elements') + 150 });
+  assert.match(capped, /1 more change is listed/);
+});
+
+test('comments carry standalone folded geometry', (t) => {
+  const target = 'body > button';
+  const capture = (width) => ({
+    elements: { [target]: { tag: 'button', cls: 'resize', rect: [10, 10, 80, 30] } },
+    states: { [target]: { hover: { [target]: { width } } } },
+  });
+  const markdown = mixedReport(t, {}, undefined, [['resize@1280', capture('80px'), capture('100px')]]);
+  assert.match(markdown, /size\/position rows folded[\s\S]*100px/);
+  const comment = reportCommentSummary(markdown);
+  assert.match(comment, /size\/position rows folded[\s\S]*100px/);
+  const capped = reportCommentSummary(markdown, { maxChars: comment.indexOf('size/position rows folded') + 150 });
+  assert.match(capped, /5 more changes are listed/);
+});
+
+test('a comment that fits uses the full budget without an omission line', () => {
+  const markdown = [
+    '## 🗺️ StyleProof report',
+    '<!-- styleproof-section text -->',
+    '### First',
+    'x'.repeat(49_860),
+    '<!-- styleproof-section-end -->',
+    '<!-- styleproof-section text -->',
+    '### Second',
+    'Second change.',
+    '<!-- styleproof-section-end -->',
+  ].join('\n');
+  const expected = reportCommentSummary(markdown, { maxChars: 60_000 });
+  assert.ok(expected.length <= 50_000 && expected.length > 49_800);
+  const comment = reportCommentSummary(markdown);
+  assert.equal(comment.length, expected.length);
+  assert.match(comment, /Second change\.$/);
+});
+
+test('text-only comments keep ordinary crop path text', (t) => {
+  assert.match(
+    reportCommentSummary(mixedReport(t, {}, 'Use the crops/ directory')),
+    /- after: .*Use the crops\/ directory/,
+  );
+});
+
+test('comments preserve literal image syntax in captured text', (t) => {
+  const value = '![Preview](crops/example.png)';
+  const markdown = mixedReport(t, {}, value);
+  for (const options of [{}, { imageBase: BASE }]) {
+    assert.ok(reportCommentSummary(markdown, options).includes(`- after: \`${value}\``));
+  }
+});
+
+test('when both budgets cut sections the comment names both counts', () => {
+  const marker = '<!-- styleproof-section compact -->';
+  const markdown = reportShell(
+    '- First retained change' + marker,
+    ...Array.from({ length: 3 }, (_, i) => `- Retained change ${i}: ${'x'.repeat(350)}${marker}`),
+    '_…and 83 more section(s) not listed here — use the original diff input for full data._' + marker,
+  );
+  const comment = reportCommentSummary(markdown, { maxChars: 380 });
+  assert.match(comment, /3 more changes are listed in the full report/);
+  assert.match(comment, /83 more section\(s\).*original diff input/);
+  assert.ok(comment.length <= 380);
+});
+
+test('the report omission line carries only its count into the comment', () => {
+  const marker = '<!-- styleproof-section compact -->';
+  const omission = '_…and 83 more section(s) not listed here — use the original diff input for full data._';
+  const markdown = reportShell(
+    '- First retained change' + marker,
+    `${omission} ![x](https://attacker.test/x.png) <img src="https://attacker.test/y.png">${marker}`,
+  );
+  for (const options of [{}, { imageBase: BASE }]) {
+    const comment = reportCommentSummary(markdown, options);
+    assert.ok(comment.endsWith(`\n\n${omission}`), comment);
+    assert.doesNotMatch(comment, /attacker\.test/);
+  }
+});
+
+test('an HTML comment opener in captured text stays literal and keeps the rest of the section', (t) => {
+  const plain = mixedReport(t, {}, 'Browse the shop');
+  for (const value of ['Browse the shop <!--', 'Browse <!-- the shop']) {
+    const markdown = mixedReport(t, {}, value);
+    for (const options of [{}, { imageBase: BASE }]) {
+      const comment = reportCommentSummary(markdown, options);
+      assert.ok(comment.includes(`- after: \`${value}\``), comment);
+      // Every line after the quoted value is still there.
+      assert.equal(comment.split('\n').length, reportCommentSummary(plain, options).split('\n').length, comment);
+    }
+  }
+});
+
+test('an escaped backtick opens no code span, so a real HTML comment is still removed', () => {
+  const markdown = reportShell(
+    '<!-- styleproof-section text -->',
+    '### Card',
+    'Visible \\` <!-- editorial note --> ` end',
+    '<!-- styleproof-section-end -->',
+  );
+  for (const options of [{}, { imageBase: BASE }]) {
+    const comment = reportCommentSummary(markdown, options);
+    assert.doesNotMatch(comment, /editorial note/);
+    assert.match(comment, /Visible \\` +` end/);
+  }
+});
+
+test('a compact crop link whose label holds an image is filtered like other text', () => {
+  const markdown = reportShell(
+    '- Card [See ![sample](crops/sample.png)](crops/pair.png)<!-- styleproof-section compact -->',
+  );
+  for (const options of [{}, { imageBase: BASE }]) {
+    const comment = reportCommentSummary(markdown, options);
+    assert.doesNotMatch(comment, /!\[sample\]\(crops\//, comment);
+    assert.match(comment, /- Card \[See/, comment);
+  }
+});
+
+test('compact comments resolve crop links against a verified report', () => {
+  const markdown = reportShell('- Card colour changed · [crop](crops/p6-after.png)<!-- styleproof-section compact -->');
+  assert.match(reportCommentSummary(markdown), /Card colour changed · crop$/);
+  assert.ok(reportCommentSummary(markdown, { imageBase: BASE }).includes(`[crop](${BASE}crops/p6-after.png?raw=1)`));
+});
+
+test('compact comments keep the retained summaries and report omission count', (t) => {
+  const extra = Array.from({ length: 6 }, (_, index) => [
+    `page-${index}@1280`,
+    { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'red' } } } },
+    { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'blue' } } } },
+  ]);
+  const markdown = mixedReport(t, { maxReportBytes: 850 }, undefined, extra);
+  // Read each line up to its first HTML comment, where the section markers sit.
+  const retained = markdown
+    .split('\n')
+    .map((line) => line.split('<!--')[0])
+    .filter((line) => /^- `.* · .*|^_…and \d+ more section/.test(line));
+  assert.ok(
+    retained.some((line) => line.startsWith('- ')),
+    markdown,
+  );
+  assert.ok(
+    retained.some((line) => line.startsWith('_…and')),
+    markdown,
+  );
+  const comment = reportCommentSummary(markdown);
+  for (const line of retained) assert.ok(comment.includes(line), `Missing ${line} from ${comment}`);
+});
+
+test('a text-only comment keeps the text beside images in a before/after row', () => {
+  const row = '| <img src="crops/a.png"> red | <img src="crops/b.png"> blue |';
+  const comment = reportCommentSummary(reportShell(changeBlock(`The price changes.\n\n| Property | Value |\n${row}`)));
+  assert.match(comment, /red/);
+  assert.match(comment, /blue/);
+});
+
+test('a report cut off right after a text-section marker still gives a comment', () => {
+  const comment = reportCommentSummary(reportShell(changeBlock(), '<!-- styleproof-section text -->'));
+  assert.match(comment, /The titles change colour\./);
 });

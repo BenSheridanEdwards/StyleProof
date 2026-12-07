@@ -8,6 +8,7 @@ import {
   decodeSectionMeta,
   PAIR_ROW,
   SECTION_END,
+  TEXT_SECTION_START,
   STATE_LABEL,
   WHERE_LINE,
   type CapturedMeta,
@@ -449,7 +450,7 @@ function pageBody(lines: string[], start: number, notes: string[]): PageBody {
     const meta = text.startsWith('### ') ? decodeSectionMeta(next) : null;
     const captured = decodeCapturedMeta(text);
     if (captured) body.captured = captured;
-    else if (text === '## Changes') continue;
+    else if (text === '## Changes' || !isPageLine(text)) continue;
     else if (!meta) generic.push(text);
     else {
       flush();
@@ -602,9 +603,12 @@ function embedVisual(page: string, outDir: string, maxBytes: number): string {
 
 const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initial-scale=1">';
 
+/** Section start and end markers are for the PR comment's parser; the page has no use for them. */
+const isPageLine = (line: string): boolean => line !== TEXT_SECTION_START && line !== SECTION_END;
+
 function compactVisual(page: string, lines: string[], maxBytes: number): string {
   if (Buffer.byteLength(page) <= maxBytes) return page;
-  const body = renderBlocks(lines, visualImageBlock).join('\n');
+  const body = renderBlocks(lines.filter(isPageLine), visualImageBlock).join('\n');
   const evidenceStyle = body.includes('class="pair"') ? `<style>${EVIDENCE_STYLE}</style>` : '';
   return `<!doctype html><html lang="en"><meta charset="utf-8">${VIEWPORT_META}<title>StyleProof report</title>${evidenceStyle}<main>${body}</main></html>`;
 }

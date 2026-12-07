@@ -1,3 +1,4 @@
+import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import type { SurfaceDiff } from '../diff.js';
 import { safeKey } from '../change-groups.js';
 import type { ContentSurface } from './content-layer.js';
@@ -39,6 +40,28 @@ export function buildMigrationGallery(surfaces: SurfaceDiff[], contentSurfaces: 
 
 function section(heading: string, intro: string, items: string[]): string[] {
   return items.length ? ['', heading, '', intro, '', ...items] : [];
+}
+
+function renderElementRows(elements: MigrationGallery['newRemovedElements'], visualFirst: boolean): string[] {
+  const elementHeading = `### 🧱 ${MIGRATION_GALLERY_LABELS.newRemovedElements}`;
+  const elementIntro =
+    '_Element-level structure changes within surfaces. Elevated from advisory — reviewable in migration mode._';
+  const rows = elements.map(({ surface, added, removed, retagged }) => {
+    const parts = [
+      [added, 'added'],
+      [removed, 'removed'],
+      [retagged, 'retagged'],
+    ].filter(([n]) => (n as number) > 0);
+    return `- \`${safeKey(surface)}\` · ${parts.map(([n, label]) => `${n} ${label}`).join(', ')}`;
+  });
+  if (!visualFirst) return section(elementHeading, elementIntro, rows);
+  return rows.flatMap((row, index) => [
+    '',
+    TEXT_SECTION_START,
+    ...(index === 0 ? [elementHeading, '', elementIntro, ''] : []),
+    row,
+    SECTION_END,
+  ]);
 }
 
 export function renderMigrationGallerySections(
@@ -89,17 +112,5 @@ export function renderMigrationGallerySections(
       g.newSurfaces.map(({ surface }) => `- \`${safeKey(surface)}\``),
     ).forEach((appended) => md.push(appended));
   }
-  section(
-    `### 🧱 ${MIGRATION_GALLERY_LABELS.newRemovedElements}`,
-    '_Element-level structure changes within surfaces. Elevated from advisory — reviewable in migration mode._',
-    g.newRemovedElements.map(({ surface, added, removed, retagged }) => {
-      const parts = [
-        [added, 'added'],
-        [removed, 'removed'],
-        [retagged, 'retagged'],
-      ].filter(([n]) => (n as number) > 0);
-      return `- \`${safeKey(surface)}\` · ${parts.map(([n, label]) => `${n} ${label}`).join(', ')}`;
-    }),
-  ).forEach((appended) => md.push(appended));
-  return md;
+  return [...md, ...renderElementRows(g.newRemovedElements, layout === 'visual-first')];
 }

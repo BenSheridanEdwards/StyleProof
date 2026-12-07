@@ -10,6 +10,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Visual-first HTML report captions now separate Before and After from hover and whole-page labels.
 - Visual-first reports and PR comments show a single change count in the summary.
 - `styleproof setup`'s generated capture specs show a commented `productState` example and point to the comparability contract, so a new adopter can clear the product-state warning.
+- Visual-first PR comments include every change section (style, structure, content and removed pages) within the comment budget, and Action job summaries drop the crop images they cannot show while keeping the change text.
 - Route state recipes, including `stateRecipeGo` variants, disarm and remove their own unconsumed one-shot mocks after capture or breakpoint detection and before self-check/popup reopens, including after failed registration, so later surfaces see their own network responses. Teardown warnings omit driver details, and teardown preserves the original capture or breakpoint detection failure (#1417).
 - Capture self-checks with `captureReach` discard stale Chromium stylesheet handles after navigation and identify real reach differences.
 - When a group cannot fit in one crop, the visual-first report frames one visible changed member and says so, framing Before and After separately when needed. The Where map still marks every member.

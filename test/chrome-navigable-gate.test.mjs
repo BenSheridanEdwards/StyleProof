@@ -251,3 +251,26 @@ test('the headline counts a visible add plus a navigable chrome add as the gate 
     rmTmp(dirs.root);
   }
 });
+
+test('a capped report keeps a text edit advisory when the reviewable addition is Global chrome', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const copy = (text) => ({
+    'body > main:nth-child(2) > p:nth-child(1)': { tag: 'p', rect: [100, 20, 200, 20], text },
+  });
+  for (const surface of SURFACES) {
+    const home = surface === 'home@1280';
+    writeCapture(dirs.beforeDir, surface, sidebarMap(3, home ? copy('Old') : {}), solidPng(400, 300));
+    writeCapture(dirs.afterDir, surface, sidebarMap(4, home ? copy('New') : {}), solidPng(400, 300, [150, 150, 150]));
+  }
+  const result = generateStyleMapReport({
+    ...dirs,
+    includeContent: true,
+    layout: 'visual-first',
+    maxReportBytes: 1200,
+    zoomBelow: 0,
+  });
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  assert.match(md, /Global chrome|global chrome/);
+  assert.match(md, /- 1 advisory content\/structure change\(s\); full image evidence remains/);
+});
