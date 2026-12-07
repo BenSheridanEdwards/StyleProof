@@ -106,8 +106,7 @@ breaks. Ordered by what a user meets first.
   [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442).
 - Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
 - #1423 blockers: [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440) (grouped
-  crop), [pull request #1441](https://github.com/BenSheridanEdwards/StyleProof/pull/1441) (HTML images) and
-  branch `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
+  crop) and branch `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
 - Gap 9, the self-check failure: [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443).
   Turning `captureReach` on in setup follows once it merges.
 - Review fixes for [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430) (CSS Module
@@ -135,7 +134,10 @@ breaks. Ordered by what a user meets first.
   every image from the HTML report) and [#1460](https://github.com/BenSheridanEdwards/StyleProof/issues/1460) (with `captureReach`, a renderer swap can make an
   unchanged stylesheet count as unreadable), [#1462](https://github.com/BenSheridanEdwards/StyleProof/issues/1462) (reference-style crop
   images inside table cells stay broken in the job summary) and [#1463](https://github.com/BenSheridanEdwards/StyleProof/issues/1463)
-  (`affectedSurfaces` arguments that share one custom iterator can hide a CSS Module change).
+  (`affectedSurfaces` arguments that share one custom iterator can hide a CSS Module change),
+  [#1464](https://github.com/BenSheridanEdwards/StyleProof/issues/1464) (a comment without an image host drops a
+  before/after header when a row keeps text) and [#1465](https://github.com/BenSheridanEdwards/StyleProof/issues/1465)
+  (a fence inside a list item hides later crop images from the job summary filter).
 - [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host): branch
   `fix/report-comment-without-image-host`, stacked on #1456; its pull request opens once its review is clean.
 
@@ -144,6 +146,9 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1441](https://github.com/BenSheridanEdwards/StyleProof/pull/1441): the
+  visual-first HTML report embeds structure and content crops (a #1423 blocker; main 3e461d4e9).
 
 - 2026-12-07: merged [pull request #1444](https://github.com/BenSheridanEdwards/StyleProof/pull/1444): generated
   capture specs show a commented `productState` example (gap 10; main 1ad7eb1b1).
