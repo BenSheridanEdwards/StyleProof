@@ -78,10 +78,12 @@ test('visual-first sections describe the elements changed in each crop', async (
       assert.match(captions(hover ?? '').join(''), /Get started button/);
       assert.match(captions(hover ?? '').join(''), /`a.nav-link` ×2 \(Nav links\)/);
     });
-    await t.test('hover excludes equal effective colors', () => {
+    await t.test('hover keeps a resting change it cannot rule out', () => {
+      // One hover owner sets the same colour on both sides, but capture does not record which
+      // owner the cascade paints, so the hover crop keeps the resting change (#1483).
       const [rest, hover] = section('Acme link').split('**While hovered**');
       assert.match(captions(rest).join(''), /Learn more button/);
-      assert.doesNotMatch(captions(hover ?? '').join(''), /Learn more button/);
+      assert.match(captions(hover ?? '').join(''), /Learn more button/);
     });
     await t.test('HTML keeps each caption after its image pair', () => {
       const html = fs.readFileSync(result.reportHtmlPath, 'utf8');

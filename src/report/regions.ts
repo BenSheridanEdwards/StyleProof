@@ -1,8 +1,7 @@
 import { andList, sectionLine } from './change-line.js';
 import type { PNG } from 'pngjs';
 import { STATE_LAYER_NAMES, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
-import { restingStyleLayer, type DiffCounts, type Finding } from '../diff.js';
-import { styleValuesEqual } from '../canonicalize.js';
+import type { DiffCounts, Finding } from '../diff.js';
 import { tokenIndex, type DescribeCtx } from '../describe.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
 import {
@@ -268,53 +267,20 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
 }
 
 /**
- * The layer screenshot forces this state on all applicable owners. When two owners set one
- * target property to different values, the cascade picks the painted one; capture does not
- * say which, so that property is ambiguous.
+ * Whether a finding can show in a crop of this state. A state finding shows only in its own
+ * state. A resting change is kept in every crop: which hover owner paints a target is decided
+ * by the cascade, which capture does not record, so a state crop cannot rule it out.
  */
-function stateOverrides(map: StyleMap, state: string) {
-  const values = new Map<string, Record<string, string>>();
-  const ambiguous = new Map<string, Set<string>>();
-  if (state === 'rest') return { values, ambiguous };
-  const owners = Object.values(map.states ?? {}).flatMap((layers) => Object.entries(layers[state] ?? {}));
-  for (const [target, props] of owners) {
-    const seen = values.get(target) ?? {};
-    const clashes = Object.keys(props).filter((prop) => prop in seen && !styleValuesEqual(seen[prop]!, props[prop]!));
-    if (clashes.length) ambiguous.set(target, new Set([...(ambiguous.get(target) ?? []), ...clashes]));
-    values.set(target, { ...seen, ...props });
-  }
-  return { values, ambiguous };
-}
-
-type CaptionSide = { map: StyleMap; overrides: ReturnType<typeof stateOverrides> };
-
-function differsInCrop(finding: Finding, state: string, before: CaptionSide, after: CaptionSide): boolean {
-  if (finding.kind === 'dom') return true;
-  if (finding.kind === 'state' && finding.state !== state) return false;
-  const path = subjectPath(finding);
-  const target = finding.kind === 'state' ? finding.sub : path + (finding.pseudo ?? '');
-  const pseudo = target.slice(path.length) || null;
-  const valueOn = (side: CaptionSide, other: CaptionSide, prop: string) => {
-    const entry = side.map.elements[path];
-    if (!entry) return '(gone)';
-    const [props, defaults] = restingStyleLayer(side.map, other.map, entry, pseudo);
-    return side.overrides.values.get(target)?.[prop] ?? props[prop] ?? defaults[prop] ?? '(unset)';
-  };
-  // An ambiguous property may differ in the screenshot whatever the measured values say: keep it.
-  const ambiguous = (prop: string) => [before, after].some((side) => side.overrides.ambiguous.get(target)?.has(prop));
-  return finding.props.some(
-    ({ prop }) => ambiguous(prop) || !styleValuesEqual(valueOn(before, after, prop), valueOn(after, before, prop)),
-  );
+function showsInState(finding: Finding, state: string): boolean {
+  return finding.kind !== 'state' || finding.state === state;
 }
 
 /** Name other sections whose changed pixels share this crop window. */
 function foreignChangeCaption(a: RegionArgs, windows: [Box, Box], state: string): string | undefined {
-  const before = { map: a.mapA, overrides: stateOverrides(a.mapA, state) };
-  const after = { map: a.mapB, overrides: stateOverrides(a.mapB, state) };
   const names = a.groups
     .filter((other) => other !== a.g)
     .flatMap((other) => {
-      const findings = (other.findings ?? []).filter((f) => differsInCrop(f, state, before, after));
+      const findings = (other.findings ?? []).filter((f) => showsInState(f, state));
       const counts = new Map<string, number>();
       for (const path of new Set(findings.map(subjectPath))) {
         const inView = [a.mapA, a.mapB].some((map, side) => {
