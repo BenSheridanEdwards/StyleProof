@@ -1391,12 +1391,24 @@ and the surfaces it appeared on, and the headline names it. `report.json`
 records it in `content.globalChrome`; `content.changes` counts each such entry
 once. **Navigable** Global chrome additions elevate to reviewable (`STYLE_REVIEW_REQUIRED`) in certify/review-gate (#766). **Visible** per-surface (and non-navigable chrome) element additions/removals also elevate to reviewable. Invisible/zero-size structure, retags, and pure text stay advisory.
 
-In the visual-first report, a change section that renders the same on several
-pages (the same elements, the same change and the same evidence, apart from its
-page label and crop images) is shown once, with an "On" line naming every page
-by its own label; the headline and the PR comment count it once. Only the
-rendered report folds: `report.json` and the crops stay per page, one section
-per page as before, so they are the same as without folding.
+In the visual-first report, a change that renders the same on several pages is
+shown once. Every page is rendered first, exactly as without folding; then a
+later page's copy of a change section folds into the first page's section only
+when:
+
+- the two render the same apart from the page label and crop images: the same
+  sentence, before/after pairs, missing-crop notes, captions, Show the CSS,
+  elements and Where maps, from the same captured changes; and
+- the first page shows every state pair (at rest, hover, focus, …) the later one
+  does.
+
+One difference is allowed: an "Also in view" entry only the later copy has is
+ignored when every section it names stays visible in the folded report, since
+the later copy's crop is no longer shown. Any other difference keeps the copies
+apart. The folded section's "On" line lists every page, each by its own label
+(with its variant, if any), and the headline and PR comment count it once.
+Only the rendered report (`report.md`, `report.html`, the PR comment) folds:
+`report.json` and the crops stay one section per page, as before.
 
 The first token of a developer-authored `data-style` value participates in the
 capture's hashed semantic path when it uniquely identifies a sibling. This
