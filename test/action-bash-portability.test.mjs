@@ -422,6 +422,8 @@ test('the summary step falls back when no temporary file can be made', { skip: p
     });
     assert.equal(result.status, 0, `a cosmetic step must not fail the run: ${result.stderr}`);
     assert.equal(fs.readFileSync(summaryFile, 'utf8'), '## StyleProof report\n\nverdict row\n');
+    // The warning shows the fallback ran, not the rewriter (which gives the same text here).
+    assert.match(result.stdout, /::warning::/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
