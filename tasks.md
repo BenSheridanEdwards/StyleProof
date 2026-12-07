@@ -110,7 +110,7 @@ breaks. Ordered by what a user meets first.
   blocked merge on three renderer defects (a grouped crop can miss every changed element, fixed on main by #1440; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
-- The job summary step must not fail the run when its rewrite fails ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489), from the #1456 review): branch `fix/job-summary-fallback`, in review.
+- The job summary step must not fail the run when its rewrite fails ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489), from the #1456 review): [pull request #1493](https://github.com/BenSheridanEdwards/StyleProof/pull/1493), in review.
 - #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, local only (not on GitHub yet; keeps why a hidden
   element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
@@ -123,7 +123,8 @@ breaks. Ordered by what a user meets first.
   (a changed file outside the capture root can alias a file inside it; [pull request #1486](https://github.com/BenSheridanEdwards/StyleProof/pull/1486)),
   [#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446) (`styleproof-affected --base` lists
   committed changes but reads working-tree contents; [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484)) and [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487) (an untracked surfaces map,
-  such as one generated in CI, can point a reused key at a different page). Each can make selective remap
+  such as one generated in CI, can point a reused key at a different page) and [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492) (a surfaces
+  map an executable config imports from another file can change unseen). Each can make selective remap
   reuse a stale map.
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
