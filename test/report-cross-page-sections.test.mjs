@@ -425,3 +425,89 @@ test("report.json at main's uncapped size drops merge metadata before any findin
     rmTmp(fixture.root);
   }
 });
+
+/**
+ * Two pages, home and pricing at 1280px. `elements(page, head)` and `states(page, head)` give each
+ * side's map; `screenshots` lists the pages that have screenshots.
+ */
+function pagePair(elements, { states = () => ({}), screenshots = ['home', 'pricing'] } = {}) {
+  const png = solidPng(400, 300);
+  const side = (page, head) => makeMap({ elements: elements(page, head), states: states(page, head) });
+  const pngOf = (page) => (screenshots.includes(page) ? png : null);
+  const fixture = pairFixture({
+    surface: 'home@1280',
+    before: side('home', false),
+    after: side('home', true),
+    beforePng: pngOf('home'),
+    afterPng: pngOf('home'),
+  });
+  writeCapture(fixture.beforeDir, 'pricing@1280', side('pricing', false), pngOf('pricing'));
+  writeCapture(fixture.afterDir, 'pricing@1280', side('pricing', true), pngOf('pricing'));
+  return fixture;
+}
+
+/** Each page's own change, so the two pages are two change groups. */
+const ownChange = (page, head, y = 200) => ({
+  [page === 'home' ? 'body > h1' : 'body > p']: {
+    tag: page === 'home' ? 'h1' : 'p',
+    rect: [20, y, 300, 40],
+    style: { 'font-size': head ? '20px' : '16px' },
+  },
+});
+
+test('a merged section keeps each page\'s own "1 of N" count', () => {
+  // Two cards per page: the same Alpha card changes on both; the unchanged card is Beta on home and
+  // Gamma on pricing, so each page has 2 cards and 3 differ across them.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > div:nth-child(1)': {
+      tag: 'div',
+      cls: 'card',
+      text: 'Alpha',
+      rect: [20, 20, 150, 80],
+      style: { padding: head ? '16px' : '8px' },
+    },
+    'body > div:nth-child(2)': {
+      tag: 'div',
+      cls: 'card',
+      text: page === 'home' ? 'Beta' : 'Gamma',
+      rect: [200, 20, 150, 80],
+      style: { padding: '8px' },
+    },
+  }));
+  try {
+    const { md } = read(fixture);
+    const card = section(md, 'Card');
+    assert.match(card, /^_On home @ 1280 · pricing @ 1280_$/m, md);
+    assert.match(card, /^1 of 2 cards \(Alpha\) changes padding from `8px` to `16px`\./m, card);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('the same target changed by hovering a different trigger on each page stays per page', () => {
+  // Two "More" buttons per page; hovering the first on home, and the second on pricing, recolours
+  // the panel.
+  const buttons = [1, 2].map((i) => `body > button:nth-child(${i})`);
+  const fixture = pagePair(
+    (page, head) => ({
+      ...ownChange(page, head),
+      ...Object.fromEntries(
+        buttons.map((p, i) => [p, { tag: 'button', cls: 'btn', text: 'More', rect: [20 + i * 120, 20, 100, 30] }]),
+      ),
+      'body > div': { tag: 'div', cls: 'panel', rect: [20, 80, 300, 80], style: { color: '#000000' } },
+    }),
+    {
+      states: (page, head) => ({
+        [buttons[page === 'home' ? 0 : 1]]: { hover: { 'body > div': { color: head ? '#ff0000' : '#0000ff' } } },
+      }),
+    },
+  );
+  try {
+    const { md } = read(fixture);
+    assert.equal(headings(md).filter((h) => h === '### Panel').length, 2, md);
+    assert.doesNotMatch(md, /^_On home @ 1280 · pricing @ 1280_$/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});

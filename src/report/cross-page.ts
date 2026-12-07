@@ -1,7 +1,15 @@
 import type { StyleMap } from '../capture.js';
-import { prettyLabel } from '../change-groups.js';
-import { SURFACE_SUBJECT, buildChangeSections, sectionEvidenceKey, type ChangeSection } from './change-sections.js';
-import { sectionNoun, sectionText, sectionTitle, shortText } from './section-title.js';
+import type { Finding } from '../diff.js';
+import { tokenIndex } from '../describe.js';
+import {
+  SURFACE_SUBJECT,
+  buildChangeSections,
+  renderedSectionText,
+  sectionEvidenceKey,
+  subjectPath,
+  type ChangeSection,
+} from './change-sections.js';
+import { cropChangeParts } from './markdown.js';
 import {
   hasExposedChangedEntry,
   presentationMaps,
@@ -14,27 +22,18 @@ import { claimSpacing, siblingSpacingChanges } from './sibling-spacing.js';
 /**
  * One change = one section across pages (gap 4). Change groups collapse surfaces whose findings are
  * identical as a whole; a change that is identical on two pages whose other findings differ would
- * otherwise get one section per page. A section over the same elements (path and own text) that
- * would render the same on each page (exact properties and values, Show the CSS rows, sentence
- * values resolved on each page, size change and folded rows) is shown once, by the group rendered first, and names every element and surface it covers. Any
- * difference keeps the sections apart.
+ * otherwise get one section per page. Copies merge only when each, rendered on its own page with
+ * main's code, gives the same title, sentence, Show the CSS and folded rows over the same elements,
+ * made by the same interaction triggers, with the same exact properties and values. The shown copy
+ * is then exactly what each page would show; only its "On" line adds the other pages. Any
+ * difference keeps the copies apart.
  */
 
 /** One group's copy of a section: where it was captured and the maps it was read from. */
-type Member = { surfaces: string[]; maps: [StyleMap, StyleMap]; section: ChangeSection };
+type Member = { surface: string; surfaces: string[]; maps: [StyleMap, StyleMap]; section: ChangeSection };
 
-/** What a shown section covers across every group it stands for. */
-export type SectionAcross = {
-  title: string;
-  noun: string;
-  /** Own text of each distinct element (an element on several surfaces counts once). */
-  texts: string[];
-  sameSelectorCount: number;
-  /** Each element's size change on each surface, for a size claim that holds everywhere. */
-  sizes: Array<{ dw: number; dh: number } | undefined>;
-  /** Every capture key the change is on, in render order. */
-  surfaces: string[];
-};
+/** What a shown section adds for the copies it stands for: every capture key, in render order. */
+export type SectionAcross = { surfaces: string[] };
 
 /** Where a later group's copy is shown instead: that section's representative surface, paths and title. */
 export type SectionShownIn = { representative: string; paths: string[]; title: string };
@@ -48,67 +47,39 @@ const slot = (surface: string, section: Pick<ChangeSection, 'paths'>): string =>
 const textOf = (maps: [StyleMap, StyleMap], path: string): string =>
   (maps[1].elements[path] ?? maps[0].elements[path])?.text ?? '';
 /** An element is the same on two surfaces when its path and own text match. */
-const identity = (path: string, text: string): string => `${path}\0${text.replace(/\s+/g, ' ').trim()}`;
+const identity = (maps: [StyleMap, StyleMap], path: string): string =>
+  `${path}\0${textOf(maps, path).replace(/\s+/g, ' ').trim()}`;
 
-const entryOf = ({ maps, section }: Member) => maps[1].elements[section.paths[0]] ?? maps[0].elements[section.paths[0]];
-
-/** Own text of each distinct element across the members, in member order. */
-function distinctTexts(members: Member[]): string[] {
-  const elements = new Map<string, string>();
-  for (const { maps, section } of members)
-    for (const p of section.paths) {
-      const text = textOf(maps, p);
-      if (!elements.has(identity(p, text))) elements.set(identity(p, text), text);
-    }
-  return [...elements.values()];
-}
-
-/** Elements with the section's selector label (and short text, for a text-derived noun) on every page shown. */
-function sameSelectorElements(members: Member[], selector: string, text: string | null): number {
-  const same = new Set<string>();
-  for (const { maps, section } of members) {
-    const page = maps[1].elements[section.paths[0]] ? maps[1] : maps[0];
-    for (const [p, e] of Object.entries(page.elements))
-      if (prettyLabel(p, e.cls) === selector && (!text || shortText(e.text ?? '') === text))
-        same.add(identity(p, e.text ?? ''));
-  }
-  return same.size;
-}
-
-function sizesOf(members: Member[]): SectionAcross['sizes'] {
-  return members.flatMap(({ maps, section }) =>
-    section.paths.map((p) => {
-      const [a, b] = [maps[0].elements[p]?.rect, maps[1].elements[p]?.rect];
-      return a && b ? { dw: b[2] - a[2], dh: b[3] - a[3] } : undefined;
-    }),
-  );
-}
-
-function acrossOf(members: Member[]): SectionAcross {
-  const [first] = members;
-  const entry = entryOf(first);
-  const texts = distinctTexts(members);
-  const subject = { tag: entry?.tag ?? '', cls: entry?.cls ?? '', path: first.section.paths[0], texts };
-  const sameSelectorCount = Math.max(
-    sameSelectorElements(members, first.section.selector, sectionText(subject)),
-    texts.length,
-  );
-  const full = { ...subject, count: texts.length, sameSelectorCount };
-  return {
-    title: sectionTitle(full),
-    noun: sectionNoun(full),
-    texts,
-    sameSelectorCount,
-    sizes: sizesOf(members),
-    surfaces: [...new Set(members.flatMap((m) => m.surfaces))],
-  };
+/**
+ * What a section shows on its own page, without page-specific parts (page label, crops, Where
+ * maps, boxes), or `null` when it must stay on its page: its rendered text and folded rows, its
+ * elements and the elements whose states change them, and its exact properties and values.
+ */
+function mergeKey(
+  ctx: RenderCtx,
+  section: ChangeSection,
+  maps: [StyleMap, StyleMap],
+  folded: Finding[],
+): string | null {
+  const own = folded.filter((f) => section.paths.includes(subjectPath(f)));
+  const evidence = sectionEvidenceKey(section, maps, own);
+  if (evidence === null) return null;
+  const describe = { tokensBefore: tokenIndex(maps[0].tokens), tokensAfter: tokenIndex(maps[1].tokens) };
+  const triggers = section.findings.filter((f) => f.kind === 'state' && f.path !== subjectPath(f)).map((f) => f.path);
+  return JSON.stringify([
+    renderedSectionText(section, maps),
+    cropChangeParts([], ctx.foldDetailsAt, describe, own).details,
+    section.paths.map((p) => identity(maps, p)).sort(),
+    [...new Set(triggers)].map((p) => identity(maps, p)).sort(),
+    evidence,
+  ]);
 }
 
 /**
  * How many of the section's pairs (at rest and in each state) its page can render: both screenshots
  * exist and show a changed element, as renderChangeSection requires before cropping.
  */
-function renderablePairs(ctx: RenderCtx, { surface, maps, section }: Member & { surface: string }): number {
+function shownPairs(ctx: RenderCtx, { surface, maps, section }: Member): number {
   return section.states.filter((state) => {
     const pngs = screenshotPair(ctx, surface, state === 'rest' ? '' : `.${state}`);
     return Boolean(pngs[0] && pngs[1]) && hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs);
@@ -120,46 +91,40 @@ function renderablePairs(ctx: RenderCtx, { surface, maps, section }: Member & { 
  * the first in render order among equals.
  */
 export function planCrossPageSections(ctx: RenderCtx, groups: ChangeGroup[]): CrossPagePlan {
-  const byKey = new Map<string, Array<Member & { surface: string }>>();
+  const byKey = new Map<string, Member[]>();
   for (const cg of groups) {
     if (!cg.rep.findings.length) continue;
     const maps = presentationMaps(ctx, cg.rep.sd.surface);
     const sections = buildChangeSections(cg.rep.findings, maps, true);
     // A section that sibling spacing lines attach to stays per page: those lines are the page's own.
     const spacing = siblingSpacingChanges(ctx.load(ctx.beforeDir, cg.rep.sd.surface), maps[1]);
-    const keys = sections.map((s) => {
-      const evidence = claimSpacing(spacing, s.paths, new Set()).length
-        ? null
-        : sectionEvidenceKey(s, maps, cg.rep.folded ?? []);
-      // Only the same elements (path and own text) merge, so the shown section names every element,
-      // and lists every element path, exactly as each page's own section would.
-      return evidence && JSON.stringify([evidence, s.paths.map((p) => identity(p, textOf(maps, p))).sort()]);
-    });
+    const keys = sections.map((s) =>
+      claimSpacing(spacing, s.paths, new Set()).length ? null : mergeKey(ctx, s, maps, cg.rep.folded ?? []),
+    );
     sections.forEach((section, i) => {
       const key = keys[i];
-      // Surface-wide state layers, sections whose elements render differently, and a key split in
-      // one group (owners not shared) stay per page.
+      // Surface-wide state layers, sections that must stay on their page, and a key split in one
+      // group (owners not shared) stay per page.
       if (section.paths[0] === SURFACE_SUBJECT || key === null || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
+      const member = { surface: cg.rep.sd.surface, surfaces: cg.surfaces, maps, section };
       const members = byKey.get(key) ?? [];
-      members.push({ surface: cg.rep.sd.surface, surfaces: cg.surfaces, maps, section });
+      members.push(member);
       byKey.set(key, members);
     });
   }
   const plan: CrossPagePlan = { across: new Map(), shownIn: new Map() };
   for (const candidates of byKey.values()) {
     if (candidates.length < 2) continue;
-    // The copy with the most before/after pairs it can render is shown; render order breaks ties.
-    const pairs = new Map(candidates.map((m) => [m, renderablePairs(ctx, m)]));
+    const pairs = new Map(candidates.map((m) => [m, shownPairs(ctx, m)]));
     const shown = candidates.reduce((best, m) => (pairs.get(m)! > pairs.get(best)! ? m : best));
-    const rest = candidates.filter((m) => m !== shown);
-    // Names and counts are read from the shown copy first; the page list stays in render order.
-    const across = { ...acrossOf([shown, ...rest]), surfaces: [...new Set(candidates.flatMap((m) => m.surfaces))] };
-    plan.across.set(slot(shown.surface, shown.section), across);
-    for (const member of rest)
+    plan.across.set(slot(shown.surface, shown.section), {
+      surfaces: [...new Set(candidates.flatMap((m) => m.surfaces))],
+    });
+    for (const member of candidates.filter((m) => m !== shown))
       plan.shownIn.set(slot(member.surface, member.section), {
         representative: shown.surface,
         paths: shown.section.paths,
-        title: across.title,
+        title: shown.section.title,
       });
   }
   return plan;

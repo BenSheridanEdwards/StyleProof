@@ -958,7 +958,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       `### ${section.title}`,
       ...(ref ? [ref] : []),
       '',
-      sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize, input.across),
+      sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
       ...placeLines(
         ctx,
         where,
@@ -1327,4 +1327,17 @@ export function sectionEvidenceKey(
     ),
   );
   return evidence.size === 1 ? JSON.stringify([section.key, [...evidence][0]]) : null;
+}
+
+/**
+ * A visual-first section's own text as renderChangeSection writes it on its page: title, sentence
+ * and Show the CSS. Pure, so the cross-page planner can compare copies before anything is written.
+ */
+export function renderedSectionText(section: ChangeSection, maps: [StyleMap, StyleMap]): string {
+  const summarize = visualPropertySummary(maps);
+  return JSON.stringify([
+    section.title,
+    sectionLine(section, maps, lineSources(section, maps), summarize),
+    visualCssDetails(section, summarize),
+  ]);
 }

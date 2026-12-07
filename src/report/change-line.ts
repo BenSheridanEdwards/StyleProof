@@ -3,11 +3,10 @@ import type { Finding } from '../diff.js';
 import type { StyleMap } from '../capture.js';
 import { summarizeProps, isGeometryOnlyGroup } from '../change-groups.js';
 import type { StateSource, ChangeSection } from './change-sections.js';
-import type { SectionAcross } from './cross-page.js';
 import type { PropChange } from '../diff.js';
-import { sectionNoun, plural, sharedText, shortText, type SectionSubject } from './section-title.js';
+import { sectionNoun, plural, type SectionSubject } from './section-title.js';
 import { colorNameIfClose, toHex } from '../describe.js';
-import { codeValue } from '../code-span.js';
+import { codeValue, escapeInlineMarkdown } from '../code-span.js';
 import { prettyLabel, isNonValue } from '../change-groups.js';
 
 export type StateProp = PropChange & { pseudo?: string; painted?: true };
@@ -32,6 +31,19 @@ export type ChangeLineInput = {
   geometryOnly?: boolean;
   size?: { dw: number; dh: number };
 };
+
+const MAX_TEXT = 32;
+
+const shortText = (text: string): string | null => {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t && t.length <= MAX_TEXT ? escapeInlineMarkdown(t) : null;
+};
+
+/** The text every element shares, when they all share one short text. */
+function sharedText(texts: string[]): string | null {
+  const cleaned = texts.map(shortText);
+  return cleaned.length > 0 && cleaned.every((t) => t !== null && t === cleaned[0]) ? cleaned[0] : null;
+}
 
 const capitalise = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -191,7 +203,6 @@ export function sectionLine(
   maps: [StyleMap, StyleMap],
   states?: Array<StateSource & { props: StateProp[]; driver?: StateDriver }>,
   summarizeRest: (finding: Extract<Finding, { kind: 'style' }>) => PropChange[] = (f) => summarizeProps(f.props),
-  across?: Pick<SectionAcross, 'texts' | 'sameSelectorCount' | 'sizes'>,
 ): string {
   const entry = (p: string) => maps[1].elements[p] ?? maps[0].elements[p];
   const first = section.findings.filter((f) => f.path === section.paths[0] && f.kind !== 'state');
@@ -199,13 +210,11 @@ export function sectionLine(
     f.kind === 'style' ? summarizeRest(f).map((p) => ({ ...p, ...(f.pseudo ? { pseudo: f.pseudo } : {}) })) : [],
   );
   const dom = first.find((f): f is Extract<Finding, { kind: 'dom' }> => f.kind === 'dom');
-  const sizes =
-    across?.sizes ??
-    section.paths.map((p) => {
-      const a = maps[0].elements[p]?.rect,
-        b = maps[1].elements[p]?.rect;
-      return a && b ? { dw: b[2] - a[2], dh: b[3] - a[3] } : undefined;
-    });
+  const sizes = section.paths.map((p) => {
+    const a = maps[0].elements[p]?.rect,
+      b = maps[1].elements[p]?.rect;
+    return a && b ? { dw: b[2] - a[2], dh: b[3] - a[3] } : undefined;
+  });
   const size = sizes[0] && sizes.every((s) => s?.dw === sizes[0]?.dw && s?.dh === sizes[0]?.dh) ? sizes[0] : undefined;
   const e = entry(section.paths[0]);
   return changeLine({
@@ -213,9 +222,9 @@ export function sectionLine(
       tag: e?.tag ?? '',
       cls: e?.cls ?? '',
       path: section.paths[0],
-      texts: across?.texts ?? section.paths.map((p) => entry(p)?.text ?? ''),
-      count: across?.texts.length ?? section.paths.length,
-      sameSelectorCount: across?.sameSelectorCount ?? section.sameSelectorCount,
+      texts: section.paths.map((p) => entry(p)?.text ?? ''),
+      count: section.paths.length,
+      sameSelectorCount: section.sameSelectorCount,
     },
     rest,
     ...(states
