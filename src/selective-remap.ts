@@ -312,6 +312,30 @@ export type AffectedVerdictAttempt = {
   reason: string;
 };
 
+/** The path with symlinks resolved, or as given when it cannot be resolved. */
+function physicalPath(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/**
+ * Rebase git's repository-relative paths onto the capture root: an outside file becomes
+ * `../shared/x`, so it can never be read as the root's own `shared/x`. Paths stay as git printed
+ * them when the repository top cannot be found or the root is outside it.
+ */
+function onRoot(root: string, files: string[]): string[] {
+  const toplevel = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
+  if (toplevel.status !== 0) return files;
+  // Strip only git's LF: a directory name may end in a space or a carriage return.
+  const top = physicalPath(toplevel.stdout.replace(/\n$/, ''));
+  const prefix = path.relative(top, physicalPath(root)).split(path.sep).join('/');
+  if (!prefix || prefix === '..' || prefix.startsWith('../')) return files;
+  return files.map((f) => path.posix.relative(prefix, f));
+}
+
 /**
  * Load `affected.*` inputs and run the engine. Any missing/invalid input yields
  * `verdict: null` with a loud reason — callers fail closed to full remap.
@@ -363,34 +387,11 @@ export function tryComputeAffectedVerdict(options: {
       reason: `git diff --name-status ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
     };
   }
-  let changedFiles = changedPathsFromNameStatus(diff.stdout);
-  try {
-    const toplevel = spawnSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd: options.root,
-      encoding: 'utf8',
-    });
-    if (toplevel.status === 0) {
-      const real = (p: string) => {
-        try {
-          return fs.realpathSync(p);
-        } catch {
-          return path.resolve(p);
-        }
-      };
-      const prefix = path
-        .relative(real(toplevel.stdout.replace(/\r?\n$/, '')), real(options.root))
-        .split(path.sep)
-        .join('/');
-      // Rebase every repository path onto the root: an outside file becomes `../shared/x`,
-      // so it can never be read as the root's own `shared/x`.
-      if (prefix && prefix !== '..' && !prefix.startsWith('../'))
-        changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
-    }
-  } catch {
-    // keep repo-root-relative paths
-  }
-
-  const readFile = (p: string) => fs.readFileSync(path.resolve(options.root, p), 'utf8');
+  const changedFiles = onRoot(options.root, changedPathsFromNameStatus(diff.stdout));
+  // Read against the physical root: `../shared/x` was computed from it, and through a symlinked
+  // root it would name a different file.
+  const readRoot = physicalPath(options.root);
+  const readFile = (p: string) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
   try {
     const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
     const culprit = verdict === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;

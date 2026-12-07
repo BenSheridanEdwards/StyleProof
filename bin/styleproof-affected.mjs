@@ -112,7 +112,7 @@ if (changedFiles.length === 0) {
   // prefix (realpath both sides: macOS temp dirs are symlinked).
   // Strip only git's line ending: a directory name may end in a space.
   const toplevelRun = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
-  const toplevel = toplevelRun.status === 0 ? toplevelRun.stdout.replace(/\r?\n$/, '') : undefined;
+  const toplevel = toplevelRun.status === 0 ? toplevelRun.stdout.replace(/\n$/, '') : undefined;
   if (toplevel) {
     const realpath = (p) => {
       try {
@@ -129,7 +129,16 @@ if (changedFiles.length === 0) {
   }
 }
 
-const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
+// Read against the physical root: `../shared/x` was computed from it, and through a symlinked
+// root it would name a different file.
+const readRoot = (() => {
+  try {
+    return fs.realpathSync(root);
+  } catch {
+    return root;
+  }
+})();
+const readFile = (p) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
 const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
 const reason = culprit && describeUnboundedStyleChange(culprit);

@@ -76,15 +76,19 @@ test('CI capture plan re-captures all surfaces for a local-only CSS Module edit'
   }
 });
 
-for (const [checkout, pkg] of [
+for (const [checkout, pkg, link] of [
   ['repo', 'app'],
   ['repo', '..app'],
   ['repo ', 'app'],
+  ['repo\r', 'app'],
+  ['repo', 'packages/app', 'alias'],
 ])
-  test(`CI capture plan never reads a changed file outside the root as the package file (${JSON.stringify(checkout)}/${pkg})`, () => {
+  test(`CI capture plan never reads a changed file outside the root as the package file (${JSON.stringify(checkout)}/${link ?? pkg})`, () => {
     const repo = path.join(mkTmp(), checkout);
     fs.mkdirSync(repo);
-    const root = path.join(repo, pkg);
+    // `link` is a symlink to the package: the capture root as the CI job names it.
+    const root = path.join(repo, link ?? pkg);
+    const outside = path.posix.normalize(`${pkg}/../shared/Theme.tsx`);
     const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
     const write = (name, content) => {
       fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
@@ -100,7 +104,10 @@ for (const [checkout, pkg] of [
       write(`${pkg}/Home.tsx`, '');
       write(`${pkg}/About.tsx`, '');
       write(`${pkg}/shared/Theme.tsx`, 'export const t = 1;\n');
-      write('shared/Theme.tsx', 'export const s = 1;\n');
+      write(outside, 'export const s = 1;\n');
+      // Through a symlinked root, `../shared/Theme.tsx` read from the link would name this file.
+      if (outside !== 'shared/Theme.tsx') write('shared/Theme.tsx', 'export const plain = 1;\n');
+      if (link) fs.symlinkSync(path.join(repo, pkg), root);
       write(
         `${pkg}/graph.json`,
         JSON.stringify({
@@ -114,7 +121,7 @@ for (const [checkout, pkg] of [
       );
       const baseSha = commit();
       write(
-        'shared/Theme.tsx',
+        outside,
         "import { createGlobalStyle } from 'styled-components';\nexport const G = createGlobalStyle`body { margin: 0 }`;\n",
       );
       const headSha = commit();
