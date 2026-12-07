@@ -110,14 +110,19 @@ breaks. Ordered by what a user meets first.
 - Gap 9, the self-check failure: [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443).
   Turning `captureReach` on in setup follows once it merges.
 - Review fixes for [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430) (CSS Module
-  global selectors; its scanner is replaced by a strict parser that fails closed) and
+  global selectors; any changed `.module.*` stylesheet now re-captures every surface) and
   [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 10: [pull request #1444](https://github.com/BenSheridanEdwards/StyleProof/pull/1444) (the generated
   specs show a commented `productState` example; crawl specs already accept the option).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
   `fix/report-one-css-fold`, built on #1439, #1440 and #1442. Gap 4 follows on top of it.
 - Merge order for the report pull requests that touch the same renderer code: #1439, then #1440, then #1442,
-  then `fix/report-json-keeps-no-crop-reason`; each is rebased after the one before it merges.
+  then `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
+  rebased on the one before and reviewed again at the rebased head.
+- Blocking 10.0.0 (label `blocks-10.0.0`): [#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445)
+  (a changed file outside the capture root can alias a file inside it) and
+  [#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446) (`styleproof-affected --base` lists
+  committed changes but reads working-tree contents). Both can make selective remap reuse a stale map.
 
 ## Waiting
 
