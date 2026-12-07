@@ -1,4 +1,5 @@
 import {
+  COMPACT_SECTION_MARKER,
   isSectionMetaLine,
   PAIR_ROW,
   SECTION_END,
@@ -27,7 +28,6 @@ export const COMMENT_SUMMARY_MAX_CHARS = 50_000;
 const APPROVAL_BOX = /^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+)+\[[ xX]\]/;
 /** Where the comment's opening block ends: a report group heading or a fold (Evidence, reach tables). */
 const HEAD_END = /^(?:## |<details>)/;
-const MORE_RESERVE = 200;
 /** Must match the hidden marker `src/report/sections.ts` writes on a new-surface heading. */
 const NEW_SURFACE_MARKER = '<!-- styleproof-new -->';
 /** Commit-bound public blob directory: owner/repo/blob/<40-hex-sha>/optional/dirs/. */
@@ -39,7 +39,9 @@ const RULE_LINE = /^\s*---+\s*$/;
 /** Entity markers or markup in a src value mean it is not a plain imageBase URL. */
 const UNSAFE_SRC = /[<>&#]/;
 
-type Section = { title: string; body: string[] };
+type Section = { title: string; body: string[]; reportOmission?: boolean };
+
+const isCompactSection = (line: string): boolean => line.endsWith(COMPACT_SECTION_MARKER);
 
 const isNewSurfaceHeading = (line: string): boolean => line.startsWith('### ') && line.includes(NEW_SURFACE_MARKER);
 
@@ -47,7 +49,7 @@ const sectionTitle = (title: string): string => title.replace(NEW_SURFACE_MARKER
 
 /** True when this heading opens a change section or a new-surface section. */
 function isCommentSection(lines: string[], i: number): boolean {
-  if (lines[i] === TEXT_SECTION_START || isNewSurfaceHeading(lines[i])) return true;
+  if (isCompactSection(lines[i]) || lines[i] === TEXT_SECTION_START || isNewSurfaceHeading(lines[i])) return true;
   if (!lines[i].startsWith('### ')) return false;
   const data = lines.slice(i + 1).find((l) => l.trim()) ?? '';
   return isSectionMetaLine(data);
@@ -57,7 +59,7 @@ function isCommentSection(lines: string[], i: number): boolean {
 function sectionEnd(lines: string[], i: number): number {
   if (isNewSurfaceHeading(lines[i])) {
     const next = lines.findIndex(
-      (l, j) => j > i && (l === TEXT_SECTION_START || l.startsWith('### ') || HEAD_END.test(l)),
+      (l, j) => j > i && (l === TEXT_SECTION_START || isCompactSection(l) || l.startsWith('### ') || HEAD_END.test(l)),
     );
     return next < 0 ? lines.length : next;
   }
@@ -72,6 +74,11 @@ function parse(lines: string[]): { top: string[]; sections: Section[] } {
   const sections: Section[] = [];
   for (let i = Math.max(start, 0); start >= 0 && i < lines.length; i++) {
     if (!isCommentSection(lines, i)) continue;
+    if (isCompactSection(lines[i])) {
+      const title = lines[i].slice(0, -COMPACT_SECTION_MARKER.length);
+      sections.push({ title, body: [], reportOmission: title.startsWith('_…and ') });
+      continue;
+    }
     const end = sectionEnd(lines, i);
     const title = lines[i] === TEXT_SECTION_START ? i + 1 : i;
     sections.push({ title: sectionTitle(lines[title]), body: lines.slice(title + 1, end) });
@@ -100,8 +107,7 @@ function rebaseRecognisedImages(text: string, imageBase: string, allowMarkdown: 
   }
   return rewritten;
 }
-const hasImageMarkup = (line: string): boolean =>
-  /<img|<source|<video|<picture|srcset|poster\s*=|!\[|crops\//i.test(line);
+const hasImageMarkup = (line: string): boolean => /<img|<source|<video|<picture|srcset|poster\s*=|!\[/i.test(line);
 
 /** Drop HTML comments, including ones that span lines; unclosed comments are dropped to the end. */
 function withoutHtmlComments(lines: string[]): string[] {
@@ -347,15 +353,18 @@ type Block = { text: string; sep: string; section: boolean };
 
 /** Join blocks until `maxChars`, then close with what was left out. */
 function cutToBudget(blocks: Block[], maxChars: number): string {
-  let body = '';
-  for (const [n, block] of blocks.entries()) {
-    const next = body ? `${body}${block.sep}${block.text}` : block.text;
-    // Room for whichever closing line a later cut would need.
-    const reserve = n === blocks.length - 1 ? 0 : MORE_RESERVE;
-    if (next.length + reserve > maxChars) return `${body}${moreLine(blocks.slice(n).filter((b) => b.section).length)}`;
-    body = next;
+  const full = blocks.map((block, i) => (i === 0 ? block.text : block.sep + block.text)).join('');
+  if (full.length <= maxChars) return full;
+  let length = full.length;
+  let omitted = 0;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i];
+    length -= block.text.length + (i === 0 ? 0 : block.sep.length);
+    omitted += Number(block.section);
+    const closing = moreLine(omitted);
+    if (length + closing.length <= maxChars) return full.slice(0, length) + closing;
   }
-  return body;
+  return '';
 }
 
 /**
@@ -380,7 +389,12 @@ export function reportCommentSummary(
 ): string {
   const lines = markdown.split('\n');
   if (
-    !lines.some((line) => line.startsWith('<!-- styleproof-section ') || line.startsWith('<!-- styleproof-captured '))
+    !lines.some(
+      (line) =>
+        isCompactSection(line) ||
+        line.startsWith('<!-- styleproof-section ') ||
+        line.startsWith('<!-- styleproof-captured '),
+    )
   ) {
     const headEnd = lines.findIndex((line) => line.startsWith('### '));
     return headEnd > 0 ? lines.slice(0, headEnd).join('\n').trim() : '## 🗺️ StyleProof report';
@@ -395,7 +409,7 @@ export function reportCommentSummary(
     ...sections.map((s) => ({
       text: sectionLines(s, images, imageBase, keepImages).join('\n'),
       sep: '\n\n',
-      section: true,
+      section: !s.reportOmission,
     })),
   ];
   return cutToBudget(blocks, options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS);

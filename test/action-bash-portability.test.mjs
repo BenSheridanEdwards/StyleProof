@@ -260,7 +260,7 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
   fs.mkdirSync(path.join(dir, 'styleproof-report'));
   fs.writeFileSync(
     path.join(dir, 'styleproof-report/report.md'),
-    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<img src="crops/where.png"><br><sub>Where: Card titles</sub>\n\n| Before | After |\n| --- | --- |\n| <img src="crops/before.png"> | <img src="crops/after.png"> |\n\n![crop](crops/a.png)\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n',
+    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<img src="crops/where.png"><br><sub>Where: Card titles</sub>\n\n| Before | After |\n| --- | --- |\n| <img src="crops/before.png"> | <img src="crops/after.png"> |\n\n![crop](crops/a.png)\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal ![Preview](crops/example.png)\n',
   );
   const script = runBlockContaining('if [ -f styleproof-report/report.md ]; then');
   const result = spawnSync('bash', ['-u', '-c', script], {
@@ -271,7 +271,7 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
   assert.equal(result.status, 0, `summary step output: ${result.stderr}`);
   assert.equal(
     fs.readFileSync(summaryFile, 'utf8').replace(/\n{3,}/g, '\n\n'),
-    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<sub>Where: Card titles</sub>\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n',
+    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<sub>Where: Card titles</sub>\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal ![Preview](crops/example.png)\n',
     'the summary must carry every line except relative-path images',
   );
 });

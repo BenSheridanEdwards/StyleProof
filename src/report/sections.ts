@@ -10,7 +10,7 @@ import { chromeSpanLabel, safeKey, surfaceBase } from '../change-groups.js';
 import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
-import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
+import { COMPACT_SECTION_MARKER, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { renderArtifactHtml } from './html.js';
 import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
@@ -198,8 +198,8 @@ function compactChangeSummary(ctx: RenderCtx, cg: ChangeGroup, json: Record<stri
 }
 
 /** The closing count for summaries that no longer fit (#953). */
-function moreSectionsLines(n: number): string[] {
-  return ['', `_…and ${n} more section(s) not listed here — use the original diff input for full data._`];
+function moreSectionsLine(n: number): string {
+  return `_…and ${n} more section(s) not listed here — use the original diff input for full data._`;
 }
 
 /** Stands in for an Evidence block too large for the budget, so it is never dropped silently. */
@@ -225,7 +225,14 @@ type Block = { full: string[]; summary?: string };
 export class ReportMarkdown {
   readonly lines: string[] = [];
   private readonly blocks: Block[] = [];
-  constructor(private readonly maxBytes: number) {}
+  constructor(
+    private readonly maxBytes: number,
+    private readonly visualFirst = false,
+  ) {}
+
+  private compactLine(line: string): string {
+    return this.visualFirst ? `${line}${COMPACT_SECTION_MARKER}` : line;
+  }
 
   /** Queue lines kept in either layout while they fit: a heading or a closing note. */
   append(lines: string[]): void {
@@ -253,14 +260,14 @@ export class ReportMarkdown {
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
     if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
-    const count = addedBytes(moreSectionsLines(this.summariesFrom(0)));
+    const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
     if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes)) + count)) {
       tail = [...notices, ...evidenceOmittedLines(this.maxBytes)];
     }
     const closing = count + addedBytes(tail);
     const dropped = this.layOutCapped(closing);
-    if (dropped > 0) this.push(moreSectionsLines(dropped), addedBytes(tail));
+    if (dropped > 0) this.push(['', this.compactLine(moreSectionsLine(dropped))], addedBytes(tail));
     this.push(tail, 0);
   }
 
@@ -280,7 +287,7 @@ export class ReportMarkdown {
     // Then one-liners (and headings) until one does not fit; the rest are counted.
     for (let j = i; j < this.blocks.length; j++) {
       const { full, summary } = this.blocks[j];
-      if (!this.push(summary === undefined ? full : [summary], closing)) return this.summariesFrom(j);
+      if (!this.push(summary === undefined ? full : [this.compactLine(summary)], closing)) return this.summariesFrom(j);
     }
     return 0;
   }

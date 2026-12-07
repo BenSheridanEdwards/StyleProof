@@ -573,7 +573,7 @@ test('comment receipts and approval boxes cannot be rebuilt', () => {
   assert.match(reportCommentSummary(cases[0][1], {}), /Visible before\./);
 });
 
-function mixedReport(t) {
+function mixedReport(t, options = {}, headText = 'Browse the shop', extraSurfaces = []) {
   const root = mkTmp('styleproof-comment-mixed-');
   t.after(() => rmTmp(root));
   const beforeDir = path.join(root, 'before');
@@ -591,13 +591,17 @@ function mixedReport(t) {
           'body > p': {
             tag: 'p',
             cls: 'intro',
-            text: head ? 'Browse the shop' : 'Welcome to the shop',
+            text: head ? headText : 'Welcome to the shop',
             rect: [10, 50, 200, 30],
           },
           ...(head ? { 'body > button': { tag: 'button', cls: 'cta', rect: [10, 90, 80, 30] } } : {}),
         },
       }),
     );
+  }
+  for (const [surface, before, after] of extraSurfaces) {
+    writeCapture(beforeDir, surface, makeMap(before));
+    writeCapture(afterDir, surface, makeMap(after));
   }
   writeCapture(beforeDir, 'archive@1280', makeMap());
   const result = generateStructuralStyleMapReportForTesting({
@@ -606,6 +610,7 @@ function mixedReport(t) {
     outDir: path.join(root, 'out'),
     layout: 'visual-first',
     includeContent: true,
+    ...options,
   });
   return fs.readFileSync(result.reportMdPath, 'utf8');
 }
@@ -634,4 +639,75 @@ test('mixed visual-first comments count all omitted changes', (t) => {
   assert.match(markdown, /^### Cta$/m);
   assert.match(comment, /4 more changes are listed in the full report/);
   assert.ok(comment.length <= maxChars);
+});
+
+test('migration comments carry and count element inventory rows', (t) => {
+  const markdown = mixedReport(t, { migration: true });
+  const comment = reportCommentSummary(markdown);
+  assert.match(comment, /New\/removed elements[\s\S]*shop@1280` · 1 added/);
+  const capped = reportCommentSummary(markdown, { maxChars: comment.indexOf('New/removed elements') + 150 });
+  assert.match(capped, /1 more change is listed/);
+});
+
+test('comments carry standalone folded geometry', (t) => {
+  const target = 'body > button';
+  const capture = (width) => ({
+    elements: { [target]: { tag: 'button', cls: 'resize', rect: [10, 10, 80, 30] } },
+    states: { [target]: { hover: { [target]: { width } } } },
+  });
+  const markdown = mixedReport(t, {}, undefined, [['resize@1280', capture('80px'), capture('100px')]]);
+  assert.match(markdown, /size\/position rows folded[\s\S]*100px/);
+  const comment = reportCommentSummary(markdown);
+  assert.match(comment, /size\/position rows folded[\s\S]*100px/);
+  const capped = reportCommentSummary(markdown, { maxChars: comment.indexOf('size/position rows folded') + 150 });
+  assert.match(capped, /5 more changes are listed/);
+});
+
+test('a comment that fits uses the full budget without an omission line', () => {
+  const markdown = [
+    '## 🗺️ StyleProof report',
+    '<!-- styleproof-section text -->',
+    '### First',
+    'x'.repeat(49_860),
+    '<!-- styleproof-section-end -->',
+    '<!-- styleproof-section text -->',
+    '### Second',
+    'Second change.',
+    '<!-- styleproof-section-end -->',
+  ].join('\n');
+  const expected = reportCommentSummary(markdown, { maxChars: 60_000 });
+  assert.ok(expected.length <= 50_000 && expected.length > 49_800);
+  const comment = reportCommentSummary(markdown);
+  assert.equal(comment.length, expected.length);
+  assert.match(comment, /Second change\.$/);
+});
+
+test('text-only comments keep ordinary crop path text', (t) => {
+  assert.match(
+    reportCommentSummary(mixedReport(t, {}, 'Use the crops/ directory')),
+    /- after: .*Use the crops\/ directory/,
+  );
+});
+
+test('compact comments keep the retained summaries and report omission count', (t) => {
+  const extra = Array.from({ length: 6 }, (_, index) => [
+    `page-${index}@1280`,
+    { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'red' } } } },
+    { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'blue' } } } },
+  ]);
+  const markdown = mixedReport(t, { maxReportBytes: 850 }, undefined, extra);
+  const retained = markdown
+    .replace(/<!--[^>]*-->/g, '')
+    .split('\n')
+    .filter((line) => /^- `.* · .*|^_…and \d+ more section/.test(line));
+  assert.ok(
+    retained.some((line) => line.startsWith('- ')),
+    markdown,
+  );
+  assert.ok(
+    retained.some((line) => line.startsWith('_…and')),
+    markdown,
+  );
+  const comment = reportCommentSummary(markdown);
+  for (const line of retained) assert.ok(comment.includes(line), `Missing ${line} from ${comment}`);
 });

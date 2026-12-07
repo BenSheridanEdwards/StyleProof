@@ -55,6 +55,7 @@ export const sectionRefIndex = (line: string): number | null => {
 const PREFIX = '<!-- styleproof-section ';
 const SUFFIX = ' -->';
 export const TEXT_SECTION_START = '<!-- styleproof-section text -->';
+export const COMPACT_SECTION_MARKER = '<!-- styleproof-section compact -->';
 export const SECTION_END = '<!-- styleproof-section-end -->';
 export const isSectionMetaLine = (line: string): boolean => line.startsWith(PREFIX) && line.endsWith(SUFFIX);
 export const WHERE_LINE = /^(<img [^<>]*>)<br><sub>([^<>]*)<\/sub>$/;

@@ -1,3 +1,4 @@
+import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { andList, sectionLine } from './change-line.js';
 import type { PNG } from 'pngjs';
 import { STATE_LAYER_NAMES, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
@@ -351,8 +352,10 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     details: a.changes(findings.filter((f) => f.kind === 'state' || !a.cg.rep.findings.includes(f))).details,
     alsoInView: a.pngs[0] && a.pngs[1] ? foreignChangeCaption(a, a.pngs[0], a.pngs[1]) : undefined,
   });
+  const spacing = spacingLines(a.spacing);
+  rendered.md.splice(rendered.md.at(-1) === SECTION_END ? -1 : rendered.md.length, 0, ...spacing);
   return {
-    md: [...rendered.md, ...spacingLines(a.spacing)],
+    md: rendered.md,
     regionJson: { ...rendered.region, ...spacingJson(a.spacing) },
   };
 }
@@ -430,6 +433,11 @@ function renderRoutedRegion(a: RegionArgs) {
   return renderRegion(a);
 }
 
+function textChange(ctx: RenderCtx, lines: string[]): string[] {
+  if (ctx.layout !== 'visual-first' || lines.length === 0) return lines;
+  return ['', TEXT_SECTION_START, ...lines.slice(1), SECTION_END];
+}
+
 export type RenderedGroup = { md: string[]; json: Record<string, unknown>; findingCount: number };
 
 /** One change group: its representative's crop regions (collapsed past maxCrops), top-to-bottom. */
@@ -463,7 +471,7 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
 
   if (!findings.length && folded.length) {
     const label = regionHeading([...new Set(folded.map((f) => f.path))], folded, true);
-    const md = ['', `### ${label}`, '', surfaceList, ...flat(changes(folded))];
+    const md = textChange(ctx, ['', `### ${label}`, '', surfaceList, ...flat(changes(folded))]);
 
     return { md, json, findingCount };
   }
@@ -546,13 +554,19 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   const outside = folded.filter((f) => !groups.some((g) => g.paths.some((root) => isSameOrDescendant(f.path, root))));
 
   const outsideMd = outside.length
-    ? ['', '### Folded size/position rows outside the crops', '', surfaceList, ...flat(changes(outside))]
+    ? textChange(ctx, [
+        '',
+        '### Folded size/position rows outside the crops',
+        '',
+        surfaceList,
+        ...flat(changes(outside)),
+      ])
     : [];
 
   // A changed run no crop region shows is still named, once, under the group.
   const unclaimed = spacing.filter((change) => !claimed.has(change));
   return {
-    md: [...rendered.flatMap((r) => r.md), ...outsideMd, ...spacingLines(unclaimed)],
+    md: [...rendered.flatMap((r) => r.md), ...outsideMd, ...textChange(ctx, spacingLines(unclaimed))],
     json: { ...json, regions, ...spacingJson(unclaimed), classification: sd.classification },
     findingCount,
   };
