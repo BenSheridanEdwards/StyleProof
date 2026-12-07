@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, rmTmp } from './helpers.mjs';
 
@@ -35,6 +35,11 @@ test('styleproof-affected: nested computed imports include modules and scoped de
         })),
       }),
     );
+    const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+    git('init', '-q');
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'base');
+    fs.appendFileSync(path.join(dir, 'components/nested/Card.module.css'), '.card { color: blue }');
     for (const [changed, recapture, reuse] of [
       ['components/nested/Card.tsx', ['dynamic', 'static'], []],
       ['components/nested/Card.module.css', ['dynamic', 'static'], []],
@@ -50,6 +55,8 @@ test('styleproof-affected: nested computed imports include modules and scoped de
           'dynamic=pages/Dynamic.tsx',
           '--surface',
           'static=pages/Static.tsx',
+          '--base',
+          'HEAD',
           '--changed',
           changed,
           '--json',

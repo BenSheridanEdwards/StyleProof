@@ -25,14 +25,18 @@ const ALL = ['dashboard', 'home', 'pricing'];
 const localCard = '.card { color: blue }';
 const commentedUrl = `background: url("a" /* user's logo */)`;
 const localGroups =
-  '@media (min-width: 800px) { @supports (display: grid) { @container (width > 20px) { @layer components { .card { color: red } } } } }';
+  '@media (min-width: 800px) { @supports (display: grid) { @container (width > 20px) { .card { color: red } } } }';
 
 for (const [name, base, head, recaptureCount, extension = 'css'] of [
   ['first nested selector', localCard, '.card { h1:not(&) { color: red } }', 2],
   ['root Less mixin', localCard, '.type() { h1 { color: red } } .type();', 2, 'less'],
   ['quotes in URL comments', localCard, `.card { ${commentedUrl} } h1 { color: red } .title { ${commentedUrl} }`, 2],
   ['removed global selector', localCard + ' h1 { color: red }', localCard, 2],
-  ['missing base module', null, localCard, 2],
+  ['added local module', null, localCard, 1],
+  ['regression guard: local edit', localCard, '.card { color: red }', 1],
+  ['regression guard: gained global selector', localCard, localCard + ' h1 { color: red }', 2],
+  ['base symlink', 'symlink', localCard, 2],
+  ['reordered layers', '@layer a { .card {} } @layer b { .card {} }', '@layer b { .card {} } @layer a { .card {} }', 2],
   ['local conditional groups', localCard, localGroups, 1],
 ]) {
   test(`CI capture plan for CSS Modules: ${name}`, () => {
@@ -60,8 +64,12 @@ for (const [name, base, head, recaptureCount, extension = 'css'] of [
           ],
         }),
       );
-      if (base !== null) write(file, base);
+      if (base === 'symlink') {
+        write('shared.css', 'h1 { color: red }');
+        fs.symlinkSync('shared.css', path.join(root, file));
+      } else if (base !== null) write(file, base);
       const baseSha = commit();
+      if (base === 'symlink') fs.unlinkSync(path.join(root, file));
       write(file, head);
       const headSha = commit();
       const { verdict } = tryComputeAffectedVerdict({

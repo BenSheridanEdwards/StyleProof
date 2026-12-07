@@ -1,3 +1,5 @@
+import { moduleIsLocal } from './css-module-scope.js';
+
 /**
  * Selective remap: given the files a change touched, which declared surfaces
  * could have rendered differently? An OPT-IN speed-up, never the default gate.
@@ -37,20 +39,9 @@ export type AffectedSurfacesInput = {
  *  listed are provably unaffected and may reuse their committed base map. */
 export type AffectedSurfaces = Set<string> | 'all';
 
-// Selectors/at-rules whose scope escapes the importing file. A global selector
-// counts after a rule boundary, a `;` statement, or a `/* */` or `//` comment,
-// and one followed straight by a comment (`body/* x */`) still counts.
-const GLOBAL_CSS =
-  /(^|[{},(;]|\*\/|\/\/[^\n]*\n)\s*(:root|html|body|\*)(?=\s|[,.#:[\]{}()>+~]|\/[*/])|@tailwind\b|@layer\s+base\b|@theme\b|@font-face\b/i;
 // CSS-in-JS global APIs. Soundness depends on this list being complete for the
 // libraries in use: an unlisted global API in a .tsx would be misread as scoped.
 const CSSJS_GLOBAL = /\b(createGlobalStyle|injectGlobal|globalStyle|globalCss|createGlobalTheme)\b/;
-// Sass selector interpolation, `:global(...)`, or cross-module composition can escape local scope.
-const MODULE_ESCAPES = /#\{|:global\b|\bcompose[sd]?\b[^;]*\bfrom\b/;
-// `@use`/`@forward`/`@import` pull another sheet into a CSS-module file; the JS
-// import graph cannot bound them, so any occurrence fails closed.
-const SASS_LOAD = /@(?:use|forward|import)\b/;
-
 const isConfig = (f: string) =>
   /(?:^|\/)(?:tailwind|postcss|theme|tokens?|panda|uno)\.config\.[cm]?[jt]s$/.test(f) ||
   /(?:^|\/)theme\.[cm]?[jt]s$/.test(f);
@@ -71,49 +62,11 @@ const isWrapper = (f: string) => WRAPPERS.some((wrapper) => wrapper.test(f));
 // A single-file component's `<style>` can be global (unscoped Vue, Svelte `:global`, Astro `is:global`).
 const isSfc = (f: string) => /\.(vue|svelte|astro)$/.test(f);
 
-// Quoted URLs can have comments after the string. An ambiguous URL opening
-// stays visible so it cannot conceal a subsequent rule during tokenization.
-const STYLE_MODULE_TOKENS =
-  /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\r\n\f])*"|'(?:\\[\s\S]|[^'\\\r\n\f])*'|\burl\(\s*(?:(?:"(?:\\[\s\S]|[^"\\\r\n\f])*"|'(?:\\[\s\S]|[^'\\\r\n\f])*')(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/)*|(?:\\[\s\S]|\/(?!\*)|[^()\s"'\\/])*\s*)\)|\/\/[^\r\n]*/gi;
-const STYLE_GROUP = /^@(?:media|supports|container|layer)(?=\s|\(|$)/i;
-
-function unboundedStyleHeader(header: string, delimiter: string): boolean {
-  if (header.includes('@')) {
-    return delimiter !== '{' || !STYLE_GROUP.test(header) || header.indexOf('@', 1) !== -1;
-  }
-  return delimiter === '{' && header.split(',').some((selector) => !/^[.#][\w-]/.test(selector.trim()));
-}
-
-// A CSS Module escapes its hashed scope via `:global`, cross-module `composes … from`,
-// genuinely global selectors, or any Sass/CSS load.
-function moduleEscapes(src: string, file: string): boolean {
-  // Indented syntax has no brace-delimited headers to prove local scope.
-  if (/\.(?:sass|styl)$/.test(file)) return true;
-  if ([MODULE_ESCAPES, GLOBAL_CSS, SASS_LOAD].some((pattern) => pattern.test(src))) return true;
-  let uncertain = false;
-  const uncommented = src.replace(STYLE_MODULE_TOKENS, (token, offset: number) => {
-    if (token.startsWith('//')) {
-      const before = src.slice(src.lastIndexOf('\n', offset - 1) + 1, offset).trim();
-      // CSS has no line comments. For preprocessors, accept only clear comment boundaries.
-      if (file.endsWith('.css') || (before && !/[;{}]$/.test(before))) uncertain = true;
-    }
-    return ' ';
-  });
-  // Escaped syntax and unparsed directives cannot prove the import-only bound.
-  if (uncertain || /["'\\]|\/\*|\burl\(/i.test(uncommented)) return true;
-  // Consume only the ending delimiter so the next header starts immediately
-  // after it, including the first rule inside any style or group block.
-  for (const [, header, delimiter] of uncommented.matchAll(/([^{};]*)([{};]|$)/g)) {
-    if (unboundedStyleHeader(header.trim(), delimiter)) return true;
-  }
-  return false;
-}
-
 /** Per file kind: does this source's style scope stay bounded to its importers? No test → never. */
 const SCOPED_WHEN: [matches: (file: string) => boolean, scoped?: (src: string, file: string) => boolean][] = [
   [isConfig], // design-system config cascades to every surface
   [isCode, (src) => !CSSJS_GLOBAL.test(src)], // .tsx: global CSS-in-JS or colocated scope
-  [isCssModule, (src, file) => !moduleEscapes(src, file)],
+  [isCssModule, moduleIsLocal],
   [isStyleSheet], // vanilla stylesheet: global class namespace
 ];
 

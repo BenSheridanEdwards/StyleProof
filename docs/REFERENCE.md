@@ -1727,7 +1727,9 @@ selective remap: OFF → re-capture all 3 surface(s) — src/tokens.css is a glo
   ↻ pricing (re-capture)
 ```
 
-The whole recipe is packaged as the **`styleproof-affected`** CLI — it maps a dependency-cruiser JSON into edges, derives the changed files from git (or takes them explicitly), calls `affectedSurfaces`, and prints `explainAffectedSurfaces`. Declare the key → entry-module map, graph path, and base ref once in the `affected` block of `styleproof.config.json` and the command runs bare; exit `0` is a scoped verdict, exit `3` means unbounded (re-capture everything):
+The whole recipe is packaged as the **`styleproof-affected`** CLI — it maps a dependency-cruiser JSON into edges, derives the changed files from git (or takes them explicitly), calls `affectedSurfaces`, and prints `explainAffectedSurfaces`. Declare the key → entry-module map, graph path, and base ref once in the `affected` block of `styleproof.config.json` and the command runs bare; exit `0` is a scoped verdict, exit `3` means unbounded (re-capture everything).
+
+With `--base`, changed CSS Modules must be provably local in the working tree and at the merge base of the supplied ref with `HEAD`. With only `--changed`, changed CSS Modules yield an unbounded verdict because there is no base revision to check.
 
 ```sh
 # A CI step before capture (opt-in; the default gate captures every surface)

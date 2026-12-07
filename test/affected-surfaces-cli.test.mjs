@@ -38,7 +38,7 @@ function withSurfacesFile(fn) {
   }
 }
 
-test('styleproof-affected: a scoped change exits 0 and names re-capture vs reuse', () => {
+test('styleproof-affected: a module without a base exits 3', () => {
   withSurfacesFile((surfaces) => {
     const res = run([
       '--graph',
@@ -49,13 +49,12 @@ test('styleproof-affected: a scoped change exits 0 and names re-capture vs reuse
       'src/components/Chart.module.css',
       '--json',
     ]);
-    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.status, 3, res.stderr);
     const verdict = JSON.parse(res.stdout);
-    assert.equal(verdict.verdict, 'scoped');
-    assert.deepEqual(verdict.recapture, ['dashboard']);
-    assert.deepEqual(verdict.reuse, ['home', 'pricing']);
-    assert.match(res.stderr, /↻ dashboard \(re-capture/);
-    assert.match(res.stderr, /✓ home \(reuse base map/);
+    assert.equal(verdict.verdict, 'all');
+    assert.deepEqual(verdict.recapture, ['dashboard', 'home', 'pricing']);
+    assert.deepEqual(verdict.reuse, []);
+    assert.match(verdict.reason, /no base/);
   });
 });
 
@@ -262,6 +261,36 @@ test('styleproof-affected: --base derives the changed files from git (merge-base
     const verdict = JSON.parse(res.stdout);
     assert.deepEqual(verdict.changed, ['src/components/Chart.module.css']);
     assert.deepEqual(verdict.recapture, ['dashboard']);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
+test('styleproof-affected: --base re-captures non-importers when a global rule is removed', () => {
+  const repo = mkTmp('styleproof-affected-git-');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    const module = path.join(repo, 'src/components/Chart.module.css');
+    fs.appendFileSync(module, 'h1 { color: red }');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    fs.writeFileSync(module, '.chart{margin:1px}');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'restyle chart');
+
+    const res = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      repo,
+    );
+    assert.equal(res.status, 3, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, ['src/components/Chart.module.css']);
+    assert.deepEqual(verdict.recapture, ['dashboard', 'home', 'pricing']);
   } finally {
     rmTmp(repo);
   }

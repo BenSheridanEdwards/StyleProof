@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { projectConfigOrExit } from '../dist/cli-errors.js';
 import { loadStyleProofConfigWithLocation, resolveStyleProofConfigPath } from '../dist/config.js';
 import { affectedSurfaces, classifyStyleChange, explainAffectedSurfaces } from '../dist/affected-surfaces.js';
+import { checkModuleRevisions, moduleMergeBase } from '../dist/css-module-revisions.js';
 import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs';
 
 const NAME = 'styleproof-affected';
@@ -93,7 +94,10 @@ const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
 if (changedFiles.length === 0) {
-  const diff = spawnSync('git', ['diff', '--name-only', `${baseRef}...HEAD`], { cwd: root, encoding: 'utf8' });
+  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', `${baseRef}...HEAD`], {
+    cwd: root,
+    encoding: 'utf8',
+  });
   if (diff.status !== 0) usageError(`git diff --name-only ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
   changedFiles = diff.stdout.split(/\r?\n/).filter(Boolean);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
@@ -108,14 +112,19 @@ if (changedFiles.length === 0) {
       }
     };
     const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
-    if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
+    if (prefix) changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
   }
 }
 
-const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
-const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-const culprit = result === 'all' ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all') : undefined;
-const reason = culprit && `${culprit} could not be proven local (global/config/unreadable)`;
+const base = baseRef ? moduleMergeBase(root, baseRef) : undefined;
+const modules = checkModuleRevisions(changedFiles, root, base);
+const readFile = (p) => modules.sources.get(p) ?? fs.readFileSync(path.resolve(root, p), 'utf8');
+const result = modules.reason ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+const culprit =
+  result === 'all' && !modules.reason
+    ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all')
+    : undefined;
+const reason = modules.reason ?? (culprit && `${culprit} could not be proven local (global/config/unreadable)`);
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {
   console.error(explanation);

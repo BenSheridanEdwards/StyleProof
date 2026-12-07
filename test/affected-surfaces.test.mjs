@@ -694,10 +694,10 @@ test('CSS Module selector starts fail closed except local classes and ids', () =
   assert.equal(classifyStyleChange('Card.module.css', read('.card, #title { color: red }')), 'scope');
 });
 
-for (const [name, value] of [
+for (const [name, value, localVerdict = 'scope'] of [
   ['quoted HTTPS URL', 'url("https://assets.example.test/a.png")'],
-  ['unquoted HTTPS URL', 'url(https://assets.example.test/a.png)'],
-  ['protocol-relative URL', 'url(//assets.example.test/a.png)'],
+  ['unquoted HTTPS URL', 'url(https://assets.example.test/a.png)', 'all'],
+  ['protocol-relative URL', 'url(//assets.example.test/a.png)', 'all'],
   ['URL containing comment markers', 'url("https://assets.example.test/a/*marker*/b.png")'],
 ]) {
   test('CSS Module URL preserves a later global selector: ' + name, () => {
@@ -713,7 +713,7 @@ for (const [name, value] of [
       }),
       'all',
     );
-    assert.equal(classifyStyleChange('Card.module.css', read('.card { background: ' + value + '; }')), 'scope');
+    assert.equal(classifyStyleChange('Card.module.css', read('.card { background: ' + value + '; }')), localVerdict);
   });
 }
 test('CSS Module strings cannot hide a later global selector or invent a rule header', () => {
@@ -754,3 +754,15 @@ test('malformed quoted CSS cannot conceal global rules after newline recovery', 
     'all',
   );
 });
+
+for (const [extension, css, verdict, name] of [
+  ['scss', '.card { color: red }\n// note\fh1 { color: red }', 'all', 'form feed ends a Sass comment'],
+  ['less', '.card { color: ~"red } h1 { color: blue"; }', 'all', 'Less raw CSS'],
+  ['scss', '.card { &:hover { color: red } }', 'scope', 'Sass nesting'],
+  ['css', '.card { &:hover { color: red } }', 'scope', 'native nesting'],
+  ['css', '.card:is(:hover, :focus) { color: red }', 'scope', 'functional selector commas'],
+  ['css', '@media (min-width: 40rem) { .card { padding: 0 } }', 'scope', 'regression guard: media group'],
+  ['css', '.card { background: url("a.png"); content: "}" }', 'scope', 'regression guard: declaration literals'],
+]) {
+  test(name, () => assert.equal(classifyStyleChange('Card.module.' + extension, read(css)), verdict));
+}
