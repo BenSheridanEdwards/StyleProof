@@ -108,7 +108,9 @@ breaks. Ordered by what a user meets first.
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - Gap 4 (group identical changes across pages): pull request
-  [#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509), branch `fix/report-group-across-pages`.
+  [#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509), branch `fix/report-group-across-pages`. It merges
+  only sections over the same elements; the same change on different elements on two pages is
+  [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (`blocks-10.0.0`).
 - Merge order for the report pull requests that touch the same renderer code: gap 4
   ([#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509)), then #1423; each rebased on the
   one before and reviewed again at the rebased head.
