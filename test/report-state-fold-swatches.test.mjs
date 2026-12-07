@@ -153,7 +153,13 @@ for (const [name, options] of [
     if (options.singleTable) {
       assert.match(md, /Show the CSS/);
       assert.doesNotMatch(md, /Show all \d+ property changes/);
-      const legacy = generateReport({ beforeDir, afterDir, outDir: path.join(root, 'legacy'), foldDetailsAt: 0 });
+      const legacy = generateReport({
+        beforeDir,
+        afterDir,
+        outDir: path.join(root, 'legacy'),
+        layout: 'legacy',
+        foldDetailsAt: 0,
+      });
       assert.match(fs.readFileSync(legacy.reportMdPath, 'utf8'), /Show all \d+ property changes/);
       return;
     }
