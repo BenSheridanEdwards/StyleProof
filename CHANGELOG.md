@@ -297,8 +297,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    `cropOmitted: 'max-crops'`; `visualEvidence: 'not-rendered'` now means only that
    the element is not visible in the capture. Read highlight boxes from `where[]`
    (`{ image, side, boxes }`, `boxes` as `[x, y, width, height]` in page pixels).
-   Expect one region per change section (elements that share a label and the same
-   change), not one per overlapping crop area, so counts can differ. For a forced
+   Expect one region per change section on each surface (elements that share a
+   label and the same change), not one per overlapping crop area, so counts can
+   differ. A section the rendered report shows once for several pages keeps one
+   region per page in report.json. For a forced
    state that restyles another element, `paths` names the restyled element; the
    driver is named in report.md. `zoomBelow` and `foldDetailsAt` are accepted and
    ignored under the default layout. Tools that parse report.md should read

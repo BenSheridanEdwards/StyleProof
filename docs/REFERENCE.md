@@ -2183,7 +2183,7 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 | `--image-base-url <url>`   | relative            | Prefix for image URLs in `report.md`.                                                                                                        |
 | `--pad <px>`               | `12`                | Padding around changed rects when cropping.                                                                                                  |
 | `--layout <layout>`        | `visual-first`      | Report layout, either `visual-first` or `legacy`.                                                                                            |
-| `--max-crops <n>`          | `8`                 | Legacy layout only. Max crop regions per surface before collapsing.                                                                          |
+| `--max-crops <n>`          | `8`                 | Max crop regions per surface. Legacy collapses the rest; visual-first keeps their sections and marks their crops `cropOmitted: 'max-crops'`. |
 | `--max-crop-files <n>`     | `60`                | Whole-report crop file ceiling; non-negative safe integer, `0` disables crops. Budget omissions are named; findings stay listed and counted. |
 | `--max-crop-bytes <bytes>` | `5000000`           | Hard whole-report crop byte ceiling; non-negative safe integer, `0` disables crops.                                                          |
 | `--fold-details-at <n>`    | `0`                 | Legacy layout only. Row count at which a crop's property tables fold under a `<details>` toggle; `0` always folds, `Infinity` never folds.   |
