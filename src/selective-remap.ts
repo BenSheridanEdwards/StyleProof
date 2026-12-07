@@ -377,10 +377,14 @@ export function tryComputeAffectedVerdict(options: {
           return path.resolve(p);
         }
       };
-      const prefix = path.relative(real(toplevel.stdout.trim()), real(options.root)).split(path.sep).join('/');
+      const prefix = path
+        .relative(real(toplevel.stdout.replace(/\r?\n$/, '')), real(options.root))
+        .split(path.sep)
+        .join('/');
       // Rebase every repository path onto the root: an outside file becomes `../shared/x`,
       // so it can never be read as the root's own `shared/x`.
-      if (prefix && !prefix.startsWith('..')) changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
+      if (prefix && prefix !== '..' && !prefix.startsWith('../'))
+        changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
     }
   } catch {
     // keep repo-root-relative paths

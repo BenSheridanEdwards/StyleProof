@@ -13,7 +13,7 @@ import {
   describeUnboundedStyleChange,
   explainAffectedSurfaces,
 } from '../dist/affected-surfaces.js';
-import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs';
+import { defineCli, exitWhenDrained, fail, readJson } from './cli.mjs';
 
 const NAME = 'styleproof-affected';
 const cli = defineCli({
@@ -110,7 +110,9 @@ if (changedFiles.length === 0) {
   changedFiles = changedPathsFromNameStatus(diff.stdout);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked).
-  const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
+  // Strip only git's line ending: a directory name may end in a space.
+  const toplevelRun = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
+  const toplevel = toplevelRun.status === 0 ? toplevelRun.stdout.replace(/\r?\n$/, '') : undefined;
   if (toplevel) {
     const realpath = (p) => {
       try {
@@ -122,7 +124,8 @@ if (changedFiles.length === 0) {
     const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
     // Rebase every repository path onto --root: an outside file becomes `../shared/x`, so it can
     // never be read as the root's own `shared/x`.
-    if (prefix && !prefix.startsWith('..')) changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
+    if (prefix && prefix !== '..' && !prefix.startsWith('../'))
+      changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
   }
 }
 
