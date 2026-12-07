@@ -160,7 +160,7 @@ function isBehindActiveModal(map: StyleMap, changedPath: string): boolean {
   return (map.overlays ?? []).some((o) => o.ariaModal === 'true' && !isSameOrDescendant(changedPath, o.path));
 }
 
-const isExposed = (map: StyleMap, p: string, bottom: number): boolean =>
+export const isExposed = (map: StyleMap, p: string, bottom: number): boolean =>
   isPaintedEntry(map, map.elements[p], bottom) && !isBehindActiveModal(map, p);
 
 /** Each side's full-page screenshot bounds its canvas below; without one the canvas is unbounded. */
@@ -177,6 +177,11 @@ export function hasExposedChangedEntry(
 
 export const hasActiveModal = (...maps: StyleMap[]): boolean =>
   maps.some((m) => (m.overlays ?? []).some((o) => o.ariaModal === 'true'));
+
+/** A state capture may have a map alongside its screenshot. */
+export function stateLocationMap(ctx: RenderCtx, dir: string, surface: string): StyleMap | undefined {
+  if (['.json.gz', '.json'].some((ext) => fs.existsSync(path.join(dir, surface + ext)))) return ctx.load(dir, surface);
+}
 
 /** Minimal RenderCtx for structure-elevation collectors (maps only; no crops). */
 export function structureGateRenderCtx(beforeDir: string, afterDir: string): RenderCtx {
