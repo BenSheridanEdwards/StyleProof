@@ -473,6 +473,19 @@ function changedPixels(box: Box, before: PNG, after: PNG): boolean {
 }
 
 /** The part of a box both screenshots show. */
+/** Whether the member's pixels at its base location differ from those at its head location. */
+function changedBetween(left: Box, right: Box, before: PNG, after: PNG): boolean {
+  const [x0, y0, x1, y1] = [left.x, left.y, right.x, right.y].map(Math.floor);
+  const [w, h] = [Math.ceil(left.w), Math.ceil(left.h)];
+  if (w !== Math.ceil(right.w) || h !== Math.ceil(right.h)) return true;
+  for (let row = 0; row < h; row++) {
+    const a = ((y0 + row) * before.width + x0) * 4;
+    const b = ((y1 + row) * after.width + x1) * 4;
+    if (!before.data.subarray(a, a + w * 4).equals(after.data.subarray(b, b + w * 4))) return true;
+  }
+  return false;
+}
+
 function onCanvas(box: Box, before: PNG, after: PNG): Box | null {
   const x = Math.max(0, box.x);
   const y = Math.max(0, box.y);
@@ -525,10 +538,11 @@ function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefi
   const [left, right] = boxes;
   if (!right) return;
   const sideBoxes: [Box, Box] = [pad(left, ctx.padBy), pad(right, ctx.padBy)];
+  // Each side is cut at its own location, so compare the member's pixels at those two locations.
   if (
     cropContains(ctx, left, sideBoxes[0], before, before) &&
     cropContains(ctx, right, sideBoxes[1], after, after) &&
-    changed()
+    changedBetween(left, right, before, after)
   )
     return { box, sideBoxes };
 }
@@ -552,7 +566,14 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   // Only the part of the group the screenshots show has to fit main's frame.
   const shown = group && onCanvas(group, before, after);
   if (shown && input.box && framedAsMain(ctx, shown, input.box, pngs)) return;
-  for (const path of [...section.paths].sort(byPosition(maps, section.paths))) {
+  // Order by where each member shows: its head location, or its base location when hidden on head.
+  const shownAt = (path: string) => [rect(1, path), rect(0, path)].map((r) => r && rectToBox(r)).find(visible);
+  const position = (path: string) => shownAt(path) ?? { x: Infinity, y: Infinity };
+  const byShown = (l: string, r: string) =>
+    position(l).y - position(r).y ||
+    position(l).x - position(r).x ||
+    section.paths.indexOf(l) - section.paths.indexOf(r);
+  for (const path of [...section.paths].sort(byShown)) {
     // A member hidden on both sides cannot be the one the pair shows, whatever paints over it.
     if (!isExposed(maps[0], path, before.height) && !isExposed(maps[1], path, after.height)) continue;
     const frame = memberFrame(ctx, [rect(0, path), rect(1, path)], pngs);

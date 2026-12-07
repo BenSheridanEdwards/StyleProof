@@ -95,7 +95,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     });
   const screenshot = (red, boxes, forced = false) => {
     const [width, height] =
-      forced && variant === 'hover-unequal'
+      forced && ['hover-unequal', 'hover-moved'].includes(variant)
         ? red === 30
           ? [320, 1500]
           : [1200, 500]
@@ -154,7 +154,9 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         path.join(dir, 'shop@320.hover.png'),
         screenshot(
           red,
-          ['hover-fit', 'hover-unequal'].includes(variant) ? boxes : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
+          ['hover-fit', 'hover-unequal', 'hover-moved'].includes(variant)
+            ? boxes
+            : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
           true,
         ),
       );
@@ -245,6 +247,38 @@ test('cards hidden on head show the first base card and mark both in Where', (t)
     { variant: 'removed' },
   );
   assert.deepEqual({ pixels: report.counts, where: report.boxes }, { pixels: [4000, 0], where: boxes });
+});
+
+test('a group hidden on head is ordered by where its members were on base', (t) => {
+  const boxes = [
+    [24, 3100, 100, 30],
+    [24, 850, 100, 40],
+  ];
+  const report = groupedReport(
+    t,
+    boxes,
+    boxes.map(() => [0, 0, 0, 0]),
+    { variant: 'removed' },
+  );
+  // The card at y=850 is the first one shown, though it is second in the document.
+  assert.deepEqual([report.counts[0], report.secondCounts[0]], [0, 4000]);
+});
+
+test('a hover member that moves outside the area both screenshots share is compared where it is', (t) => {
+  // Base hover screenshot 320x1500, head 1200x500: the first card moves from (24, 850) to (600, 80).
+  const report = groupedReport(
+    t,
+    [
+      [24, 850, 100, 40],
+      [24, 300, 80, 30],
+    ],
+    [
+      [600, 80, 100, 40],
+      [24, 300, 80, 30],
+    ],
+    { variant: 'hover-moved' },
+  );
+  assert.deepEqual(report.counts, [4000, 4000]);
 });
 
 for (const [variant, x] of [
