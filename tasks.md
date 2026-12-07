@@ -112,7 +112,7 @@ breaks. Ordered by what a user meets first.
   Turning `captureReach` on in setup follows once it merges.
 - Review fixes for [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430) (CSS Module
   global selectors; through the CLI and CI, any changed `.module.*` stylesheet now re-captures every surface;
-  #1463 is the library exception) and
+  #1463 tracks one library edge case it leaves: an Array subclass whose iterator shares one cursor) and
   [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
   `fix/report-one-css-fold` (local, not yet pushed), built on #1440 and #1442. Gap 4 follows on top of it.
