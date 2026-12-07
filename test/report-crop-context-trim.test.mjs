@@ -16,41 +16,52 @@ const divider = (index, parent = 'body') => `${parent} > hr:nth-child(${index + 
  * A two-divider page: each divider is 4px tall and changes colour; `firsts` puts the first divider
  * on each side, the second stays at y=1696. `card` wraps the second divider in an enclosing box,
  * which widens the crop's context frame below it. `overlay` lays another changed element over both.
+ * `heights` sets each side's screenshot height. With `hover`, the dividers are hidden at rest and
+ * change colour only on hover, where the hover capture's map and screenshot show them.
  */
-function dividerReport(t, firsts, { card, second = 1696, overlay = false } = {}) {
+function dividerReport(t, firsts, { card, second = 1696, overlay = false, heights = [HEIGHT, HEIGHT], hover } = {}) {
   const sides = firsts.map((first, side) => {
     const red = side ? 150 : 30;
     const rects = [first, second].map((y) => [0, y, WIDTH, 4]);
     const parent = card ? 'body > section:nth-child(2)' : 'body';
-    const map = makeMap({
-      elements: {
-        ...(card ? { [parent]: { tag: 'section', rect: card } } : {}),
-        // A separately changed, unpainted strip over the right edge of both dividers.
-        ...(overlay
-          ? {
-              'body > aside:nth-child(9)': {
-                tag: 'aside',
-                rect: [300, 90, 20, 1620],
-                style: { 'background-color': `rgba(0, 0, ${red}, 0)` },
-              },
-            }
-          : {}),
-        [divider(0)]: { tag: 'hr', rect: rects[0], style: { 'border-top-color': `rgb(${red}, 0, 0)` } },
-        [divider(card ? 0 : 1, parent)]: {
-          tag: 'hr',
-          rect: rects[1],
-          style: { 'border-top-color': `rgb(${red}, 0, 0)` },
+    const paths = [divider(0), divider(card ? 0 : 1, parent)];
+    const colour = { 'border-top-color': `rgb(${hover ? 0 : red}, 0, 0)` };
+    const map = (shown) =>
+      makeMap({
+        states: hover
+          ? Object.fromEntries(paths.map((p) => [p, { hover: { [p]: { 'border-top-color': `rgb(${red}, 0, 0)` } } }]))
+          : {},
+        elements: {
+          ...(card ? { [parent]: { tag: 'section', rect: card } } : {}),
+          // A separately changed, unpainted strip over the right edge of both dividers.
+          ...(overlay
+            ? {
+                'body > aside:nth-child(9)': {
+                  tag: 'aside',
+                  rect: [300, 90, 20, 1620],
+                  style: { 'background-color': `rgba(0, 0, ${red}, 0)` },
+                },
+              }
+            : {}),
+          ...Object.fromEntries(
+            paths.map((p, index) => [
+              p,
+              { tag: 'hr', rect: rects[index], style: { ...colour, visibility: shown ? 'visible' : 'hidden' } },
+            ]),
+          ),
         },
-      },
-    });
-    const png = PNG.sync.read(solidPng(WIDTH, HEIGHT));
-    // Each divider carries its index in the green channel, so a crop's pixels say which one it shows.
-    for (const [index, [, y]] of rects.entries()) {
-      for (let row = y; row < y + 4; row++) {
-        for (let x = 0; x < WIDTH; x++) png.data.set([red, index, 0, 255], (row * WIDTH + x) * 4);
+      });
+    const screenshot = (painted) => {
+      const png = PNG.sync.read(solidPng(WIDTH, heights[side]));
+      // Each divider carries its index in the green channel, so a crop's pixels say which one it shows.
+      for (const [index, [, y]] of rects.entries()) {
+        for (let row = y; row < y + 4 && painted; row++) {
+          for (let x = 0; x < WIDTH; x++) png.data.set([red, index, 0, 255], (row * WIDTH + x) * 4);
+        }
       }
-    }
-    return { map, png, red };
+      return png;
+    };
+    return { map: map(!hover), png: screenshot(!hover), hoverMap: map(true), hoverPng: screenshot(true), red };
   });
   const fixture = memoryReportFixture(
     t,
@@ -58,16 +69,27 @@ function dividerReport(t, firsts, { card, second = 1696, overlay = false } = {})
     sides.map((s) => s.map),
     sides.map((s) => PNG.sync.write(s.png)),
   );
+  if (hover) {
+    for (const [dir, s] of [
+      [fixture.beforeDir, sides[0]],
+      [fixture.afterDir, sides[1]],
+    ]) {
+      fs.writeFileSync(path.join(dir, 'page@320.hover.json'), JSON.stringify(s.hoverMap));
+      fs.writeFileSync(path.join(dir, 'page@320.hover.png'), PNG.sync.write(s.hoverPng));
+    }
+  }
   const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
   const group = regions.find((region) => region.paths.length === 2);
   const crop = (side) => PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
   const dividerPixels = (side, red, index) => {
+    // A pair with no image shows no divider.
+    if (!group.images[side]) return 0;
     const { data } = crop(side);
     return data.filter((value, at) => at % 4 === 0 && value === red && data[at + 1] === index).length;
   };
   return {
-    sides,
+    sides: sides.map((s) => (hover ? { ...s, png: s.hoverPng } : s)),
     crop,
     size: group.size,
     markdown: fs.readFileSync(result.reportMdPath, 'utf8'),
@@ -120,6 +142,25 @@ test('a group that fits with its context keeps main crop, pixel for pixel', (t) 
     const rows = source.data.subarray(38 * WIDTH * 4, (38 + 444) * WIDTH * 4);
     assert.ok(crop.data.equals(rows), `${side} crop is rows 38 to 482 of its screenshot`);
   }
+  assert.deepEqual(report.pixels, [
+    [wholeDivider, wholeDivider],
+    [wholeDivider, wholeDivider],
+  ]);
+});
+
+test('dividers shown only on hover keep their crops when the group is moved to fit', (t) => {
+  // Hidden at rest and visible on hover: the crop is found with the hover maps, so the pair is checked against them.
+  const report = dividerReport(t, [100, 112], { hover: true });
+  assert.deepEqual(report.pixels, [
+    [wholeDivider, wholeDivider],
+    [wholeDivider, wholeDivider],
+  ]);
+});
+
+test('a context box past the end of the shorter screenshot still moves to hold both dividers', (t) => {
+  // Before is 1,710px tall and the wrapper ends at y=1,721, so the context box runs past Before's end;
+  // a 320 × 1,600 crop at y=100 fits both screenshots and holds both dividers.
+  const report = dividerReport(t, [100, 112], { card: [0, 1600, WIDTH, 121], heights: [1710, HEIGHT] });
   assert.deepEqual(report.pixels, [
     [wholeDivider, wholeDivider],
     [wholeDivider, wholeDivider],

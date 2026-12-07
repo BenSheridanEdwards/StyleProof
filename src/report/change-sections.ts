@@ -634,8 +634,8 @@ function framedAsMain(ctx: RenderCtx, target: Box, box: Box, [before, after]: [P
  * sides), when the moved crop as each side actually cuts it holds them all (#1455).
  */
 function slidToFit(ctx: RenderCtx, target: Box, box: Box, pngs: [PNG, PNG]): Box | undefined {
-  const { aligned, inCommon, w, h } = cropWindow(ctx, box, pngs[0], pngs[1]);
-  if (!inCommon) return;
+  // The context box may run past the shorter screenshot; the moved crop is checked against both canvases.
+  const { aligned, w, h } = cropWindow(ctx, box, pngs[0], pngs[1]);
   const slide = (at: number, start: number, end: number, size: number) =>
     Math.max(Math.ceil(end) - size, Math.min(at, Math.floor(start)));
   const slid = {
@@ -647,10 +647,21 @@ function slidToFit(ctx: RenderCtx, target: Box, box: Box, pngs: [PNG, PNG]): Box
   return framedAsMain(ctx, target, slid, pngs) ? slid : undefined;
 }
 
-/** A group that fits one crop: main's crop when it holds every member (`true`), else that crop moved to hold them. */
-function groupFit(ctx: RenderCtx, shown: Box | null | undefined, box: Box | null | undefined, pngs: [PNG, PNG]) {
+/**
+ * A group that fits one crop: main's crop when it holds every member (`true`), else that crop moved
+ * to hold them, kept only when `exposed` says a member shows in the maps the crop was found with.
+ */
+function groupFit(
+  ctx: RenderCtx,
+  shown: Box | null | undefined,
+  box: Box | null | undefined,
+  pngs: [PNG, PNG],
+  exposed: () => boolean,
+) {
   if (!shown || !box) return;
-  return framedAsMain(ctx, shown, box, pngs) || slidToFit(ctx, shown, box, pngs);
+  if (framedAsMain(ctx, shown, box, pngs)) return true;
+  const slid = slidToFit(ctx, shown, box, pngs);
+  return slid && exposed() ? slid : undefined;
 }
 
 function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], pngs: [PNG, PNG]) {
@@ -711,7 +722,10 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   // Only the part of the group the screenshots show has to fit main's frame.
   const shown = group && onCanvas(group, before, after);
   // When main's crop cuts a member on a side, it moves to hold every member if the group fits in it.
-  const fit = groupFit(ctx, shown, input.box, pngs);
+  // Exposure is checked in the maps the crop is found with: a state's members may be hidden at rest.
+  const fit = groupFit(ctx, shown, input.box, pngs, () =>
+    hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs),
+  );
   if (fit === true) return;
   if (fit) return { box: fit, whole: true };
   // Prefer the member shown highest: its head location, or its base location when hidden on head.
@@ -779,7 +793,7 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
   const cropBox = frame?.box ?? box;
   // A crop that holds the whole group is main's frame, moved: it says what main says.
   const member = frame && !('whole' in frame) ? frame : undefined;
-  if (!cropBox || (!member && !hasExposedChangedEntry(input.maps[0], input.maps[1], section.paths, pngs))) {
+  if (!cropBox || (!frame && !hasExposedChangedEntry(input.maps[0], input.maps[1], section.paths, pngs))) {
     // Both screenshots exist, so no changed element shows in them: a crop would mislead.
     const evidence: CropEvidence = { visualEvidence: 'not-rendered', reason: MISLEADING_CROP_REASON };
     return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages, evidence };
