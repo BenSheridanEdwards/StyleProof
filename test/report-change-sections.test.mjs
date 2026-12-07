@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sectionTitle } from '../dist/report/section-title.js';
@@ -86,6 +87,78 @@ for (const screenshots of [false, true]) {
     }
   });
 }
+
+test('visual-first sections show one CSS toggle with each change once', () => {
+  const links = [1, 2, 3].map((i) => `a:nth-child(${i})`);
+  const colors = (color) => ({ color, 'caret-color': color, 'outline-color': color });
+  const map = (changed) =>
+    makeMap({
+      elements: {
+        ...Object.fromEntries(
+          links.map((p, i) => [
+            p,
+            {
+              tag: 'a',
+              cls: 'card-link',
+              text: 'Details',
+              rect: [20 + i * 100, 20, 80, 24],
+              style: {
+                ...colors(changed ? '#800080' : '#0000ff'),
+                'border-top-color': changed ? '#008000' : '#0000ff',
+                'border-top-style': 'solid',
+                'border-top-width': '1px',
+              },
+            },
+          ]),
+        ),
+        ...Object.fromEntries(
+          [4, 5].map((i) => [
+            `button:nth-child(${i})`,
+            {
+              tag: 'button',
+              cls: 'btn',
+              text: 'Select',
+              rect: [20 + (i - 4) * 100, 80, 80, 24],
+              style: { padding: changed ? '16px' : '8px', 'background-color': changed ? '#800080' : '#0000ff' },
+            },
+          ]),
+        ),
+      },
+      states: changed ? Object.fromEntries(links.map((p) => [p, { hover: { [p]: colors('#ff0000') } }])) : {},
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map(false),
+    after: map(true),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    const read = (layout) => fs.readFileSync(report({ ...fixture, layout }).reportMdPath, 'utf8');
+    const legacy = createHash('sha256').update(read('legacy')).digest('hex');
+    assert.equal(legacy, '7d780b6301cc3cd414151ac22b9ebb840a5c1f20d3783d88f1db15c4d9269482');
+    const md = read('visual-first');
+    const fold = (title) => {
+      const section = md.split('\n### ').find((part) => part.startsWith(`${title}\n`)) ?? '';
+      const toggles = section.match(/<summary>Show the CSS<\/summary>/g) ?? [];
+      assert.equal(toggles.length, 1, title);
+      assert.doesNotMatch(section, /property changes<\/summary>/);
+      return section.split(toggles[0])[1].split('</details>')[0];
+    };
+    const [rest, hover] = fold('Details links').split('**While hovered**');
+    for (const table of [rest, hover]) {
+      assert.equal((table.match(/^\| `color` \|/gm) ?? []).length, 1);
+      assert.equal((table.match(/^\| .+\(2 follow `color`\)/gm) ?? []).length, 1);
+    }
+    assert.match(rest, /^\| `border-top-color` \|/m);
+    const buttons = fold('Select buttons');
+    assert.equal((buttons.match(/^\| `padding`/gm) ?? []).length, 1);
+    assert.equal((buttons.match(/^\| `background-color`/gm) ?? []).length, 1);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
 
 test('visual-first sections describe the elements changed in each crop', async (t) => {
   const logo = 'body > a:nth-child(1)';
@@ -344,7 +417,7 @@ for (const layout of ['visual-first', 'legacy']) {
       try {
         const result = report({ ...fixture, layout, padBy: 0 });
         const md = fs.readFileSync(result.reportMdPath, 'utf8');
-        const colorRow = driven && layout === 'visual-first' ? /\| `:checked color` \|/g : /\| `color` \|/g;
+        const colorRow = /\| `color` \|/g;
         assert.equal((md.match(colorRow) ?? []).length, 1, md);
         if (driven) {
           assert.match(md, /:checked/);

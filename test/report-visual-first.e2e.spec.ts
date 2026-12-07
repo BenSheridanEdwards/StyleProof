@@ -114,7 +114,7 @@ test('a shop pull request reads as three visual changes with clean crops and a t
     await expect(
       titleCss
         .getByRole('row')
-        .filter({ hasText: /border-color.*follows color/ })
+        .filter({ hasText: /border-color.*(?:follows|\d+ follow) color/ })
         .first(),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Dark' }).click();

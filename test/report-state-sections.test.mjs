@@ -17,8 +17,8 @@ function ownerRows(section, selector) {
   for (const line of section.split('\n')) {
     const head = /^\*\*(?:[^*]+\*\* )?`([^`]+)`(?:\*\*)?(?: ×\d+)?$/.exec(line);
     if (head) inBlock = head[1] === selector;
-    const row = /^\| `:([\w-]+) ([\w-]+)` \|/.exec(line);
-    if (row && inBlock) out.push(`${row[1]} ${row[2]}`);
+    const row = /^\| `([\w-]+)` \|/.exec(line);
+    if (row && inBlock) out.push(row[1]);
   }
   return out;
 }
@@ -76,7 +76,7 @@ test('a state that restyles another element names that element and the control d
   // The row sits under the control that produced it, as the capture records (main's per-owner block).
   assert.deepEqual(
     ownerRows(offers, 'input.offers-check'),
-    ['checked color'],
+    ['color'],
     "the CSS row is the label colour under the checkbox's :checked",
   );
   // The Where map boxes the label that changed, never the checkbox that drives it.

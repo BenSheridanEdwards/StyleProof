@@ -260,15 +260,25 @@ function sentenceProblems(section, truth) {
   return out;
 }
 
-/** The fold's owner blocks: heading label, ×N and its `:state[ ::pseudo] prop` rows. */
+/** The fold's owner blocks under each state heading. */
 function blocksOf(fold) {
   const blocks = [];
+  let state;
+  let block;
   for (const line of fold) {
+    const heading = /^\*\*While (.+)\*\*$/.exec(line);
+    if (heading) {
+      state = STATE_BY_WORD[heading[1]];
+      block = undefined;
+    }
+    if (!state) continue;
     const head = /^\*\*(?:[^*]+\*\* )?`([^`]+)`(?:\*\*)?(?: ×(\d+))?$/.exec(line);
-    if (head) blocks.push({ label: head[1], count: Number(head[2] ?? 1), rows: [] });
-    const row = /^\| `:([\w-]+)(?: (::[\w-]+))? ([\w-]+)`/.exec(line);
-    if (row && blocks.length)
-      blocks[blocks.length - 1].rows.push({ state: row[1], pseudo: row[2] ?? '', prop: row[3], line });
+    if (head) {
+      block = { label: head[1], count: Number(head[2] ?? 1), rows: [] };
+      blocks.push(block);
+    }
+    const row = /^\| `(?:(::[\w-]+) )?([\w-]+)`/.exec(line);
+    if (row && block) block.rows.push({ state, pseudo: row[1] ?? '', prop: row[2], line });
   }
   return blocks;
 }
@@ -289,7 +299,9 @@ function foldProblems(section, truth) {
     if (new Set(lines).size !== lines.length)
       out.push(`identical CSS rows repeat in \`${block.label}\`: ${lines.join(' ')}`);
   }
-  const bodies = blocks.filter((b) => b.rows.length).map((b) => `${b.label}\n${b.rows.map((r) => r.line).join('\n')}`);
+  const bodies = blocks
+    .filter((b) => b.rows.length)
+    .map((b) => `${b.rows[0].state}\n${b.label}\n${b.rows.map((r) => r.line).join('\n')}`);
   if (new Set(bodies).size !== bodies.length) out.push(`identical owner blocks repeat instead of one ×N block`);
   for (const block of blocks.filter((b) => b.rows.length)) {
     const owners = new Map();

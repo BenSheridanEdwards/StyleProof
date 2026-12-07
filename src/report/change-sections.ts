@@ -149,32 +149,24 @@ export function stateSources(section: ChangeSection, keyOf: StatedKey = rawKey):
   );
 }
 
-function stateBlocks(findings: Finding[], summarize: PropertySummary): string[] {
+function stateTables(findings: StateFinding[], summarize: PropertySummary): string[] {
   const owners = new Map<string, Finding[]>();
-  for (const f of findings.filter(isStateFinding)) owners.set(f.path, [...(owners.get(f.path) ?? []), f]);
-  if (!owners.size) return [];
+  for (const f of findings) owners.set(f.path, [...(owners.get(f.path) ?? []), f]);
   const blocks = new Map<string, { head: string; body: string[]; count: number }>();
-  for (const rows of owners.values()) {
-    const head = `**${codeValue(prettyLabel(rows[0].path, rows[0].cls ?? ''))}**`;
-    const body = [
-      '| Property | Before | After |',
-      '| --- | --- | --- |',
-      ...propertyRows(rows, summarize).map((row) => `| ${row.join(' | ')} |`),
-    ];
-    const key = `${head}\n${body.join('\n')}`;
-    const seen = blocks.get(key);
-    if (seen) seen.count++;
+  for (const [owner, rows] of owners) {
+    const head = `**${codeValue(prettyLabel(owner, rows[0].cls ?? ''))}**`;
+    const body = propertyTable(propertyRows(rows, summarize, true));
+    const key = [head, ...body].join('\n');
+    const block = blocks.get(key);
+    if (block) block.count++;
     else blocks.set(key, { head, body, count: 1 });
   }
-  return [
+  return [...blocks.values()].flatMap(({ head, count, body }) => [
+    count === 1 ? head : `${head} ×${count}`,
     '',
-    '<details>',
-    '<summary>Show the CSS</summary>',
+    ...body,
     '',
-    ...[...blocks.values()].flatMap((b) => ['', `${b.head}${b.count > 1 ? ` ×${b.count}` : ''}`, '', ...b.body]),
-    '',
-    '</details>',
-  ];
+  ]);
 }
 
 /** What a clause looks like without its owner paths: elements group only when these match. */
@@ -320,64 +312,96 @@ function colorFirst<T extends PropChange>(rows: T[]): T[] {
 
 /**
  * The resting CSS table rows for one element's findings: rest, then pseudo-elements; followers last.
- * Forced states are not rows here: they render as main's one block per owner path (cssDetailLines).
+ * Forced states render separately under their state labels.
  */
-export function cssRows(findings: Finding[], summarize?: PropertySummary): string[][] {
+export function cssRows(findings: Finding[], summarize?: PropertySummary, visual = false): string[][] {
   return propertyRows(
     [
       ...findings.filter((f) => f.kind === 'style' && !f.pseudo),
       ...findings.filter((f) => f.kind === 'style' && f.pseudo),
     ],
     summarize,
+    visual,
   );
 }
 
 /**
  * The preview's property rows: `prefix prop` | before | after, colour-led, folded longhands noted,
- * followers last as "(follows `color`)". A state row's prefix is its state (`:hover`), then any
- * pseudo-element (`:checked ::before`); report.html adds a swatch to each single colour value.
+ * pseudo-elements prefix the property name. The HTML adds a swatch to single colour values.
  */
 type PropertySummary = (finding: Exclude<Finding, { kind: 'dom' }>) => ReturnType<typeof summarizePropsWithFollowOns>;
+
+function visualFollowers(row: ReturnType<PropertySummary>[number], label: (prop: string) => string): string[][] {
+  const followers = row.followOns ?? [];
+  const matching = followers.filter((f) => f.before === row.before && f.after === row.after);
+  const independent = followers.filter((f) => !matching.includes(f));
+  const rows = independent.map((f) => [label(f.prop), codeValue(f.before), codeValue(f.after)]);
+  if (!matching.length) return rows;
+  const names = matching.map((f) => label(f.prop)).join(', ');
+  const count = matching.length === 1 ? 'follows' : `${matching.length} follow`;
+  return [[`${names} (${count} ${codeValue('color')})`, codeValue(row.before), codeValue(row.after)], ...rows];
+}
 
 function propertyRows(
   findings: Finding[],
   summarize: PropertySummary = (f) => summarizePropsWithFollowOns(f.props),
+  visual = false,
 ): string[][] {
   const rows: string[][] = [];
   const followers: string[][] = [];
   for (const f of findings) {
     if (f.kind === 'dom') continue;
-    const prefix = [f.kind === 'state' ? `:${f.state}` : '', pseudoOf(f) ?? ''].filter(Boolean).join(' ');
+    const prefix = pseudoOf(f);
     const label = (prop: string) => codeValue(prefix ? `${prefix} ${prop}` : prop);
     for (const row of colorFirst(summarize(f))) {
       rows.push([`${label(row.prop)}${longhandNote(row, f.props)}`, codeValue(row.before), codeValue(row.after)]);
-      for (const follower of row.followOns ?? []) {
-        followers.push([
-          `${label(follower.prop)} (follows ${codeValue('color')})`,
-          codeValue(follower.before),
-          codeValue(follower.after),
-        ]);
-      }
+      if (visual) rows.push(...visualFollowers(row, label));
+      else
+        followers.push(
+          ...(row.followOns ?? []).map((follower) => [
+            `${label(follower.prop)} (follows ${codeValue('color')})`,
+            codeValue(follower.before),
+            codeValue(follower.after),
+          ]),
+        );
     }
   }
   return [...rows, ...followers];
+}
+
+function propertyTable(rows: string[][]): string[] {
+  return rows.length
+    ? ['| Property | Before | After |', '| --- | --- | --- |', ...rows.map((row) => `| ${row.join(' | ')} |`)]
+    : [];
+}
+
+function visualCssDetails(section: ChangeSection, additionalFindings: Finding[], summarize: PropertySummary): string[] {
+  const allFindings = [...new Set([...section.findings, ...additionalFindings])];
+  const paths = [...new Set([...section.paths, ...allFindings.map(subjectPath)])];
+  const tables = paths.map((path) => {
+    const findings = allFindings.filter((f) => subjectPath(f) === path);
+    const rest = propertyTable(cssRows(findings, summarize, true));
+    const states = STATE_LAYER_NAMES.flatMap((state) => {
+      const rows = findings.filter(isStateFinding).filter((f) => f.state === state);
+      return rows.length ? [`**While ${STATE_WORDS[state]}**`, '', ...stateTables(rows, summarize)] : [];
+    });
+    return [...rest, ...(rest.length ? [''] : []), ...states];
+  });
+  const first = tables[0].join('\n');
+  const differs = tables.some((table) => table.join('\n') !== first);
+  const body = differs
+    ? tables.flatMap((table, i) =>
+        table.length && (i === 0 || table.join('\n') !== first) ? [`**${codeValue(paths[i])}**`, '', ...table] : [],
+      )
+    : tables[0];
+  return body.length ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...body, '</details>'] : [];
 }
 
 /** Resting properties available for review beneath the crop. */
 export function cssDetailLines(findings: Finding[], summarize?: PropertySummary): string[] {
   const rows = cssRows(findings, summarize);
   return rows.length
-    ? [
-        '',
-        '<details>',
-        '<summary>Show the CSS</summary>',
-        '',
-        '| Property | Before | After |',
-        '| --- | --- | --- |',
-        ...rows.map((row) => `| ${row.join(' | ')} |`),
-        '',
-        '</details>',
-      ]
+    ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...propertyTable(rows), '', '</details>']
     : [];
 }
 
@@ -388,7 +412,7 @@ type SectionInput = {
   pngs: [PNG | null, PNG | null];
   seq: { crop: number };
   box: Box | null;
-  details: string[];
+  additionalFindings: Finding[];
   cropsAllowed?: boolean;
   alsoInView?: (windows: [Box, Box], state: PairState) => string | undefined;
   /** Paths of changed elements in other sections, which can paint over a member. */
@@ -867,14 +891,9 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
       ...placeLines(ctx, where, section.title, page, Boolean(summarize)),
       ...pairs.md,
-      ...cssDetailLines(section.findings, summarize),
-      ...input.details,
       ...(summarize
-        ? stateBlocks(
-            section.findings.filter((f) => !isStateFinding(f) || subjectPath(f) === section.paths[0]),
-            summarize,
-          )
-        : []),
+        ? visualCssDetails(section, input.additionalFindings, summarize)
+        : cssDetailLines(section.findings)),
       ...(ref ? [SECTION_END] : []),
     ],
     region: {
