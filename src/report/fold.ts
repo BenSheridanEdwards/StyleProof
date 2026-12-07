@@ -184,7 +184,8 @@ function settleFolds(candidates: Map<Copy, { kept: Copy; extras: string[] }>, co
     changed = false;
     const folded = new Set(folds.keys());
     for (const [later, { extras }] of folds) {
-      if (extrasStayShown(extras, titlesOn(later.page, folded, copies))) continue;
+      // An exact duplicate (no extra entry) has nothing to check: skip the page's titles entirely.
+      if (!extras.length || extrasStayShown(extras, titlesOn(later.page, folded, copies))) continue;
       folds.delete(later);
       changed = true;
     }
