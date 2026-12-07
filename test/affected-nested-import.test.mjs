@@ -35,9 +35,9 @@ test('styleproof-affected: nested computed imports include modules and scoped de
         })),
       }),
     );
-    for (const [changed, recapture, reuse] of [
+    for (const [changed, recapture, reuse, exitCode = 0] of [
       ['components/nested/Card.tsx', ['dynamic', 'static'], []],
-      ['components/nested/Card.module.css', ['dynamic', 'static'], []],
+      ['components/nested/Card.module.css', ['dynamic', 'static'], [], 3],
       ['components-extra/Other.tsx', ['static'], ['dynamic']],
     ]) {
       const res = spawnSync(
@@ -56,7 +56,7 @@ test('styleproof-affected: nested computed imports include modules and scoped de
         ],
         { cwd: dir, encoding: 'utf8' },
       );
-      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.status, exitCode, res.stderr);
       const verdict = JSON.parse(res.stdout);
       assert.deepEqual(verdict.recapture, recapture, changed);
       assert.deepEqual(verdict.reuse, reuse, changed);

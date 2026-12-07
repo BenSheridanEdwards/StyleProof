@@ -6,7 +6,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { projectConfigOrExit } from '../dist/cli-errors.js';
 import { loadStyleProofConfigWithLocation, resolveStyleProofConfigPath } from '../dist/config.js';
-import { affectedSurfaces, classifyStyleChange, explainAffectedSurfaces } from '../dist/affected-surfaces.js';
+import {
+  affectedSurfaces,
+  changedPathsFromNameStatus,
+  unboundedStyleChange,
+  describeUnboundedStyleChange,
+  explainAffectedSurfaces,
+} from '../dist/affected-surfaces.js';
 import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs';
 
 const NAME = 'styleproof-affected';
@@ -25,7 +31,10 @@ const cli = defineCli({
       help: 'JSON file mapping capture key → surface entry module path (config: affected.surfaces)',
     },
     surface: { value: 'k=path', help: 'one mapping entry inline; merges over the rest.', repeat: true },
-    base: { value: 'ref', help: 'derive changed files from git diff --name-only <ref>...HEAD (config: affected.base)' },
+    base: {
+      value: 'ref',
+      help: 'derive changed files from git diff --name-status <ref>...HEAD (config: affected.base)',
+    },
     changed: {
       value: 'path',
       help: 'a changed file, repo-relative as it appears in the graph; replaces the git derivation.',
@@ -93,9 +102,12 @@ const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
 if (changedFiles.length === 0) {
-  const diff = spawnSync('git', ['diff', '--name-only', `${baseRef}...HEAD`], { cwd: root, encoding: 'utf8' });
-  if (diff.status !== 0) usageError(`git diff --name-only ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
-  changedFiles = diff.stdout.split(/\r?\n/).filter(Boolean);
+  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', `${baseRef}...HEAD`], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  if (diff.status !== 0) usageError(`git diff --name-status ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
+  changedFiles = changedPathsFromNameStatus(diff.stdout);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
@@ -114,8 +126,8 @@ if (changedFiles.length === 0) {
 
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
 const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-const culprit = result === 'all' ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all') : undefined;
-const reason = culprit && `${culprit} could not be proven local (global/config/unreadable)`;
+const culprit = result === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
+const reason = culprit && describeUnboundedStyleChange(culprit);
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {
   console.error(explanation);
