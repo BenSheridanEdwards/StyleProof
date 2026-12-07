@@ -5,6 +5,7 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { diffContentMaps, diffContentDirs, diffStyleMaps } from '../dist/diff.js';
 import { generateStyleMapReport } from '../dist/report.js';
+import { reportCommentSummary } from '../dist/report-comment.js';
 import { makeMap, pairFixture, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
 
 // ------------------------------------------------------------- diffContentMaps
@@ -1097,8 +1098,10 @@ test('visual-first style sections precede content sections', () => {
     });
   const dirs = tonePair('mixed@500', map('red', 'Old'), map('blue', 'New'));
   const md = fs.readFileSync(vfReport(dirs).reportMdPath, 'utf8');
-  assert.ok(md.indexOf('<!-- styleproof-section') >= 0);
-  assert.ok(md.indexOf('## 📝 Content') > md.lastIndexOf('<!-- styleproof-section'));
+  // Style sections carry encoded metadata; content sections use the plain `text` marker.
+  const styleMarks = Array.from(md.matchAll(/<!-- styleproof-section (?!text -->)/g), (m) => m.index);
+  assert.ok(styleMarks.length > 0);
+  assert.ok(md.indexOf('## 📝 Content') > styleMarks.at(-1));
   rmTmp(dirs.root);
 });
 
@@ -1120,4 +1123,46 @@ test('visual-first Global chrome uses clean pairs and shorter intro', () => {
   assert.match(md, /\| <img /);
   assert.match(md, /Where/);
   rmTmp(dirs.root);
+});
+
+test('a visual-first PR comment keeps the note that content changes are advisory', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const body = { tag: 'body', rect: [0, 0, 500, 240] };
+  const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
+  writeCapture(dirs.beforeDir, 'home@500', makeMap({ elements: { body, 'body > button': button } }));
+  writeCapture(
+    dirs.afterDir,
+    'home@500',
+    makeMap({ elements: { body, 'body > button': { ...button, text: 'Submit' } } }),
+  );
+  const result = vfReport(dirs, { zoomBelow: 0 });
+  const comment = reportCommentSummary(fs.readFileSync(result.reportMdPath, 'utf8'));
+  assert.match(comment, /Save.*Submit|Submit[\s\S]*Save|Save[\s\S]*Submit/);
+  assert.match(comment, /\*\*Advisory only\*\*/);
+});
+
+test('a capped report does not call a reviewable element addition advisory', (t) => {
+  const body = { tag: 'body', rect: [0, 0, 480, 240] };
+  const span = { tag: 'span', cls: 'label', rect: [200, 80, 40, 20], text: 'New' };
+  const dirs = pairFixture({
+    surface: 'budget@480',
+    before: makeMap({ elements: { body } }),
+    after: makeMap({ elements: { body, 'body > span:nth-child(1)': span } }),
+    beforePng: solidPng(480, 240, [240, 240, 240]),
+    afterPng: solidPng(480, 240, [220, 220, 220]),
+  });
+  t.after(() => rmTmp(dirs.root));
+  const result = generateStyleMapReport({
+    beforeDir: dirs.beforeDir,
+    afterDir: dirs.afterDir,
+    outDir: path.join(dirs.root, 'out'),
+    includeContent: true,
+    layout: 'visual-first',
+    maxReportBytes: 900,
+    zoomBelow: 0,
+  });
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  assert.match(md, /1 content\/structure change\(s\); full image evidence remains/);
+  assert.doesNotMatch(md, /advisory content\/structure change/);
 });

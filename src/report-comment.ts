@@ -1,4 +1,20 @@
-import { isSectionMetaLine, PAIR_ROW, SECTION_END, STATE_LABEL, WHERE_LINE } from './report/section-meta.js';
+import {
+  codeSpanEnd,
+  htmlAttributes,
+  readBrackets,
+  readParenDest,
+  rewriteInlineMarkup,
+} from './report/inline-markup.js';
+import {
+  COMPACT_SECTION_MARKER,
+  isSectionMetaLine,
+  moreSectionsLine,
+  isImagePairRow,
+  PAIR_ROW,
+  SECTION_END,
+  STATE_LABEL,
+  TEXT_SECTION_START,
+} from './report/section-meta.js';
 
 /**
  * The PR comment's report content: report.md's summary plus every change section (name,
@@ -20,19 +36,19 @@ export const COMMENT_SUMMARY_MAX_CHARS = 50_000;
 const APPROVAL_BOX = /^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+)+\[[ xX]\]/;
 /** Where the comment's opening block ends: a report group heading or a fold (Evidence, reach tables). */
 const HEAD_END = /^(?:## |<details>)/;
-const MORE_RESERVE = 200;
 /** Must match the hidden marker `src/report/sections.ts` writes on a new-surface heading. */
 const NEW_SURFACE_MARKER = '<!-- styleproof-new -->';
 /** Commit-bound public blob directory: owner/repo/blob/<40-hex-sha>/optional/dirs/. */
 const IMAGE_BASE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/(?:[\w.-]+\/)*$/;
 /** Crop files are stems plus an extension; `..` and slashes are never allowed. */
 const CROP_FILE = /^[A-Za-z0-9._-]+$/;
-const REF_DEF = /^[ \t]{0,3}\[[^\]]+\]:/;
 const RULE_LINE = /^\s*---+\s*$/;
 /** Entity markers or markup in a src value mean it is not a plain imageBase URL. */
 const UNSAFE_SRC = /[<>&#]/;
 
-type Section = { title: string; body: string[] };
+type Section = { title: string; body: string[]; compact?: boolean; reportOmission?: string };
+
+const isCompactSection = (line: string): boolean => line.endsWith(COMPACT_SECTION_MARKER);
 
 const isNewSurfaceHeading = (line: string): boolean => line.startsWith('### ') && line.includes(NEW_SURFACE_MARKER);
 
@@ -40,15 +56,20 @@ const sectionTitle = (title: string): string => title.replace(NEW_SURFACE_MARKER
 
 /** True when this heading opens a change section or a new-surface section. */
 function isCommentSection(lines: string[], i: number): boolean {
-  if (isNewSurfaceHeading(lines[i])) return true;
+  // A text-section marker opens a section only when a title follows it; a cut-off report can end on it.
+  const textSection = lines[i] === TEXT_SECTION_START && i + 1 < lines.length;
+  if (isCompactSection(lines[i]) || textSection || isNewSurfaceHeading(lines[i])) return true;
+  if (!lines[i].startsWith('### ')) return false;
   const data = lines.slice(i + 1).find((l) => l.trim()) ?? '';
-  return lines[i].startsWith('### ') && isSectionMetaLine(data);
+  return isSectionMetaLine(data);
 }
 
 /** Change sections end at their closer; new-surface sections have no closer, so they end at the next heading. */
 function sectionEnd(lines: string[], i: number): number {
   if (isNewSurfaceHeading(lines[i])) {
-    const next = lines.findIndex((l, j) => j > i && (l.startsWith('### ') || HEAD_END.test(l)));
+    const next = lines.findIndex(
+      (l, j) => j > i && (l === TEXT_SECTION_START || isCompactSection(l) || l.startsWith('### ') || HEAD_END.test(l)),
+    );
     return next < 0 ? lines.length : next;
   }
   const end = lines.indexOf(SECTION_END, i);
@@ -62,8 +83,21 @@ function parse(lines: string[]): { top: string[]; sections: Section[] } {
   const sections: Section[] = [];
   for (let i = Math.max(start, 0); start >= 0 && i < lines.length; i++) {
     if (!isCommentSection(lines, i)) continue;
+    if (isCompactSection(lines[i])) {
+      const title = lines[i].slice(0, -COMPACT_SECTION_MARKER.length);
+      // The closing count is rebuilt from its number, so nothing else on the line reaches the comment.
+      const more = /^_…and (\d+) more section\(s\).*original diff input/.exec(title);
+      sections.push({
+        title,
+        body: [],
+        compact: true,
+        reportOmission: more ? moreSectionsLine(Number(more[1])) : undefined,
+      });
+      continue;
+    }
     const end = sectionEnd(lines, i);
-    sections.push({ title: sectionTitle(lines[i]), body: lines.slice(i + 1, end) });
+    const title = lines[i] === TEXT_SECTION_START ? i + 1 : i;
+    sections.push({ title: sectionTitle(lines[title]), body: lines.slice(title + 1, end) });
     i = end === lines.length || lines[end] === SECTION_END ? end : end - 1;
   }
   return { top, sections };
@@ -76,33 +110,45 @@ function verifiedImageBase(raw: string | undefined): string {
 
 const isSafeCrop = (file: string): boolean => CROP_FILE.test(file) && !file.includes('..');
 
-/** Rewrite recognised double-quoted crop images and markdown tiles onto `imageBase`. */
-function rebaseRecognisedImages(text: string, imageBase: string, allowMarkdown: boolean): string {
-  const abs = (file: string) => `${imageBase}crops/${file}?raw=1`;
-  let rewritten = text.replace(/src="crops\/([^"?]+)"/g, (m, file: string) =>
-    isSafeCrop(file) ? `src="${abs(file)}"` : m,
-  );
-  if (allowMarkdown) {
-    rewritten = rewritten.replace(/!\[([^\]]*)\]\(crops\/([^)]+)\)/g, (m, alt: string, file: string) =>
-      isSafeCrop(file) ? `![${alt}](${abs(file)})` : m,
-    );
+/**
+ * Rewrite each `opener` match outside code spans, in source order: a code span that starts
+ * first owns its text, as in GitHub's renderer, so `<!--` in quoted page text stays literal.
+ */
+function outsideCodeSpans(text: string, opener: string, rewrite: (start: number) => { kept: string; end: number }) {
+  const tokens = new RegExp(`\\\\[^\\w\\s]|\`+|${opener}`, 'g');
+  let output = '';
+  let start = 0;
+  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    // A backslash escape is literal text, so an escaped backtick opens no code span.
+    if (token[0].startsWith('\\')) continue;
+    if (token[0].startsWith('`')) {
+      tokens.lastIndex = codeSpanEnd(text, tokens.lastIndex, token[0].length);
+      continue;
+    }
+    const change = rewrite(token.index);
+    output += text.slice(start, token.index) + change.kept;
+    start = tokens.lastIndex = change.end;
   }
-  return rewritten;
+  return output + text.slice(start);
 }
-const hasImageMarkup = (line: string): boolean =>
-  /<img|<source|<video|<picture|srcset|poster\s*=|!\[|crops\//i.test(line);
 
 /** Drop HTML comments, including ones that span lines; unclosed comments are dropped to the end. */
 function withoutHtmlComments(lines: string[]): string[] {
   let text = lines.join('\n');
+  const close = /-->|--!>/g;
+  const dropComment = (start: number) => {
+    close.lastIndex = start + 4;
+    const end = close.exec(text);
+    return { kept: '', end: end ? close.lastIndex : text.length };
+  };
   for (let i = 0; i < 64; i++) {
-    const next = text.replace(/<!--[\s\S]*?(?:-->|--!>|$)/g, '').replace(/styleproof-receipt/gi, '');
+    const next = outsideCodeSpans(text, '<!--', dropComment).replace(/styleproof-receipt/gi, '');
     if (next === text) break;
     text = next;
   }
   // <! is not used in the tags the comment keeps; escaping it stops a leftover
   // fragment from becoming a live comment after the loop cap.
-  return text.replace(/<!/g, '&lt;!').split('\n');
+  return outsideCodeSpans(text, '<!', (start) => ({ kept: '&lt;!', end: start + 2 })).split('\n');
 }
 
 /** Only the rebaser's own crop URL: imageBase + crops/<safe-file>?raw=1. */
@@ -113,149 +159,83 @@ function srcAllowed(value: string, imageBase: string): boolean {
   return isSafeCrop(value.slice(prefix.length, -'?raw=1'.length));
 }
 
-/** Keep a complete <img> only when its only src is a double-quoted imageBase URL. */
-function keepAllowedImgTag(tag: string, imageBase: string): string {
-  if (/\bsrcset\b/i.test(tag) || /src\s*=\s*'/i.test(tag)) return ' ';
-  const srcs = [...tag.matchAll(/\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)];
-  if (srcs.length !== 1) return ' ';
-  const value = srcs[0][1] ?? srcs[0][2] ?? srcs[0][3] ?? '';
-  return srcs[0][1] !== undefined && srcAllowed(value, imageBase) ? tag : ' ';
-}
-
-const isAllowedSrcLine = (line: string, imageBase: string): boolean => {
-  if (!/\bsrc(?:set)?\s*=/i.test(line)) return true;
-  const srcs = [...line.matchAll(/\bsrc(?:set)?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)];
-  return (
-    srcs.length > 0 && srcs.every((m) => m[1] !== undefined && srcAllowed(m[1], imageBase) && !/^srcset/i.test(m[0]))
-  );
-};
-
-/** Drop an unclosed tag that has no later `>`. Kept complete tags are left alone. */
-function dropUnclosed(text: string, tag: string): string {
-  const lower = text.toLowerCase();
-  const open = `<${tag}`;
-  let i = 0;
-  while (true) {
-    const at = lower.indexOf(open, i);
-    if (at < 0) return text;
-    if (!text.slice(at).includes('>')) return text.slice(0, at);
-    i = at + open.length;
-  }
-}
-
-/** Read `[...]` starting at `[`, allowing one level of nested brackets. */
-function readBrackets(text: string, open: number): number {
-  if (text[open] !== '[') return -1;
-  let depth = 1;
-  for (let i = open + 1; i < text.length; i++) {
-    if (text[i] === '[') depth++;
-    else if (text[i] === ']') {
-      depth--;
-      if (depth === 0) return i + 1;
-    }
-  }
-  return -1;
-}
-
-const skipMdSpace = (text: string, i: number): number => {
-  while (text[i] === ' ' || text[i] === '\t' || text[i] === '\n') i++;
-  return i;
-};
-
-function readUrlToken(text: string, i: number): { url: string; end: number } | null {
-  if (text[i] === '<') {
-    const close = text.indexOf('>', i + 1);
-    return close < 0 ? null : { url: text.slice(i + 1, close), end: close + 1 };
-  }
-  const start = i;
-  while (i < text.length && !/[)\s]/.test(text[i])) i++;
-  return { url: text.slice(start, i), end: i };
-}
-
-function skipMdTitle(text: string, i: number): number {
-  if (text[i] === '"' || text[i] === "'") return text.indexOf(text[i], i + 1);
-  if (text[i] === '(') return text.indexOf(')', i + 1);
-  return i;
-}
-
-/** Read `(url)` / `(<url>)` / `( url "title" )` starting at `(`. */
-function readParenDest(text: string, open: number): { url: string; end: number } | null {
-  if (text[open] !== '(') return null;
-  const tok = readUrlToken(text, skipMdSpace(text, open + 1));
-  if (!tok) return null;
-  let i = skipMdSpace(text, tok.end);
-  if (text[i] === '"' || text[i] === "'" || text[i] === '(') {
-    const titleEnd = skipMdTitle(text, i);
-    if (titleEnd < 0) return null;
-    i = skipMdSpace(text, titleEnd + (titleEnd === i ? 0 : 1));
-  }
-  return text[i] === ')' ? { url: tok.url, end: i + 1 } : null;
+function rewriteTag(tag: string, imageBase: string): string {
+  if (/^<\/?(?:source|video|picture)\b/i.test(tag)) return ' ';
+  const attributes = [...htmlAttributes(tag)];
+  if (attributes.some((attribute) => /^(?:srcset|poster)$/i.test(attribute[1]))) return ' ';
+  const srcs = attributes.filter((attribute) => /^src$/i.test(attribute[1]));
+  if (!/^<img\b/i.test(tag)) return srcs.length ? ' ' : tag;
+  const [src] = srcs;
+  if (srcs.length !== 1 || src[2] === undefined) return ' ';
+  const value = src[2];
+  const file = value.startsWith('crops/') ? value.slice(6) : '';
+  if (!imageBase || !isSafeCrop(file)) return srcAllowed(value, imageBase) ? tag : ' ';
+  return tag.slice(0, src.index) + ` src="${imageBase}crops/${file}?raw=1"` + tag.slice(src.index + src[0].length);
 }
 
 /** One markdown image at `start` (`![`). Keep it only when the dest is an allowed crop URL. */
-function takeMarkdownImage(text: string, start: number, imageBase: string): { kept: string; end: number } {
+function rewriteMarkdownImage(text: string, start: number, imageBase: string, allowTiles: boolean) {
   const altEnd = readBrackets(text, start + 1);
-  if (altEnd < 0) return { kept: '![', end: start + 2 };
-  if (text[altEnd] === '(') {
-    const dest = readParenDest(text, altEnd);
-    if (!dest) return { kept: ' ', end: altEnd };
-    return { kept: srcAllowed(dest.url, imageBase) ? text.slice(start, dest.end) : ' ', end: dest.end };
-  }
-  if (text[altEnd] === '[') {
+  if (altEnd < 0) return null;
+  const dest = readParenDest(text, altEnd);
+  if (!dest) {
     const refEnd = readBrackets(text, altEnd);
     return { kept: ' ', end: refEnd < 0 ? altEnd : refEnd };
   }
-  return { kept: ' ', end: altEnd };
-}
-
-function dropDisallowedMarkdown(text: string, imageBase: string): string {
-  let out = '';
-  let i = 0;
-  while (i < text.length) {
-    const start = text.indexOf('![', i);
-    if (start < 0) {
-      out += text.slice(i);
-      break;
-    }
-    const taken = takeMarkdownImage(text, start, imageBase);
-    out += text.slice(i, start) + taken.kept;
-    i = taken.end;
+  const file = dest.url.startsWith('crops/') ? dest.url.slice(6) : '';
+  if (imageBase && allowTiles && isSafeCrop(file)) {
+    return { kept: `${text.slice(start, altEnd)}(${imageBase}crops/${file}?raw=1)`, end: dest.end };
   }
-  return out;
+  return { kept: srcAllowed(dest.url, imageBase) ? text.slice(start, dest.end) : ' ', end: dest.end };
 }
 
-function dropReferenceDefinitions(text: string): string {
-  return text.replace(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(?:\S[^\n]*|[ \t]*\n[ \t]*\S[^\n]*)/gm, '');
+function rewriteCropLink(text: string, start: number, imageBase: string) {
+  const labelEnd = readBrackets(text, start);
+  const dest = readParenDest(text, labelEnd);
+  if (!dest?.url.startsWith('crops/')) return null;
+  // A label with its own markup is left to the ordinary filters, as on main.
+  if (/[![<`\\]/.test(text.slice(start + 1, labelEnd - 1))) return null;
+  const file = dest.url.slice(6);
+  const kept =
+    imageBase && isSafeCrop(file)
+      ? `${text.slice(start, labelEnd)}(${imageBase}crops/${file}?raw=1)`
+      : text.slice(start + 1, labelEnd - 1);
+  return { kept, end: dest.end };
 }
 
-function dropForeignImages(text: string, imageBase: string): string {
-  let out = text.replace(/<img\b[\s\S]*?>/gi, (tag) => keepAllowedImgTag(tag, imageBase));
-  out = out.replace(/<(?:source|video|picture)\b[\s\S]*?>/gi, ' ');
-  out = out.replace(/<\/(?:video|picture)>/gi, ' ');
-  out = dropUnclosed(out, 'img');
-  out = dropUnclosed(out, 'source');
-  out = dropUnclosed(out, 'video');
-  out = dropUnclosed(out, 'picture');
-  out = dropDisallowedMarkdown(out, imageBase);
-  out = dropReferenceDefinitions(out);
-  out = out
-    .split('\n')
-    .filter((line) => !REF_DEF.test(line) && !/poster\s*=/i.test(line) && isAllowedSrcLine(line, imageBase))
-    .join('\n');
-  return out;
+function readReferenceDefinition(text: string, start: number) {
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  if (!/^[ \t]{0,3}$/.test(text.slice(lineStart, start))) return null;
+  const reference = /\[[^\]\n]+\]:[ \t]*(?:\S[^\n]*|[ \t]*\n[ \t]*\S[^\n]*)/y;
+  reference.lastIndex = start;
+  return reference.test(text) ? { kept: '', end: reference.lastIndex } : null;
 }
 
-function filterKeptImages(lines: string[], imageBase: string, keepUnverified: boolean): string[] {
-  if (keepUnverified) return lines;
-  return dropForeignImages(lines.join('\n'), imageBase).split('\n');
+function filterKeptImages(
+  lines: string[],
+  imageBase: string,
+  keepUnverified: boolean,
+  allowTiles = false,
+  compact = false,
+): string[] {
+  if (keepUnverified && !compact) return lines;
+  const text = lines.join('\n');
+  return rewriteInlineMarkup(
+    text,
+    (tag) => rewriteTag(tag, imageBase),
+    (start) => {
+      if (text[start] === '!') return rewriteMarkdownImage(text, start, imageBase, allowTiles);
+      return readReferenceDefinition(text, start) ?? (compact ? rewriteCropLink(text, start, imageBase) : null);
+    },
+  ).split('\n');
 }
 
-/** Text-only mode: keep the Where caption, drop pair rows and any remaining image markup. */
+/** Omit the generated image pair rows and their state label in text-only mode. */
 function textOnlyLine(line: string, body: string[], i: number): string | null {
-  const where = line.match(WHERE_LINE);
-  if (where) return `<sub>${where[2]}</sub>`;
-  if (PAIR_ROW.test(line) || hasImageMarkup(line) || REF_DEF.test(line) || /^<sub>Showing one changed /.test(line))
-    return null;
+  // The table header, delimiter and an image-only row go; a row with text beside its images stays.
+  if (PAIR_ROW.test(line) && (!line.startsWith('| <img ') || isImagePairRow(line))) return null;
+  // The grouped-crop caption describes a crop that text-only mode does not show.
+  if (/^<sub>Showing one changed /.test(line)) return null;
   // A state label stays only when it heads a note, not a pair table.
   if (
     STATE_LABEL.test(line) &&
@@ -287,16 +267,11 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const stripped = withoutHtmlComments([section.title, ...section.body]);
   const title = (stripped[0] ?? '').trimEnd();
   const body = stripped.slice(1);
-  const newSurface = /· new surface$/.test(title);
+  const oneSidedSurface = /· (?:new surface|REMOVED surface 🗑️|baseline repair needed ⚠️)$/.test(title);
   const keepUnverified = Boolean(images && keepImages && !imageBase);
-  let text = body.join('\n');
-  if (!keepUnverified) {
-    if (images && imageBase) text = rebaseRecognisedImages(text, imageBase, newSurface);
-    text = dropForeignImages(text, imageBase);
-  }
-  const mapped = mapSectionLines(text.split('\n'), images, imageBase, keepUnverified);
+  const mapped = mapSectionLines(body, images, imageBase, keepUnverified);
   const raw = [title, ...mapped.filter((l): l is string => l !== null)];
-  return finalizeBlock(filterKeptImages(raw, imageBase, keepUnverified));
+  return finalizeBlock(filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact));
 }
 
 /** Re-strip comments and approval boxes after image tags have been removed, so fragments cannot join. */
@@ -336,21 +311,24 @@ function pointAtFullReport(line: string): string {
 type Block = { text: string; sep: string; section: boolean };
 
 /** Join blocks until `maxChars`, then close with what was left out. */
-function cutToBudget(blocks: Block[], maxChars: number): string {
-  let body = '';
-  for (const [n, block] of blocks.entries()) {
-    const next = body ? `${body}${block.sep}${block.text}` : block.text;
-    // Room for whichever closing line a later cut would need.
-    const reserve = n === blocks.length - 1 ? 0 : MORE_RESERVE;
-    if (next.length + reserve > maxChars) return `${body}${moreLine(blocks.slice(n).filter((b) => b.section).length)}`;
-    body = next;
+function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string): string {
+  const full = blocks.map((block, i) => (i === 0 ? block.text : block.sep + block.text)).join('');
+  if (full.length + reportOmission.length <= maxChars) return full + reportOmission;
+  let length = full.length;
+  let omitted = 0;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i];
+    length -= block.text.length + (i === 0 ? 0 : block.sep.length);
+    omitted += Number(block.section);
+    const closing = moreLine(omitted) + reportOmission;
+    if (length + closing.length <= maxChars) return full.slice(0, length) + closing;
   }
-  return body;
+  return '';
 }
 
 /**
  * The note where the comment stops at GitHub's size limit: it says why, how many changes it left
- * out, and what to do (QA18-05). The full report names every change. The approval box may sit
+ * out, and what to do (QA18-05). The approval box may sit
  * between it and the link, so it says where the link is rather than ending on a colon.
  */
 const moreLine = (left: number): string =>
@@ -370,7 +348,12 @@ export function reportCommentSummary(
 ): string {
   const lines = markdown.split('\n');
   if (
-    !lines.some((line) => line.startsWith('<!-- styleproof-section ') || line.startsWith('<!-- styleproof-captured '))
+    !lines.some(
+      (line) =>
+        isCompactSection(line) ||
+        line.startsWith('<!-- styleproof-section ') ||
+        line.startsWith('<!-- styleproof-captured '),
+    )
   ) {
     const headEnd = lines.findIndex((line) => line.startsWith('### '));
     return headEnd > 0 ? lines.slice(0, headEnd).join('\n').trim() : '## 🗺️ StyleProof report';
@@ -382,11 +365,14 @@ export function reportCommentSummary(
   const { top, sections } = parse(markdown.split('\n'));
   const blocks: Block[] = [
     ...openingLines(top, imageBase, keepUnverified).map((text) => ({ text, sep: '\n', section: false })),
-    ...sections.map((s) => ({
-      text: sectionLines(s, images, imageBase, keepImages).join('\n'),
-      sep: '\n\n',
-      section: true,
-    })),
+    ...sections
+      .filter((s) => !s.reportOmission)
+      .map((s) => ({
+        text: sectionLines(s, images, imageBase, keepImages).join('\n'),
+        sep: '\n\n',
+        section: true,
+      })),
   ];
-  return cutToBudget(blocks, options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS);
+  const omission = sections.find((section) => section.reportOmission)?.reportOmission;
+  return cutToBudget(blocks, options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS, omission ? `\n\n${omission}` : '');
 }
