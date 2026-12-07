@@ -229,6 +229,16 @@ test('a change iterator that also reads the files iterator re-captures every sur
   }
   assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles: changedFiles() }), 'all');
 });
+test('an iterable without next that shares the files cursor re-captures every surface', () => {
+  const base = fixture();
+  const files = base.files.values();
+  const changedFiles = {
+    [Symbol.iterator]() {
+      return files.filter((file) => file.endsWith('.module.css'));
+    },
+  };
+  assert.equal(affectedSurfaces({ ...base, files, changedFiles }), 'all');
+});
 test('a .module.ts code file stays selective (it is not a CSS Module)', () => {
   assert.equal(
     classifyStyleChange('src/components/Card.module.ts', () => 'export const x = 1;'),

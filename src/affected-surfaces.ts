@@ -18,8 +18,9 @@
 export type ModuleEdge = { from: string; to: string; dynamic?: boolean };
 
 export type AffectedSurfacesInput = {
-  /** Repo-relative paths the change touched (as they appear in the graph). Pass an array or set:
-   *  two distinct one-shot iterators for this and `files` make the verdict `'all'`. */
+  /** Repo-relative paths the change touched (as they appear in the graph).
+   *  If this and `files` are different objects and neither is an Array or Set,
+   *  the verdict is `'all'` because they may share a cursor. The same object is read once. */
   changedFiles: Iterable<string>;
   /** Declared surfaces: capture key → the surface's entry module path. */
   surfaces: Record<string, string>;
@@ -176,9 +177,8 @@ function buildReverseGraph(
   return rev;
 }
 
-/** An iterator (it has `next`) can be read only once; arrays and sets can be read again. */
-function isOneShot(iterable: Iterable<string>): boolean {
-  return typeof (iterable as Partial<Iterator<string>>).next === 'function';
+function isIndependentCollection(iterable: Iterable<string>): boolean {
+  return Array.isArray(iterable) || iterable instanceof Set;
 }
 
 /**
@@ -186,17 +186,15 @@ function isOneShot(iterable: Iterable<string>): boolean {
  * in the returned set is provably unaffected and may reuse its committed base map.
  */
 export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces {
+  const sameInput = input.changedFiles === input.files;
+  // Distinct iterables may share a cursor. Arrays and sets can be read independently.
+  if (!sameInput && !isIndependentCollection(input.files) && !isIndependentCollection(input.changedFiles)) return 'all';
+
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
-  // Read `files` first and in full: the dependency scan needs every file. `changedFiles` may be
-  // the same iterator (reuse the list). Two distinct one-shot iterators may share a source, so
-  // reading one can drain part of the other: neither list can be trusted, so fail closed. An empty
-  // change list from a one-shot iterator may have been drained the same way.
+  // The dependency scan needs every file. Reuse that list when both inputs are the same object.
   const files = [...input.files];
-  const sameInput = input.changedFiles === input.files;
   const changedFiles = sameInput ? files : [...input.changedFiles];
-  if (!sameInput && isOneShot(input.changedFiles) && (isOneShot(input.files) || changedFiles.length === 0))
-    return 'all';
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
   for (const orig of [...files, ...changedFiles]) {
