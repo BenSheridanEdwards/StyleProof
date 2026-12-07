@@ -128,8 +128,13 @@ if (changedFiles.length === 0) {
   // An untracked file counts when its kind can change a page (code, a stylesheet, a design
   // config). Other new files, such as this command's own redirected output (`> verdict.json`) or
   // a surfaces map generated in CI, cannot change a page unless changed code imports them.
-  const newFiles = untracked.stdout.split('\0').filter((f) => f && isRenderInput(f));
-  changedFiles = incomplete ? [] : [...changedPathsFromNameStatus(diff.stdout), ...newFiles];
+  // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
+  changedFiles = incomplete
+    ? []
+    : [
+        ...changedPathsFromNameStatus(diff.stdout),
+        ...untracked.stdout.split('\0').filter((f) => f && isRenderInput(f)),
+      ];
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);

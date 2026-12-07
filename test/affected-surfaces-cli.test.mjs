@@ -500,13 +500,16 @@ test('styleproof-affected: --base skips a regenerated graph that lives outside -
     fs.cpSync(FIXTURE, app, { recursive: true });
     fs.rmSync(path.join(app, 'graph.depcruise.json'));
     fs.writeFileSync(path.join(app, 'surfaces.json'), JSON.stringify(SURFACES));
+    // The base commit tracks an older graph at the repository top: the same modules, other bytes.
+    const graph = fs.readFileSync(path.join(FIXTURE, 'graph.depcruise.json'), 'utf8');
+    fs.writeFileSync(path.join(repo, 'graph.json'), JSON.stringify(JSON.parse(graph)));
     git('init', '-q', '-b', 'main');
     git('config', 'user.email', 'a@b.c');
     git('config', 'user.name', 'test');
     git('add', '-A');
     git('commit', '-q', '-m', 'base');
     git('commit', '-q', '--allow-empty', '-m', 'head');
-    // The graph is generated at the repository top, untracked, after the commits.
+    // The graph is regenerated after the commits, so git lists it as a tracked change.
     fs.copyFileSync(path.join(FIXTURE, 'graph.depcruise.json'), path.join(repo, 'graph.json'));
     const res = run(['--graph', '../../graph.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'], app);
     assert.equal(res.status, 0, res.stderr);

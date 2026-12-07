@@ -1747,7 +1747,7 @@ else
 fi
 ```
 
-With `--base`, untracked files count only when they can change a page: code, stylesheets, CSS Modules, single-file components and design-system configs. So the `verdict.json` this recipe writes, a regenerated `dc.json`, and a surfaces map generated in CI are not treated as changes. A tracked surfaces map that changed is listed and makes the verdict `all`, because a key may now name a different page. When a changed file is not in the graph, the verdict is `all` and its `reason` names the file.
+With `--base`, untracked files count only when they can change a page: code, stylesheets, CSS Modules, single-file components and design-system configs. So the `verdict.json` this recipe writes and a regenerated `dc.json` are not treated as changes. A tracked surfaces map that changed is listed and makes the verdict `all`, because a key may now name a different page. An untracked surfaces map, such as one generated in CI, is not compared with the base yet ([#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487)), so keep the surfaces map tracked. A new untracked file of another kind that a page reads at run time, such as a fetched `public/theme.json`, is not seen yet either ([#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488)). When a changed file is not in the graph, the verdict is `all` and its `reason` names the file.
 
 The capture-the-subset step stays yours (it depends on your map layout), but the graph mapping, diffing, verdict, and skip-list printing no longer are. `main` re-captures everything, so a PR-time miss is still caught at merge. The programmatic `affectedSurfaces` API above remains for custom pipelines.
 
