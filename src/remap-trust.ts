@@ -316,7 +316,7 @@ export function remapDistrust(input: RemapTrustInput): string | undefined {
   if (link) return `${logSafeName(link.paths.at(-1)!)} is a symlink that changed, so it may redirect what a page reads`;
   const lost = input.unresolved?.[0];
   if (lost) {
-    return `${logSafeName(lost.from)} imports ${logSafeName(lost.specifier)}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves, or exclude it when it names no file in the repository`;
+    return `${logSafeName(lost.from)} imports ${logSafeName(lost.specifier)}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
   }
   for (const name of input.graphNames) {
     const alias = aliasOf(root, name);

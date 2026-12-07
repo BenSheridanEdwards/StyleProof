@@ -1203,7 +1203,7 @@ test('tryComputeAffectedVerdict: a Windows drive-relative graph name re-captures
 });
 
 const UNRESOLVED_REASON = (from, specifier) =>
-  `${from} imports ${specifier}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves, or exclude it when it names no file in the repository`;
+  `${from} imports ${specifier}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
 
 test('tryComputeAffectedVerdict: a page reaching a changed file only through an unresolved alias re-captures all (#1508)', () => {
   withCiRepo('styleproof-ci-unresolved-alias-', ({ graph, write, commit, surfaces, verdict }) => {

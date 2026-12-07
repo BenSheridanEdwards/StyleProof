@@ -794,7 +794,7 @@ test('styleproof-affected: --base re-captures all when the graph has an unresolv
     assert.equal(res.status, 3, res.stderr);
     assert.equal(
       res.reason,
-      `${from} imports @/lib/x, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves, or exclude it when it names no file in the repository`,
+      `${from} imports @/lib/x, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`,
     );
   });
 });
