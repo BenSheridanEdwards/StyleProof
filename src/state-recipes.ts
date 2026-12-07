@@ -451,14 +451,18 @@ export async function installStateRecipeRoute(page: Page, recipe: RouteStateReci
     return route.fulfill(fulfill);
   };
   const dispose = async (): Promise<void> => {
-    await page.unroute(recipe.urlPattern, handler);
+    try {
+      await page.unroute(recipe.urlPattern, handler);
+    } catch {
+      throw new StateRecipeError(`state recipe cleanup failed (route key=${deriveValidatedStateRecipeKey(recipe)})`);
+    }
     pending.delete(dispose);
   };
   pending.add(dispose);
   try {
     await page.route(recipe.urlPattern, handler, { times: 1 });
   } catch {
-    pending.delete(dispose);
+    // The driver can install the handler before its interception update rejects.
     throw new StateRecipeError(`state recipe failed (route key=${deriveValidatedStateRecipeKey(recipe)})`);
   }
 }

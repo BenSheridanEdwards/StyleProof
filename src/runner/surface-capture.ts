@@ -24,12 +24,7 @@ import {
 } from '../map-store.js';
 import { applyMediaState, restoreDeclaredMediaState, warnUndeclaredMediaStates } from '../media-states.js';
 import { realNow } from '../spec-clock.js';
-import {
-  formatSurfaceHeartbeat,
-  runWithSurfaceTimeout,
-  UndrainedSurfaceTimeoutError,
-  type CapturePhase,
-} from '../surface-progress.js';
+import { formatSurfaceHeartbeat, runWithSurfaceTimeout, type CapturePhase } from '../surface-progress.js';
 import { captureArtifactStem } from '../surface-keys.js';
 import { recordLoadHar } from './har-recording.js';
 import { capturePopupSurfaces } from './popups.js';
@@ -123,6 +118,7 @@ export async function detectSurfaceWidths(
   const residue = trackDataResidue(page, s.replayUrl, surface.metadata?.surfaceKey ?? surface.key, baseURL);
   let stop = async (): Promise<void> => {};
 
+  let detectionFailed = false;
   try {
     ({ stop } = await pinInputs(page, autoHarName(surface.key, viewport), s));
     await surface.go(page);
@@ -136,9 +132,15 @@ export async function detectSurfaceWidths(
       );
     }
     return widths;
+  } catch (error) {
+    detectionFailed = true;
+    throw error;
   } finally {
     try {
-      await surface.cleanup?.(page);
+      await surface.cleanup?.(page).catch((error: unknown) => {
+        if (!detectionFailed) throw error;
+        warn(`styleproof: recipe cleanup failed for ${surface.key}: ${String(error)}`);
+      });
     } finally {
       residue.dispose();
       await stop();
@@ -217,7 +219,7 @@ export async function captureSurface(
       await page.unroute(s.replayUrl);
     }
   };
-  let fatalTimeout = false;
+  let captureFailed = false;
   try {
     const inputs = await pinInputs(page, `${declared.key}@${width}.har`, s);
 
@@ -291,12 +293,12 @@ export async function captureSurface(
     // Popup discovery runs OUTSIDE the per-surface window; each interaction is bounded by `popups.timeoutMs`.
     await capturePopupSurfaces(page, surface, { width, height }, s);
   } catch (error) {
-    fatalTimeout = error instanceof UndrainedSurfaceTimeoutError;
+    captureFailed = true;
     throw error;
   } finally {
     await teardown().catch((error: unknown) => {
-      if (!fatalTimeout) throw error;
-      warn(`styleproof: teardown failed for ${captureKey} after a fatal timeout`);
+      if (!captureFailed) throw error;
+      warn(`styleproof: teardown failed for ${captureKey}: ${String(error)}`);
     });
   }
 }

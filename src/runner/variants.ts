@@ -1,4 +1,5 @@
 import { validateProductStateIdentity } from '../capture.js';
+import { warn } from '../capture/shared.js';
 import type { CaptureMetadata } from '../capture/types.js';
 import { applyMediaState, validateMediaStates } from '../media-states.js';
 import {
@@ -96,7 +97,9 @@ function expandStateRecipe(surface: Surface, recipe: StateRecipe): ExpandedSurfa
         await surface.go(page);
         if (!isRoute) await applyStateRecipe(page, recipe);
       } catch (error) {
-        await cleanupStateRecipeRoutes(page);
+        await cleanupStateRecipeRoutes(page).catch((cleanupError: unknown) => {
+          warn(String(cleanupError));
+        });
         throw error;
       }
     },
