@@ -1182,6 +1182,26 @@ test('tryComputeAffectedVerdict: a graph name with a backslash re-captures all, 
   });
 });
 
+test('tryComputeAffectedVerdict: a Windows drive-relative graph name re-captures all (#1505)', () => {
+  withCiRepo('styleproof-ci-drive-', ({ graph, write, commit, surfaces, verdict }) => {
+    // On Windows, `C:src/Price.tsx` under a root on drive C: is the same file as `src/Price.tsx`.
+    graph([
+      { source: 'src/Home.tsx' },
+      { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'C:src/Price.tsx' }] },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: 'all',
+      reason:
+        "C:src/Price.tsx has a ':', which can make it a Windows drive name, so a change may reach it under another name",
+    });
+  });
+});
+
 test('tryComputeAffectedVerdict: a graph name spelled differently from the file on disk re-captures all (#1497)', (t) => {
   withCiRepo('styleproof-ci-case-', ({ repo, graph, write, commit, surfaces, verdict }) => {
     if (!fs.existsSync(path.join(repo, 'SRC/Price.tsx'))) {
@@ -1204,7 +1224,7 @@ test('tryComputeAffectedVerdict: a graph name spelled differently from the file 
   });
 });
 
-for (const [name, setup, reason] of [
+for (const [name, setup, reason, needsSymlink] of [
   [
     'a symlink to settings outside the checkout',
     ({ repo }) => {
@@ -1213,6 +1233,7 @@ for (const [name, setup, reason] of [
       fs.symlinkSync(outside, path.join(repo, 'styleproof.config.json'));
     },
     'styleproof.config.json is a symlink, so the selective-remap settings may be another file',
+    true,
   ],
   [
     'not tracked',
@@ -1221,11 +1242,13 @@ for (const [name, setup, reason] of [
       write('.gitignore', 'styleproof.config.json\n');
     },
     'styleproof.config.json is not tracked, so its base version cannot be compared',
+    false,
   ],
 ])
   test(
     `tryComputeAffectedVerdict: styleproof.config.json supplying the graph and ${name} re-captures all (#1498)`,
-    { skip: process.platform === 'win32' },
+    // Only the symlink row needs a symlink; the untracked row runs on Windows too.
+    { skip: needsSymlink && process.platform === 'win32' },
     () => {
       withCiRepo('styleproof-ci-config-json-plain-', (ctx) => {
         const { write, commit, surfaces, verdict } = ctx;
