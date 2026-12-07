@@ -669,22 +669,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     reach,
     surfaceKeyOf,
   });
-  if (ctx.layout === 'visual-first' && opts.foldPages !== false) {
-    const warnings = visualFirstProductStateWarningLines(comparison, gates.legacyPairs);
-    foldPagesInto(ctx, md, changed.pages, {
-      opening,
-      folded: (fold) => reportOpening(headlineParts(headlineInput(fold), true), warnings),
-    });
-  }
 
-  if (ctx.layout === 'visual-first') {
-    const gaps = cropGapLines(ctx.cropGaps ?? [], {
-      maxCrops: ctx.maxCrops,
-      maxFiles: ctx.crops.maxFiles,
-      maxBytes: ctx.crops.maxBytes,
-    });
-    for (const [i, line] of gaps.entries()) md.lines.splice(gapIndex + i, 0, line);
-  }
   if (ctx.layout !== 'visual-first' && ctx.crops.omitted > 0) {
     md.append([
       '',
@@ -781,10 +766,27 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         ]
       : [];
 
-  if (ctx.sections) {
-    finishSections(ctx, md);
-    md.append([capturedComment(ctx, reach)]);
+  if (ctx.sections) finishSections(ctx, md);
+  // Fold from the final rendered sections (whole-page evidence attached), then give the headline the
+  // sections left.
+  if (ctx.layout === 'visual-first' && opts.foldPages !== false)
+    foldPagesInto(ctx, md, changed.pages, {
+      opening,
+      folded: (f) =>
+        reportOpening(
+          headlineParts(headlineInput(f), true),
+          visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
+        ),
+    });
+  if (ctx.layout === 'visual-first') {
+    const gaps = cropGapLines(ctx.cropGaps ?? [], {
+      maxCrops: ctx.maxCrops,
+      maxFiles: ctx.crops.maxFiles,
+      maxBytes: ctx.crops.maxBytes,
+    });
+    for (const [i, line] of gaps.entries()) md.lines.splice(gapIndex + i, 0, line);
   }
+  if (ctx.sections) md.append([capturedComment(ctx, reach)]);
   md.finish(
     evidenceSection(
       evidenceLines({
@@ -833,14 +835,15 @@ function foldPagesInto(
   md: ReportMarkdown,
   pages: Parameters<typeof foldAcrossPages>[1],
   headline: { opening: string[]; folded: (fold: FoldResult) => string[] },
-): void {
+): FoldResult {
   const fold = foldAcrossPages(ctx, pages);
-  if (!fold.sections) return;
+  if (!fold.sections) return fold;
   const next = headline.folded(fold);
   if (next.length !== headline.opening.length) throw new Error('folded report opening changed shape');
   headline.opening.forEach((line, i) => {
     if (md.lines[2 + i] === line) md.lines[2 + i] = next[i];
   });
+  return fold;
 }
 
 /** Generate the public report. Navigable Global chrome (#766) and visible paired-surface add/remove elevate; invisible structure and pure text stay advisory. */

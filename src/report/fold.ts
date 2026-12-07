@@ -1,6 +1,13 @@
 import { escapeHtmlAttribute } from '../code-span.js';
 import { andList } from './change-line.js';
-import { SECTION_END, WHERE_LINE, sectionRefIndex, type SectionCopy, type SectionMeta } from './section-meta.js';
+import {
+  SECTION_END,
+  WHERE_LINE,
+  decodeSectionMeta,
+  isSectionMetaLine,
+  type SectionCopy,
+  type SectionMeta,
+} from './section-meta.js';
 import type { ReportBlock } from './sections.js';
 import { presentationMaps, type RenderCtx } from './shared.js';
 
@@ -44,14 +51,13 @@ export type FoldResult = {
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The metadata a reader sees, without the section id and image file names. */
+/**
+ * The section's final metadata (pairs, Where maps and whole-page pairs attached) without its id and
+ * image file names: every other field counts, including any added later.
+ */
 function metaShape(meta: SectionMeta): string {
-  return JSON.stringify([
-    meta.paths,
-    meta.more,
-    meta.pairs.map((pair) => [pair.state, pair.width, pair.height, pair.baseWidth, pair.baseHeight, pair.what]),
-    meta.where.map((where) => [where.side, where.page, where.view, where.boxes]),
-  ]);
+  const files = new Set(['id', 'before', 'after', 'image']);
+  return JSON.stringify(meta, (key, value: unknown) => (files.has(key) && typeof value === 'string' ? '' : value));
 }
 
 /** A copy's lines minus page label, crop references and "Also in view" lines, and those lines' entries. */
@@ -60,7 +66,7 @@ function shapeOf(ctx: RenderCtx, lines: string[], info: SectionCopy, meta: Secti
     (prefix) => new RegExp(`${escapeRegExp(prefix)}[^"'\\s)|]+`, 'g'),
   );
   const labels = [info.page, escapeHtmlAttribute(info.page)];
-  const normal = (line: string) =>
+  const masked = (line: string) =>
     crops.reduce(
       (text, crop) => text.replace(crop, 'crops/*'),
       labels.reduce((t, l) => t.split(l).join('\0'), line),
@@ -73,7 +79,7 @@ function shapeOf(ctx: RenderCtx, lines: string[], info: SectionCopy, meta: Secti
     if (line.startsWith(ALSO_IN_VIEW)) {
       alsoInView.set(pairs, line.slice(ALSO_IN_VIEW.length).split(/, (?=`)/));
       if (shape.at(-1) === '') shape.pop();
-    } else shape.push(sectionRefIndex(line) === null ? normal(line) : metaShape(meta));
+    } else shape.push(isSectionMetaLine(line) ? metaShape(meta) : masked(line));
   }
   return { shape: shape.join('\n'), alsoInView };
 }
@@ -87,23 +93,31 @@ function onLineSlot(lines: string[], heading: number, end: number, page: string)
   return where >= 0 ? { at: where, replace: false } : undefined;
 }
 
-function copyAt(ctx: RenderCtx, page: { block: ReportBlock; surface: string }, heading: number): Copy | undefined {
+function copyAt(
+  ctx: RenderCtx,
+  page: { block: ReportBlock; surface: string },
+  heading: number,
+  byId: Map<string, SectionCopy>,
+): Copy | undefined {
   const lines = page.block.full;
-  const ref = sectionRefIndex(lines[heading + 1] ?? '');
-  const info = ref === null ? undefined : ctx.sections?.copies.get(ref);
+  const meta = isSectionMetaLine(lines[heading + 1] ?? '') ? decodeSectionMeta(lines[heading + 1]) : null;
+  const info = meta ? byId.get(meta.id) : undefined;
   const end = lines.indexOf(SECTION_END, heading);
-  if (ref === null || !info?.paths.length || end < 0) return undefined;
-  const { shape, alsoInView } = shapeOf(ctx, lines.slice(heading, end + 1), info, ctx.sections!.metas[ref]);
+  if (!meta || !info?.paths.length || end < 0) return undefined;
+  const { shape, alsoInView } = shapeOf(ctx, lines.slice(heading, end + 1), info, meta);
   const start = lines[heading - 1] === '' ? heading - 1 : heading;
   const onLine = onLineSlot(lines, heading, end, info.page);
   return { page, start, end, info, shape, alsoInView, ...(onLine ? { onLine } : {}) };
 }
 
-/** Every change section copy, in render order. */
+/** Every change section copy, in render order, read from the final rendered blocks. */
 function copiesIn(ctx: RenderCtx, pages: Array<{ block: ReportBlock; surface: string }>): Copy[] {
+  const byId = new Map(
+    [...(ctx.sections?.copies ?? [])].map(([index, info]) => [ctx.sections!.metas[index].id, info] as const),
+  );
   return pages.flatMap((page) =>
     page.block.full.flatMap((line, i) => {
-      const copy = line.startsWith('### ') ? copyAt(ctx, page, i) : undefined;
+      const copy = line.startsWith('### ') ? copyAt(ctx, page, i, byId) : undefined;
       return copy ? [copy] : [];
     }),
   );

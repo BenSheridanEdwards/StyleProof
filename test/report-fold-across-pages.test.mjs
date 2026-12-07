@@ -668,3 +668,24 @@ test('the legacy layout keeps one block per page and is not folded', () => {
     rmTmp(fixture.root);
   }
 });
+
+test('copies whose whole-page evidence differs stay apart', () => {
+  // The Save button is hidden, so neither page has a crop; only the whole-page pair is shown, and
+  // pricing's page is twice as tall as home's.
+  const fixture = pagePair(
+    (page, head) => ({
+      ...ownChange(page, head),
+      'body > button': saveButton(head, { style: { color: head ? '#ff0000' : '#000000', display: 'none' } }),
+    }),
+    { screenshot: (page, suffix) => (suffix ? null : solidPng(400, page === 'home' ? 300 : 600)) },
+  );
+  try {
+    const { folded, unfolded } = both(fixture);
+    const pages = (md) =>
+      sectionsTitled(md, 'Save button').map((s) => decodeSectionMeta(s.split('\n')[1]).pages.map((p) => p.height));
+    assert.deepEqual(pages(unfolded.md), [[300], [600]], unfolded.md);
+    assert.deepEqual(pages(folded.md), [[300], [600]], folded.md);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
