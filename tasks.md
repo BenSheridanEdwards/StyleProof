@@ -111,8 +111,8 @@ breaks. Ordered by what a user meets first.
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
-  [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442), replayed onto main 6ff8e8359.
-- Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
+  [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442), replayed onto main.
+- The job summary step must not fail the run when its rewrite fails ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489), from the #1456 review): branch `fix/job-summary-fallback`, in review.
 - #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, local only (not on GitHub yet; keeps why a hidden
   element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
@@ -162,13 +162,17 @@ breaks. Ordered by what a user meets first.
   a usage error, not `all` ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)); and a capture root outside Git's reported worktree skips path
   rebasing ([#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)).
 - [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host):
-  [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472), stacked on #1456.
+  [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472), now on main after #1456 merged.
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456): the
+  visual-first PR comment carries every change section, and the job summary drops crop images it cannot
+  show (gap 7; main 5b8e90dbc).
 
 - 2026-12-07: merged [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432): one-shot route mocks are scoped to their capture
   (main 6ff8e8359).
