@@ -160,7 +160,7 @@ function isBehindActiveModal(map: StyleMap, changedPath: string): boolean {
   return (map.overlays ?? []).some((o) => o.ariaModal === 'true' && !isSameOrDescendant(changedPath, o.path));
 }
 
-const isExposed = (map: StyleMap, p: string, bottom: number): boolean =>
+export const isExposed = (map: StyleMap, p: string, bottom: number): boolean =>
   isPaintedEntry(map, map.elements[p], bottom) && !isBehindActiveModal(map, p);
 
 /** Each side's full-page screenshot bounds its canvas below; without one the canvas is unbounded. */

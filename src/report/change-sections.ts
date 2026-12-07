@@ -1,11 +1,17 @@
 import { encodeSectionMeta, sectionRef, sectionRefIndex, SECTION_END, type SectionRegistry } from './section-meta.js';
 import type { ReportMarkdown } from './sections.js';
-import { cropPng, cropStem } from './png.js';
+import { cropStem } from './png.js';
 import type { SectionMetaPage } from './section-meta.js';
 import { writeBudgetedPair, cropGapReason } from './crop-budget.js';
 import type { PNG } from 'pngjs';
 import type { RenderCtx } from './shared.js';
-import { hasExposedChangedEntry, screenshotPair, formatSurfaceWithContext, stateLocationMap } from './shared.js';
+import {
+  hasExposedChangedEntry,
+  isExposed,
+  screenshotPair,
+  formatSurfaceWithContext,
+  stateLocationMap,
+} from './shared.js';
 import { renderCropPair, cropNote, cropWindow, type CropImages, type PairSize } from './crop-pair.js';
 import { sectionLine, withoutColorEchoes, type StateProp, type StateDriver, STATE_WORDS } from './change-line.js';
 import { pageBoxes, writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
@@ -455,13 +461,28 @@ function insideCapture(box: Box, png: PNG): boolean {
   return contains({ x: 0, y: 0, w: png.width, h: png.height }, box);
 }
 
+/** Compare the member's pixels row by row in the decoded screenshots, without copying them. */
 function changedPixels(box: Box, before: PNG, after: PNG): boolean {
-  const x = Math.floor(box.x);
-  const y = Math.floor(box.y);
-  const w = Math.ceil(box.x + box.w) - x;
-  const h = Math.ceil(box.y + box.h) - y;
-  const frame = { x, y, w, h };
-  return !cropPng(before, frame, w, h).png.data.equals(cropPng(after, frame, w, h).png.data);
+  const x0 = Math.max(0, Math.floor(box.x));
+  const y0 = Math.max(0, Math.floor(box.y));
+  const x1 = Math.min(before.width, after.width, Math.ceil(box.x + box.w));
+  const y1 = Math.min(before.height, after.height, Math.ceil(box.y + box.h));
+  const bytes = (x1 - x0) * 4;
+  for (let y = y0; y < y1 && bytes > 0; y++) {
+    const a = (y * before.width + x0) * 4;
+    const b = (y * after.width + x0) * 4;
+    if (!before.data.subarray(a, a + bytes).equals(after.data.subarray(b, b + bytes))) return true;
+  }
+  return false;
+}
+
+/** The part of a box both screenshots show. */
+function onCanvas(box: Box, before: PNG, after: PNG): Box | null {
+  const x = Math.max(0, box.x);
+  const y = Math.max(0, box.y);
+  const w = Math.min(box.x + box.w, before.width, after.width) - x;
+  const h = Math.min(box.y + box.h, before.height, after.height) - y;
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
 }
 
 function cropContains(ctx: RenderCtx, box: Box, frame: Box, before: PNG, after: PNG): boolean {
@@ -479,18 +500,34 @@ function cropContains(ctx: RenderCtx, box: Box, frame: Box, before: PNG, after: 
   );
 }
 
+/** Whether main's crop of `box`, as each side actually cuts it, contains `target` on both sides. */
+function framedAsMain(ctx: RenderCtx, target: Box, box: Box, [before, after]: [PNG, PNG]): boolean {
+  const { aligned, inCommon, w, h } = cropWindow(ctx, box, before, after);
+  const frame = inCommon ? aligned : box;
+  return [before, after].every((png) => {
+    const x = Math.max(0, Math.min(Math.round(frame.x + frame.w / 2 - w / 2), png.width - w));
+    const y = Math.max(0, Math.min(Math.round(frame.y + frame.h / 2 - h / 2), png.height - h));
+    return contains({ x, y, w: Math.min(w, png.width), h: Math.min(h, png.height) }, target);
+  });
+}
+
 function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], [before, after]: [PNG, PNG]) {
   const rects = locations.filter((rect) => rect !== undefined);
   const boxes = rects.map(rectToBox).filter(visible);
   const bounds = unionRects(rects);
   if (!bounds || !boxes.every((box) => insideCapture(box, before) && insideCapture(box, after))) return;
-  if (!boxes.some((member) => changedPixels(member, before, after))) return;
+  // Check that a crop can frame the member before reading its pixels.
   const box = pad(bounds, ctx.padBy);
-  if (cropContains(ctx, bounds, box, before, after)) return { box };
+  const changed = () => boxes.some((member) => changedPixels(member, before, after));
+  if (cropContains(ctx, bounds, box, before, after)) return changed() ? { box } : undefined;
   const [left, right] = boxes;
   if (!right) return;
   const sideBoxes: [Box, Box] = [pad(left, ctx.padBy), pad(right, ctx.padBy)];
-  if (cropContains(ctx, left, sideBoxes[0], before, before) && cropContains(ctx, right, sideBoxes[1], after, after))
+  if (
+    cropContains(ctx, left, sideBoxes[0], before, before) &&
+    cropContains(ctx, right, sideBoxes[1], after, after) &&
+    changed()
+  )
     return { box, sideBoxes };
 }
 
@@ -510,8 +547,12 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   const group = unionRects(
     section.paths.flatMap((path) => [rect(0, path), rect(1, path)].filter((r) => r !== undefined)),
   );
-  if (group && input.box && cropContains(ctx, group, input.box, before, after)) return;
+  // Only the part of the group the screenshots show has to fit main's frame.
+  const shown = group && onCanvas(group, before, after);
+  if (shown && input.box && framedAsMain(ctx, shown, input.box, pngs)) return;
   for (const path of [...section.paths].sort(byPosition(maps, section.paths))) {
+    // A member hidden on both sides cannot be the one the pair shows, whatever paints over it.
+    if (!isExposed(maps[0], path, before.height) && !isExposed(maps[1], path, after.height)) continue;
     const frame = memberFrame(ctx, [rect(0, path), rect(1, path)], pngs);
     if (frame) return frame;
   }

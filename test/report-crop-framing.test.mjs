@@ -114,6 +114,12 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         }
       }
     }
+    if (variant === 'hidden-badge') {
+      // A separately changing badge painted over the hidden first card's rectangle.
+      for (let y = 84; y < 96; y++) {
+        for (let x = 28; x < 40; x++) png.data.set([red, 7, 0, 255], (y * png.width + x) * 4);
+      }
+    }
     if (forced && variant === 'hover-neighbor') {
       for (let y = 64; y < 76; y++) {
         for (let x = 24; x < 36; x++) png.data.set([0, red, 0, 255], (y * png.width + x) * 4);
@@ -302,6 +308,26 @@ test('a group outside the canvas keeps the baseline crop without a visibility cl
   assert.deepEqual(report.counts, [0, 0]);
   assert.match(report.section, /alt="Before: the first card"/);
   assert.doesNotMatch(report.section, /Showing the first visible/);
+});
+
+test('a member partly off the canvas keeps the group frame main shows', (t) => {
+  const boxes = [
+    [24, 80, 100, 40],
+    [280, 600, 100, 40],
+  ];
+  const report = groupedReport(t, boxes, boxes);
+  assert.doesNotMatch(report.section, /Showing the first visible/);
+  assert.ok(report.size.h >= 560, JSON.stringify(report.size));
+});
+
+test('a changing badge over a hidden member cannot make it the member shown', (t) => {
+  const boxes = [
+    [24, 80, 100, 40],
+    [24, 1600, 100, 40],
+    [24, 3100, 100, 30],
+  ];
+  const report = groupedReport(t, boxes, boxes, { hiddenFirst: true, variant: 'hidden-badge' });
+  assert.deepEqual(report.counts, [4000, 4000]);
 });
 
 test('a hidden member keeps its known location on the Where map', (t) => {
