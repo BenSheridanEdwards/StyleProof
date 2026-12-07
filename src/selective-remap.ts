@@ -12,7 +12,7 @@ import path from 'node:path';
 import { captureKeyFromMapFile, loadStyleMap } from './capture/map-io.js';
 import { STATE_LAYER_NAMES } from './capture/forced-states.js';
 import {
-  affectedSurfaces,
+  explainedAffectedSurfaces,
   changedPathsFromNameStatus,
   unboundedStyleChange,
   describeUnboundedStyleChange,
@@ -406,9 +406,15 @@ export function tryComputeAffectedVerdict(options: {
   if (distrust) return { surfaces, verdict: 'all', reason: distrust };
   const readFile = (p: string) => fs.readFileSync(path.resolve(root, p), 'utf8');
   try {
-    const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+    const { result: verdict, reason: wrapperReason } = explainedAffectedSurfaces({
+      changedFiles,
+      surfaces,
+      graph,
+      files,
+      readFile,
+    });
     const culprit = verdict === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
-    const reason = culprit ? describeUnboundedStyleChange(culprit) : '';
+    const reason = culprit ? describeUnboundedStyleChange(culprit) : (wrapperReason ?? '');
     return { surfaces, verdict, reason };
   } catch (error) {
     return { surfaces, verdict: null, reason: `affectedSurfaces failed: ${(error as Error).message}` };

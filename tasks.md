@@ -109,6 +109,12 @@ breaks. Ordered by what a user meets first.
   where Next looks for them, reading no config, for both the bounded-reach check and renames.
   [Pull request #1517](https://github.com/BenSheridanEdwards/StyleProof/pull/1517); round 1 review addressed.
   The wrapper that is also a surface entry is [#1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518).
+- [Issue #1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518) (blocks 10.0.0): selective remap
+  counts a conventional wrapper that is also a surface entry, so a change reaching it re-captures every surface,
+  with a reason naming the wrapper. Branch `fix/remap-wrapper-entry-reach`. The reference's Known limits name
+  [#1520](https://github.com/BenSheridanEdwards/StyleProof/issues/1520),
+  [#1521](https://github.com/BenSheridanEdwards/StyleProof/issues/1521) and
+  [#1522](https://github.com/BenSheridanEdwards/StyleProof/issues/1522) (not blocking).
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no

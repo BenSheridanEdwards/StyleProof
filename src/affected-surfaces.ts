@@ -215,9 +215,21 @@ function isIndependentCollection(iterable: Iterable<string>): boolean {
  * in the returned set is provably unaffected and may reuse its committed base map.
  */
 export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces {
+  return explainedAffectedSurfaces(input).result;
+}
+
+/** An {@link affectedSurfaces} verdict, with the reason when a change reaches a conventional wrapper. */
+export type ExplainedAffectedSurfaces = { result: AffectedSurfaces; reason?: string };
+
+/**
+ * {@link affectedSurfaces}, plus the reason when the verdict is `'all'` because a change reaches a
+ * conventional wrapper. Other `'all'` reasons come from {@link unboundedStyleChange} and the caller.
+ */
+export function explainedAffectedSurfaces(input: AffectedSurfacesInput): ExplainedAffectedSurfaces {
+  const all = { result: 'all' } as const;
   const sameInput = input.changedFiles === input.files;
   // Distinct iterables may share a cursor. Arrays and sets can be read independently.
-  if (!sameInput && !isIndependentCollection(input.files) && !isIndependentCollection(input.changedFiles)) return 'all';
+  if (!sameInput && !isIndependentCollection(input.files) && !isIndependentCollection(input.changedFiles)) return all;
 
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
@@ -236,31 +248,55 @@ export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces
   const read = (canon: string): string | undefined => safeRead(input.readFile, originalByCanon.get(canon) ?? canon);
 
   // 1. A style change that escapes its importers forces a full re-capture.
-  if (changed.some((f) => escapesImporters(f, read))) return 'all';
+  if (changed.some((f) => escapesImporters(f, read))) return all;
 
   // 2. Reverse reachability (+ recovered context edges; unbounded dynamic → all).
   const rev = buildReverseGraph(graph, canonFiles, read);
-  if (rev === 'all') return 'all';
+  if (rev === 'all') return all;
 
   // 3. Map each changed file to the surfaces that transitively import it.
   const entryFiles = new Set(Object.values(surfaces));
   // An entry path in neither `files` nor any graph edge is unplaceable: reverse
   // reachability could never route a change to it, so fail closed.
   const placeable = new Set<string>([...canonFiles, ...graph.flatMap((e) => [e.from, e.to])]);
-  if ([...entryFiles].some((f) => !placeable.has(f))) return 'all';
+  if ([...entryFiles].some((f) => !placeable.has(f))) return all;
 
   const staticTargets = new Set(graph.filter((e) => isSource(e.from) && isSource(e.to)).map((e) => e.to));
+  return surfacesReached(changed, surfaces, (f) => changeReach(f, entryFiles, staticTargets, rev));
+}
+
+/** The surfaces whose entries the changed files reach, or `'all'` (with the reason when a wrapper causes it). */
+function surfacesReached(
+  changed: string[],
+  surfaces: Record<string, string>,
+  reachOf: (f: string) => ReturnType<typeof changeReach>,
+): ExplainedAffectedSurfaces {
   const affectedFiles = new Set<string>();
   for (const f of changed) {
-    const reach = changeReach(f, entryFiles, staticTargets, rev);
-    if (reach === 'all') return 'all';
-    for (const src of reach) affectedFiles.add(src);
+    const reach = reachOf(f);
+    if (reach === 'all') return { result: 'all' };
+    if ('wrapper' in reach) return { result: 'all', reason: wrapperReason(f, reach.wrapper, surfaces) };
+    for (const src of reach.files) affectedFiles.add(src);
   }
-  return new Set(
-    Object.entries(surfaces)
-      .filter(([, file]) => affectedFiles.has(file))
-      .map(([key]) => key),
-  );
+  return {
+    result: new Set(
+      Object.entries(surfaces)
+        .filter(([, file]) => affectedFiles.has(file))
+        .map(([key]) => key),
+    ),
+  };
+}
+
+/** Why a change that reaches a conventional wrapper re-captures every surface, naming any surface it is the entry of. */
+function wrapperReason(changed: string, wrapper: string, surfaces: Record<string, string>): string {
+  const keys = Object.keys(surfaces)
+    .filter((key) => surfaces[key] === wrapper)
+    .sort()
+    .map(logSafeName);
+  const entry = keys.length > 0 ? ` and the entry of surface ${keys.join(', ')}` : '';
+  const subject =
+    changed === wrapper ? `${logSafeName(wrapper)} is` : `${logSafeName(changed)} reaches ${logSafeName(wrapper)},`;
+  return `${subject} a conventional wrapper${entry}, which can render around every page without a page importing it, so every surface is re-captured`;
 }
 
 /** The changed file and every file that transitively imports it, or `'all'` when the graph cannot bound where it renders. */
@@ -269,7 +305,7 @@ function changeReach(
   entryFiles: Set<string>,
   staticTargets: Set<string>,
   rev: Map<string, Set<string>>,
-): Set<string> | 'all' {
+): { files: Set<string> } | { wrapper: string } | 'all' {
   // Context recovery may widen a resolved dependency, but cannot establish
   // ownership of an otherwise unplaced change (including CSS url()/font assets).
   if (!entryFiles.has(f) && !staticTargets.has(f)) return 'all';
@@ -278,9 +314,10 @@ function changeReach(
   // Only conventional wrappers imply rendering outside declared import paths.
   // Stop at surfaces for this check: page → routes → App → main is bounded by
   // the page, while a separate dependency → App/layout path remains unbounded.
-  const outsideSurfaces = new Set([f, ...reverseReach(f, rev, entryFiles)]);
-  if ([...outsideSurfaces].some((src) => !entryFiles.has(src) && isWrapper(src))) return 'all';
-  return new Set([f, ...reach]);
+  // A wrapper counts even when it is a surface entry itself: it still renders around every other page.
+  const wrapper = [f, ...reverseReach(f, rev, entryFiles)].find(isWrapper);
+  if (wrapper !== undefined) return { wrapper };
+  return { files: new Set([f, ...reach]) };
 }
 
 /** A changed file whose kind participates in style scope (stylesheet, code, config, or single-file component). */
