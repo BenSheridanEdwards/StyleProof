@@ -425,3 +425,8 @@ test('a Before/After table inside a <pre> block is kept as written', () => {
   const report = `<pre>\n\n${cropTable}\n\n</pre>\n\n${cropTable}\n\nAfter\n`;
   assert.equal(jobSummary(report), `<pre>\n\n${cropTable}\n\n</pre>\n\n\nAfter\n`);
 });
+
+test('a Before/After table that continues an HTML block such as <div> is kept as written', () => {
+  const report = `<div>\n${cropTable}\n\n</div>\n`;
+  assert.equal(jobSummary(report), report);
+});

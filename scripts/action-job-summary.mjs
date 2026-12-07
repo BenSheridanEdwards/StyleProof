@@ -21,8 +21,9 @@ const blank = (line) => line === undefined || /^[ \t]*$/.test(line);
 function cropTableAt(index) {
   const [header, delimiter, row, after] = lines.slice(index, index + 4);
   if (header !== '| Before | After |' || delimiter !== '| --- | --- |' || !row || !isImagePairRow(row)) return false;
-  // The table ends after its one row (a blank line follows), and both images are crops.
-  return blank(after) && row.slice(2, -2).split(' | ').every(isCrop);
+  // The report writes the table as a block of its own: a blank line before it (so it does not
+  // continue an HTML block such as `<div>`) and after its one row. Both images are crops.
+  return blank(lines[index - 1]) && blank(after) && row.slice(2, -2).split(' | ').every(isCrop);
 }
 
 /** A fence opener's marker; a backtick run followed by another backtick is a code span, not a fence. */

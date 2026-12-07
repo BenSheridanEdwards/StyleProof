@@ -829,7 +829,8 @@ test('a comment with hosted crops or no crops has no crops notice', () => {
   assert.equal(notices(reportCommentSummary(reportShell(changeBlock()))), 0);
 });
 
-test('a table the report did not write as a crop pair keeps its rows', () => {
+// The third table still loses its header and delimiter, as on main (#1464); its text cells stay.
+test('a table the report did not write as a crop pair keeps its text cells', () => {
   const tables = [
     ['| ![a](crops/a.png) | |', '| - | - |', '| color | red |'],
     ['| Property | Value |', '| - | - |', '| ![a](crops/a.png) | |', '| color | red |'],
@@ -837,9 +838,14 @@ test('a table the report did not write as a crop pair keeps its rows', () => {
   ];
   for (const table of tables) {
     const comment = reportCommentSummary(reportShell(changeBlock(table.join('\n'))));
-    // Its rows stay; the crop image the filter drops from it is what the notice reports.
+    // The crop image the filter drops from it is what the notice reports.
     assert.equal(notices(comment), 1, table.join('\n'));
     assert.match(comment, /red/);
+    if (table[0] !== '| Before | After |')
+      assert.ok(
+        table.slice(1).every((row) => row.includes('crops/') || comment.includes(row)),
+        table.join('\n'),
+      );
   }
 });
 
@@ -896,4 +902,9 @@ test('a code span that closes inside a pair row adds no notice', () => {
   const body =
     'See `example\n| Before | After |\n| --- | --- |\n| <img src="crops/a.png"> | <img src="crops/b.png" alt="`"> |\n\nEnd.';
   assert.equal(notices(reportCommentSummary(reportShell(changeBlock(body)))), 0);
+});
+
+test('a report cut off right after a text-section marker still gives a comment', () => {
+  const comment = reportCommentSummary(reportShell(changeBlock(), '<!-- styleproof-section text -->'));
+  assert.match(comment, /The titles change colour\./);
 });
