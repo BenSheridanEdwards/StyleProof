@@ -699,9 +699,7 @@ function restingStyle(map: StyleMap, other: StyleMap, target: string, pseudo?: s
 function drawsBorderSide(style: Record<string, string>, part: string): boolean {
   const line = style[`${part}-style`];
   const width = style[`${part}-width`];
-  return Boolean(
-    line && width && !isNonValue(line) && !isNonValue(width) && !['none', 'hidden'].includes(line) && width !== '0px',
-  );
+  return Boolean(line && !isNonValue(line) && !['none', 'hidden'].includes(line) && width !== '0px');
 }
 
 const stateDeltasByMap = new WeakMap<NonNullable<StyleMap['states']>, Map<string, Record<string, string>[]>>();

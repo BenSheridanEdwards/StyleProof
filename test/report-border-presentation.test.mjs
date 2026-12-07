@@ -386,3 +386,15 @@ test('an asymmetric pseudo keeps the raw state placeholder in its CSS row', (t) 
   );
   assert.match(md, /:hover ::before color[^\n]*red[^\n]*\(state no longer changes it\)/);
 });
+
+test('a solid resting border with missing width keeps its hover colour change', (t) => {
+  const { md } = report(t, (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: { [panel]: entry('section', { 'border-top-style': 'solid' }) },
+      states: { [panel]: { hover: { [panel]: { color, ...colors(color) } } } },
+    });
+  });
+  assert.match(md, /border colour.*red.*blue/i);
+  assert.doesNotMatch(md, /border-color[^\n]*follows/);
+});
