@@ -491,6 +491,33 @@ test('styleproof-affected: --base fails closed when git cannot list the changed 
   });
 });
 
+test('styleproof-affected: --base skips a regenerated graph that lives outside --root', () => {
+  const repo = mkTmp('styleproof-affected-outside-graph-');
+  const app = path.join(repo, 'packages', 'app');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.mkdirSync(app, { recursive: true });
+    fs.cpSync(FIXTURE, app, { recursive: true });
+    fs.rmSync(path.join(app, 'graph.depcruise.json'));
+    fs.writeFileSync(path.join(app, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    git('commit', '-q', '--allow-empty', '-m', 'head');
+    // The graph is generated at the repository top, untracked, after the commits.
+    fs.copyFileSync(path.join(FIXTURE, 'graph.depcruise.json'), path.join(repo, 'graph.json'));
+    const res = run(['--graph', '../../graph.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'], app);
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, []);
+    assert.deepEqual(verdict.recapture, []);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });

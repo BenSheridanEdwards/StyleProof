@@ -129,22 +129,27 @@ if (changedFiles.length === 0) {
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
+  const realpath = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  // The dependency graph is this command's own input, often regenerated in the working tree before
+  // it runs; it is not app code, so a change to it is not a change to judge. Compare it in git's
+  // own coordinates, before --root is applied, so a graph outside --root is recognised too. The
+  // surfaces map stays listed: a key mapped to a different entry must not reuse its base map.
+  const top = toplevel ? realpath(toplevel) : realpath(root);
+  const graphFile = path
+    .relative(top, realpath(path.resolve(root, graphPath)))
+    .split(path.sep)
+    .join('/');
+  changedFiles = changedFiles.filter((f) => f !== graphFile);
   if (toplevel) {
-    const realpath = (p) => {
-      try {
-        return fs.realpathSync(p);
-      } catch {
-        return path.resolve(p);
-      }
-    };
-    const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
+    const prefix = path.relative(top, realpath(root)).split(path.sep).join('/');
     if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
   }
-  // The dependency graph is this command's own input, often regenerated in the working tree before
-  // it runs; it is not app code, so a change to it is not a change to judge. The surfaces map stays
-  // listed: a key mapped to a different entry must not reuse its base map.
-  const graphFile = path.resolve(root, graphPath);
-  changedFiles = changedFiles.filter((f) => path.resolve(root, f) !== graphFile);
 }
 
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
