@@ -149,34 +149,6 @@ export function stateSources(section: ChangeSection, keyOf: StatedKey = rawKey):
   );
 }
 
-function stateBlocks(findings: Finding[], summarize: PropertySummary): string[] {
-  const owners = new Map<string, Finding[]>();
-  for (const f of findings.filter(isStateFinding)) owners.set(f.path, [...(owners.get(f.path) ?? []), f]);
-  if (!owners.size) return [];
-  const blocks = new Map<string, { head: string; body: string[]; count: number }>();
-  for (const rows of owners.values()) {
-    const head = `**${codeValue(prettyLabel(rows[0].path, rows[0].cls ?? ''))}**`;
-    const body = [
-      '| Property | Before | After |',
-      '| --- | --- | --- |',
-      ...propertyRows(rows, summarize).map((row) => `| ${row.join(' | ')} |`),
-    ];
-    const key = `${head}\n${body.join('\n')}`;
-    const seen = blocks.get(key);
-    if (seen) seen.count++;
-    else blocks.set(key, { head, body, count: 1 });
-  }
-  return [
-    '',
-    '<details>',
-    '<summary>Show the CSS</summary>',
-    '',
-    ...[...blocks.values()].flatMap((b) => ['', `${b.head}${b.count > 1 ? ` ×${b.count}` : ''}`, '', ...b.body]),
-    '',
-    '</details>',
-  ];
-}
-
 /** What a clause looks like without its owner paths: elements group only when these match. */
 const sourceShape = (source: StateSource, findings: StateFinding[]): string =>
   JSON.stringify([
@@ -320,7 +292,7 @@ function colorFirst<T extends PropChange>(rows: T[]): T[] {
 
 /**
  * The resting CSS table rows for one element's findings: rest, then pseudo-elements; followers last.
- * Forced states are not rows here: they render as main's one block per owner path (cssDetailLines).
+ * Forced states are not rows here: they render as one block per owner path (visualCssDetails).
  */
 export function cssRows(findings: Finding[], summarize?: PropertySummary): string[][] {
   return propertyRows(
@@ -363,21 +335,125 @@ function propertyRows(
   return [...rows, ...followers];
 }
 
+const tableLine = (row: string[]) => `| ${row.join(' | ')} |`;
+
+function tableOf(lines: string[]): string[] {
+  return lines.length ? ['| Property | Before | After |', '| --- | --- | --- |', ...lines] : [];
+}
+
+/** Blocks of Markdown lines separated by one blank line. */
+function joinBlocks(blocks: string[][]): string[] {
+  return blocks.filter((block) => block.length).flatMap((block, i) => (i ? ['', ...block] : block));
+}
+
+const timesSuffix = (count: number) => (count > 1 ? ` ×${count}` : '');
+
+/** Each element's findings, keyed by the element they style, in one pass. */
+function findingsBySubject(section: ChangeSection): Map<string, Finding[]> {
+  const bySubject = new Map<string, Finding[]>(section.paths.map((path) => [path, []]));
+  for (const f of section.findings) {
+    const path = subjectPath(f);
+    const findings = bySubject.get(path);
+    if (findings) findings.push(f);
+    else bySubject.set(path, [f]);
+  }
+  return bySubject;
+}
+
+/** One CSS row: `head` is its state owners' label ('' for a resting row), `owners` the paths making it. */
+type CssRow = { key: string; head: string; line: string; owners: string[] };
+
+/**
+ * One element's CSS rows in main's order: resting rows (colour first, followers last), then each
+ * state owner's rows with states in STATE_LAYER_NAMES order, whatever order the map lists them in.
+ * A state row lists every owner path that makes it, for main's owner heading and ×N.
+ */
+function elementRows(findings: Finding[], summarize: PropertySummary): CssRow[] {
+  const rows: CssRow[] = cssRows(findings, summarize).map((row) => {
+    const line = tableLine(row);
+    return { key: `\n${line}`, head: '', line, owners: [] };
+  });
+  const rank = (f: StateFinding) => (STATE_LAYER_NAMES as readonly string[]).indexOf(f.state);
+  const owners = new Map<string, StateFinding[]>();
+  for (const f of findings.filter(isStateFinding).sort((l, r) => rank(l) - rank(r))) {
+    const owned = owners.get(f.path);
+    if (owned) owned.push(f);
+    else owners.set(f.path, [f]);
+  }
+  const stateRows = new Map<string, CssRow>();
+  for (const [owner, owned] of owners) {
+    const head = codeValue(prettyLabel(owned[0].path, owned[0].cls ?? ''));
+    for (const row of propertyRows(owned, summarize)) {
+      const line = tableLine(row);
+      const key = `${head}\n${line}`;
+      const seen = stateRows.get(key);
+      if (seen) seen.owners.push(owner);
+      else stateRows.set(key, { key, head, line, owners: [owner] });
+    }
+  }
+  for (const row of stateRows.values()) rows.push(row);
+  return rows;
+}
+
+/**
+ * One group's lines: its resting table, then one block per state owner label and owner set, so each
+ * owner a block's ×N counts makes every row in it (main's owner blocks).
+ */
+function groupLines(rows: CssRow[]): string[][] {
+  const blocks = new Map<string, { head: string; lines: string[] }>();
+  for (const row of rows.filter((r) => r.head)) {
+    const key = [row.head, ...row.owners].join('\n');
+    const block = blocks.get(key);
+    if (block) block.lines.push(row.line);
+    else blocks.set(key, { head: `**${row.head}**${timesSuffix(row.owners.length)}`, lines: [row.line] });
+  }
+  return [
+    tableOf(rows.filter((r) => !r.head).map((r) => r.line)),
+    ...[...blocks.values()].map((b) => [b.head, '', ...tableOf(b.lines)]),
+  ];
+}
+
+/**
+ * A visual-first section's one "Show the CSS" disclosure (#1454). Each row, resting or state, is
+ * grouped with the rows that apply to the same elements, so no row appears twice. The group every
+ * element shares comes first with no heading; each other group is headed by the first element it
+ * applies to, ×N when it applies to N elements. Groups and rows follow the section's element order.
+ */
+function visualCssDetails(section: ChangeSection, summarize: PropertySummary): string[] {
+  const bySubject = findingsBySubject(section);
+  const paths = [...bySubject.keys()];
+  const rows = new Map<string, CssRow & { elements: number[] }>();
+  paths.forEach((path, element) => {
+    for (const row of elementRows(bySubject.get(path) ?? [], summarize)) {
+      const seen = rows.get(row.key);
+      if (!seen) rows.set(row.key, { ...row, elements: [element] });
+      // One row for every element that has it; its owners are the first element's.
+      else if (seen.elements.at(-1) !== element) seen.elements.push(element);
+    }
+  });
+  const groups = new Map<string, CssRow[]>([['*', []]]);
+  for (const row of rows.values()) {
+    const key = row.elements.length === paths.length ? '*' : row.elements.join(',');
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const body = joinBlocks(
+    [...groups].map(([key, group]) => {
+      if (key === '*' || !group.length) return joinBlocks(groupLines(group));
+      const elements = key.split(',');
+      const heading = `**${codeValue(paths[Number(elements[0])])}**${timesSuffix(elements.length)}`;
+      return joinBlocks([[heading], ...groupLines(group)]);
+    }),
+  );
+  return body.length ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...body, '', '</details>'] : [];
+}
+
 /** Resting properties available for review beneath the crop. */
 export function cssDetailLines(findings: Finding[], summarize?: PropertySummary): string[] {
   const rows = cssRows(findings, summarize);
   return rows.length
-    ? [
-        '',
-        '<details>',
-        '<summary>Show the CSS</summary>',
-        '',
-        '| Property | Before | After |',
-        '| --- | --- | --- |',
-        ...rows.map((row) => `| ${row.join(' | ')} |`),
-        '',
-        '</details>',
-      ]
+    ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...tableOf(rows.map(tableLine)), '', '</details>']
     : [];
 }
 
@@ -867,14 +943,8 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
       ...placeLines(ctx, where, section.title, page, Boolean(summarize)),
       ...pairs.md,
-      ...cssDetailLines(section.findings, summarize),
+      ...(summarize ? visualCssDetails(section, summarize) : cssDetailLines(section.findings)),
       ...input.details,
-      ...(summarize
-        ? stateBlocks(
-            section.findings.filter((f) => !isStateFinding(f) || subjectPath(f) === section.paths[0]),
-            summarize,
-          )
-        : []),
       ...(ref ? [SECTION_END] : []),
     ],
     region: {
