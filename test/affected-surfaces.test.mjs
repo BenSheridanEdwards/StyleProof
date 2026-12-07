@@ -95,6 +95,9 @@ test('changedPathsFromNameStatus: a Next wrapper with a pageExtensions name rena
     'src/pages/_document.page.ts',
     'app/shop/layout.page.tsx',
     'packages/web/app/template.page.jsx',
+    'pages/_app.mdx',
+    'pages/_app.page..tsx',
+    '_app.page.tsx',
     // The cost of not reading the config: vanilla-extract styles beside an app layout count too.
     'app/layout.css.ts',
   ]) {
@@ -462,6 +465,12 @@ for (const wrapper of [
   'src/pages/_document.page.tsx',
   'src/app/layout.page.tsx',
   'src/app/shop/template.page.tsx',
+  // `pageExtensions` may list `mdx`, or an extension with an empty segment.
+  'src/pages/_app.mdx',
+  'src/pages/_app.page..tsx',
+  // A capture root at the `pages/` or `app/` folder names the wrapper with no folder.
+  '_app.page.tsx',
+  'layout.page.tsx',
 ]) {
   test(`a change reaching ${wrapper} outside a surface → full re-capture (#1516)`, () => {
     const f = withLayout(wrapper);

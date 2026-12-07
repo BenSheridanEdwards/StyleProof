@@ -66,18 +66,20 @@ const WRAPPERS = [
   /(?:^|\/)\+layout(?:@[^/.]*)?(?:\.server)?\.(?:svelte|[cm]?[jt]s)$/,
   /(?:^|\/)(?:App|app|layouts\/[^/]+)\.vue$/,
 ];
-// Next also names its wrappers with a custom `pageExtensions` (`_app.page.tsx`, `layout.page.tsx`),
-// which only the config, a file that runs code, can confirm. So a name with extra segments counts
-// where Next looks for it: `_app` or `_document` in a `pages/` folder, `layout` or `template` in an
-// `app/` folder, at any depth. Elsewhere `layout.css.ts` or `App.test.tsx` stays ordinary code.
-const NEXT_PAGES_WRAPPER = /^_(?:app|document)\.(?:[^.]+\.)*[cm]?[jt]sx?$/;
-const NEXT_APP_WRAPPER = /^(?:layout|template)\.(?:[^.]+\.)+[cm]?[jt]sx?$/;
+// Next also names its wrappers with a custom `pageExtensions` (`_app.page.tsx`, `layout.page.tsx`,
+// `_app.mdx`), which only the config, a file that runs code, can confirm. So a name with any
+// extension chain that ends in a code or MDX extension counts where Next looks for it: `_app` or
+// `_document` in a `pages/` folder, `layout` or `template` in an `app/` folder, at any depth, or at the
+// top of the graph when the capture root is that folder. Elsewhere `layout.css.ts` or `App.test.tsx`
+// stays ordinary code.
+const NEXT_EXT = String.raw`\.(?:[^/]*\.)?(?:[cm]?[jt]sx?|mdx?)$`;
+const NEXT_PAGES_WRAPPER = new RegExp(`^_(?:app|document)${NEXT_EXT}`);
+const NEXT_APP_WRAPPER = new RegExp(`^(?:layout|template)${NEXT_EXT}`);
 const isNextWrapper = (f: string) => {
   const dirs = f.split('/');
   const name = dirs.pop()!;
-  return (
-    (dirs.includes('pages') && NEXT_PAGES_WRAPPER.test(name)) || (dirs.includes('app') && NEXT_APP_WRAPPER.test(name))
-  );
+  const under = (folder: string) => dirs.length === 0 || dirs.includes(folder);
+  return (under('pages') && NEXT_PAGES_WRAPPER.test(name)) || (under('app') && NEXT_APP_WRAPPER.test(name));
 };
 const isWrapper = (f: string) => WRAPPERS.some((wrapper) => wrapper.test(f)) || isNextWrapper(f);
 // A single-file component's `<style>` can be global (unscoped Vue, Svelte `:global`, Astro `is:global`).
