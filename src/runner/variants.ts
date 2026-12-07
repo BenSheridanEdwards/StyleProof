@@ -4,7 +4,9 @@ import { applyMediaState, validateMediaStates } from '../media-states.js';
 import {
   applyStateRecipe,
   classifyStateRecipe,
+  installStateRecipeRoute,
   parseStateRecipes,
+  scopeStateRecipeRoutes,
   stateRecipeKey,
   StateRecipeError,
   type StateRecipe,
@@ -82,8 +84,8 @@ function expandStateRecipe(surface: Surface, recipe: StateRecipe): ExpandedSurfa
     // Route recipes install their network outcome BEFORE the parent navigates; interaction
     // recipes start from the parent baseline.
     go: async (page) => {
-      if (isRoute) {
-        await applyStateRecipe(page, recipe);
+      if (recipe.action === 'route') {
+        await installStateRecipeRoute(page, recipe);
         // Park the pointer so route-state setup cannot inherit a sticky hover from navigation.
         await page.mouse.move(-1, -1);
       }
@@ -116,6 +118,7 @@ export function expandSurfaceVariants(surface: Surface): ExpandedSurface[] {
   const productState = validateProductStateIdentity(rawProductState);
   const baseSurface: ExpandedSurface = {
     ...base,
+    go: (page) => surface.go(page),
     metadata: { surfaceKey: surface.key, ...(productState ? { productState } : {}) },
   };
   const mediaStates = validateMediaStates(surface.mediaStates);
@@ -146,7 +149,7 @@ export function expandSurfaceVariants(surface: Surface): ExpandedSurface[] {
     ...liveStates.map((state) => expandOne(surface, state, 'live-state')),
     ...recipes.map((recipe) => expandStateRecipe(surface, recipe)),
     ...mediaSurfaces,
-  ];
+  ].map((capture) => ({ ...capture, ...scopeStateRecipeRoutes(capture) }));
 }
 
 type ExpandedKeyed = { key: string; metadata?: CaptureMetadata };
