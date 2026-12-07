@@ -5,17 +5,24 @@ import type { SectionMetaPage } from './section-meta.js';
 import { writeBudgetedPair, cropGapReason } from './crop-budget.js';
 import type { PNG } from 'pngjs';
 import type { RenderCtx } from './shared.js';
-import { hasExposedChangedEntry, screenshotPair, formatSurfaceWithContext } from './shared.js';
-import { renderCropPair, cropNote, type CropImages, type PairSize } from './crop-pair.js';
+import {
+  hasExposedChangedEntry,
+  isExposed,
+  screenshotPair,
+  formatSurfaceWithContext,
+  stateLocationMap,
+} from './shared.js';
+import { renderCropPair, cropNote, cropWindow, type CropImages, type PairSize } from './crop-pair.js';
 import { sectionLine, withoutColorEchoes, type StateProp, type StateDriver, STATE_WORDS } from './change-line.js';
-import { writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
-import { paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
-import { codeValue } from '../code-span.js';
-import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
+import { pageBoxes, writeWhereMap, whereReceipt, whereMapLine, type WhereMap } from './where-map.js';
+import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
+import { codeValue, escapeHtmlAttribute } from '../code-span.js';
+import { STATE_LAYER_NAMES, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
 import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, type SectionSubject, sectionTitle } from './section-title.js';
-import { screenshotRectOf } from './geometry.js';
+import { presentationBeforeMap } from '../path-correspondence.js';
+import { intersects, rectToBox, screenshotRectOf, unionRects, visible } from './geometry.js';
 
 export const SURFACE_SUBJECT = '(surface)';
 
@@ -56,6 +63,7 @@ export type PairState = 'rest' | (typeof STATE_LAYER_NAMES)[number];
 
 export type ChangeSection = {
   title: string;
+  noun: string;
   selector: string;
   /** The changed elements (state targets, not their owners), top-to-bottom, left-to-right. */
   paths: string[];
@@ -274,6 +282,7 @@ export function buildChangeSections(
       const states = STATE_LAYER_NAMES.filter((state) => own.some((f) => f.kind === 'state' && f.state === state));
       return {
         title: sectionTitle(subject),
+        noun: sectionNoun(subject),
         selector,
         paths,
         sameSelectorCount: subject.sameSelectorCount,
@@ -374,7 +383,9 @@ type SectionInput = {
   box: Box | null;
   details: string[];
   cropsAllowed?: boolean;
-  alsoInView?: string;
+  alsoInView?: (windows: [Box, Box]) => string | undefined;
+  /** Paths of changed elements in other sections, which can paint over a member. */
+  otherChanges?: string[];
 };
 function sectionId(registry: SectionRegistry, title: string): string {
   const slug =
@@ -461,30 +472,211 @@ export function finishSections(ctx: RenderCtx, md: ReportMarkdown): void {
     return index === null ? line : encodeSectionMeta(ctx.sections!.metas[index]);
   });
 }
-function statePair(ctx: RenderCtx, input: SectionInput, state: PairState) {
+function contains(frame: Box, box: Box): boolean {
+  return (
+    box.x >= frame.x && box.y >= frame.y && box.x + box.w <= frame.x + frame.w && box.y + box.h <= frame.y + frame.h
+  );
+}
+
+/** Compare the member's pixels row by row in the decoded screenshots, without copying them. */
+function changedPixels(box: Box, before: PNG, after: PNG): boolean {
+  const x0 = Math.max(0, Math.floor(box.x));
+  const y0 = Math.max(0, Math.floor(box.y));
+  const x1 = Math.min(before.width, after.width, Math.ceil(box.x + box.w));
+  const y1 = Math.min(before.height, after.height, Math.ceil(box.y + box.h));
+  const bytes = (x1 - x0) * 4;
+  for (let y = y0; y < y1 && bytes > 0; y++) {
+    const a = (y * before.width + x0) * 4;
+    const b = (y * after.width + x0) * 4;
+    if (!before.data.subarray(a, a + bytes).equals(after.data.subarray(b, b + bytes))) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the member changed visibly between its base location and its head location: the two
+ * crops show different pixels at the member, or it moved or resized where the screenshots differ.
+ */
+function changedBetween(left: Box, right: Box, before: PNG, after: PNG): boolean {
+  const [x0, y0, x1, y1] = [left.x, left.y, right.x, right.y].map(Math.floor);
+  const [w, h] = [Math.ceil(Math.min(left.w, right.w)), Math.ceil(Math.min(left.h, right.h))];
+  for (let row = 0; row < h; row++) {
+    const a = ((y0 + row) * before.width + x0) * 4;
+    const b = ((y1 + row) * after.width + x1) * 4;
+    if (!before.data.subarray(a, a + w * 4).equals(after.data.subarray(b, b + w * 4))) return true;
+  }
+  // It looks the same at both locations. A move or resize shows only where both screenshots
+  // differ, so a member that paints nothing (an invisible wrapper) can move without a visible change.
+  const moved =
+    x0 !== x1 || y0 !== y1 || Math.ceil(left.w) !== Math.ceil(right.w) || Math.ceil(left.h) !== Math.ceil(right.h);
+  return moved && [left, right].some((box) => changedPixels(box, before, after));
+}
+
+function onCanvas(box: Box, before: PNG, after: PNG): Box | null {
+  const x = Math.max(0, box.x);
+  const y = Math.max(0, box.y);
+  const w = Math.min(box.x + box.w, before.width, after.width) - x;
+  const h = Math.min(box.y + box.h, before.height, after.height) - y;
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
+}
+
+function cropContains(ctx: RenderCtx, box: Box, frame: Box, before: PNG, after: PNG): boolean {
+  const { aligned, inCommon, w, h } = cropWindow(ctx, frame, before, after);
+  return (
+    inCommon &&
+    contains(
+      {
+        ...aligned,
+        w: Math.min(w, before.width, after.width),
+        h: Math.min(h, before.height, after.height),
+      },
+      box,
+    )
+  );
+}
+
+/** Whether main's crop of `box`, as each side actually cuts it, contains `target` on both sides. */
+function framedAsMain(ctx: RenderCtx, target: Box, box: Box, [before, after]: [PNG, PNG]): boolean {
+  const { aligned, inCommon, w, h } = cropWindow(ctx, box, before, after);
+  const frame = inCommon ? aligned : box;
+  return [before, after].every((png) => {
+    const x = Math.max(0, Math.min(Math.round(frame.x + frame.w / 2 - w / 2), png.width - w));
+    const y = Math.max(0, Math.min(Math.round(frame.y + frame.h / 2 - h / 2), png.height - h));
+    return contains({ x, y, w: Math.min(w, png.width), h: Math.min(h, png.height) }, target);
+  });
+}
+
+function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], pngs: [PNG, PNG]) {
+  const [before, after] = pngs;
+  // Each side's location, clipped to that side's own screenshot; a location off its screenshot cannot be shown.
+  const sides = locations.map((rect, side) => {
+    const box = rect && rectToBox(rect);
+    return visible(box) ? onCanvas(box, pngs[side], pngs[side]) : undefined;
+  });
+  if (sides.includes(null)) return;
+  const boxes = sides.filter(visible);
+  if (!boxes.length) return;
+  const bounds = boxes.reduce((all, box) => unionVisibleBoxes(all, box)!);
+  // Check that a crop can frame the member before reading its pixels.
+  const box = pad(bounds, ctx.padBy);
+  const changed = () => boxes.some((member) => changedPixels(member, before, after));
+  if (cropContains(ctx, bounds, box, before, after)) return changed() ? { box } : undefined;
+  const [left, right] = boxes;
+  if (!right) return;
+  const sideBoxes: [Box, Box] = [pad(left, ctx.padBy), pad(right, ctx.padBy)];
+  // Each side is cut at its own location, so compare the member's pixels at those two locations.
+  if (
+    cropContains(ctx, left, sideBoxes[0], before, before) &&
+    cropContains(ctx, right, sideBoxes[1], after, after) &&
+    changedBetween(left, right, before, after)
+  )
+    return { box, sideBoxes };
+}
+
+/** Whether an ancestor in the map hides the element with `opacity: 0`, which its own style does not show. */
+function hiddenByAncestor(map: StyleMap, path: string): boolean {
+  const parts = path.split(' > ');
+  for (let end = parts.length - 1; end > 0; end--) {
+    const opacity = map.elements[parts.slice(0, end).join(' > ')]?.style.opacity;
+    if (opacity !== undefined && Number(opacity) <= 0) return true;
+  }
+  return false;
+}
+
+function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], state: PairState) {
+  const { section, surface } = input;
+  if (section.paths.length <= 1) return;
+  const stateSurface = `${surface}.${state}`;
+  let maps = input.maps;
+  if (state !== 'rest') {
+    const before = stateLocationMap(ctx, ctx.beforeDir, stateSurface);
+    const after = stateLocationMap(ctx, ctx.afterDir, stateSurface);
+    // Rest locations do not say where members sit in a state screenshot, so keep main's frame without both state maps.
+    if (!before || !after) return;
+    // Align base paths to the head, as the rest maps are, so a path names the same element on both sides.
+    maps = [presentationBeforeMap(before, after), after];
+  }
+  const rect = (side: 0 | 1, path: string) => screenshotRectOf(maps[side].elements[path]);
+  const [before, after] = pngs;
+  const group = unionRects(
+    section.paths.flatMap((path) => [rect(0, path), rect(1, path)].filter((r) => r !== undefined)),
+  );
+  // Only the part of the group the screenshots show has to fit main's frame.
+  const shown = group && onCanvas(group, before, after);
+  if (shown && input.box && framedAsMain(ctx, shown, input.box, pngs)) return;
+  // Prefer the member shown highest: its head location, or its base location when hidden on head.
+  // The caption claims no order, only that the member shown changed.
+  const shows = (side: 0 | 1, path: string) =>
+    isExposed(maps[side], path, pngs[side].height) && !hiddenByAncestor(maps[side], path);
+  // Another changed element over a member would change its pixels for it, so that member cannot be the one shown.
+  const overlapped = (path: string) =>
+    (input.otherChanges ?? []).some(
+      (other) =>
+        !path.startsWith(`${other} > `) &&
+        ([0, 1] as const).some((side) => {
+          const [mine, theirs] = [rect(side, path), rect(side, other)];
+          return mine && theirs && visible(rectToBox(mine)) && intersects(rectToBox(mine), rectToBox(theirs));
+        }),
+    );
+  const exposedAt = (side: 0 | 1, path: string) => (shows(side, path) ? rect(side, path) : undefined);
+  const shownAt = (path: string) =>
+    [exposedAt(1, path), exposedAt(0, path)].map((r) => r && rectToBox(r)).find(visible);
+  const position = (path: string) => shownAt(path) ?? { x: Infinity, y: Infinity };
+  const byShown = (l: string, r: string) =>
+    position(l).y - position(r).y ||
+    position(l).x - position(r).x ||
+    section.paths.indexOf(l) - section.paths.indexOf(r);
+  for (const path of [...section.paths].sort(byShown)) {
+    // A member hidden on both sides cannot be the one the pair shows, whatever paints over it.
+    if ((!shows(0, path) && !shows(1, path)) || overlapped(path)) continue;
+    const frame = memberFrame(ctx, [rect(0, path), rect(1, path)], pngs);
+    if (frame) return frame;
+  }
+}
+
+function statePair(
+  ctx: RenderCtx,
+  input: SectionInput,
+  state: PairState,
+): { md: string[]; images: CropImages; size?: PairSize; what?: string; omitted?: boolean } {
   const pngs = state === 'rest' ? input.pngs : screenshotPair(ctx, input.surface, `.${state}`);
-  const { section, maps, box } = input;
-  if (state !== 'rest' && (!pngs[0] || !pngs[1])) {
-    return {
-      md: ['', `_No :${state} screenshot in these capture sets (re-capture to compare both sides in :${state})._`],
-      images: {} as CropImages,
-    };
+  const [pngA, pngB] = pngs;
+  if (!pngA || !pngB) {
+    const note =
+      state === 'rest'
+        ? cropNote(input.box, pngA, pngB)
+        : `_No :${state} screenshot in these capture sets (re-capture to compare both sides in :${state})._`;
+    return { md: ['', note ?? ''], images: {} as CropImages };
   }
-  if (!box || !pngs[0] || !pngs[1] || !hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs)) {
-    return { md: ['', cropNote(box, pngs[0], pngs[1]) ?? ''], images: {} as CropImages };
+  return renderStatePair(ctx, input, state, [pngA, pngB]);
+}
+
+function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, pngs: [PNG, PNG]) {
+  const { section, box } = input;
+  const [pngA, pngB] = pngs;
+  const frame = sectionFrame(ctx, input, pngs, state);
+  const cropBox = frame?.box ?? box;
+  if (!cropBox || (!frame && !hasExposedChangedEntry(input.maps[0], input.maps[1], section.paths, pngs))) {
+    return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages };
   }
-  return renderCropPair(ctx, {
+  const what = frame
+    ? `one changed ${section.noun}`
+    : `${section.paths.length > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}`;
+  const pair = renderCropPair(ctx, {
     surface: input.surface,
     suffix: String(++input.seq.crop),
-    box,
-    pngA: pngs[0],
-    pngB: pngs[1],
+    box: cropBox,
+    sideBoxes: frame?.sideBoxes,
+    pngA,
+    pngB,
     rectsA: [],
     rectsB: [],
-    what: `${section.paths.length > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}${state === 'rest' ? '' : ` in :${state}`}`,
+    what: `${what}${state === 'rest' ? '' : ` in :${state}`}`,
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
     alsoInView: input.alsoInView,
   })!;
+  if (frame && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(what)}.</sub>`);
+  return { ...pair, what };
 }
 type SectionPairs = {
   meta: import('./section-meta.js').SectionMetaPair[];
@@ -551,20 +743,29 @@ function sectionPairs(ctx: RenderCtx, input: SectionInput) {
         after: pair.images.after,
         width: pair.size.w,
         height: pair.size.h,
-        what: `${input.section.paths.length > 1 ? 'the first' : 'the'} ${input.section.title.toLowerCase().replace(/s$/, '')}`,
+        what: pair.what!,
         ...(pair.size.base ? { baseWidth: pair.size.base.w, baseHeight: pair.size.base.h } : {}),
       });
   }
   out.images = restingImages(out.images, out.stateImages);
   return out;
 }
-function sectionWhereMaps(ctx: RenderCtx, input: SectionInput): WhereMap[] {
+function sectionWhereMaps(ctx: RenderCtx, input: SectionInput, shown: boolean): WhereMap[] {
+  if (!shown) {
+    if (input.cropsAllowed === false || input.section.paths.length <= 1) return [];
+    input.seq.crop++;
+  }
+  const head = input.pngs[1];
+  const location = (side: 0 | 1, path: string) => screenshotRectOf(input.maps[side].elements[path]);
   return ([0, 1] as const).flatMap((side) => {
     const page = input.pngs[side];
     if (!page) return [];
     const rects = input.section.paths
-      .filter((p) => side === 1 || !input.maps[1].elements[p])
-      .map((p) => screenshotRectOf(input.maps[side].elements[p]))
+      .filter((p) => {
+        const rect = location(1, p);
+        return side === 1 || !rect || !head || pageBoxes([rect], { w: head.width, h: head.height }).length === 0;
+      })
+      .map((p) => location(side, p))
       .filter((r): r is NonNullable<typeof r> => !!r);
     const map = writeWhereMap(ctx, {
       surface: input.surface,
@@ -608,8 +809,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
   const summarize = ctx.layout === 'visual-first' ? visualPropertySummary(maps) : undefined;
   const paths = section.paths;
   const pairs = sectionPairs(ctx, input);
-  const shown = Boolean(pairs.images.after || Object.values(pairs.stateImages).some((p) => p.after));
-  const where = shown ? sectionWhereMaps(ctx, input) : [];
+  const where = sectionWhereMaps(ctx, input, Boolean(pairs.images.after));
   const ref = registerSection(ctx, section, input, pairs, where);
   const boxes = (side: 0 | 1) =>
     paths.reduce<Box | null>((box, p) => unionVisibleBoxes(box, paddedRect(maps[side].elements[p], ctx.padBy)), null);

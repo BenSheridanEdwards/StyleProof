@@ -179,6 +179,8 @@ _Tick **Approve all changes** to turn the **StyleProof** check green — write a
   captured at (`demo-button @ 900`), and the property changes in one line.
 - **The before/after crop** shows the element on the base branch and on the pull request. Cards for `:hover`,
   `:focus`, and `:active` show both sides in that state. A highlight overlay marking the change is one click away.
+  In the visual-first report, when a group is too tall for one crop, the pair frames one visible changed
+  element and says so, and the Where map marks all group members.
 - **The table** lists every changed computed property with its old and new value. Properties that follow
   `currentColor` are nested under the colour that drove them.
 - **Warnings appear only when something is wrong**, such as a page that was not captured or captures that may not
@@ -673,6 +675,7 @@ selector functions. Only top-level form-state tokens are relaxed, with every rel
 A changed stylesheet no capture loaded, such as a lazy route's or code-split chunk's CSS, is not checked yet: the report labels it **Not checked**, gives capture guidance, and the gate does not hold it.
 A matched rule whose declarations lost the cascade, or changed no computed value StyleProof records, in every captured state still reads reached.
 Reader failures preserve the capture and record reach unknown with no rule evidence, listed under `changeReach: 'warn'` and held only under opt-in `changeReach: 'gate'`.
+When self-check is enabled, a missing or changing reach ledger fails capture and the error identifies the difference.
 Rules matched only outside compared elements stay `unmeasured` and also hold
 the opt-in gate. Global state and pseudo-element probes exclude the head subtree and
 framework-ignored elements, including the hover sink. Full-page capture preserves inline style attributes, including

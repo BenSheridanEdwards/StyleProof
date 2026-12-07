@@ -274,6 +274,8 @@ function filterKeptImages(
 function textOnlyLine(line: string, body: string[], i: number): string | null {
   // The table header, delimiter and an image-only row go; a row with text beside its images stays.
   if (PAIR_ROW.test(line) && (!line.startsWith('| <img ') || isImagePairRow(line))) return null;
+  // The grouped-crop caption describes a crop that text-only mode does not show.
+  if (/^<sub>Showing one changed /.test(line)) return null;
   // A state label stays only when it heads a note, not a pair table.
   if (
     STATE_LABEL.test(line) &&

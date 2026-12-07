@@ -283,30 +283,27 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
 });
 
 test('the summary still drops every line that opens with an image, reference-style included', () => {
-  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
-  const report = path.join(dir, 'report.md');
-  fs.writeFileSync(
-    report,
+  const summary = jobSummary(
     '### Card\n![Before][shot]\n![shot][]\n\n[shot]:\n  crops/before.png\n\n```md\n[demo]: crops/literal.png\n```\nText ![inline](https://example.test/x.png) stays\n',
   );
-  const result = spawnSync('node', [path.join(here, '../scripts/action-job-summary.mjs'), report], {
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(result.stdout, /^!\[/m);
-  assert.match(result.stdout, /```md\n\[demo\]: crops\/literal\.png\n```/);
-  assert.match(result.stdout, /Text !\[inline\]\(https:\/\/example\.test\/x\.png\) stays/);
+  assert.doesNotMatch(summary, /^!\[/m);
+  assert.match(summary, /```md\n\[demo\]: crops\/literal\.png\n```/);
+  assert.match(summary, /Text !\[inline\]\(https:\/\/example\.test\/x\.png\) stays/);
 });
 
 const jobSummary = (markdown) => {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
   const report = path.join(dir, 'report.md');
-  fs.writeFileSync(report, markdown);
-  const result = spawnSync('node', [path.join(here, '../scripts/action-job-summary.mjs'), report], {
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 0, result.stderr);
-  return result.stdout;
+  try {
+    fs.writeFileSync(report, markdown);
+    const result = spawnSync('node', [path.join(here, '../scripts/action-job-summary.mjs'), report], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 };
 const cropTable =
   '| Before | After |\n| --- | --- |\n| <img src="crops/b.png" alt="Before"> | <img src="crops/a.png" alt="After"> |';
