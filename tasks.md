@@ -104,6 +104,10 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [Issue #1516](https://github.com/BenSheridanEdwards/StyleProof/issues/1516) (blocks 10.0.0): selective remap
+  reads the Next config's `pageExtensions` as plain data, so `pages/_app.page.tsx` counts as a wrapper for both
+  the bounded-reach check and renames; a config it cannot read without running re-captures every surface.
+  Branch `fix/remap-next-page-extensions`; no pull request yet.
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
