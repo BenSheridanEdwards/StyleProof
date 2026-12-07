@@ -687,6 +687,82 @@ test('styleproof-affected: a repointed surfaces symlink forces all', { skip: pro
 });
 
 test(
+  'styleproof-affected: a repointed link anywhere in the surfaces chain forces all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-map-chain-', ({ repo, git, verdict }) => {
+      // surfaces.json -> active.json -> maps/v1.json, all tracked; Pricing imports active.json.
+      const map = path.join(repo, 'surfaces.json');
+      fs.mkdirSync(path.join(repo, 'maps'));
+      fs.writeFileSync(path.join(repo, 'maps/v1.json'), fs.readFileSync(map));
+      fs.writeFileSync(path.join(repo, 'maps/v2.json'), JSON.stringify({ ...SURFACES, home: SURFACES.dashboard }));
+      fs.symlinkSync('maps/v1.json', path.join(repo, 'active.json'));
+      fs.rmSync(map);
+      fs.symlinkSync('active.json', map);
+      const graphFile = path.join(repo, 'graph.depcruise.json');
+      const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+      graph.modules
+        .find((m) => m.source === 'src/pages/Pricing.tsx')
+        .dependencies.push({ resolved: 'active.json', dynamic: false });
+      graph.modules.push({ source: 'active.json', dependencies: [] });
+      fs.writeFileSync(graphFile, JSON.stringify(graph));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      fs.rmSync(path.join(repo, 'active.json'));
+      fs.symlinkSync('maps/v2.json', path.join(repo, 'active.json'));
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.deepEqual(res.reuse, []);
+      assert.match(res.reason, /surfaces\.json changed/);
+    });
+  },
+);
+
+test('styleproof-affected: a repointed folder symlink forces all', { skip: process.platform === 'win32' }, () => {
+  withBaseRepo('styleproof-affected-dir-link-', ({ repo, git, verdict }) => {
+    // src/theme is a tracked link to one of two style folders.
+    for (const dir of ['themes/a', 'themes/b']) fs.mkdirSync(path.join(repo, dir), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'themes/a/x.txt'), 'a\n');
+    fs.writeFileSync(path.join(repo, 'themes/b/x.txt'), 'b\n');
+    fs.symlinkSync('../themes/a', path.join(repo, 'src/theme'));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    fs.rmSync(path.join(repo, 'src/theme'));
+    fs.symlinkSync('../themes/b', path.join(repo, 'src/theme'));
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'src/theme is a symlink that changed, so it may redirect what a page reads');
+  });
+});
+
+test(
+  'styleproof-affected: a repointed graph symlink is skipped like the graph',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-graph-link-', ({ repo, git }) => {
+      const graph = fs.readFileSync(path.join(repo, 'graph.depcruise.json'));
+      fs.writeFileSync(path.join(repo, 'g1.json'), graph);
+      fs.writeFileSync(path.join(repo, 'g2.json'), graph);
+      fs.symlinkSync('g1.json', path.join(repo, 'graph.json'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      fs.rmSync(path.join(repo, 'graph.json'));
+      fs.symlinkSync('g2.json', path.join(repo, 'graph.json'));
+      const res = spawnSync(
+        process.execPath,
+        [AFFECTED, '--graph', 'graph.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        { cwd: repo, encoding: 'utf8' },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(JSON.parse(res.stdout).changed, []);
+    });
+  },
+);
+
+test(
   'styleproof-affected: an index-only removal of a file with a tab in its name changes nothing',
   { skip: process.platform === 'win32' },
   () => {

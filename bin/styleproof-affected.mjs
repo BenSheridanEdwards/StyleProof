@@ -77,14 +77,28 @@ function fromTop(top, root, file, realpath) {
     .join('/');
 }
 
-/** `file` as Git names it from the top when `file` is itself a symlink: its folder resolved, not it. */
-function linkFromTop(top, root, file, realpath) {
-  const at = path.resolve(root, file);
-  return path
-    .relative(top, path.join(realpath(path.dirname(at)), path.basename(at)))
-    .split(path.sep)
-    .join('/');
+/** Every name `file` is read through, from the repository top in Git's `/` form: the path given
+ *  and each file symlink it passes through to the file it ends at. Folders are resolved. */
+function linkChain(top, root, file, realpath) {
+  const names = [];
+  let at = path.resolve(root, file);
+  for (let hops = 0; hops < 40; hops++) {
+    const named = path.join(realpath(path.dirname(at)), path.basename(at));
+    names.push(path.relative(top, named).split(path.sep).join('/'));
+    if (!isSymlink(named)) break;
+    at = path.resolve(path.dirname(named), fs.readlinkSync(named));
+  }
+  return names;
 }
+
+function isSymlink(file) {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 const cli = defineCli({
   name: NAME,
   alias: 'affected',
@@ -210,16 +224,20 @@ if (changedFiles.length === 0) {
   // it runs; it is not app code, so a change to it is not a change to judge. Compare it in git's
   // own coordinates, before --root is applied, so a graph outside --root is recognised too.
   const top = toplevel ? realpath(toplevel) : realpath(root);
-  const graphFile = fromTop(top, root, graphPath, realpath);
-  changedFiles = changedFiles.filter((f) => f !== graphFile);
-  // A changed surfaces map may point a key at a different page, whatever imports the map.
-  // Both the path given and, for a symlink, the file it points to: either can be the one Git lists.
+  const graphFiles = new Set([fromTop(top, root, graphPath, realpath), ...linkChain(top, root, graphPath, realpath)]);
+  changedFiles = changedFiles.filter((f) => !graphFiles.has(f));
+  // A changed surfaces map may point a key at a different page, whatever imports the map. Git may
+  // list the map by any name it is read through, so check each symlink on the way too.
   const surfacesFiles = opts.surfaces
-    ? [fromTop(top, root, opts.surfaces, realpath), linkFromTop(top, root, opts.surfaces, realpath)]
+    ? [fromTop(top, root, opts.surfaces, realpath), ...linkChain(top, root, opts.surfaces, realpath)]
     : [];
   if (surfacesFiles.some((f) => changedFiles.includes(f))) {
     incomplete ??= `${opts.surfaces} changed, so a capture key may name a different page`;
   }
+  // Any other changed symlink, such as a repointed folder link, can redirect what a page or the
+  // surfaces map reads under names the graph does not list.
+  const changedLink = changedFiles.find((f) => isSymlink(path.join(top, f)));
+  if (changedLink) incomplete ??= `${changedLink} is a symlink that changed, so it may redirect what a page reads`;
   if (toplevel) {
     const prefix = path.relative(top, realpath(root)).split(path.sep).join('/');
     if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
