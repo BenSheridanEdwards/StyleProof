@@ -472,23 +472,23 @@ function changedPixels(box: Box, before: PNG, after: PNG): boolean {
   return false;
 }
 
-/** Whether the member's pixels at its base location differ from those at its head location. */
+/**
+ * Whether the member changed visibly between its base location and its head location: the two
+ * crops show different pixels at the member, or it moved or resized where the screenshots differ.
+ */
 function changedBetween(left: Box, right: Box, before: PNG, after: PNG): boolean {
   const [x0, y0, x1, y1] = [left.x, left.y, right.x, right.y].map(Math.floor);
-  const [w, h] = [Math.ceil(left.w), Math.ceil(left.h)];
-  // A move or resize shows only if the screenshots differ at one of the two locations, so a
-  // member that paints nothing (an invisible wrapper) can move without a visible change.
-  // A location only one screenshot covers differs by definition.
-  const covered = (box: Box) =>
-    box.x + box.w <= Math.min(before.width, after.width) && box.y + box.h <= Math.min(before.height, after.height);
-  if (x0 !== x1 || y0 !== y1 || w !== Math.ceil(right.w) || h !== Math.ceil(right.h))
-    return [left, right].some((box) => !covered(box) || changedPixels(box, before, after));
+  const [w, h] = [Math.ceil(Math.min(left.w, right.w)), Math.ceil(Math.min(left.h, right.h))];
   for (let row = 0; row < h; row++) {
     const a = ((y0 + row) * before.width + x0) * 4;
     const b = ((y1 + row) * after.width + x1) * 4;
     if (!before.data.subarray(a, a + w * 4).equals(after.data.subarray(b, b + w * 4))) return true;
   }
-  return false;
+  // It looks the same at both locations. A move or resize shows only where both screenshots
+  // differ, so a member that paints nothing (an invisible wrapper) can move without a visible change.
+  const moved =
+    x0 !== x1 || y0 !== y1 || Math.ceil(left.w) !== Math.ceil(right.w) || Math.ceil(left.h) !== Math.ceil(right.h);
+  return moved && [left, right].some((box) => changedPixels(box, before, after));
 }
 
 function onCanvas(box: Box, before: PNG, after: PNG): Box | null {

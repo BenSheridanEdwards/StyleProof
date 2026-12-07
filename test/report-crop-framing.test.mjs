@@ -27,7 +27,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
           ? 'h2'
           : 'article';
   const member = (index) =>
-    `body > ${['opacity', 'clipped', 'scroller', 'expanded', 'fixed'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
+    `body > ${['opacity', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded', 'fixed'].includes(variant) && index === 0 ? 'div:nth-child(1) > ' : variant === 'context' ? 'article:nth-child(1) > ' : ''}${tag}:nth-child(${index + 1})`;
   const map = (red, boxes) =>
     makeMap({
       states: variant?.startsWith('hover')
@@ -41,7 +41,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
           )
         : {},
       elements: {
-        ...(variant === 'opacity'
+        ...(['opacity', 'hover-moved-opacity'].includes(variant)
           ? {
               'body > div:nth-child(1)': { rect: [0, 0, 320, 1000], style: { opacity: '0' } },
             }
@@ -96,7 +96,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     });
   const screenshot = (red, boxes, forced = false) => {
     const [width, height] =
-      forced && ['hover-unequal', 'hover-moved'].includes(variant)
+      forced && ['hover-unequal', 'hover-moved', 'hover-moved-opacity'].includes(variant)
         ? red === 30
           ? [320, 1500]
           : [1200, 500]
@@ -104,7 +104,8 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     const png = PNG.sync.read(solidPng(width, height));
     for (const [index, [x, y, width, height]] of boxes.entries()) {
       if (
-        ((hiddenFirst || ['opacity', 'clipped', 'scroller', 'expanded'].includes(variant)) && index === 0) ||
+        ((hiddenFirst || ['opacity', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded'].includes(variant)) &&
+          index === 0) ||
         (['removed', 'hidden-head'].includes(variant) && red === 150) ||
         x >= png.width
       )
@@ -149,17 +150,19 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       [fixture.beforeDir, 30, beforeBoxes],
       [fixture.afterDir, 150, afterBoxes],
     ]) {
-      if (['hover-map', 'hover-moved'].includes(variant)) {
+      if (['hover-map', 'hover-moved', 'hover-moved-opacity'].includes(variant)) {
         fs.writeFileSync(
           path.join(dir, 'shop@320.hover.json'),
-          JSON.stringify(map(red, variant === 'hover-moved' ? boxes : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]))),
+          JSON.stringify(
+            map(red, variant.startsWith('hover-moved') ? boxes : boxes.map(([x, y, w, h]) => [x, y + 350, w, h])),
+          ),
         );
       }
       fs.writeFileSync(
         path.join(dir, 'shop@320.hover.png'),
         screenshot(
           red,
-          ['hover-fit', 'hover-unequal', 'hover-moved'].includes(variant)
+          ['hover-fit', 'hover-unequal', 'hover-moved', 'hover-moved-opacity'].includes(variant)
             ? boxes
             : boxes.map(([x, y, w, h]) => [x, y + 350, w, h]),
           true,
@@ -171,7 +174,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
   const group = regions.find((region) => region.paths.length === beforeBoxes.length);
   const shownMember = Number(
-    hiddenFirst || ['opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(variant),
+    hiddenFirst || ['opacity', 'hover-moved-opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(variant),
   );
   const pixels = (side, red, member = shownMember) => {
     if (!group.images[side]) return 0;
@@ -310,6 +313,23 @@ test('a hover member that moves outside the area both screenshots share is compa
     { variant: 'hover-moved' },
   );
   assert.deepEqual(report.counts, [4000, 4000]);
+});
+
+test('an invisible hover member that moves outside the area both screenshots share is not the member shown', (t) => {
+  // As above, but the first card sits in a wrapper with opacity 0, so neither screenshot paints it.
+  const report = groupedReport(
+    t,
+    [
+      [24, 850, 100, 40],
+      [24, 300, 80, 30],
+    ],
+    [
+      [600, 80, 100, 40],
+      [24, 300, 80, 30],
+    ],
+    { variant: 'hover-moved-opacity' },
+  );
+  assert.deepEqual(report.counts, [2400, 2400]);
 });
 
 for (const [variant, x] of [
