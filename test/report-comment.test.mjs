@@ -710,6 +710,33 @@ test('when both budgets cut sections the comment names both counts', () => {
   assert.ok(comment.length <= 380);
 });
 
+test('the report omission line carries only its count into the comment', () => {
+  const marker = '<!-- styleproof-section compact -->';
+  const omission = '_…and 83 more section(s) not listed here — use the original diff input for full data._';
+  const markdown = reportShell(
+    '- First retained change' + marker,
+    `${omission} ![x](https://attacker.test/x.png) <img src="https://attacker.test/y.png">${marker}`,
+  );
+  for (const options of [{}, { imageBase: BASE }]) {
+    const comment = reportCommentSummary(markdown, options);
+    assert.ok(comment.endsWith(`\n\n${omission}`), comment);
+    assert.doesNotMatch(comment, /attacker\.test/);
+  }
+});
+
+test('an HTML comment opener in captured text stays literal and keeps the rest of the section', (t) => {
+  const plain = mixedReport(t, {}, 'Browse the shop');
+  for (const value of ['Browse the shop <!--', 'Browse <!-- the shop']) {
+    const markdown = mixedReport(t, {}, value);
+    for (const options of [{}, { imageBase: BASE }]) {
+      const comment = reportCommentSummary(markdown, options);
+      assert.ok(comment.includes(`- after: \`${value}\``), comment);
+      // Every line after the quoted value is still there.
+      assert.equal(comment.split('\n').length, reportCommentSummary(plain, options).split('\n').length, comment);
+    }
+  }
+});
+
 test('compact comments resolve crop links against a verified report', () => {
   const markdown = reportShell('- Card colour changed · [crop](crops/p6-after.png)<!-- styleproof-section compact -->');
   assert.match(reportCommentSummary(markdown), /Card colour changed · crop$/);

@@ -1,7 +1,14 @@
-import { htmlAttributes, readBrackets, readParenDest, rewriteInlineMarkup } from './report/inline-markup.js';
+import {
+  codeSpanEnd,
+  htmlAttributes,
+  readBrackets,
+  readParenDest,
+  rewriteInlineMarkup,
+} from './report/inline-markup.js';
 import {
   COMPACT_SECTION_MARKER,
   isSectionMetaLine,
+  moreSectionsLine,
   PAIR_ROW,
   SECTION_END,
   STATE_LABEL,
@@ -75,11 +82,13 @@ function parse(lines: string[]): { top: string[]; sections: Section[] } {
     if (!isCommentSection(lines, i)) continue;
     if (isCompactSection(lines[i])) {
       const title = lines[i].slice(0, -COMPACT_SECTION_MARKER.length);
+      // The closing count is rebuilt from its number, so nothing else on the line reaches the comment.
+      const more = /^_…and (\d+) more section\(s\).*original diff input/.exec(title);
       sections.push({
         title,
         body: [],
         compact: true,
-        reportOmission: /^_…and \d+ more section\(s\).*original diff input/.test(title) ? title : undefined,
+        reportOmission: more ? moreSectionsLine(Number(more[1])) : undefined,
       });
       continue;
     }
@@ -98,17 +107,43 @@ function verifiedImageBase(raw: string | undefined): string {
 
 const isSafeCrop = (file: string): boolean => CROP_FILE.test(file) && !file.includes('..');
 
+/**
+ * Rewrite each `opener` match outside code spans, in source order: a code span that starts
+ * first owns its text, as in GitHub's renderer, so `<!--` in quoted page text stays literal.
+ */
+function outsideCodeSpans(text: string, opener: string, rewrite: (start: number) => { kept: string; end: number }) {
+  const tokens = new RegExp(`\`+|${opener}`, 'g');
+  let output = '';
+  let start = 0;
+  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    if (token[0].startsWith('`')) {
+      tokens.lastIndex = codeSpanEnd(text, tokens.lastIndex, token[0].length);
+      continue;
+    }
+    const change = rewrite(token.index);
+    output += text.slice(start, token.index) + change.kept;
+    start = tokens.lastIndex = change.end;
+  }
+  return output + text.slice(start);
+}
+
 /** Drop HTML comments, including ones that span lines; unclosed comments are dropped to the end. */
 function withoutHtmlComments(lines: string[]): string[] {
   let text = lines.join('\n');
+  const close = /-->|--!>/g;
+  const dropComment = (start: number) => {
+    close.lastIndex = start + 4;
+    const end = close.exec(text);
+    return { kept: '', end: end ? close.lastIndex : text.length };
+  };
   for (let i = 0; i < 64; i++) {
-    const next = text.replace(/<!--[\s\S]*?(?:-->|--!>|$)/g, '').replace(/styleproof-receipt/gi, '');
+    const next = outsideCodeSpans(text, '<!--', dropComment).replace(/styleproof-receipt/gi, '');
     if (next === text) break;
     text = next;
   }
   // <! is not used in the tags the comment keeps; escaping it stops a leftover
   // fragment from becoming a live comment after the loop cap.
-  return text.replace(/<!/g, '&lt;!').split('\n');
+  return outsideCodeSpans(text, '<!', (start) => ({ kept: '&lt;!', end: start + 2 })).split('\n');
 }
 
 /** Only the rebaser's own crop URL: imageBase + crops/<safe-file>?raw=1. */

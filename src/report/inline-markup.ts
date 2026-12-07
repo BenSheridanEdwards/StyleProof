@@ -5,7 +5,8 @@ export function htmlAttributes(tag: string) {
   return tag.matchAll(/\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g);
 }
 
-function codeSpanEnd(text: string, start: number, length: number): number {
+/** Where a code span opened by `length` backticks ends, or `start` when the run is literal. */
+export function codeSpanEnd(text: string, start: number, length: number): number {
   const ticks = /`+/g;
   ticks.lastIndex = start;
   for (let close = ticks.exec(text); close; close = ticks.exec(text)) {

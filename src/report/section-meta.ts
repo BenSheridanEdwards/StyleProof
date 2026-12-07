@@ -153,3 +153,8 @@ export function decodeCapturedMeta(line: string): CapturedMeta | null {
     return null;
   }
 }
+
+/** The closing count for summaries that no longer fit (#953). */
+export function moreSectionsLine(n: number): string {
+  return `_…and ${n} more section(s) not listed here — use the original diff input for full data._`;
+}

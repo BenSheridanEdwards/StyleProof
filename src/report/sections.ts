@@ -10,7 +10,7 @@ import { chromeSpanLabel, safeKey, surfaceBase } from '../change-groups.js';
 import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
-import { COMPACT_SECTION_MARKER, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
+import { COMPACT_SECTION_MARKER, moreSectionsLine, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { renderArtifactHtml } from './html.js';
 import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
@@ -195,11 +195,6 @@ function compactChangeSummary(ctx: RenderCtx, cg: ChangeGroup, json: Record<stri
   const composite = images?.composite ?? images?.after;
   const link = composite ? ` — [crop](${ctx.img(composite)})` : '';
   return `- \`${safeKey(cg.rep.sd.surface)}\`${more} · ${cg.rep.findings.length} change(s)${link}`;
-}
-
-/** The closing count for summaries that no longer fit (#953). */
-function moreSectionsLine(n: number): string {
-  return `_…and ${n} more section(s) not listed here — use the original diff input for full data._`;
 }
 
 /** Stands in for an Evidence block too large for the budget, so it is never dropped silently. */
