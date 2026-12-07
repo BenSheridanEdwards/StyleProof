@@ -66,12 +66,7 @@ test('visual-first sections describe the elements changed in each crop', async (
     const captions = (part) => part.match(/^Also in view:.*$/gm) ?? [];
     await t.test('two resting logo findings produce one caption entry', () => {
       const [rest] = section('Get started button').split('**While hovered**');
-      assert.equal(
-        captions(rest)
-          .join('')
-          .match(/Acme link/g)?.length,
-        1,
-      );
+      assert.deepEqual(captions(rest), ['Also in view: `a.logo` (Acme link), `button.btn` (Learn more button)']);
     });
     await t.test('hover retains visible resting changes', () => {
       const [rest, hover] = section('Acme link').split('**While hovered**');
@@ -90,6 +85,12 @@ test('visual-first sections describe the elements changed in each crop', async (
     await t.test('HTML keeps each caption after its image pair', () => {
       const html = fs.readFileSync(result.reportHtmlPath, 'utf8');
       const card = html.match(/<h2>Acme link<\/h2>[\s\S]*?<\/section>/)?.[0] ?? '';
+      // Only the hover caption names the nav links, so it must follow the second (hover) pair.
+      const [, afterRest, afterHover] = card
+        .split('<div class="pair">')
+        .map((p) => p.match(/Also in view:.*?<\/p>/)?.[0]);
+      assert.doesNotMatch(afterRest ?? '', /a\.nav-link/);
+      assert.match(afterHover ?? '', /<code>a\.nav-link<\/code> ×2/);
       assert.deepEqual(card.match(/<div class="pair">|Also in view:/g)?.slice(0, 4), [
         '<div class="pair">',
         'Also in view:',
