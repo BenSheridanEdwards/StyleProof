@@ -3,7 +3,6 @@
 // tracking reports the matched ranges, captured forced states included; the
 // stylesheet text names the rules. Stylesheets StyleProof injects never enter it.
 import { createHash } from 'node:crypto';
-import { STYLEPROOF_SHEET_MARKER } from './browser.js';
 import { registerStyleProofSession } from './script-coverage-ownership.js';
 import { captureExpression } from './script-evaluation.js';
 import type { CDPSession, Page } from '@playwright/test';
@@ -904,6 +903,7 @@ async function readSheets(
   ownCss: readonly string[],
   owners: ReturnType<typeof stylesheetOwners>,
   mainFrame: string,
+  navigatedSheets: ReadonlySet<string>,
 ): Promise<{ read: ReadSheet[]; unreadable: number }> {
   const read: ReadSheet[] = [];
   let unreadable = 0;
@@ -916,13 +916,16 @@ async function readSheets(
       .catch((error: unknown) => {
         // Chromium can invalidate a sheet on navigation without emitting styleSheetRemoved.
         // Keep read failures for live owners and frames the DOM snapshot cannot verify.
+        const liveOwner = header.ownerNode !== undefined && owners.present.has(header.ownerNode);
+        const adopted = owners.adopted.has(header.styleSheetId);
         if (
           error instanceof Error &&
           error.message.endsWith('No style sheet with given id found') &&
-          header.frameId === mainFrame &&
-          (header.ownerNode
-            ? !owners.present.has(header.ownerNode)
-            : header.isConstructed && owners.adopted.size > 0 && !owners.adopted.has(header.styleSheetId))
+          !liveOwner &&
+          !adopted &&
+          (navigatedSheets.has(header.styleSheetId) ||
+            (header.frameId === mainFrame &&
+              (header.ownerNode !== undefined || (header.isConstructed && owners.adopted.size > 0))))
         )
           return null;
         return undefined;
@@ -931,7 +934,7 @@ async function readSheets(
     const label = sheetLabel(header);
     // Chromium keeps a linked sheet's text only when the CSS domain was enabled before it loaded.
     if (text === undefined || (!text && label !== 'inline' && label !== 'constructed')) unreadable++;
-    else if (!STYLEPROOF_SHEET_MARKER.test(text) && !ownCss.includes(text.trim())) read.push({ label, text, header });
+    else if (!ownCss.includes(text.trim())) read.push({ label, text, header });
   }
   // Discovery order varies between runs; the ledger must not.
   const order = (s: ReadSheet): string => JSON.stringify([s.label, s.text]);
@@ -1054,8 +1057,15 @@ export async function trackServedRules(
 ): Promise<ServedRuleTracker> {
   const client = registerStyleProofSession(await page.context().newCDPSession(page));
   const sheets = new Map<string, SheetHeader>();
-  client.on('CSS.styleSheetAdded', ({ header }) => sheets.set(header.styleSheetId, header));
-  client.on('CSS.styleSheetRemoved', ({ styleSheetId }) => sheets.delete(styleSheetId));
+  const navigatedSheets = new Set<string>();
+  client.on('CSS.styleSheetAdded', ({ header }) => {
+    navigatedSheets.delete(header.styleSheetId);
+    sheets.set(header.styleSheetId, header);
+  });
+  client.on('CSS.styleSheetRemoved', ({ styleSheetId }) => {
+    navigatedSheets.delete(styleSheetId);
+    sheets.delete(styleSheetId);
+  });
   const parents = new Map<string, string>();
   const rememberFrame = (id: string, parentId?: string): void => {
     if (parentId) parents.set(id, parentId);
@@ -1064,47 +1074,32 @@ export async function trackServedRules(
     rememberFrame(frame.id, frame.parentId);
     childFrames?.forEach(rememberTree);
   };
-  const clearSubtree = (frameId: string): void => {
+  const markSubtree = (frameId: string): void => {
     const subtree = new Set([frameId]);
     const visit = (parent: string): void => {
       for (const [id, ancestor] of parents) {
         if (ancestor !== parent) continue;
         subtree.add(id);
-        parents.delete(id);
         visit(id);
       }
     };
     visit(frameId);
     for (const [id, header] of sheets) {
-      if (header.frameId && subtree.has(header.frameId)) sheets.delete(id);
+      if (header.frameId && subtree.has(header.frameId)) navigatedSheets.add(id);
     }
   };
-  let needsRefresh = false;
   client.on('Page.frameAttached', ({ frameId, parentFrameId }) => rememberFrame(frameId, parentFrameId));
   client.on('Page.frameDetached', ({ frameId, reason }) => {
     if (reason !== 'remove') return;
-    clearSubtree(frameId);
+    markSubtree(frameId);
     parents.delete(frameId);
   });
-  client.on('Page.frameNavigated', ({ frame, type }) => {
+  client.on('Page.frameNavigated', ({ frame }) => {
     rememberFrame(frame.id, frame.parentId);
-    if (type === 'BackForwardCacheRestore') {
-      // Restored sheets may already have been announced alongside the outgoing inventory.
-      needsRefresh = true;
-    } else {
-      clearSubtree(frame.id);
-    }
+    // Restore can announce the live sheets before frameNavigated. Keep every
+    // handle and let the text read distinguish readable sheets from invalid IDs.
+    markSubtree(frame.id);
   });
-  // Refresh outside rule-usage tracking because disabling CSS resets the agent.
-  const refreshSheets = async (): Promise<void> => {
-    while (needsRefresh) {
-      needsRefresh = false;
-      await client.send('CSS.disable');
-      sheets.clear();
-      await client.send('CSS.enable');
-      rememberTree((await client.send('Page.getFrameTree')).frameTree);
-    }
-  };
   const dispose = (): Promise<void> => client.detach().catch(() => undefined);
   try {
     await client.send('Page.enable');
@@ -1119,7 +1114,6 @@ export async function trackServedRules(
   }
   let started: string | undefined;
   const start = async (): Promise<void> => {
-    await refreshSheets();
     await client.send('CSS.startRuleUsageTracking');
     started = digest((await page.evaluate(comparedSnapshot, undefined)).fingerprint);
   };
@@ -1138,13 +1132,13 @@ export async function trackServedRules(
     const readLedger = async (): Promise<ServedRules> => {
       const { root } = await client.send('DOM.getDocument', { depth: -1, pierce: true });
       const { frameTree } = await client.send('Page.getFrameTree');
-      await refreshSheets();
       const { read, unreadable } = await readSheets(
         client,
         [...sheets.values()],
         ownCss,
         stylesheetOwners(root),
         frameTree.frame.id,
+        navigatedSheets,
       );
       read.forEach((sheet) => guardAmbiguousURLs(sheet.text));
       const shadow = hasShadowRoot(root);

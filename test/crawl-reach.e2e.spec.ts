@@ -83,7 +83,11 @@ test.describe.serial('crawl reach', () => {
     for (const side of ['base', 'head']) {
       for (const page of ['index', 'pricing-html']) {
         const { reach } = loadStyleMap(path.join(directory, side, `${page}@1280.json.gz`));
-        expect(reach?.rules.some((rule) => rule.key === 'h1' && reach.sheets[rule.sheet] === '/app.css')).toBe(true);
+        expect(
+          reach?.rules.some(
+            (rule) => rule.key === 'h1' && rule.used === true && reach.sheets[rule.sheet] === '/app.css',
+          ),
+        ).toBe(true);
       }
     }
     const result = generateStyleMapReport({

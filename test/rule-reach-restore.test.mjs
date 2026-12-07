@@ -5,9 +5,8 @@ import { trackServedRules } from '../dist/capture/reach.js';
 
 test('saved reach contains only application rules after a back/forward-cache restore', async () => {
   const client = new EventEmitter();
-  const ownCss = ':not(*){--styleproof-injected-sheet:1}*{animation:none!important;transition:none!important}';
-  const serialized =
-    ':not(*) { --styleproof-injected-sheet: 1; }\n* { animation: none !important; transition: none !important; }';
+  const ownCss = '*{animation:none!important;transition:none!important}';
+  const serialized = '* { animation: none !important; transition: none !important; }';
   let restored = false;
   client.send = async (command, params) => {
     switch (command) {

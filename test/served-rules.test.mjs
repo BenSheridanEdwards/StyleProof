@@ -341,6 +341,7 @@ test('unsupported escaped and substituted dependencies fail with unknown reach',
 async function trackedLedger(sheets, opts = {}) {
   const listeners = new Map();
   let currentSheets = sheets;
+  let cssEnabled = false;
   const addSheets = (active) => {
     for (const sheet of active) {
       listeners.get('CSS.styleSheetAdded')({
@@ -352,7 +353,12 @@ async function trackedLedger(sheets, opts = {}) {
   const client = {
     on: (event, listener) => listeners.set(event, listener),
     send: async (command, params) => {
-      if (command === 'CSS.enable') addSheets(currentSheets);
+      if (command === 'CSS.enable') {
+        if (cssEnabled && currentSheets === opts.afterNavigation && opts.afterRefresh)
+          currentSheets = opts.afterRefresh;
+        cssEnabled = true;
+        addSheets(currentSheets);
+      }
       if (command === 'CSS.getMatchedStylesForNode') {
         if (opts.registrationFails) throw new Error('registrations unavailable');
         return { cssPropertyRegistrations: opts.registrations ?? [], cssPropertyRules: opts.propertyRules ?? [] };
@@ -554,6 +560,38 @@ test('recreating an iframe with an unchanged import passes the reach self-check'
   assert.deepEqual(first.sheets, ['/import.css']);
   assertDeterministicReach({ reach: first }, { reach: again }, 'home');
 });
+
+test('unchanged authored CSS passes the reach self-check after cache restore', async () => {
+  const sheet = { styleSheetId: 'app', text: 'h1{color:navy}', used: true };
+  const [first, again] = await trackedLedger([sheet], {
+    restore: true,
+    afterNavigation: [sheet],
+    afterRefresh: [{ ...sheet, text: 'h1 { color: navy; }' }],
+  });
+  assert.equal(first.rules[0]?.used, true);
+  assert.equal(again.rules[0]?.used, true);
+  assertDeterministicReach({ reach: first }, { reach: again }, 'home');
+});
+
+for (const [kind, header] of [
+  ['linked', { isInline: false, sourceURL: 'https://example.test/app.css' }],
+  ['constructed', { isConstructed: true }],
+]) {
+  test(`reach self-check rejects drift in an application-owned ${kind} sheet with a marker-like rule`, async () => {
+    const sheet = {
+      ...header,
+      styleSheetId: 'app',
+      text: ':not(*){--styleproof-injected-sheet:1;}.closed-panel{color:red}',
+    };
+    const [first, again] = await trackedLedger([sheet], {
+      afterNavigation: [{ ...sheet, text: sheet.text.replace('red', 'blue') }],
+    });
+    assert.throws(
+      () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
+      /rule content or match evidence changed for \.closed-panel/,
+    );
+  });
+}
 
 test('stylesheet announcements before cache restore preserve CSS drift in the reach self-check', async () => {
   const [first, again] = await trackedLedger([{ styleSheetId: 'old', text: '.a { color: red; }' }], {
