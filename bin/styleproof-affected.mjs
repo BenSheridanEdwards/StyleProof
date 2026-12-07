@@ -161,7 +161,7 @@ const usageError = (message) => fail(NAME, message);
 
 // The config's "affected" block is the lowest-precedence layer, loaded from --root (monorepo-aware).
 const affectedConfig = projectConfigOrExit(NAME, root).affected ?? {};
-const { configDir } = loadStyleProofConfigWithLocation(root);
+const { configDir, configFile } = loadStyleProofConfigWithLocation(root);
 const graphPath = opts.graph || (affectedConfig.graph && resolveStyleProofConfigPath(affectedConfig.graph, configDir));
 const baseRef = opts.base || (opts.changed.length === 0 ? affectedConfig.base : '');
 
@@ -259,17 +259,22 @@ if (changedFiles.length === 0) {
     !inGraph.has(canonicalPath(onRoot(graphFile))) &&
     !committedChange(base, graphFile, top)
   ) {
-    // A file renamed onto the graph path was removed from where the app read it: keep its old path.
-    const source = renamedFrom.get(graphFile);
-    changedFiles = [...changedFiles.filter((f) => f !== graphFile), ...(source ? [source] : [])];
+    changedFiles = changedFiles.filter((f) => f !== graphFile);
   }
+  // A file renamed onto the graph path was removed from where the app read it, whether or not the
+  // graph is skipped: keep its old path.
+  const source = renamedFrom.get(graphFile);
+  if (source) changedFiles = [...new Set([...changedFiles, source])];
   // A changed surfaces map may point a key at a different page, whatever imports the map. Git may
-  // list the map by any name it is read through, so check each symlink on the way too.
-  const surfacesFiles = opts.surfaces
-    ? [fromTop(top, root, opts.surfaces, realpath), ...linkChain(top, root, opts.surfaces, realpath)]
+  // list the map by any name it is read through, so check each symlink on the way too. A map from
+  // the config file's `affected.surfaces` lives in that file.
+  const surfacesSource =
+    opts.surfaces || (affectedConfig.surfaces && configFile ? path.join(configDir, configFile) : undefined);
+  const surfacesFiles = surfacesSource
+    ? [fromTop(top, root, surfacesSource, realpath), ...linkChain(top, root, surfacesSource, realpath)]
     : [];
   if (surfacesFiles.some((f) => changedFiles.includes(f))) {
-    incomplete ??= `${logSafeName(opts.surfaces)} changed, so a capture key may name a different page`;
+    incomplete ??= `${logSafeName(opts.surfaces || configFile)} changed, so a capture key may name a different page`;
   }
   // Any other changed symlink, such as a repointed folder link, can redirect what a page or the
   // surfaces map reads under names the graph does not list.

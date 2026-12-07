@@ -973,6 +973,84 @@ test('styleproof-affected: an uncommitted rename onto the --graph path still cou
   });
 });
 
+test('styleproof-affected: a rename onto a --graph path the graph lists keeps the removed source', () => {
+  withBaseRepo('styleproof-affected-rename-onto-listed-graph-', ({ repo, git }) => {
+    // Home reads src/data.json; Dashboard imports dc.json, so the graph path is not skipped.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Home.tsx')
+      .dependencies.push({ resolved: 'src/data.json', dynamic: false });
+    graph.modules
+      .find((m) => m.source === 'src/pages/Dashboard.tsx')
+      .dependencies.push({ resolved: 'dc.json', dynamic: false });
+    graph.modules.push({ source: 'src/data.json', dependencies: [] }, { source: 'dc.json', dependencies: [] });
+    fs.writeFileSync(path.join(repo, 'src/data.json'), JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    git('mv', 'src/data.json', 'dc.json');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, ['dc.json', 'src/data.json']);
+    assert.ok(verdict.recapture.includes('home'), JSON.stringify(verdict));
+  });
+});
+
+test('styleproof-affected: a stylesheet renamed onto the skipped --graph path is listed once', () => {
+  withBaseRepo('styleproof-affected-rename-css-graph-', ({ repo, git }) => {
+    // src/theme.css holds bytes that happen to be a valid graph; it is moved to dc.json, uncommitted.
+    fs.copyFileSync(path.join(repo, 'graph.depcruise.json'), path.join(repo, 'src/theme.css'));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    git('mv', 'src/theme.css', 'dc.json');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.deepEqual(JSON.parse(res.stdout).changed, ['src/theme.css'], res.stderr);
+  });
+});
+
+test('styleproof-affected: a changed affected.surfaces map in the config file forces all', () => {
+  withBaseRepo('styleproof-affected-config-surfaces-', ({ repo, git }) => {
+    // The map comes from styleproof.config.json, which Dashboard imports; a commit remaps home.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Dashboard.tsx')
+      .dependencies.push({ resolved: 'styleproof.config.json', dynamic: false });
+    graph.modules.push({ source: 'styleproof.config.json', dependencies: [] });
+    fs.writeFileSync(path.join(repo, 'graph.depcruise.json'), JSON.stringify(graph));
+    const config = (surfaces) => JSON.stringify({ affected: { surfaces } });
+    fs.writeFileSync(path.join(repo, 'styleproof.config.json'), config(SURFACES));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.writeFileSync(
+      path.join(repo, 'styleproof.config.json'),
+      config({ ...SURFACES, home: 'src/pages/Dashboard.tsx' }),
+    );
+    git('commit', '-q', '-am', 'remap home');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'graph.depcruise.json', '--base', 'main~1', '--json'],
+      {
+        cwd: repo,
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(res.status, 3, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.equal(verdict.reason, 'styleproof.config.json changed, so a capture key may name a different page');
+    assert.deepEqual(verdict.reuse, []);
+  });
+});
+
 test('styleproof-affected: an edit inside a submodule is seen whatever its ignore setting', () => {
   withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
     const sub = mkTmp('styleproof-affected-submodule-src-');
