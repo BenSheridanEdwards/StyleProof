@@ -112,10 +112,8 @@ breaks. Ordered by what a user meets first.
 - Merge order for the report pull requests that touch the same renderer code: gap 4
   ([#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509)), then #1423; each rebased on the
   one before and reviewed again at the rebased head.
-- Blocking 10.0.0 (label `blocks-10.0.0`): [#1508](https://github.com/BenSheridanEdwards/StyleProof/issues/1508)
-  (a page that reaches a changed file only through an unresolved alias import keeps its old map; found by
-  the Chief of Staff's #1507 review; reproduces on main). Branch `fix/selective-remap-unresolved`: any
-  import the graph could not resolve gives `all` with one reason, and the recipe passes `--ts-config`.
+- Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
+  (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
   tracked, inside the capture root, read under its own name and declared in plain data (flags,
   `styleproof.affected.json`, or `styleproof.config.json`, never a config that runs code); anything else
@@ -173,6 +171,9 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-07: merged [pull request #1510](https://github.com/BenSheridanEdwards/StyleProof/pull/1510):
+  an import the graph could not resolve gives `all`, and the recipe passes `--ts-config`
+  ([#1508](https://github.com/BenSheridanEdwards/StyleProof/issues/1508); main 829cb15bc).
 - 2026-12-07: merged [pull request #1507](https://github.com/BenSheridanEdwards/StyleProof/pull/1507):
   a graph name with a `:` gives `all`
   ([#1505](https://github.com/BenSheridanEdwards/StyleProof/issues/1505); main 068335336).

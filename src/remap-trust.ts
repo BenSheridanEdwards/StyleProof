@@ -300,6 +300,14 @@ export type RemapTrustInput = {
 };
 
 /**
+ * Why an unresolved import makes the verdict `all`, and what the reader can do about it. The reason does
+ * not guess what the import is: `virtual:theme` may be a bundler virtual module or a tsconfig alias.
+ */
+function unresolvedReason({ from, specifier }: UnresolvedImport): string {
+  return `${logSafeName(from)} imports ${logSafeName(specifier)}, which the graph could not resolve, so a page may reach a changed file through it unseen; every surface is re-captured while it stays unresolved. If it is a path alias, give dependency-cruiser your tsConfig or webpackConfig; a bundler virtual module or a URL never resolves`;
+}
+
+/**
  * Why a scoped verdict cannot be trusted, or undefined. Checks, in order: every change is inside the
  * capture root; nothing is read through a symlink; no input comes from a config that runs code; the
  * surfaces map and the plain-data settings file are tracked files inside the root, not symlinks, and
@@ -315,9 +323,7 @@ export function remapDistrust(input: RemapTrustInput): string | undefined {
   const link = records.find((r) => r.modes.includes('120000'));
   if (link) return `${logSafeName(link.paths.at(-1)!)} is a symlink that changed, so it may redirect what a page reads`;
   const lost = input.unresolved?.[0];
-  if (lost) {
-    return `${logSafeName(lost.from)} imports ${logSafeName(lost.specifier)}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
-  }
+  if (lost) return unresolvedReason(lost);
   for (const name of input.graphNames) {
     const alias = aliasOf(root, name);
     if (alias) return `${logSafeName(name)} ${alias}`;

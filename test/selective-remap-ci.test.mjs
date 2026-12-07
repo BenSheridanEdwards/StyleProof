@@ -1203,7 +1203,7 @@ test('tryComputeAffectedVerdict: a Windows drive-relative graph name re-captures
 });
 
 const UNRESOLVED_REASON = (from, specifier) =>
-  `${from} imports ${specifier}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
+  `${from} imports ${specifier}, which the graph could not resolve, so a page may reach a changed file through it unseen; every surface is re-captured while it stays unresolved. If it is a path alias, give dependency-cruiser your tsConfig or webpackConfig; a bundler virtual module or a URL never resolves`;
 
 test('tryComputeAffectedVerdict: a page reaching a changed file only through an unresolved alias re-captures all (#1508)', () => {
   withCiRepo('styleproof-ci-unresolved-alias-', ({ graph, write, commit, surfaces, verdict }) => {
@@ -1225,29 +1225,39 @@ test('tryComputeAffectedVerdict: a page reaching a changed file only through an 
   });
 });
 
-test('tryComputeAffectedVerdict: an unresolved virtual module gives the unresolved-import reason (#1508)', () => {
-  withCiRepo('styleproof-ci-unresolved-virtual-', ({ graph, write, commit, surfaces, verdict }) => {
-    graph([
-      { source: 'src/Home.tsx', dependencies: [{ resolved: 'virtual:pwa-register', couldNotResolve: true }] },
-      { source: 'src/Dashboard.tsx' },
-      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
-      { source: 'src/Price.tsx' },
-      { source: 'virtual:pwa-register', couldNotResolve: true },
-    ]);
-    const baseSha = commit();
-    write('src/Price.tsx', 'export const p = 2;\n');
-    const headSha = commit();
-    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
-      verdict: 'all',
-      reason: UNRESOLVED_REASON('src/Home.tsx', 'virtual:pwa-register'),
+// One reason for every unresolved import: `virtual:theme` can be a virtual module or a tsconfig alias.
+for (const specifier of ['virtual:pwa-register', 'https://cdn.example/widget.js', 'app_ui:theme']) {
+  test(`tryComputeAffectedVerdict: an unresolved ${specifier} gets the unresolved-import reason (#1508)`, () => {
+    withCiRepo('styleproof-ci-unresolved-scheme-', ({ graph, write, commit, surfaces, verdict }) => {
+      graph([
+        { source: 'src/Home.tsx', dependencies: [{ resolved: specifier, couldNotResolve: true }] },
+        { source: 'src/Dashboard.tsx' },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+        { source: specifier, couldNotResolve: true },
+      ]);
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+        verdict: 'all',
+        reason: UNRESOLVED_REASON('src/Home.tsx', specifier),
+      });
     });
   });
-});
+}
 
 test('tryComputeAffectedVerdict: Node built-ins in the graph stay scoped (#1508)', () => {
   withCiRepo('styleproof-ci-core-module-', ({ graph, write, commit, surfaces, verdict }) => {
     graph([
-      { source: 'src/Home.tsx', dependencies: [{ resolved: 'fs', coreModule: true }] },
+      // Real graphs mark a built-in coreModule only; one that also says couldNotResolve is still a built-in.
+      {
+        source: 'src/Home.tsx',
+        dependencies: [
+          { resolved: 'fs', coreModule: true },
+          { resolved: 'worker_threads', coreModule: true, couldNotResolve: true },
+        ],
+      },
       { source: 'src/Dashboard.tsx' },
       { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
       { source: 'src/Price.tsx' },
