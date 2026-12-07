@@ -277,8 +277,8 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
   assert.ok(summary.endsWith('\n<sub>Where: `cart` popup</sub>\n'), summary);
   assert.equal(
     summary.slice(0, summary.lastIndexOf('\n<sub>Where: `cart` popup')).replace(/\n{3,}/g, '\n\n'),
-    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<sub>Where: Card titles</sub>\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal \n',
-    'the summary must carry every line except relative-path images',
+    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<sub>Where: Card titles</sub>\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal ![Preview](crops/example.png)\n',
+    'the summary must carry every line except the crop shapes the report writes',
   );
 });
 
@@ -298,17 +298,46 @@ test('the summary still drops every line that opens with an image, reference-sty
   assert.match(result.stdout, /Text !\[inline\]\(https:\/\/example\.test\/x\.png\) stays/);
 });
 
-test('the summary keeps captions main kept and leaves fenced examples as written', () => {
+const jobSummary = (markdown) => {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
   const report = path.join(dir, 'report.md');
-  const fenced = '~~~md\nExample: ![sample](crops/example.png)\n| Before | After |\n| --- | --- |\n| | |\n~~~';
-  fs.writeFileSync(report, `<img src="crops/a.png">![badge](badge.png) Caption stays\n\n${fenced}\n`);
+  fs.writeFileSync(report, markdown);
   const result = spawnSync('node', [path.join(here, '../scripts/action-job-summary.mjs'), report], {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^!\[badge\]\(badge\.png\) Caption stays$/m);
-  assert.ok(result.stdout.includes(fenced), result.stdout);
+  return result.stdout;
+};
+const cropTable =
+  '| Before | After |\n| --- | --- |\n| <img src="crops/b.png" alt="Before"> | <img src="crops/a.png" alt="After"> |';
+
+test('the summary keeps lines main kept and leaves fenced examples as written', () => {
+  const fenced = `~~~md\nExample: <img src="crops/x.png"><br><sub>Where: x</sub>\n${cropTable}\n~~~`;
+  const summary = jobSummary(`<img src="crops/a.png">![badge](badge.png) Caption stays\n\n${fenced}\n`);
+  assert.match(summary, /^<img src="crops\/a\.png">!\[badge\]\(badge\.png\) Caption stays$/m);
+  assert.ok(summary.includes(fenced), summary);
+});
+
+test('the summary does not join an unfinished image label to a later paragraph', () => {
+  const report = 'Before ![draft\n\nKeep this paragraph](crops/a.png) after\n';
+  assert.equal(jobSummary(report), report);
+});
+
+test('the summary keeps a fenced example inside a blockquote as written', () => {
+  const report = '> ~~~md\n> Caption with ![literal](crops/example.png)\n> ~~~\n';
+  assert.equal(jobSummary(report), report);
+});
+
+test('a code span on a line of its own does not hide the next crop table as fenced code', () => {
+  const summary = jobSummary(`\`\`\`a code span\`\`\`\n\n${cropTable}\n\nAfter the table\n`);
+  assert.doesNotMatch(summary, /crops\//);
+  assert.match(summary, /^```a code span```$/m);
+  assert.match(summary, /^After the table$/m);
+});
+
+test('a Before/After table with a hosted image is kept whole', () => {
+  const hosted = cropTable.replace('crops/a.png', 'https://example.test/a.png');
+  assert.ok(jobSummary(`${hosted}\n`).includes(hosted));
 });
 
 test('the summary step fails safe when report.md is missing (#700)', () => {

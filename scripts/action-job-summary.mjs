@@ -1,49 +1,46 @@
 import { readFileSync } from 'node:fs';
-import { htmlAttributes, readBrackets, readParenDest, rewriteInlineMarkup } from '../dist/report/inline-markup.js';
+import { PAIR_ROW, WHERE_LINE } from '../dist/report/section-meta.js';
 
-// First the step's original rule on the original lines: drop every line that opens with an image.
+// The job summary cannot show files under crops/. The report writes its crops in three
+// shapes, each on lines of their own:
+// - a line that opens with a Markdown image (main's rule drops every such line);
+// - a Before/After table whose one row holds two <img> tags;
+// - a Where map line, `<img …><br><sub>caption</sub>`.
+// The summary drops the first two when their images are crops and keeps the Where caption.
+// Every other line is kept as written, and so is fenced code.
 const lines = readFileSync(process.argv[2], 'utf8')
   .split('\n')
   .filter((line) => !line.startsWith('!['));
 
-/** Remove crop images from report text outside code fences. */
-function withoutCrops(markdown) {
-  const report = rewriteInlineMarkup(
-    markdown,
-    (tag) => {
-      if (!/^<img\b/i.test(tag)) return tag;
-      const src = [...htmlAttributes(tag)].find((attribute) => /^src$/i.test(attribute[1]));
-      return (src?.[2] ?? src?.[3] ?? src?.[4])?.startsWith('crops/') ? '' : tag;
-    },
-    (start) => {
-      if (markdown[start] !== '!') return null;
-      const dest = readParenDest(markdown, readBrackets(markdown, start + 1));
-      return dest?.url.startsWith('crops/') ? { kept: '', end: dest.end } : null;
-    },
-  );
-  const pairTable = /^\| Before \| After \|\n\| --- \| --- \|\n(?:\|[^\n]*\|[ \t]*(?:\n|$))+/gm;
-  return report.replace(pairTable, (table) => {
-    const rows = table.trimEnd().split('\n').slice(2);
-    return rows.every((row) => /^[| \t]+$/.test(row)) ? '' : table;
-  });
+const isCrop = (cell) => cell.startsWith('<img src="crops/');
+
+function cropTableAt(index) {
+  const [header, delimiter, row] = lines.slice(index, index + 3);
+  if (header !== '| Before | After |' || delimiter !== '| --- | --- |' || !row || !PAIR_ROW.test(row)) return false;
+  return row.slice(2, -2).split(' | ').every(isCrop);
 }
 
-// Fenced code is shown as written, so it passes through unchanged.
+/** A fence opener's marker; a backtick run followed by another backtick is a code span, not a fence. */
+function fenceMarker(line) {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match || (match[1][0] === '`' && match[2].includes('`'))) return null;
+  return match[1];
+}
+
 const output = [];
-let prose = [];
 let fence = null;
-for (const line of lines) {
-  const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+for (let index = 0; index < lines.length; index++) {
+  const line = lines[index];
+  const marker = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
   if (fence) {
     output.push(line);
-    const closes = marker?.[0] === fence[0] && marker.length >= fence.length && !line.trim().slice(marker.length);
-    if (closes) fence = null;
-  } else if (marker) {
-    if (prose.length) output.push(withoutCrops(prose.join('\n')));
-    output.push(line);
-    prose = [];
-    fence = marker;
-  } else prose.push(line);
+    if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null;
+    continue;
+  }
+  fence = fenceMarker(line);
+  const where = fence ? null : WHERE_LINE.exec(line);
+  if (!fence && cropTableAt(index)) index += 2;
+  else if (where && isCrop(where[1])) output.push(`<sub>${where[2]}</sub>`);
+  else output.push(line);
 }
-if (prose.length) output.push(withoutCrops(prose.join('\n')));
 process.stdout.write(output.join('\n'));
