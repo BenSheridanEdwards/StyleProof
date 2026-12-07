@@ -325,7 +325,7 @@ export function tryComputeAffectedVerdict(options: {
   );
   const files = cruise.modules.map((m) => m.source);
 
-  const diff = spawnSync('git', ['diff', '--name-only', options.baseSha, options.headSha], {
+  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', options.baseSha, options.headSha], {
     cwd: options.root,
     encoding: 'utf8',
   });

@@ -282,6 +282,37 @@ test('styleproof-affected: --base re-captures all surfaces for a local-only CSS 
   }
 });
 
+test('styleproof-affected: --base re-captures all surfaces when a CSS Module is renamed away', () => {
+  const repo = mkTmp('styleproof-affected-rename-');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    // The module becomes raw text an importer still loads: git reports only the rename's destination.
+    git('mv', 'src/components/Chart.module.css', 'src/components/Chart.txt');
+    const graphFile = path.join(repo, 'graph.depcruise.json');
+    fs.writeFileSync(graphFile, fs.readFileSync(graphFile, 'utf8').replaceAll('Chart.module.css', 'Chart.txt'));
+    git('add', '-A');
+    git('commit', '-q', '-m', 'load chart styles as text');
+
+    const res = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      repo,
+    );
+    assert.equal(res.status, 3, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.ok(verdict.changed.includes('src/components/Chart.module.css'), verdict.changed.join(', '));
+    assert.deepEqual(verdict.reuse, []);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });

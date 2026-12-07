@@ -170,6 +170,24 @@ test('a component reachable ONLY via a computed import fails closed without a re
 test('a local-only CSS Module re-captures every surface through affectedSurfaces', () => {
   assert.equal(run(['src/components/PriceTable.module.css']), 'all');
 });
+for (const extension of ['pcss', 'postcss', 'sss', 'stylus']) {
+  test(`a resolved .module.${extension} change re-captures every surface`, () => {
+    const base = fixture();
+    const rename = (f) => f.replace('PriceTable.module.css', `PriceTable.module.${extension}`);
+    const changed = `src/components/PriceTable.module.${extension}`;
+    const verdict = affectedSurfaces({
+      ...base,
+      changedFiles: [changed],
+      files: base.files.map(rename),
+      graph: base.graph.map((e) => ({ ...e, from: rename(e.from), to: rename(e.to) })),
+      readFile: (p) => (p === changed ? '.tbl{border:1px}' : base.readFile(p)),
+    });
+    assert.equal(verdict, 'all');
+  });
+}
+test('a one-shot changedFiles iterable is read once and still re-captures every surface', () => {
+  assert.equal(run(['src/components/PriceTable.module.css'].values()), 'all');
+});
 test('a vanilla component stylesheet forces a full re-capture', () => {
   assert.equal(run(['src/components/Header.css']), 'all');
 });

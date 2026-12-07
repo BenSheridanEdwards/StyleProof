@@ -98,7 +98,10 @@ const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
 if (changedFiles.length === 0) {
-  const diff = spawnSync('git', ['diff', '--name-only', `${baseRef}...HEAD`], { cwd: root, encoding: 'utf8' });
+  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', `${baseRef}...HEAD`], {
+    cwd: root,
+    encoding: 'utf8',
+  });
   if (diff.status !== 0) usageError(`git diff --name-only ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
   changedFiles = diff.stdout.split(/\r?\n/).filter(Boolean);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root

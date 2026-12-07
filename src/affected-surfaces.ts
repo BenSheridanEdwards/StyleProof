@@ -44,8 +44,8 @@ const CSSJS_GLOBAL = /\b(createGlobalStyle|injectGlobal|globalStyle|globalCss|cr
 const isConfig = (f: string) =>
   /(?:^|\/)(?:tailwind|postcss|theme|tokens?|panda|uno)\.config\.[cm]?[jt]s$/.test(f) ||
   /(?:^|\/)theme\.[cm]?[jt]s$/.test(f);
-const isStyleSheet = (f: string) => /\.(css|scss|sass|less|styl)$/.test(f);
-const isCssModule = (f: string) => /\.module\.(css|scss|sass|less|styl)$/.test(f);
+const isStyleSheet = (f: string) => /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/.test(f);
+const isCssModule = (f: string) => /\.module\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/.test(f);
 const isCode = (f: string) => /\.[cm]?[jt]sx?$/.test(f);
 // Conventional wrappers can render around pages without an import from a page: Next
 // (`layout`, `template`, `_app`, `_document`), SPA `App` and its `main` mount, Remix /
@@ -181,13 +181,15 @@ export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
   const files = [...input.files];
+  // Read a one-shot iterable once: it feeds both the path lookup and the change list.
+  const changedFiles = [...input.changedFiles];
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
-  for (const orig of [...files, ...input.changedFiles]) {
+  for (const orig of [...files, ...changedFiles]) {
     const c = canonicalPath(orig);
     if (!originalByCanon.has(c)) originalByCanon.set(c, orig);
   }
-  const changed = [...input.changedFiles].map(canonicalPath);
+  const changed = changedFiles.map(canonicalPath);
   const surfaces = Object.fromEntries(Object.entries(input.surfaces).map(([k, f]) => [k, canonicalPath(f)]));
   const graph = [...input.graph].map((e) => ({ ...e, from: canonicalPath(e.from), to: canonicalPath(e.to) }));
   const read = (canon: string): string | undefined => safeRead(input.readFile, originalByCanon.get(canon) ?? canon);
