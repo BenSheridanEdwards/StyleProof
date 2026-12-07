@@ -858,6 +858,62 @@ test(
   },
 );
 
+test(
+  'styleproof-affected: --graph and --surfaces through link/.. are read where the operating system opens them',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-flag-dotdot-', ({ repo, git }) => {
+      // link points at packages/sub, so link/../graph.json is packages/graph.json; the repository
+      // top holds a graph.json and a map.json that are not valid inputs.
+      fs.mkdirSync(path.join(repo, 'packages/sub'), { recursive: true });
+      fs.writeFileSync(path.join(repo, 'packages/sub/.keep'), '');
+      fs.copyFileSync(path.join(repo, 'graph.depcruise.json'), path.join(repo, 'packages/graph.json'));
+      fs.copyFileSync(path.join(repo, 'surfaces.json'), path.join(repo, 'packages/map.json'));
+      fs.writeFileSync(path.join(repo, 'graph.json'), '{}\n');
+      fs.writeFileSync(path.join(repo, 'map.json'), '{}\n');
+      fs.symlinkSync('packages/sub', path.join(repo, 'link'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      const res = run(
+        ['--graph', 'link/../graph.json', '--surfaces', 'link/../map.json', '--base', 'main~1', '--json'],
+        repo,
+      );
+      assert.equal(res.status, 0, res.stderr);
+      assert.deepEqual(JSON.parse(res.stdout).recapture, []);
+    });
+  },
+);
+
+test(
+  'styleproof-affected: a node_modules link to tracked workspace source re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-workspace-link-', ({ repo, git, verdict }) => {
+      // Home imports packages/theme/colors.json; Pricing imports it through node_modules/theme.
+      fs.mkdirSync(path.join(repo, 'packages/theme'), { recursive: true });
+      fs.writeFileSync(path.join(repo, 'packages/theme/colors.json'), '{"brand":"blue"}\n');
+      fs.mkdirSync(path.join(repo, 'node_modules'));
+      fs.symlinkSync('../packages/theme', path.join(repo, 'node_modules/theme'));
+      fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n');
+      addEdges(repo, [
+        ['src/pages/Home.tsx', 'packages/theme/colors.json'],
+        ['src/pages/Pricing.tsx', 'node_modules/theme/colors.json'],
+      ]);
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.writeFileSync(path.join(repo, 'packages/theme/colors.json'), '{"brand":"red"}\n');
+      git('commit', '-q', '-am', 'red');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(
+        res.reason,
+        'node_modules/theme/colors.json is read through a symlink, so a change may reach it under another name',
+      );
+    });
+  },
+);
+
 test('styleproof-affected: --base fails closed when Git cannot check the working tree', () => {
   withBaseRepo('styleproof-affected-unlistable-', ({ verdict }) => {
     // An unreadable index stops `git status`; the commits still resolve.

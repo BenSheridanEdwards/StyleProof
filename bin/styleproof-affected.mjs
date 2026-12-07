@@ -121,6 +121,14 @@ const { opts } = cli.parse();
 // The physical root: Git and the operating system resolve `link/..` from where `link` points, so
 // every input is read from there too.
 const root = realpath(opts.root) ?? path.resolve(opts.root);
+/** An input path from `--root` as the operating system opens it: `link/..` climbs from where `link`
+ *  points, which a lexical `path.resolve` would not do. */
+function fromRoot(file) {
+  const abs = path.isAbsolute(file) ? file : `${root}${path.sep}${file}`;
+  const cut = abs.lastIndexOf(path.sep);
+  const dir = realpath(abs.slice(0, cut) || path.sep);
+  return dir ? path.join(dir, abs.slice(cut + 1)) : path.resolve(root, file);
+}
 const usageError = (message) => fail(NAME, message);
 
 // The config's "affected" block is the lowest-precedence layer, loaded from --root (monorepo-aware).
@@ -141,7 +149,7 @@ if (!baseRef && !opts.changed.length) {
 
 // --surfaces replaces the config map wholesale; inline --surface entries merge on top.
 const surfaces = opts.surfaces
-  ? readJson(NAME, path.resolve(root, opts.surfaces), 'the surfaces map')
+  ? readJson(NAME, fromRoot(opts.surfaces), 'the surfaces map')
   : { ...(affectedConfig.surfaces ?? {}) };
 for (const entry of opts.surface) {
   const eq = entry.indexOf('=');
@@ -153,7 +161,7 @@ for (const [key, value] of Object.entries(surfaces)) {
 }
 if (Object.keys(surfaces).length === 0) usageError('the surfaces map is empty — nothing to prove');
 
-const cruise = readJson(NAME, path.resolve(root, graphPath), 'the dependency-cruiser graph');
+const cruise = readJson(NAME, fromRoot(graphPath), 'the dependency-cruiser graph');
 if (!Array.isArray(cruise?.modules))
   usageError(`${graphPath} has no modules[] — expected dependency-cruiser --output-type json`);
 const graph = cruise.modules.flatMap((m) =>
@@ -233,11 +241,11 @@ if (changedFiles.length === 0) {
       //    be redirected into an untracked file.
       const fromConfig = !opts.surfaces && affectedConfig.surfaces && configFile;
       const mapFile = opts.surfaces
-        ? path.resolve(root, opts.surfaces)
+        ? fromRoot(opts.surfaces)
         : fromConfig
           ? path.join(configDir, configFile)
           : undefined;
-      const graphFile = path.resolve(readRoot, graphPath);
+      const graphFile = fromRoot(graphPath);
       const graphTop = fromTop(graphFile);
       // The graph is an input like any other when a page imports it, when it is a symlink, or when it
       // also holds the surfaces map or StyleProof settings.
@@ -263,12 +271,12 @@ if (changedFiles.length === 0) {
       if (link)
         failClosed(`${logSafeName(link.paths.at(-1))} is a symlink that changed, so it may redirect what a page reads`);
       const aliased = [...inGraph].find((p) => {
-        // Installed packages are not tracked, so their changes are never listed; a package manager
-        // may link them in on purpose.
-        if (p.split('/').includes('node_modules')) return false;
         const abs = path.join(readRoot, p);
         const real = realpath(abs);
-        return real !== undefined && real !== abs;
+        if (real === undefined || real === abs) return false;
+        // A package manager links installed packages into node_modules; those are never tracked, so
+        // their changes are never listed. A link into tracked source (a workspace package) counts.
+        return !(p.split('/').includes('node_modules') && real.split(path.sep).includes('node_modules'));
       });
       if (aliased)
         failClosed(`${logSafeName(aliased)} is read through a symlink, so a change may reach it under another name`);
