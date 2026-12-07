@@ -39,13 +39,19 @@ breaks. Ordered by what a user meets first.
    "Show the CSS" toggles; the HTML label reads "Beforewhile hovered"; "Also in view" gives the two
    different nav links (Home, Pricing) the same indistinguishable label `a.nav-link (Nav links)`;
    "1 of 2 Get started buttons" when the page has one.
+   Also: the "Choose buttons" section lists the identical padding and background-colour rows twice under
+   one "Show the CSS"; a fix for the duplicate tables and toggles must cover this case too.
 7. **The PR comment drops some sections** ("The PR comment carries every change section", ADR 0011).
    Sections for an added or removed element and for a removed page are left out of the comment even
    far below its character budget; the comment parser keeps only marked change sections and new
    surfaces (`src/report-comment.ts`). `docs/report-delivery-contract.md` still says the comment carries
    no crops or per-element tables, which matches neither ADR 0011 nor the visual-first comment; it
    needs to say which contract applies to each layout and storage mode. The Action's job summary also
-   keeps `<img src="crops/…">` tags that cannot resolve on the run page.
+   keeps `<img src="crops/…">` tags that cannot resolve on the run page. Acceptance cases: when
+   `report.md` hits its own byte budget first and collapses sections, the comment must still close with
+   an omission notice and a count, never a bare headline; and the report must name a recovery path for
+   capped reports, because the Action does not publish the diff output: rerun
+   `styleproof compare <beforeDir> <afterDir> --json <file>` on the original captures.
 8. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
    README sample need regenerating after gap 2.
 9. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
@@ -62,8 +68,8 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gap 4 and the rest of gap 6 (state sections with two tables or two "Show the CSS" toggles): after
-  the gap 5 fix lands (they share its code).
+- Gap 4 (group identical changes across pages): after the rest of gap 6 (In progress below) lands,
+  since they share its code.
 - Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
   `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
   well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
@@ -81,37 +87,160 @@ breaks. Ordered by what a user meets first.
   [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
   `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
   crop size after 10.0.0. Already filed: the large-page render slowdown (#1329), artifact storage (#1418).
-- Triage the other open pull requests: #1429, #1430, #1431, #1432, #1433, #1434.
+- Open pull requests from earlier work, triaged 6 Dec: #1429, #1433 and #1434 wait until after 10.0.0. Each
+  needs a rebase. Their last CI runs (November) failed the dependency audit on `picomatch@4.0.5`. That audit
+  passes on today's `main`, so the rebase reruns it. #1431 (config-file trust, draft) gets a rebase and review after the report work.
 - [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the release commit.
 - [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording, after 10.0.0.
 - [Issue #1319](https://github.com/BenSheridanEdwards/StyleProof/issues/1319): GitHub ignores `.gitattributes` `merge=union` for `CHANGELOG.md`.
+- Docs pass after 10.0.0 work settles: selective remap's `git diff --no-relative` needs Git 2.28 or later, so
+  say the minimum Git version where the docs list requirements (from the #1430 review).
+- [Issue #1473](https://github.com/BenSheridanEdwards/StyleProof/issues/1473): draw the Where map for a single
+  changed element with no before/after pair, as for a group (from the #1440 review; not blocking).
+- [Issue #1471](https://github.com/BenSheridanEdwards/StyleProof/issues/1471): the PR comment drops a
+  paragraph after an unfinished image label (reproduces on main; not blocking).
+- [Issue #1474](https://github.com/BenSheridanEdwards/StyleProof/issues/1474): a test that detaches only a
+  child frame, so the reach self-check's `Page.frameDetached` path is covered (from the #1443 review; not blocking).
 
 ## In progress
 
-- Record the 6 Dec audit and the north star's three open report decisions
-  ([ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md));
-  [pull request #1435](https://github.com/BenSheridanEdwards/StyleProof/pull/1435); no T3 thread.
+- This tracker refresh: [pull request #1447](https://github.com/BenSheridanEdwards/StyleProof/pull/1447)
+  (written directly, no T3 thread).
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
-  blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
-  structure and content images; report.json loses why a hidden element has no crop) plus CLI, test and
-  doc fixes on the branch. Then the crop check.
-- Gap 3: [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438).
-- Gap 5: branch `fix/report-undrawn-border-follows-color`.
-- Gap 6, the indistinguishable "Also in view" names and "1 of 2" count: branch
-  `fix/report-section-names-and-counts`.
-- Gap 7 and the job summary images: branch `fix/report-comment-every-section`.
-- #1423 blockers: branches `fix/report-grouped-crop-frames-a-member`, `fix/report-html-embeds-structure-images`
-  and `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
-- Gap 9, the self-check failure: branch `fix/capture-reach-self-check`. Turning `captureReach` on in
-  setup follows once it merges.
-- Gap 10: branch `feat/setup-product-state-example` (the generated specs show a commented `productState`
-  example; crawl specs already accept the option).
+  blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
+  structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
+  crop) plus CLI, test and doc fixes on the branch. Then the crop check.
+- #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, local only (not on GitHub yet; keeps why a hidden
+  element has no crop in report.json, and each section's page when no Where map is shown).
+- Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
+- Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
+  `fix/report-one-css-fold`, local only (not on GitHub yet, so it cannot be reviewed there), built on #1442 (now merged). Gap 4 follows on top of it.
+- Merge order for the report pull requests that touch the same renderer code (after #1442, merged):
+  `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
+  rebased on the one before and reviewed again at the rebased head.
+- Blocking 10.0.0 (label `blocks-10.0.0`): [#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)
+  (a capture root outside Git's reported worktree skips path rebasing),
+  [#1491](https://github.com/BenSheridanEdwards/StyleProof/issues/1491) (a file read through a symlink and by
+  its own path re-captures only one importer), [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492)
+  (a surfaces map an executable config imports from another file can change unseen) and
+  [#1494](https://github.com/BenSheridanEdwards/StyleProof/issues/1494) (a config path through `link/..` is
+  resolved lexically). Each can make selective remap reuse a stale map. #1484 fixed them for
+  `styleproof-affected --base` with its own flags, by one strict rule (Chief of Staff's decision, as for
+  #1430: over-capture is the only acceptable cost): a `--base` verdict is scoped only when every capture
+  input is tracked, inside the capture root, not reached through a symlink and not produced by an
+  executable config (a regenerated graph file that no page reads may stay untracked); anything else
+  captures every surface and says why in one line. Paths from the config file (`affected.graph`) are still
+  resolved lexically (#1494). Next, branch `fix/selective-remap-strict-ci` (local only, not on
+  GitHub yet) applies the rule to the library entry point `styleproof-ci` uses and closes all four.
+  Decision (Chief of Staff, 7 Dec): `affected.surfaces` may also be a path to a JSON file, resolved from
+  the config's folder as `affected.graph` is. Selective remap in CI runs only when that file is tracked,
+  unchanged, inside the root and not a symlink, and the config file is unchanged; an inline map in a
+  config that runs code (`.ts`, `.mjs`, `.js`) gives `all` with a reason that names the fix. This is a
+  10.0.0 behaviour change: the follow-up must document it in `docs/REFERENCE.md` and `CHANGELOG.md`. If two
+  review rounds on it still find symlink cases, any symlink reachable from a graph path gives `all`, with
+  no exemptions.
+  Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
+  one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
+  one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
+  out of the Before crop) and [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (renaming a
+  conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps),
+  [#1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466) (a grouped crop misses a change painted
+  outside the border box, such as an outline or box-shadow) and
+  [#1470](https://github.com/BenSheridanEdwards/StyleProof/issues/1470) (a grouped crop falls back to an empty
+  frame when every member is partly overlapped by another change).
+- Follow-ups found by the independent reviews, reproduced on main, not blocking: [#1448](https://github.com/BenSheridanEdwards/StyleProof/issues/1448) (a section
+  grouped across widths names one width's label), [#1449](https://github.com/BenSheridanEdwards/StyleProof/issues/1449) ("Also in view" names elements with opacity 0),
+  [#1450](https://github.com/BenSheridanEdwards/StyleProof/issues/1450) (a recipe on a closed page outside a capture does not say the page is closed) and [#1451](https://github.com/BenSheridanEdwards/StyleProof/issues/1451) (a
+  rule moved between stylesheets gets a generic reach error), [#1459](https://github.com/BenSheridanEdwards/StyleProof/issues/1459) (a larger `htmlMaxBytes` can drop
+  every image from the HTML report) and [#1460](https://github.com/BenSheridanEdwards/StyleProof/issues/1460) (with `captureReach`, a renderer swap can make an
+  unchanged stylesheet count as unreadable), [#1462](https://github.com/BenSheridanEdwards/StyleProof/issues/1462) (reference-style crop
+  images inside table cells stay broken in the job summary) and [#1463](https://github.com/BenSheridanEdwards/StyleProof/issues/1463)
+  (`affectedSurfaces` arguments that share one custom iterator can hide a CSS Module change),
+  [#1464](https://github.com/BenSheridanEdwards/StyleProof/issues/1464) (a comment without an image host drops a
+  before/after header when a row keeps text), [#1465](https://github.com/BenSheridanEdwards/StyleProof/issues/1465)
+  (a fence inside a list item hides later crop images from the job summary filter),
+  [#1467](https://github.com/BenSheridanEdwards/StyleProof/issues/1467) (the job summary drops a line that starts
+  with a hosted image, with its text), [#1468](https://github.com/BenSheridanEdwards/StyleProof/issues/1468)
+  (a comment without an image host drops compact-row crop links without the crops notice) and
+  [#1469](https://github.com/BenSheridanEdwards/StyleProof/issues/1469) ("Also in view" uses resting locations
+  for hover and focus crops), [#1480](https://github.com/BenSheridanEdwards/StyleProof/issues/1480) ("Also in view" names a border-colour change the crop's state does
+  not draw), [#1481](https://github.com/BenSheridanEdwards/StyleProof/issues/1481) ("Also in view" names a zero-area element) and [#1483](https://github.com/BenSheridanEdwards/StyleProof/issues/1483) (a state crop names a
+  resting change that a state override hides).
+- Selective remap follow-ups found by the independent reviews of #1484 and #1486, reproduced on main, not
+  blocking: `styleproof-affected --base` can miss a change hidden by `assume-unchanged` or `skip-worktree`
+  ([#1476](https://github.com/BenSheridanEdwards/StyleProof/issues/1476)), an ignored file the capture serves ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), an unreadable directory ([#1478](https://github.com/BenSheridanEdwards/StyleProof/issues/1478)) or a Git
+  clean filter ([#1482](https://github.com/BenSheridanEdwards/StyleProof/issues/1482)); with no merge base it gives a usage error, not `all`
+  ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)).
+- [#1490](https://github.com/BenSheridanEdwards/StyleProof/issues/1490): a text-only PR comment keeps each crop's "Also in view" caption without its state (from the
+  #1442 review; reproduces on main, not blocking).
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484):
+  `styleproof-affected --base` gives a scoped verdict only when every capture input can be compared with
+  the base, else re-captures every surface with a reason
+  ([#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446),
+  [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487),
+  [#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488); main a0d5504fc).
+
+- 2026-12-07: merged [pull request #1493](https://github.com/BenSheridanEdwards/StyleProof/pull/1493): the
+  Action's job summary step falls back instead of failing the run when its rewrite fails
+  ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489); main 394297f1f).
+
+- 2026-12-07: merged [pull request #1486](https://github.com/BenSheridanEdwards/StyleProof/pull/1486): a changed
+  file outside the capture root is never read as the package's file of the same name
+  ([#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445); main b889eb9ab).
+
+- 2026-12-07: merged [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442):
+  "Also in view" names each changed element once, groups same-named ones, names a state-only change only
+  under its state's crop, and "1 of N" counts elements with the same selector and text (gap 6, names and
+  counts; main 34085478d).
+
+- 2026-12-07: merged [pull request #1472](https://github.com/BenSheridanEdwards/StyleProof/pull/1472): a PR
+  comment without an image host keeps each Where caption and says once that the crops are in the full
+  report ([#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452); main 3c73ef8d4).
+
+- 2026-12-07: merged [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456): the
+  visual-first PR comment carries every change section, and the job summary drops crop images it cannot
+  show (gap 7; main 5b8e90dbc).
+
+- 2026-12-07: merged [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432): one-shot route mocks are scoped to their capture
+  (main 6ff8e8359).
+
+- 2026-12-07: merged [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443): with
+  `captureReach`, the self-check ignores stale stylesheet handles after navigation and names real reach
+  differences (gap 9; main 133b07e45).
+
+- 2026-12-07: merged [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440): a
+  changed group too tall for one crop frames one visible changed member, and the Where map marks them all
+  (a #1423 blocker; main add062312).
+
+- 2026-12-07: merged [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430): through
+  the CLI and CI, any changed `.module.*` stylesheet re-captures every surface (#1413; main 808b9cd10). #1463
+  tracks one library edge case it leaves: an Array subclass whose iterator shares one cursor.
+
+- 2026-12-07: merged [pull request #1439](https://github.com/BenSheridanEdwards/StyleProof/pull/1439): an
+  undrawn border colour that follows `color` is shown as `(follows color)`, not as its own change (gap 5;
+  main 147887125).
+
+- 2026-12-07: merged [pull request #1441](https://github.com/BenSheridanEdwards/StyleProof/pull/1441): the
+  visual-first HTML report embeds structure and content crops (a #1423 blocker; main 3e461d4e9).
+
+- 2026-12-07: merged [pull request #1444](https://github.com/BenSheridanEdwards/StyleProof/pull/1444): generated
+  capture specs show a commented `productState` example (gap 10; main 1ad7eb1b1).
+
+- 2026-12-07: merged [pull request #1461](https://github.com/BenSheridanEdwards/StyleProof/pull/1461): the
+  residual-naming test asserts bounded work instead of CPU time ([#1458](https://github.com/BenSheridanEdwards/StyleProof/issues/1458); main 9b6be8fe0).
+
+- 2026-12-07: merged [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438): the
+  visual-first summary gives one change count (gap 3; main e72d8f3ca).
+
+- 2026-12-06: merged [pull request #1435](https://github.com/BenSheridanEdwards/StyleProof/pull/1435): this
+  audit record and [ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md) (main c1306d13b).
 
 - 2026-12-06: merged [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437):
   visual-first HTML captions read "Before while hovered" instead of "Beforewhile hovered" (gap 6, caption
