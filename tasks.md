@@ -108,24 +108,13 @@ breaks. Ordered by what a user meets first.
   visual-first section states one starting value when members start from different ones. Branch
   `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own
   resting value, so such members get their own sections and Show the CSS shows the resting value.
-- [Issue #1516](https://github.com/BenSheridanEdwards/StyleProof/issues/1516) (blocks 10.0.0): selective remap
-  recognises Next wrappers with a custom `pageExtensions` name (`pages/_app.page.tsx`, `app/layout.page.tsx`) by
-  where Next looks for them, reading no config, for both the bounded-reach check and renames.
-  [Pull request #1517](https://github.com/BenSheridanEdwards/StyleProof/pull/1517); round 1 review addressed.
-  The wrapper that is also a surface entry is [#1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518).
-- [Issue #1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518) (blocks 10.0.0): selective remap
-  counts a conventional wrapper that is also a surface entry, so a change reaching it re-captures every surface,
-  with a reason naming the wrapper. Branch `fix/remap-wrapper-entry-reach`. The reference's Known limits name
-  [#1520](https://github.com/BenSheridanEdwards/StyleProof/issues/1520),
-  [#1521](https://github.com/BenSheridanEdwards/StyleProof/issues/1521) and
-  [#1522](https://github.com/BenSheridanEdwards/StyleProof/issues/1522) (not blocking).
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - Merge order for the report pull requests that touch the same renderer code: gap 4
-  ([#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509)), then #1423; each rebased on the
+  ([#1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519)), then #1423; each rebased on the
   one before and reviewed again at the rebased head.
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
@@ -185,6 +174,17 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-07: merged [pull request #1524](https://github.com/BenSheridanEdwards/StyleProof/pull/1524):
+  selective remap counts a conventional wrapper that is also a surface entry, so a change reaching it
+  re-captures every surface; when the wrapper check decides the verdict, the reason names the wrapper. The
+  reference's Known limits name [#1520](https://github.com/BenSheridanEdwards/StyleProof/issues/1520),
+  [#1521](https://github.com/BenSheridanEdwards/StyleProof/issues/1521) and
+  [#1522](https://github.com/BenSheridanEdwards/StyleProof/issues/1522) (not blocking)
+  ([#1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518); main 02b8ef456).
+- 2026-12-07: merged [pull request #1517](https://github.com/BenSheridanEdwards/StyleProof/pull/1517):
+  selective remap recognises Next wrappers named with a custom `pageExtensions` (`pages/_app.page.tsx`,
+  `app/layout.page.tsx`) by where Next looks for them, reading no config
+  ([#1516](https://github.com/BenSheridanEdwards/StyleProof/issues/1516); main 8b980f1e6).
 - 2026-12-07: merged [pull request #1510](https://github.com/BenSheridanEdwards/StyleProof/pull/1510):
   an import the graph could not resolve gives `all`, and the recipe passes `--ts-config`
   ([#1508](https://github.com/BenSheridanEdwards/StyleProof/issues/1508); main 829cb15bc).
