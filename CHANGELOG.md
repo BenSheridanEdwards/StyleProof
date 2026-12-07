@@ -7,10 +7,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- `styleproof-affected --base` gives a scoped verdict only when everything it reads can be compared with the base: the working tree matches `HEAD` (apart from the regenerated graph and the verdict's own output file), every change is inside `--root`, no symlink is involved, and the surfaces map is a tracked, unchanged JSON file. Anything else re-captures every surface and says why in one line, so an uncommitted global style edit is never reused from a stale map (#1446).
 - The Action's job-summary step no longer fails the run when rewriting report.md fails: it warns and shows the report with image-only lines dropped (#1489).
 - PR comments without hosted crop images keep each Where caption and say once that the crops are in the full report (#1452).
 - Selective remap no longer treats a changed file outside the capture root (`../shared/Theme.tsx`) as the package's own file with the same name, so a global style in a shared package re-captures every surface; a computed import that climbs above the capture root also re-captures every surface (#1445).
-- PR comments without hosted crop images keep each Where caption, drop the report's empty before/after tables, and say once that the crops are in the full report (#1452).
 - Visual-first HTML report captions now separate Before and After from hover and whole-page labels.
 - Visual-first reports and PR comments show a single change count in the summary.
 - `styleproof setup`'s generated capture specs show a commented `productState` example and point to the comparability contract, so a new adopter can clear the product-state warning.
