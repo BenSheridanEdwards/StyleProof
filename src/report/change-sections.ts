@@ -149,29 +149,6 @@ export function stateSources(section: ChangeSection, keyOf: StatedKey = rawKey):
   );
 }
 
-type StateBlock = { head: string; body: string[]; count: number };
-
-/** One element's state blocks: one per owner path, ×N when owners' blocks match (main's owner blocks). */
-function stateTables(findings: Finding[], summarize: PropertySummary): StateBlock[] {
-  const owners = new Map<string, Finding[]>();
-  for (const f of findings) {
-    if (!isStateFinding(f)) continue;
-    const rows = owners.get(f.path);
-    if (rows) rows.push(f);
-    else owners.set(f.path, [f]);
-  }
-  const blocks = new Map<string, StateBlock>();
-  for (const rows of owners.values()) {
-    const head = `**${codeValue(prettyLabel(rows[0].path, rows[0].cls ?? ''))}**`;
-    const body = propertyTable(propertyRows(rows, summarize));
-    const key = `${head}\n${body.join('\n')}`;
-    const seen = blocks.get(key);
-    if (seen) seen.count++;
-    else blocks.set(key, { head, body, count: 1 });
-  }
-  return [...blocks.values()];
-}
-
 /** What a clause looks like without its owner paths: elements group only when these match. */
 const sourceShape = (source: StateSource, findings: StateFinding[]): string =>
   JSON.stringify([
@@ -358,10 +335,10 @@ function propertyRows(
   return [...rows, ...followers];
 }
 
-function propertyTable(rows: string[][]): string[] {
-  return rows.length
-    ? ['| Property | Before | After |', '| --- | --- | --- |', ...rows.map((row) => `| ${row.join(' | ')} |`)]
-    : [];
+const tableLine = (row: string[]) => `| ${row.join(' | ')} |`;
+
+function tableOf(lines: string[]): string[] {
+  return lines.length ? ['| Property | Before | After |', '| --- | --- | --- |', ...lines] : [];
 }
 
 /** Blocks of Markdown lines separated by one blank line. */
@@ -383,36 +360,92 @@ function findingsBySubject(section: ChangeSection): Map<string, Finding[]> {
   return bySubject;
 }
 
+/** One CSS row: `head` is its state owners' label ('' for a resting row), `owners` the paths making it. */
+type CssRow = { key: string; head: string; line: string; owners: string[] };
+
 /**
- * A visual-first section's one "Show the CSS" disclosure (#1454): each distinct resting table once,
- * then each distinct state block once. A resting table every element shares needs no heading; one
- * that differs is headed by the first element it belongs to, ×N for the elements that share it.
- * State blocks keep main's owner heading and ×N; elements that share a block show it once.
+ * One element's CSS rows in main's order: resting rows (colour first, followers last), then each
+ * state owner's rows with states in STATE_LAYER_NAMES order, whatever order the map lists them in.
+ * A state row lists every owner path that makes it, for main's owner heading and ×N.
+ */
+function elementRows(findings: Finding[], summarize: PropertySummary): CssRow[] {
+  const rows: CssRow[] = cssRows(findings, summarize).map((row) => {
+    const line = tableLine(row);
+    return { key: `\n${line}`, head: '', line, owners: [] };
+  });
+  const rank = (f: StateFinding) => (STATE_LAYER_NAMES as readonly string[]).indexOf(f.state);
+  const owners = new Map<string, StateFinding[]>();
+  for (const f of findings.filter(isStateFinding).sort((l, r) => rank(l) - rank(r))) {
+    const owned = owners.get(f.path);
+    if (owned) owned.push(f);
+    else owners.set(f.path, [f]);
+  }
+  const stateRows = new Map<string, CssRow>();
+  for (const [owner, owned] of owners) {
+    const head = codeValue(prettyLabel(owned[0].path, owned[0].cls ?? ''));
+    for (const row of propertyRows(owned, summarize)) {
+      const line = tableLine(row);
+      const key = `${head}\n${line}`;
+      const seen = stateRows.get(key);
+      if (seen) seen.owners.push(owner);
+      else stateRows.set(key, { key, head, line, owners: [owner] });
+    }
+  }
+  for (const row of stateRows.values()) rows.push(row);
+  return rows;
+}
+
+/**
+ * One group's lines: its resting table, then one block per state owner label and owner set, so each
+ * owner a block's ×N counts makes every row in it (main's owner blocks).
+ */
+function groupLines(rows: CssRow[]): string[][] {
+  const blocks = new Map<string, { head: string; lines: string[] }>();
+  for (const row of rows.filter((r) => r.head)) {
+    const key = [row.head, ...row.owners].join('\n');
+    const block = blocks.get(key);
+    if (block) block.lines.push(row.line);
+    else blocks.set(key, { head: `**${row.head}**${timesSuffix(row.owners.length)}`, lines: [row.line] });
+  }
+  return [
+    tableOf(rows.filter((r) => !r.head).map((r) => r.line)),
+    ...[...blocks.values()].map((b) => [b.head, '', ...tableOf(b.lines)]),
+  ];
+}
+
+/**
+ * A visual-first section's one "Show the CSS" disclosure (#1454). Each row, resting or state, is
+ * grouped with the rows that apply to the same elements, so no row appears twice. The group every
+ * element shares comes first with no heading; each other group is headed by the first element it
+ * applies to, ×N when it applies to N elements. Groups and rows follow the section's element order.
  */
 function visualCssDetails(section: ChangeSection, summarize: PropertySummary): string[] {
   const bySubject = findingsBySubject(section);
-  const rest = new Map<string, { path: string; lines: string[]; count: number }>();
-  const states = new Map<string, StateBlock>();
-  for (const [path, findings] of bySubject) {
-    const lines = propertyTable(cssRows(findings, summarize));
-    const key = lines.join('\n');
-    const table = rest.get(key);
-    if (table) table.count++;
-    else if (lines.length) rest.set(key, { path, lines, count: 1 });
-    for (const block of stateTables(findings, summarize)) {
-      const blockKey = `${block.head}\n${block.body.join('\n')}`;
-      const seen = states.get(blockKey);
-      // Elements sharing a block are one block; its ×N stays the owner count main gives it.
-      if (seen) seen.count = Math.max(seen.count, block.count);
-      else states.set(blockKey, { ...block });
+  const paths = [...bySubject.keys()];
+  const rows = new Map<string, CssRow & { elements: number[] }>();
+  paths.forEach((path, element) => {
+    for (const row of elementRows(bySubject.get(path) ?? [], summarize)) {
+      const seen = rows.get(row.key);
+      if (!seen) rows.set(row.key, { ...row, elements: [element] });
+      // One row for every element that has it; its owners are the first element's.
+      else if (seen.elements.at(-1) !== element) seen.elements.push(element);
     }
+  });
+  const groups = new Map<string, CssRow[]>([['*', []]]);
+  for (const row of rows.values()) {
+    const key = row.elements.length === paths.length ? '*' : row.elements.join(',');
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
-  const tables = [...rest.values()];
-  const shared = tables.length === 1 && tables[0].count === bySubject.size;
-  const body = joinBlocks([
-    ...tables.map((t) => (shared ? t.lines : [`**${codeValue(t.path)}**${timesSuffix(t.count)}`, '', ...t.lines])),
-    ...[...states.values()].map((b) => [`${b.head}${timesSuffix(b.count)}`, '', ...b.body]),
-  ]);
+  const body = joinBlocks(
+    [...groups].map(([key, group]) => {
+      if (key === '*' || !group.length) return joinBlocks(groupLines(group));
+      const elements = key.split(',');
+      const heading = `**${codeValue(paths[Number(elements[0])])}**${timesSuffix(elements.length)}`;
+      return joinBlocks([[heading], ...groupLines(group)]);
+    }),
+  );
   return body.length ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...body, '', '</details>'] : [];
 }
 
@@ -420,7 +453,7 @@ function visualCssDetails(section: ChangeSection, summarize: PropertySummary): s
 export function cssDetailLines(findings: Finding[], summarize?: PropertySummary): string[] {
   const rows = cssRows(findings, summarize);
   return rows.length
-    ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...propertyTable(rows), '', '</details>']
+    ? ['', '<details>', '<summary>Show the CSS</summary>', '', ...tableOf(rows.map(tableLine)), '', '</details>']
     : [];
 }
 

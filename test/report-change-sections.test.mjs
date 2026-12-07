@@ -170,8 +170,11 @@ test('visual-first sections show one CSS toggle with each change once', () => {
   }
 });
 
-/** One visual-first section of matching links; `style(i, head)` and `hover(i, head)` vary each link. */
-function linkSectionFold(t, count, style, hover) {
+/**
+ * One visual-first section of matching links. `style(i, head)` gives each link's resting style and
+ * `states(i, head)` its own states, `{ hover: props, ... }`, in the order its map lists them.
+ */
+function linkSectionFold(t, count, style, states) {
   const links = Array.from({ length: count }, (_, i) => `body > a:nth-child(${i + 1})`);
   const map = (head) =>
     makeMap({
@@ -181,7 +184,14 @@ function linkSectionFold(t, count, style, hover) {
           { tag: 'a', cls: 'card-link', text: 'Details', rect: [20, 20 + i * 30, 80, 24], style: style(i, head) },
         ]),
       ),
-      states: hover ? Object.fromEntries(links.map((p, i) => [p, { hover: { [p]: hover(i, head) } }])) : {},
+      states: states
+        ? Object.fromEntries(
+            links.map((p, i) => [
+              p,
+              Object.fromEntries(Object.entries(states(i, head)).map(([state, props]) => [state, { [p]: props }])),
+            ]),
+          )
+        : {},
     });
   const fixture = pairFixture({ surface: 'home@400', before: map(false), after: map(true) });
   t.after(() => rmTmp(fixture.root));
@@ -203,12 +213,31 @@ const paddingByLink = (i, head) =>
   );
 
 test('a hover row shared by grouped links appears once when their resting tables differ', (t) => {
-  const fold = linkSectionFold(t, 3, paddingByLink, (_, head) => ({ opacity: head ? '0.5' : '1' }));
+  const fold = linkSectionFold(t, 3, paddingByLink, (_, head) => ({ hover: { opacity: head ? '0.5' : '1' } }));
   assert.equal(rowCount(fold, /^\| `:hover opacity` \|/gm), 1, fold);
 });
 
 test('a resting table shared by the second and third links appears once beside the first', (t) => {
   const fold = linkSectionFold(t, 3, paddingByLink);
+  assert.equal(rowCount(fold, /^\| `padding` \(4 longhands\) \|/gm), 1, fold);
+  assert.equal(rowCount(fold, /^\| `padding` \(8 longhands\) \|/gm), 1, fold);
+});
+
+test('matching links show each state row once whatever order their maps list states in', (t) => {
+  const opacity = (head) => ({ opacity: head ? '0.5' : '1' });
+  const fold = linkSectionFold(
+    t,
+    2,
+    (_, head) => ({ color: head ? '#800080' : '#0000ff' }),
+    (i, head) => (i ? { focus: opacity(head), hover: opacity(head) } : { hover: opacity(head), focus: opacity(head) }),
+  );
+  assert.equal(rowCount(fold, /^\| `:hover opacity` \|/gm), 1, fold);
+  assert.equal(rowCount(fold, /^\| `:focus opacity` \|/gm), 1, fold);
+});
+
+test('a resting row shared beside different padding tables appears once', (t) => {
+  const fold = linkSectionFold(t, 3, (i, head) => ({ ...paddingByLink(i, head), opacity: head ? '0.5' : '1' }));
+  assert.equal(rowCount(fold, /^\| `opacity` \|/gm), 1, fold);
   assert.equal(rowCount(fold, /^\| `padding` \(4 longhands\) \|/gm), 1, fold);
   assert.equal(rowCount(fold, /^\| `padding` \(8 longhands\) \|/gm), 1, fold);
 });
@@ -219,7 +248,7 @@ test('a thousand matching links show each CSS row once', (t) => {
     t,
     1000,
     (_, head) => color(head),
-    (_, head) => ({ color: head ? '#ff0000' : '#00ff00' }),
+    (_, head) => ({ hover: { color: head ? '#ff0000' : '#00ff00' } }),
   );
   assert.equal(rowCount(fold, /^\| `color` \|/gm), 1, fold);
   assert.equal(rowCount(fold, /^\| `:hover color` \|/gm), 1, fold);
