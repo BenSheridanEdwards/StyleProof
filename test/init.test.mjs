@@ -74,7 +74,11 @@ test('styleproof-init: Next.js app → routes-aware spec wires surfaces + the co
     assert.equal(res.status, 0, res.stderr);
     const spec = readSpec(root);
     assert.match(spec, /import \{ defineStyleMapCapture, discoverNextRoutes, type Surface \}/);
-    assert.match(spec, /^ {2}\/\/ {3}productState: \{ id: 'demo', revision: 'v1' \},$/m);
+    // The productState example sits in each surface object, after its ignore list, with a link to the contract.
+    assert.match(
+      spec,
+      /\.map\(\(r\) => \(\{\n {2}key: r\.key,\n[\s\S]*?\n {2}ignore: \[\],[^\n]*\n {2}\/\/ [^\n]*\n {2}\/\/ https:\/\/github\.com\/BenSheridanEdwards\/StyleProof\/blob\/main\/docs\/product-state-comparability\.md\n {2}\/\/ {3}productState: \{ id: 'demo', revision: 'v1' \},\n[\s\S]*?\n\}\)\);/,
+    );
     assert.match(spec, /const ROUTES = discoverNextRoutes\(\);/);
     assert.match(spec, /expected: ROUTES\.map\(\(r\) => r\.key\)/);
     assert.match(spec, /exclude: Object\.fromEntries/);
@@ -112,7 +116,11 @@ test('styleproof-init: non-Next project → crawl-by-default spec (nothing to ha
     const spec = readSpec(root);
     assert.doesNotMatch(spec, /discoverNextRoutes/); // not auto-wired, not called
     assert.match(spec, /import \{ defineCrawlCapture \} from 'styleproof'/);
-    assert.match(spec, /^ {2}\/\/ {3}productState: \{ id: 'demo', revision: 'v1' \},$/m);
+    // The productState example sits in the defineCrawlCapture options, after ignore, with a link to the contract.
+    assert.match(
+      spec,
+      /\ndefineCrawlCapture\(\{\n[\s\S]*?\n {2}ignore: \[\],[^\n]*\n {2}\/\/ [^\n]*\n {2}\/\/ https:\/\/github\.com\/BenSheridanEdwards\/StyleProof\/blob\/main\/docs\/product-state-comparability\.md\n {2}\/\/ {3}productState: \{ id: 'demo', revision: 'v1' \},\n {2}dir: process\.env\.STYLEMAP_DIR,\n[\s\S]*?\n\}\);/,
+    );
     assert.match(spec, /defineCrawlCapture\(\{/);
     assert.match(spec, /from: '\/'/); // crawl the whole nav from the root
     assert.match(spec, /settle,/); // scroll-reveal hook wired
