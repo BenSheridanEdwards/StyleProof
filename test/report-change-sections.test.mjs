@@ -1,10 +1,189 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { sectionTitle } from '../dist/report/section-title.js';
 
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
 import { makeMap, pairFixture, solidPng, rmTmp } from './helpers.mjs';
+
+test('visual-first sections describe the elements changed in each crop', async (t) => {
+  const logo = 'body > a:nth-child(1)';
+  const nav = ['body > a:nth-child(2)', 'body > a:nth-child(3)'];
+  const map = (changed) =>
+    makeMap({
+      elements: {
+        [logo]: {
+          tag: 'a',
+          cls: 'logo',
+          text: 'Acme',
+          rect: [20, 20, 80, 24],
+          style: { opacity: changed ? '0.8' : '1' },
+          pseudo: { '::before': { color: changed ? '#ff0000' : '#000000' } },
+        },
+        ...Object.fromEntries(nav.map((p, i) => [p, { tag: 'a', cls: 'nav-link', rect: [110 + i * 60, 20, 55, 24] }])),
+        'body > button:nth-child(4)': {
+          tag: 'button',
+          cls: 'btn',
+          text: 'Get started',
+          rect: [20, 55, 90, 24],
+          style: { padding: changed ? '16px' : '8px' },
+        },
+        'body > button:nth-child(5)': {
+          tag: 'button',
+          cls: 'btn',
+          text: 'Learn more',
+          rect: [120, 55, 90, 24],
+          pseudo: { '::before': { color: changed ? '#ff0000' : '#0000ff' } },
+        },
+      },
+      states: {
+        ...Object.fromEntries(
+          [logo, ...nav].map((p) => [p, { hover: { [p]: { color: changed ? '#ff0000' : '#000000' } } }]),
+        ),
+        ...(!changed && {
+          [nav[0]]: {
+            hover: { [nav[0]]: { color: '#000000' }, 'body > button:nth-child(5)::before': { color: '#ff0000' } },
+          },
+        }),
+      },
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map(false),
+    after: map(true),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    for (const dir of [fixture.beforeDir, fixture.afterDir]) {
+      fs.writeFileSync(path.join(dir, 'home@400.hover.png'), png);
+    }
+    const result = report({ ...fixture, layout: 'visual-first', pad: 100 });
+    const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    const section = (title) => md.split('\n### ').find((part) => part.startsWith(`${title}\n`)) ?? '';
+    const captions = (part) => part.match(/^Also in view:.*$/gm) ?? [];
+    await t.test('two resting logo findings produce one caption entry', () => {
+      const [rest] = section('Get started button').split('**While hovered**');
+      assert.deepEqual(captions(rest), ['Also in view: `a.logo` (Acme link), `button.btn` (Learn more button)']);
+    });
+    await t.test('hover retains visible resting changes', () => {
+      const [rest, hover] = section('Acme link').split('**While hovered**');
+      // The nav links change only on hover: the resting crop does not name them.
+      assert.doesNotMatch(captions(rest).join(''), /a\.nav-link/);
+      assert.match(captions(hover ?? '').join(''), /Get started button/);
+      assert.match(captions(hover ?? '').join(''), /`a.nav-link` ×2 \(Nav links\)/);
+    });
+    await t.test('hover keeps a resting change it cannot rule out', () => {
+      // One hover owner sets the same colour on both sides, but capture does not record which
+      // owner the cascade paints, so the hover crop keeps the resting change (#1483).
+      const [rest, hover] = section('Acme link').split('**While hovered**');
+      assert.match(captions(rest).join(''), /Learn more button/);
+      assert.match(captions(hover ?? '').join(''), /Learn more button/);
+    });
+    await t.test('HTML keeps each caption after its image pair', () => {
+      const html = fs.readFileSync(result.reportHtmlPath, 'utf8');
+      const card = html.match(/<h2>Acme link<\/h2>[\s\S]*?<\/section>/)?.[0] ?? '';
+      // Only the hover caption names the nav links, so it must follow the second (hover) pair.
+      const [, afterRest, afterHover] = card
+        .split('<div class="pair">')
+        .map((p) => p.match(/Also in view:.*?<\/p>/)?.[0]);
+      assert.doesNotMatch(afterRest ?? '', /a\.nav-link/);
+      assert.match(afterHover ?? '', /<code>a\.nav-link<\/code> ×2/);
+      assert.deepEqual(card.match(/<div class="pair">|Also in view:/g)?.slice(0, 4), [
+        '<div class="pair">',
+        'Also in view:',
+        '<div class="pair">',
+        'Also in view:',
+      ]);
+    });
+    await t.test('the button line counts labels that match its text', () => {
+      assert.equal(
+        md.match(/^.*Get started buttons? changes? padding.*$/m)?.[0].split(' from ')[0],
+        'The Get started button changes padding',
+      );
+      assert.doesNotMatch(md, /1 of 2 Get started/);
+    });
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a text-named subject is counted among elements with its selector and text only', () => {
+  // Two `button.btn` read "Get started" and one reads "Learn more": the changed one is 1 of 2.
+  const map = (changed) =>
+    makeMap({
+      elements: {
+        'body > button:nth-child(1)': {
+          tag: 'button',
+          cls: 'btn',
+          text: 'Get started',
+          rect: [20, 20, 90, 24],
+          style: { padding: changed ? '16px' : '8px' },
+        },
+        'body > button:nth-child(2)': { tag: 'button', cls: 'btn', text: 'Get started', rect: [120, 20, 90, 24] },
+        'body > button:nth-child(3)': { tag: 'button', cls: 'btn', text: 'Learn more', rect: [220, 20, 90, 24] },
+      },
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map(false),
+    after: map(true),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    const md = fs.readFileSync(report({ ...fixture, layout: 'visual-first', pad: 100 }).reportMdPath, 'utf8');
+    assert.match(md, /^1 of 2 Get started buttons changes padding from/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a hover caption keeps a target that two hover owners set differently', () => {
+  // Two owners set the label's colour on hover. Capture measures each owner apart, but the hover
+  // screenshot forces both, and the cascade picks the painted value: the caption cannot rule it out.
+  const caret = 'body > span:nth-child(1)';
+  const menu = 'body > nav:nth-child(2)';
+  const item = 'body > nav:nth-child(2) > a';
+  const label = 'body > nav:nth-child(2) > a > span';
+  const map = (changed) =>
+    makeMap({
+      elements: {
+        [caret]: { tag: 'span', cls: 'caret', rect: [20, 20, 12, 12] },
+        [menu]: { tag: 'nav', cls: 'menu', rect: [40, 16, 120, 24] },
+        [item]: { tag: 'a', cls: 'item', rect: [44, 18, 100, 20] },
+        [label]: { tag: 'span', cls: 'label', text: 'Docs', rect: [48, 20, 40, 16] },
+      },
+      states: {
+        [caret]: { hover: { [caret]: { color: changed ? '#ff0000' : '#000000' } } },
+        [menu]: { hover: { [label]: { color: changed ? '#0000ff' : '#ff0000' } } },
+        [item]: { hover: { [label]: { color: '#00ff00' } } },
+      },
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map(false),
+    after: map(true),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    for (const dir of [fixture.beforeDir, fixture.afterDir]) {
+      fs.writeFileSync(path.join(dir, 'home@400.hover.png'), png);
+    }
+    const result = report({ ...fixture, layout: 'visual-first' });
+    const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    const caretSection = md.split('\n### ').find((part) => /^Caret/.test(part)) ?? '';
+    const [, hover] = caretSection.split('**While hovered**');
+    assert.match((hover ?? '').match(/^Also in view:.*$/m)?.[0] ?? '', /span\.label|Docs/);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
 
 test('section names describe repeated titles and shared button text', () => {
   const subject = { tag: 'h2', cls: 'card-title', path: 'h2', texts: ['', ''], count: 2, sameSelectorCount: 2 };
@@ -142,6 +321,33 @@ test('crop limit names all merged sections', () => {
     const legacy = headings('legacy', 1);
     assert.equal(legacy.length, 1);
     assert.match(legacy[0], /### .*`button.cta` · 3 elements restyled/);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a crop caption excludes elements whose padding alone overlaps the crop', () => {
+  const map = (color) =>
+    makeMap({
+      elements: {
+        'div.main-card': { cls: 'main-card', rect: [0, 20, 236, 24], style: { color } },
+        'div.side-card': { cls: 'side-card', rect: [265, 20, 70, 24], style: { color } },
+      },
+    });
+  const png = solidPng(400, 200);
+  const fixture = pairFixture({
+    surface: 'home@400',
+    before: map('#000000'),
+    after: map('#ff0000'),
+    beforePng: png,
+    afterPng: png,
+  });
+  try {
+    const result = report({ ...fixture, layout: 'visual-first', pad: 12, minWidth: 260 });
+    const md = fs.readFileSync(result.reportMdPath, 'utf8');
+    const main = md.split('### Main card')[1]?.split('### ')[0] ?? '';
+    assert.match(main, /\| Before \| After \|/);
+    assert.doesNotMatch(main, /Also in view:.*Side card/);
   } finally {
     rmTmp(fixture.root);
   }

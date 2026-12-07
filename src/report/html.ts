@@ -357,7 +357,12 @@ function cssTableHtml(html: string): string {
     .replace(/<tr>(<td><code>[^<]*<\/code> \(follows <code>color<\/code>\))/g, '<tr class="follower">$1');
 }
 function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
-  const parts = sectionParts(body);
+  const captions = body.flatMap((line, i) => {
+    if (!line.startsWith('| <img ') || !PAIR_ROW.test(line)) return [];
+    const next = body.slice(i + 1).find((text) => text.trim());
+    return [next?.startsWith('Also in view: ') ? next : ''];
+  });
+  const parts = sectionParts(body.filter((line) => !line || !captions.includes(line)));
   const figures = meta.where.map((_w, i) =>
     whereFigure(
       meta,
@@ -386,7 +391,7 @@ function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
     `<section class="change" id="${attr(meta.id)}">`,
     `<div class="head"><div><h2>${inline(title)}</h2><p class="line">${inline(parts.line)}</p>${page}</div>${figures.join('')}</div>`,
     renderBlocks(parts.notes).join('\n'),
-    meta.pairs.map((pair) => pairBlock(pair)).join(''),
+    meta.pairs.map((pair, i) => pairBlock(pair) + renderBlocks([captions[i] ?? '']).join('')).join(''),
     css,
     pages,
     '</section>',
