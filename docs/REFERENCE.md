@@ -1408,7 +1408,13 @@ the later copy's crop is no longer shown. Any other difference keeps the copies
 apart. The folded section's "On" line lists every page, each by its own label
 (with its variant, if any), and the headline and PR comment count it once.
 Only the rendered report (`report.md`, `report.html`, the PR comment) folds:
-`report.json` and the crops stay one section per page, as before.
+`report.json` and the crops stay one section per page, as before. A fold never
+hides a page or change the unfolded report shows: each output cut to a budget
+(`report.md`, `report.html`, the PR comment) keeps its folded version only when,
+with the same budget, it still names every section title and page the unfolded
+version names; otherwise that output is unfolded. A folded `report.md` is
+written with its unfolded twin, `report.unfolded.md`, which the Action uses for
+those fallbacks.
 
 The first token of a developer-authored `data-style` value participates in the
 capture's hashed semantic path when it uniquely identifies a sibling. This
