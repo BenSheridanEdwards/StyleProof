@@ -7,6 +7,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Locator, Page, Route } from '@playwright/test';
 import { DANGER_SOURCE, DANGER_TEXT_SOURCE, normalizeDangerText } from './danger.js';
 import { realNow } from './spec-clock.js';
+import { warn } from './capture/shared.js';
 import {
   assertSafeRecipeLabel,
   assertSafeRecipeSelector,
@@ -482,8 +483,9 @@ export function withSurfaceRecipeScope<Args extends unknown[], Result>(
     try {
       return await captureRecipeRoutes.run({ page: new WeakRef(page), scope }, () => run(page, ...args));
     } finally {
-      // Setup can fail before the surface reaches its teardown block.
-      await closeRecipeScope(scope).catch(() => undefined);
+      // Setup can fail before the surface reaches its teardown block; then this is the route cleanup,
+      // and a failure warns like teardown does, without driver details, keeping the setup error.
+      await closeRecipeScope(scope).catch(() => warn('styleproof: route cleanup failed during surface setup'));
       if (surfaceRecipeScopes.get(page) === scope) surfaceRecipeScopes.delete(page);
     }
   };

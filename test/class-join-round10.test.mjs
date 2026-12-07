@@ -109,8 +109,14 @@ test('production calls only spread bounded arguments', () => {
     'map-store/bundle.ts:path.join', // Filesystem path length bounds segment count.
     'report/regions.ts:cropNote', // Base and head image pair.
     'report/shared.ts:surfaceContext', // Base and head map pair.
-    'state-recipes.ts:run', // The wrapped surface function's own fixed parameters.
   ]);
+  // One forwarding call: the wrapper passes the wrapped surface function's own fixed parameters.
+  const forwarding = (file, node) => {
+    if (file !== 'state-recipes.ts' || node.getText() !== 'run(page, ...args)') return false;
+    for (let up = node.parent; up; up = up.parent)
+      if (ts.isFunctionDeclaration(up)) return up.name?.text === 'withSurfaceRecipeScope';
+    return false;
+  };
   const base = fileURLToPath(new URL('../src', import.meta.url)),
     pending = [base],
     unsafe = [];
@@ -128,7 +134,8 @@ test('production calls only spread bounded arguments', () => {
         if (
           ts.isCallExpression(node) &&
           node.arguments.some(ts.isSpreadElement) &&
-          !bounded.has(`${path.relative(base, name)}:${node.expression.getText(tree)}`)
+          !bounded.has(`${path.relative(base, name)}:${node.expression.getText(tree)}`) &&
+          !forwarding(path.relative(base, name), node)
         )
           unsafe.push(path.relative(base, name));
         ts.forEachChild(node, visit);

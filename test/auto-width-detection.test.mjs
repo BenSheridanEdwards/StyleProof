@@ -440,6 +440,26 @@ test('fatal shared-page timeout survives a recipe teardown failure', async (t) =
   );
 });
 
+test('a route cleanup failure after a failed resize warns and keeps the resize error', async (t) => {
+  const { page, surface, settings, warnings } = fixture(t, { replay: false });
+  routeFixture(page);
+  const [expanded] = expandSurfaceVariants(surface);
+  const resizeError = new Error('resize failed');
+  page.setViewportSize = async () => {
+    await applyStateRecipe(page, recipe);
+    throw resizeError;
+  };
+  const unroute = page.unroute;
+  page.unroute = async (url, handler) => {
+    if (handler) throw new Error('driver detail: socket closed');
+    await unroute(url);
+  };
+  await assert.rejects(captureSurface(page, expanded, 720, settings, { index: 1, total: 1 }), resizeError);
+  const messages = warnings.mock.calls.map((call) => String(call.arguments[0]));
+  assert.ok(messages.includes('styleproof: route cleanup failed during surface setup'), messages.join('\n'));
+  assert.ok(!messages.some((message) => message.includes('socket closed')), messages.join('\n'));
+});
+
 test('an Escape-triggered request gets the fresh response during popup reset', async (t) => {
   const { page, surface, settings } = fixture(t, { replay: false });
   const requestStatus = routeFixture(page);
