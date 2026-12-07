@@ -1082,7 +1082,8 @@ export async function trackServedRules(
     rememberFrame(frame.id, frame.parentId);
     childFrames?.forEach(rememberTree);
   };
-  const markSubtree = (frameId: string, before = Infinity): void => {
+  // `before` is the sequence number of the navigation's start; sheets announced after it are live.
+  const markSubtree = (frameId: string, before: number | undefined): void => {
     const subtree = new Set([frameId]);
     const visit = (parent: string): void => {
       for (const [id, ancestor] of parents) {
@@ -1093,13 +1094,21 @@ export async function trackServedRules(
     };
     visit(frameId);
     for (const [id, header] of sheets) {
-      if (header.frameId && subtree.has(header.frameId) && (addedAt.get(id) ?? 0) < before) navigatedSheets.add(id);
+      if (!header.frameId || !subtree.has(header.frameId)) continue;
+      // Without the start, an import has no owner to show which document announced it: keep main's count.
+      if (
+        before === undefined
+          ? header.ownerNode === undefined && !header.isConstructed
+          : (addedAt.get(id) ?? 0) >= before
+      )
+        continue;
+      navigatedSheets.add(id);
     }
   };
   client.on('Page.frameAttached', ({ frameId, parentFrameId }) => rememberFrame(frameId, parentFrameId));
   client.on('Page.frameDetached', ({ frameId, reason }) => {
     if (reason !== 'remove') return;
-    markSubtree(frameId);
+    markSubtree(frameId, Infinity);
     parents.delete(frameId);
   });
   client.on('Page.frameStartedNavigating', ({ frameId, navigationType }) => {
@@ -1111,6 +1120,7 @@ export async function trackServedRules(
     // Restore can announce the live sheets before frameNavigated. When the navigation's
     // start was seen, only sheets announced before it belong to the previous document;
     // a sheet announced after it is live, so a failed read of it still counts unreadable.
+    // Without the start, only sheets with an owner node or a constructed sheet are marked.
     markSubtree(frame.id, navigationStartedAt.get(frame.id));
     navigationStartedAt.delete(frame.id);
   });

@@ -430,8 +430,8 @@ async function trackedLedger(sheets, opts = {}) {
     await tracker.start();
     const first = await tracker.stop([], opts.compared ?? ['html']);
     if (!opts.afterNavigation) return first;
+    if (!opts.missedStart) startNavigation('main', opts.restore ? 'historyDifferentDocument' : 'differentDocument');
     if (!opts.restore) navigate({ id: 'main', loaderId: 'next' });
-    else startNavigation('main', 'historyDifferentDocument');
     currentSheets = opts.afterNavigation;
     addSheets(currentSheets);
     if (opts.restore) navigate({ id: 'main' }, 'BackForwardCacheRestore');
@@ -597,8 +597,12 @@ for (const [kind, header] of [
   });
 }
 
-for (const used of [true, false]) {
-  test(`reach self-check rejects unreadable imports ${used ? 'with' : 'without'} recorded usage after cache restore`, async () => {
+for (const [used, missedStart] of [
+  [true, false],
+  [false, false],
+  [false, true],
+]) {
+  test(`reach self-check rejects unreadable imports ${used ? 'with' : 'without'} recorded usage after cache restore${missedStart ? ' when the navigation start was missed' : ''}`, async () => {
     const app = { styleSheetId: 'app', text: 'h1 { color: navy; }', used: true };
     const imported = {
       styleSheetId: 'import',
@@ -610,6 +614,7 @@ for (const used of [true, false]) {
     };
     const [first, again] = await trackedLedger([app], {
       restore: true,
+      missedStart,
       afterNavigation: [app, imported],
     });
     assert.throws(
