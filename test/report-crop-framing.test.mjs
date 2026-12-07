@@ -70,7 +70,8 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
                 'background-color': `rgb(${variant?.startsWith('hover') ? 0 : red}, 0, 0)`,
                 ...(variant === 'fixed' ? { position: 'fixed' } : {}),
                 ...(variant === 'removed' && red === 150 ? { display: 'none' } : {}),
-                visibility: hiddenFirst && index === 0 ? 'hidden' : 'visible',
+                visibility:
+                  (hiddenFirst && index === 0) || (variant === 'hidden-head' && red === 150) ? 'hidden' : 'visible',
               },
             },
           ]),
@@ -104,14 +105,17 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     for (const [index, [x, y, width, height]] of boxes.entries()) {
       if (
         ((hiddenFirst || ['opacity', 'clipped', 'scroller', 'expanded'].includes(variant)) && index === 0) ||
-        (variant === 'removed' && red === 150) ||
+        (['removed', 'hidden-head'].includes(variant) && red === 150) ||
         x >= png.width
       )
         continue;
       // Paint only what lands on the canvas, so a clipped card does not wrap onto the next row.
       for (let row = Math.max(0, y); row < Math.min(y + height, png.height); row++) {
         for (let col = Math.max(0, x); col < Math.min(x + width, png.width); col++) {
-          png.data.set([variant === 'hover-fit' && !forced ? 0 : red, index, 0, 255], (row * png.width + col) * 4);
+          png.data.set(
+            [variant === 'hover-fit' && !forced ? 0 : variant === 'same-fill' ? 90 : red, index, 0, 255],
+            (row * png.width + col) * 4,
+          );
         }
       }
     }
@@ -183,6 +187,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
     size: group.size,
     counts: [pixels('before', 30), pixels('after', 150)],
     secondCounts: [pixels('before', 30, 1), pixels('after', 150, 1)],
+    sameFillCounts: [pixels('before', 90), pixels('after', 90)],
     boxes: group.where?.[0]?.boxes,
     markdown: fs.readFileSync(result.reportMdPath, 'utf8'),
     html: fs.readFileSync(path.join(fixture.outDir, 'report.html'), 'utf8'),
@@ -217,14 +222,14 @@ test('a group tall only before still frames the first card on both sides', (t) =
   assert.deepEqual(report.counts, [4000, 4000]);
 });
 
-test('the visible caption and both alt texts identify the first visible card', (t) => {
+test('the visible caption and both alt texts identify one changed card', (t) => {
   const boxes = [...tallGroup].reverse();
   const report = groupedReport(t, boxes, boxes, { hiddenFirst: true });
   assert.deepEqual(report.counts, [4000, 4000]);
-  assert.match(report.section, /^.*<sub>.*the first visible card.*<\/sub>.*$/m);
-  assert.match(report.section, /alt="Before: the first visible card"/);
-  assert.match(report.section, /alt="After: the first visible card"/);
-  assert.match(report.html, /<sub>Showing the first visible card\.<\/sub>/);
+  assert.match(report.section, /^.*<sub>.*one changed card.*<\/sub>.*$/m);
+  assert.match(report.section, /alt="Before: one changed card"/);
+  assert.match(report.section, /alt="After: one changed card"/);
+  assert.match(report.html, /<sub>Showing one changed card\.<\/sub>/);
 });
 
 test('the member crop lists the nearby changed button in Also in view', (t) => {
@@ -261,6 +266,31 @@ test('a group hidden on head is ordered by where its members were on base', (t) 
     { variant: 'removed' },
   );
   // The card at y=850 is the first one shown, though it is second in the document.
+  assert.deepEqual([report.counts[0], report.secondCounts[0]], [0, 4000]);
+});
+
+test('a member that moves farther than one crop window without changing its look still counts as changed', (t) => {
+  const report = groupedReport(
+    t,
+    [
+      [24, 80, 100, 40],
+      [24, 3100, 100, 30],
+    ],
+    [
+      [24, 2400, 100, 40],
+      [24, 5000, 100, 30],
+    ],
+    { variant: 'same-fill' },
+  );
+  assert.deepEqual(report.sameFillCounts, [4000, 4000]);
+});
+
+test('a group hidden on head with its layout kept is ordered by where its members were on base', (t) => {
+  const boxes = [
+    [24, 3100, 100, 30],
+    [24, 850, 100, 40],
+  ];
+  const report = groupedReport(t, boxes, [...boxes].reverse(), { variant: 'hidden-head' });
   assert.deepEqual([report.counts[0], report.secondCounts[0]], [0, 4000]);
 });
 
@@ -309,7 +339,7 @@ test('an expanded capture skips a member whose pixels remain unchanged', (t) => 
   ];
   const report = groupedReport(t, boxes, boxes, { variant: 'expanded' });
   assert.deepEqual(report.counts, [800, 800]);
-  assert.match(report.section, /Showing the first visible card/);
+  assert.match(report.section, /Showing one changed card/);
 });
 
 test('a viewport-fixed button stays visible outside an overflow ancestor', (t) => {
@@ -344,7 +374,7 @@ test('a group outside the canvas keeps the baseline crop without a visibility cl
   const report = groupedReport(t, boxes, boxes);
   assert.deepEqual(report.counts, [0, 0]);
   assert.match(report.section, /alt="Before: the first card"/);
-  assert.doesNotMatch(report.section, /Showing the first visible/);
+  assert.doesNotMatch(report.section, /Showing one changed/);
 });
 
 test('a member partly off the canvas keeps the group frame main shows', (t) => {
@@ -353,7 +383,7 @@ test('a member partly off the canvas keeps the group frame main shows', (t) => {
     [280, 600, 100, 40],
   ];
   const report = groupedReport(t, boxes, boxes);
-  assert.doesNotMatch(report.section, /Showing the first visible/);
+  assert.doesNotMatch(report.section, /Showing one changed/);
   assert.ok(report.size.h >= 560, JSON.stringify(report.size));
   // The crop holds the whole first card and the 40 on-canvas columns of the second.
   assert.deepEqual(report.counts, [4000, 4000]);
@@ -423,30 +453,30 @@ test('a group that fits retains its enclosing card frame', (t) => {
 test('a grouped hover crop uses the locations from the hover capture', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-map' });
   assert.deepEqual(report.counts, [4000, 4000]);
-  assert.match(report.markdown, /Showing the first visible button/);
+  assert.match(report.markdown, /Showing one changed button/);
 });
 
 test('a nearby changing badge cannot stand in for moved hovered buttons', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover-neighbor' });
   assert.ok(report.images.after);
-  assert.doesNotMatch(report.markdown, /Showing the first visible/);
+  assert.doesNotMatch(report.markdown, /Showing one changed/);
 });
 
 test('a moved grouped hover change without state geometry keeps the baseline crop and Where map', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'hover' });
-  assert.doesNotMatch(report.markdown, /Showing the first visible/);
+  assert.doesNotMatch(report.markdown, /Showing one changed/);
   assert.deepEqual(report.boxes, tallGroup);
   assert.match(report.markdown, /alt="Before:.*in :hover/);
 });
 
 test('a text-only comment drops the member crop caption', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup);
-  assert.doesNotMatch(reportCommentSummary(report.markdown), /Showing the first visible card/);
+  assert.doesNotMatch(reportCommentSummary(report.markdown), /Showing one changed card/);
 });
 
 test('the grouped textarea caption uses the singular text box', (t) => {
   const report = groupedReport(t, tallGroup, tallGroup, { variant: 'noun' });
-  assert.match(report.markdown, /Showing the first visible text box\./);
+  assert.match(report.markdown, /Showing one changed text box\./);
 });
 
 function capture(seed) {

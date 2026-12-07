@@ -477,7 +477,8 @@ function changedPixels(box: Box, before: PNG, after: PNG): boolean {
 function changedBetween(left: Box, right: Box, before: PNG, after: PNG): boolean {
   const [x0, y0, x1, y1] = [left.x, left.y, right.x, right.y].map(Math.floor);
   const [w, h] = [Math.ceil(left.w), Math.ceil(left.h)];
-  if (w !== Math.ceil(right.w) || h !== Math.ceil(right.h)) return true;
+  // A member that moved or changed size changed visibly, whatever its pixels.
+  if (x0 !== x1 || y0 !== y1 || w !== Math.ceil(right.w) || h !== Math.ceil(right.h)) return true;
   for (let row = 0; row < h; row++) {
     const a = ((y0 + row) * before.width + x0) * 4;
     const b = ((y1 + row) * after.width + x1) * 4;
@@ -566,8 +567,12 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   // Only the part of the group the screenshots show has to fit main's frame.
   const shown = group && onCanvas(group, before, after);
   if (shown && input.box && framedAsMain(ctx, shown, input.box, pngs)) return;
-  // Order by where each member shows: its head location, or its base location when hidden on head.
-  const shownAt = (path: string) => [rect(1, path), rect(0, path)].map((r) => r && rectToBox(r)).find(visible);
+  // Prefer the member shown highest: its head location, or its base location when hidden on head.
+  // The caption claims no order, only that the member shown changed.
+  const exposedAt = (side: 0 | 1, path: string) =>
+    isExposed(maps[side], path, pngs[side].height) ? rect(side, path) : undefined;
+  const shownAt = (path: string) =>
+    [exposedAt(1, path), exposedAt(0, path)].map((r) => r && rectToBox(r)).find(visible);
   const position = (path: string) => shownAt(path) ?? { x: Infinity, y: Infinity };
   const byShown = (l: string, r: string) =>
     position(l).y - position(r).y ||
@@ -607,7 +612,7 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
     return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages };
   }
   const what = frame
-    ? `the first visible ${section.noun}`
+    ? `one changed ${section.noun}`
     : `${section.paths.length > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}`;
   const pair = renderCropPair(ctx, {
     surface: input.surface,
