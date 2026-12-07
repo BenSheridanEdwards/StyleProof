@@ -871,11 +871,13 @@ runs:
         import { pathToFileURL } from 'node:url';
 
         const { renderReportHtmlChecked, renderArtifactHtmlChecked } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
-        const { foldedUnlessCut, isRegularFile } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
+        const { artifactPair, isRegularFile } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
         const dir = 'styleproof-report';
         const markdown = fs.readFileSync(`${dir}/report.md`, 'utf8');
-        // A report folded across pages: when this budget cuts the folded HTML, use the unfolded twin's.
-        const unfolded = isRegularFile(`${dir}/report.unfolded.md`) ? fs.readFileSync(`${dir}/report.unfolded.md`, 'utf8') : undefined;
+        // report.md and report.html share this budget: a report folded across pages stays folded only
+        // when its HTML is not cut; otherwise report.md becomes its twin (main's) and the twin goes.
+        const twinPath = `${dir}/report.unfolded.md`;
+        const unfolded = isRegularFile(twinPath) ? fs.readFileSync(twinPath, 'utf8') : undefined;
         const render = (text) => {
           const rendered = process.env.REPORT_STORAGE === 'branch'
             ? renderReportHtmlChecked(text)
@@ -883,7 +885,7 @@ runs:
                 outDir: dir,
                 maxBytes: Number(process.env.REPORT_MAX_BYTES),
                 htmlMaxBytes: Number(process.env.REPORT_MAX_BYTES),
-                // The receipts are the report.md being rendered, so the unfolded build is main's exactly.
+                // The receipts are the report.md shipped with this HTML.
                 receiptBytes: Buffer.byteLength(text) + fs.statSync(`${dir}/report.json`).size,
               });
           return { text: rendered.html, cut: rendered.cut };
@@ -891,7 +893,12 @@ runs:
         let html;
 
         try {
-          html = foldedUnlessCut(render, markdown, unfolded);
+          const pair = artifactPair(render, markdown, unfolded);
+          if (unfolded !== undefined && !pair.twin) {
+            fs.writeFileSync(`${dir}/report.md`, pair.markdown);
+            fs.rmSync(twinPath);
+          }
+          html = pair.html;
         } catch (error) {
           throw new Error(`report-max-bytes: ${error.message}; increase the budget`);
         }

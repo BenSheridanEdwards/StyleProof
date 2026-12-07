@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
 import { renderArtifactHtmlChecked } from '../dist/report/html.js';
-import { foldedUnlessCut, isRegularFile, UNFOLDED_REPORT_MD } from '../dist/report/sections.js';
+import { artifactPair, isRegularFile, UNFOLDED_REPORT_MD } from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 
@@ -138,8 +138,9 @@ if (sourceBindingFailed) {
     fs.writeFileSync(file, labeled);
   }
 }
-// Bindings and diagnostic labels change sibling sizes; use their final bytes. A folded report.md's
-// HTML is kept only when its budget cuts nothing; otherwise it is the twin's, which is main's.
+// Bindings and diagnostic labels change sibling sizes; use their final bytes. report.md and
+// report.html share the artifact budget: a folded report.md stays only when its HTML is not cut;
+// otherwise report.md becomes the twin (main's, already labelled), the twin goes, and the HTML is its.
 
 try {
   const render = (markdown) => {
@@ -152,7 +153,12 @@ try {
     return { text: rendered.html, cut: rendered.cut };
   };
   const [markdown, twin] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
-  fs.writeFileSync(result.reportHtmlPath, foldedUnlessCut(render, markdown, twin));
+  const pair = artifactPair(render, markdown, twin);
+  if (twin !== undefined && !pair.twin) {
+    fs.writeFileSync(result.reportMdPath, pair.markdown);
+    fs.rmSync(twinPath);
+  }
+  fs.writeFileSync(result.reportHtmlPath, pair.html);
 } catch (error) {
   console.error(`report-max-bytes: ${error.message}; increase the budget`);
   process.exit(2);

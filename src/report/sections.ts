@@ -593,24 +593,25 @@ export function isRegularFile(file: string): boolean {
 }
 
 /**
- * An output built from report.md and cut to a budget of its own, when report.md is folded across
- * pages (gap 4): the folded build when its budget cuts nothing (then folding has only removed exact
- * duplicates and added "On" lines); otherwise, including when the folded build throws, the build of
- * the unfolded report.md with the same budget, which is main's output.
+ * The artifact's report.md and report.html (gap 4). They share the artifact budget, so they fold
+ * together or not at all: both folded only when the folded report.html's budget cuts nothing;
+ * otherwise, including when the folded build throws, the unfolded report.md (`unfolded`, main's)
+ * and its report.html, and no twin, so the artifact is exactly main's. `render` takes a whole
+ * report.md and counts it as the receipts, so they always are the report.md shipped beside it.
  */
-export function foldedUnlessCut(
-  build: (markdown: string) => { text: string; cut: boolean },
+export function artifactPair(
+  render: (markdown: string) => { text: string; cut: boolean },
   markdown: string,
   unfolded: string | undefined,
-): string {
-  if (unfolded === undefined) return build(markdown).text;
+): { markdown: string; html: string; twin: boolean } {
+  if (unfolded === undefined) return { markdown, html: render(markdown).text, twin: false };
   try {
-    const folded = build(markdown);
-    if (!folded.cut) return folded.text;
+    const folded = render(markdown);
+    if (!folded.cut) return { markdown, html: folded.text, twin: true };
   } catch {
-    // The folded build could not fit its budget at all: the unfolded build decides.
+    // The folded report.html could not fit its budget at all: main's pair decides.
   }
-  return build(unfolded).text;
+  return { markdown: unfolded, html: render(unfolded).text, twin: false };
 }
 
 /** Write the three siblings within one artifact budget. */
@@ -618,34 +619,34 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   const reportMdPath = path.join(a.outDir, 'report.md');
   const reportJsonPath = path.join(a.outDir, 'report.json');
   const reportHtmlPath = path.join(a.outDir, 'report.html');
+  const serialized = JSON.stringify(json, null, 2);
   // Folded across pages, report.md has its unfolded twin for outputs with a budget of their own. A
   // twin can be written only where no directory or link has its name: otherwise nothing folds.
   const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
   const twinFree = !entryAt(twinPath) || isRegularFile(twinPath);
   const folded = a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
-  const twinMd = a.unfoldedMd && twinFree ? a.unfoldedMd : undefined;
-  const shippedMd = a.unfoldedMd && !twinFree ? a.unfoldedMd : a.md;
-  const markdown = a.unfoldedMd && !twinFree ? `${a.unfoldedMd.join('\n')}\n` : folded;
-  const serialized = JSON.stringify(json, null, 2);
-
-  fs.writeFileSync(reportMdPath, markdown);
-  fs.writeFileSync(reportJsonPath, serialized);
-  // A report with no twin removes a twin file an earlier report left; anything else is left alone.
-  if (twinMd) fs.writeFileSync(twinPath, `${twinMd.join('\n')}\n`);
-  else if (isRegularFile(twinPath)) fs.rmSync(twinPath);
-
+  const unfolded = a.unfoldedMd ? `${a.unfoldedMd.join('\n')}\n` : undefined;
+  const markdown = unfolded !== undefined && !twinFree ? unfolded : folded;
+  const twin = twinFree ? unfolded : undefined;
+  let pair = { markdown, html: '', twin: twin !== undefined };
   if (!a.deferHtml) {
-    const html = (text: string) => {
-      const rendered = renderArtifactHtmlChecked(text, {
+    const render = (text: string) => {
+      const rendered = renderArtifactHtmlChecked(text.replace(/\n$/, ''), {
         outDir: a.outDir,
         maxBytes: a.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
         htmlMaxBytes: a.htmlMaxBytes,
-        // The receipts are the report.md being rendered, so the unfolded build is main's exactly.
-        receiptBytes: Buffer.byteLength(`${text}\n`) + Buffer.byteLength(serialized) + 256,
+        receiptBytes: Buffer.byteLength(text) + Buffer.byteLength(serialized) + 256,
       });
       return { text: rendered.html, cut: rendered.cut };
     };
-    fs.writeFileSync(reportHtmlPath, foldedUnlessCut(html, shippedMd.join('\n'), twinMd?.join('\n')));
+    pair = artifactPair(render, markdown, twin);
   }
+
+  fs.writeFileSync(reportMdPath, pair.markdown);
+  fs.writeFileSync(reportJsonPath, serialized);
+  // A report with no twin removes a twin file an earlier report left; anything else is left alone.
+  if (pair.twin && twin !== undefined) fs.writeFileSync(twinPath, twin);
+  else if (isRegularFile(twinPath)) fs.rmSync(twinPath);
+  if (!a.deferHtml) fs.writeFileSync(reportHtmlPath, pair.html);
   return { reportMdPath, reportJsonPath, reportHtmlPath };
 }

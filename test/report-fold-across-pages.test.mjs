@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
@@ -965,7 +966,7 @@ function assertFoldedWholeOrUnfolded(output, whole, unfolded, what) {
   assert.ok(output === whole || output === unfolded, `${what}: neither the whole folded output nor the unfolded one`);
 }
 
-test('at every Markdown and comment budget, each output is whole and folded, or the unfolded one', () => {
+test('at every Markdown, HTML and comment budget, each output is whole and folded, or the unfolded one', () => {
   const cases = [
     { fixture: () => pagePair(sharedSave) },
     {
@@ -984,12 +985,19 @@ test('at every Markdown and comment budget, each output is whole and folded, or 
       assert.ok(whole.unfoldedMd, 'the fixture folds');
       const wholeComment = reportCommentSummary(whole.md, { maxChars: Infinity });
       const size = Buffer.byteLength(whole.unfoldedMd);
-      for (let step = 0; step <= 10; step++) {
-        const maxReportBytes = Math.round(600 + ((size + 200 - 600) * step) / 10);
-        const { folded, unfolded } = both(fixture, { ...options, maxReportBytes });
-        const what = `report.md at ${maxReportBytes}`;
-        assertFoldedWholeOrUnfolded(folded.md, whole.md, unfolded.md, what);
-        assertFoldedWholeOrUnfolded(folded.html, whole.html, unfolded.html, `report.html with ${what}`);
+      // Each Markdown budget with no HTML limit, and with one byte too few for the whole folded HTML.
+      const htmlLimits = [undefined, Buffer.byteLength(whole.html) - 1];
+      for (let step = 0; step <= 20; step++) {
+        const maxReportBytes = Math.round(600 + ((size + 200 - 600) * (step >> 1)) / 10);
+        const htmlMaxBytes = htmlLimits[step % 2];
+        const { folded, unfolded } = both(fixture, { ...options, maxReportBytes, htmlMaxBytes });
+        const what = `report.md at ${maxReportBytes}, HTML limit ${htmlMaxBytes ?? 'none'}`;
+        // The artifact pair folds together or not at all.
+        assert.ok(
+          (folded.md === whole.md && folded.html === whole.html) ||
+            (folded.md === unfolded.md && folded.html === unfolded.html),
+          `${what}: report.md and report.html are neither both whole and folded nor both main's`,
+        );
         if (folded.md === unfolded.md) assert.equal(folded.unfoldedMd, undefined, `${what}: no twin when unfolded`);
         else assert.equal(folded.unfoldedMd, unfolded.md, `${what}: the twin is the unfolded report.md`);
         for (let chars = 300; chars <= wholeComment.length + 400; chars += 250) {
@@ -1008,7 +1016,7 @@ test('a folded report.html over its byte limit falls back to the unfolded one in
   // At this Markdown budget the folded HTML is larger than the unfolded HTML: the first page is
   // shown in full with its "On" line while the second keeps its summary line.
   const { renderArtifactHtmlChecked, renderReportHtml } = await import('../dist/report/html.js');
-  const { foldedUnlessCut } = await import('../dist/report/sections.js');
+  const { artifactPair } = await import('../dist/report/sections.js');
   const fixture = pagePair(sharedSave, { screenshot: () => null });
   try {
     const maxReportBytes = 1950;
@@ -1053,7 +1061,11 @@ test('a folded report.html over its byte limit falls back to the unfolded one in
       }
     };
     assert.ok(cutOrThrows(), 'the longer report.md does not fit whole');
-    assert.equal(foldedUnlessCut(render, longer, plain.md), render(plain.md).text);
+    assert.deepEqual(artifactPair(render, longer, plain.md), {
+      markdown: plain.md,
+      html: render(plain.md).text,
+      twin: false,
+    });
   } finally {
     rmTmp(fixture.root);
   }
@@ -1189,6 +1201,73 @@ test("a fold writes report.unfolded.md byte for byte as main's report.md, and no
     assert.equal(published.includes('report.unfolded.md'), false, published.join(', '));
   } finally {
     rmTmp(root);
+  }
+});
+
+/** The Action's "Bound the artifact report size" script, run in `cwd` as the Action runs it. */
+function runActionHtmlStep(cwd, maxBytes) {
+  const yml = fs.readFileSync(new URL('../action.yml', import.meta.url), 'utf8');
+  const step = yml.slice(yml.indexOf('- name: Bound the artifact report size'));
+  const script = /node --input-type=module <<'NODE'\n([\s\S]*?)\n\s*NODE\n/.exec(step)[1];
+  const result = spawnSync(process.execPath, ['--input-type=module'], {
+    cwd,
+    input: script,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_ACTION_PATH: fileURLToPath(new URL('..', import.meta.url)),
+      REPORT_STORAGE: 'artifact',
+      REPORT_MAX_BYTES: String(maxBytes),
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+test("a folded report.md whose report.html is cut ships main's report.md and report.html, and no twin", async () => {
+  const { renderArtifactHtml } = await import('../dist/report/html.js');
+  const fixture = pagePair(sharedSave);
+  try {
+    const whole = run(fixture, path.join(fixture.root, 'whole'), {});
+    assert.ok(whole.unfoldedMd, 'report.md folds and is not cut');
+    // An HTML limit one byte short of the whole folded report.html: the folded HTML is cut.
+    const htmlMaxBytes = Buffer.byteLength(whole.html) - 1;
+    const { folded, unfolded } = both(fixture, { htmlMaxBytes });
+    assert.equal(folded.md, unfolded.md);
+    assert.equal(folded.html, unfolded.html);
+    assert.equal(folded.unfoldedMd, undefined);
+    // The HTML's receipts are the report.md shipped beside it.
+    const receiptBytes = Buffer.byteLength(folded.md) + Buffer.byteLength(folded.json) + 256;
+    const outDir = path.join(fixture.root, 'folded');
+    const expected = renderArtifactHtml(folded.md.replace(/\n$/, ''), {
+      outDir,
+      maxBytes: 2_000_000,
+      htmlMaxBytes,
+      receiptBytes,
+    });
+    assert.equal(folded.html, expected);
+
+    // The Action's re-render of the whole folded report, with a limit that cuts its HTML.
+    const dir = path.join(fixture.root, 'action', 'styleproof-report');
+    fs.mkdirSync(path.join(dir, 'crops'), { recursive: true });
+    for (const name of ['report.md', 'report.json', 'report.unfolded.md'])
+      fs.copyFileSync(path.join(fixture.root, 'whole', name), path.join(dir, name));
+    for (const name of fs.readdirSync(path.join(fixture.root, 'whole', 'crops')))
+      fs.copyFileSync(path.join(fixture.root, 'whole', 'crops', name), path.join(dir, 'crops', name));
+    const jsonBytes = Buffer.byteLength(whole.json);
+    const limit = Buffer.byteLength(whole.md) + jsonBytes + Buffer.byteLength(whole.html) - 1;
+    runActionHtmlStep(path.dirname(dir), limit);
+    const shipped = fs.readFileSync(path.join(dir, 'report.md'), 'utf8');
+    assert.equal(shipped, whole.unfoldedMd, "report.md is the twin, main's");
+    assert.equal(fs.existsSync(path.join(dir, 'report.unfolded.md')), false, 'the twin is removed');
+    const mainHtml = renderArtifactHtml(shipped, {
+      outDir: dir,
+      maxBytes: limit,
+      htmlMaxBytes: limit,
+      receiptBytes: Buffer.byteLength(shipped) + jsonBytes,
+    });
+    assert.equal(fs.readFileSync(path.join(dir, 'report.html'), 'utf8'), mainHtml);
+  } finally {
+    rmTmp(fixture.root);
   }
 });
 
