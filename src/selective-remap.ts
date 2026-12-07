@@ -7,7 +7,6 @@
  * compare stays fail-closed on real diffs. Default (opt-in off) is full remap.
  * Soft-pass HOLD confirmed for CI wiring.
  */
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { captureKeyFromMapFile, loadStyleMap } from './capture/map-io.js';
@@ -19,7 +18,19 @@ import {
   describeUnboundedStyleChange,
   type AffectedSurfaces,
 } from './affected-surfaces.js';
-import { resolveStyleProofConfigPath } from './config.js';
+import {
+  type CruiseModules,
+  graphOf,
+  loadAffectedSurfaces,
+  nameStatusOf,
+  openedPath,
+  osRealpath,
+  parseRawDiff,
+  placeRoot,
+  remapDistrust,
+  rootRelative,
+  runGit,
+} from './remap-trust.js';
 import { isMapFile } from './map-store.js';
 import type { AffectedConfig } from './config/schema.js';
 import type { ColdReason } from './map-hit-observability.js';
@@ -312,30 +323,6 @@ export type AffectedVerdictAttempt = {
   reason: string;
 };
 
-/** The path with symlinks resolved, or as given when it cannot be resolved. */
-function physicalPath(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
-
-/**
- * Rebase git's repository-relative paths onto the capture root: an outside file becomes
- * `../shared/x`, so it can never be read as the root's own `shared/x`. Paths stay as git printed
- * them when the repository top cannot be found or the root is outside it.
- */
-function onRoot(root: string, files: string[]): string[] {
-  const toplevel = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
-  if (toplevel.status !== 0) return files;
-  // Strip only git's LF: a directory name may end in a space or a carriage return.
-  const top = physicalPath(toplevel.stdout.replace(/\n$/, ''));
-  const prefix = path.relative(top, physicalPath(root)).split(path.sep).join('/');
-  if (!prefix || prefix === '..' || prefix.startsWith('../')) return files;
-  return files.map((f) => path.posix.relative(prefix, f));
-}
-
 /**
  * Load `affected.*` inputs and run the engine. Any missing/invalid input yields
  * `verdict: null` with a loud reason — callers fail closed to full remap.
@@ -346,52 +333,59 @@ export function tryComputeAffectedVerdict(options: {
   headSha: string;
   affected: AffectedConfig | undefined;
   configDir: string;
+  /** The config file's name in `configDir`: an inline surfaces map is trusted only in JSON. */
+  configFile?: string;
 }): AffectedVerdictAttempt {
   const affected = options.affected ?? {};
-  const surfaces = { ...(affected.surfaces ?? {}) };
+  const loaded = loadAffectedSurfaces(affected, options.configDir, options.configFile);
+  if ('error' in loaded) return { surfaces: {}, verdict: null, reason: loaded.error };
+  const { surfaces, source } = loaded;
   if (Object.keys(surfaces).length === 0) {
     return { surfaces, verdict: null, reason: 'affected.surfaces missing or empty' };
   }
   if (!affected.graph) {
     return { surfaces, verdict: null, reason: 'affected.graph missing' };
   }
-  const graphPath = resolveStyleProofConfigPath(affected.graph, options.configDir);
-  let cruise: {
-    modules?: Array<{ source: string; dependencies?: Array<{ resolved: string; dynamic?: boolean }> }>;
-  };
+  const graphPath = openedPath(affected.graph, options.configDir);
+  let cruise: { modules?: CruiseModules };
   try {
-    cruise = JSON.parse(fs.readFileSync(path.resolve(options.root, graphPath), 'utf8')) as typeof cruise;
+    cruise = JSON.parse(fs.readFileSync(graphPath, 'utf8')) as typeof cruise;
   } catch (error) {
     return {
       surfaces,
       verdict: null,
-      reason: `affected.graph unreadable (${graphPath}): ${(error as Error).message}`,
+      reason: `affected.graph unreadable (${affected.graph}): ${(error as Error).message}`,
     };
   }
   if (!Array.isArray(cruise?.modules)) {
-    return { surfaces, verdict: null, reason: `affected.graph has no modules[] (${graphPath})` };
+    return { surfaces, verdict: null, reason: `affected.graph has no modules[] (${affected.graph})` };
   }
-  const graph = cruise.modules.flatMap((m) =>
-    (m.dependencies ?? []).map((d) => ({ from: m.source, to: d.resolved, dynamic: d.dynamic })),
-  );
-  const files = cruise.modules.map((m) => m.source);
+  const { graph, files, graphNames } = graphOf(cruise.modules);
 
-  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', options.baseSha, options.headSha], {
-    cwd: options.root,
-    encoding: 'utf8',
-  });
+  // The physical root: Git places changed paths against it, and pages are read from it.
+  const root = osRealpath(options.root) ?? path.resolve(options.root);
+  const placement = placeRoot(root);
+  if ('reason' in placement) return { surfaces, verdict: 'all', reason: placement.reason };
+  const { top, prefix } = placement;
+  // Submodule settings such as `ignore = dirty` must not hide a change inside a submodule.
+  const diff = runGit(
+    ['diff', '--no-relative', '--ignore-submodules=none', '--raw', '-z', options.baseSha, options.headSha],
+    top,
+  );
   if (diff.status !== 0) {
     return {
       surfaces,
       verdict: null,
-      reason: `git diff --name-status ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
+      reason: `git diff ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
     };
   }
-  const changedFiles = onRoot(options.root, changedPathsFromNameStatus(diff.stdout));
-  // Read against the physical root: `../shared/x` was computed from it, and through a symlinked
-  // root it would name a different file.
-  const readRoot = physicalPath(options.root);
-  const readFile = (p: string) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
+  const records = parseRawDiff(diff.stdout);
+  const changedFiles = changedPathsFromNameStatus(nameStatusOf(records)).map((f) => rootRelative(prefix, f));
+  // A scoped verdict needs every input inside the root, read under its own name, and declared in
+  // plain data; otherwise every surface is re-captured and the reason says why.
+  const distrust = remapDistrust({ root, top, prefix, records, graphNames, surfaces: source });
+  if (distrust) return { surfaces, verdict: 'all', reason: distrust };
+  const readFile = (p: string) => fs.readFileSync(path.resolve(root, p), 'utf8');
   try {
     const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
     const culprit = verdict === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;

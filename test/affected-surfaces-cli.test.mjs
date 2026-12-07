@@ -599,7 +599,10 @@ test('styleproof-affected: a committed change outside --root re-captures all', (
       app,
     );
     assert.equal(res.status, 3, res.stderr);
-    assert.equal(JSON.parse(res.stdout).reason, 'NOTES.md changed outside --root, so the graph cannot place it');
+    assert.equal(
+      JSON.parse(res.stdout).reason,
+      'NOTES.md changed outside the capture root, so the graph cannot place it',
+    );
   });
 });
 
@@ -611,7 +614,7 @@ test('styleproof-affected: --root outside the worktree Git reports re-captures a
       GIT_WORK_TREE: path.join(repo, 'other'),
     });
     assert.equal(res.status, 3, res.stderr);
-    assert.equal(res.reason, '--root is outside the Git worktree, so changed paths cannot be placed in it');
+    assert.equal(res.reason, 'the capture root is outside the Git worktree, so changed paths cannot be placed in it');
   });
 });
 
@@ -699,7 +702,7 @@ test(
   },
 );
 
-test('styleproof-affected: a surfaces map from a config that runs code re-captures all', () => {
+test('styleproof-affected: a surfaces map inline in a config that runs code re-captures all and names the fix', () => {
   withBaseRepo('styleproof-affected-config-code-', ({ repo, git, verdict }) => {
     fs.writeFileSync(
       path.join(repo, 'styleproof.config.mjs'),
@@ -712,10 +715,52 @@ test('styleproof-affected: a surfaces map from a config that runs code re-captur
     assert.equal(res.status, 3, res.stderr);
     assert.equal(
       res.reason,
-      'the surfaces map comes from styleproof.config.mjs, which runs code, so what it reads cannot be listed',
+      'the surfaces map is written inline in styleproof.config.mjs, which runs code; put the surfaces map in a JSON file and point affected.surfaces at it',
     );
   });
 });
+
+test('styleproof-affected: affected.surfaces naming a tracked JSON file stays scoped, also from a config that runs code', () => {
+  withBaseRepo('styleproof-affected-surfaces-path-', ({ repo, git, verdict }) => {
+    fs.writeFileSync(
+      path.join(repo, 'styleproof.config.mjs'),
+      "export default { affected: { surfaces: 'surfaces.json' } };\n",
+    );
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    const res = verdict([]);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.verdict, 'scoped');
+  });
+});
+
+test(
+  'styleproof-affected: affected.graph through link/.. reads the graph the operating system opens',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-config-graph-climb-', ({ repo, git }) => {
+      // `link/../graph.depcruise.json` opens `packages/graph.depcruise.json`; the top one is not a graph.
+      fs.mkdirSync(path.join(repo, 'packages/sub'), { recursive: true });
+      fs.renameSync(path.join(repo, 'graph.depcruise.json'), path.join(repo, 'packages/graph.depcruise.json'));
+      fs.writeFileSync(path.join(repo, 'graph.depcruise.json'), JSON.stringify({ note: 'not a graph' }));
+      fs.symlinkSync('packages/sub', path.join(repo, 'link'));
+      fs.writeFileSync(
+        path.join(repo, 'styleproof.config.json'),
+        JSON.stringify({ affected: { graph: 'link/../graph.depcruise.json', surfaces: 'surfaces.json' } }),
+      );
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      const res = spawnSync(process.execPath, [AFFECTED, '--base', 'main~1', '--json'], {
+        cwd: repo,
+        encoding: 'utf8',
+      });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(JSON.parse(res.stdout).verdict, 'scoped');
+    });
+  },
+);
 
 test('styleproof-affected: a changed affected.surfaces map in styleproof.config.json re-captures all', () => {
   withBaseRepo('styleproof-affected-config-json-', ({ repo, git, verdict }) => {

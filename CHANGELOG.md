@@ -7,6 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- `affected.surfaces` can be the path of a JSON file holding the surfaces map, resolved from the config file's folder. CI selective remap (`styleproof-ci`) now follows the same rule as `styleproof-affected --base`: it stays scoped only when every changed file is inside the capture root, no graph path opens a file under another name (a symlink, or `link/..`), the surfaces map is a tracked, unchanged JSON file inside the root that is not a symlink, and no `styleproof.config.*` file changed. A capture root outside the worktree Git reports re-captures every surface too. `affected.graph` and `affected.surfaces` paths with `link/..` climb from where `link` points, as the operating system opens them (#1485, #1491, #1492, #1494).
 - `styleproof-affected --base` gives a scoped verdict only when everything it reads can be compared with the base: the working tree matches `HEAD` (apart from the regenerated graph and the verdict's own output file), every change is inside `--root`, no symlink is involved, and the surfaces map is a tracked, unchanged JSON file. Anything else re-captures every surface and says why in one line, so an uncommitted global style edit is never reused from a stale map (#1446).
 - The Action's job-summary step no longer fails the run when rewriting report.md fails: it warns and shows the report with image-only lines dropped (#1489).
 - PR comments without hosted crop images keep each Where caption and say once that the crops are in the full report (#1452).
@@ -269,6 +270,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    content-addressed) now produce a style finding for every affected image. Add an
    `ignore` selector for those images, or make their URLs stable across builds.
    Edits inside a referenced `@keyframes` block now fail the gate too.
+
+6. **Move an inline surfaces map out of a config that runs code (#1492).** Selective remap
+   (`styleproof-affected --base` and `styleproof-ci` with `selectiveRemap`) re-captures every
+   surface when `affected.surfaces` is written inline in `styleproof.config.ts`, `.mjs` or `.js`,
+   because such a config can build the map from files the comparison cannot see. The reason line
+   says so. Put the map in a JSON file and set `affected.surfaces` to its path, for example
+   `surfaces: 'styleproof.surfaces.json'`. An inline map in `styleproof.config.json` keeps working.
 
 ### Changed
 

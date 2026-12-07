@@ -239,6 +239,20 @@ export function resolveStyleProofConfigPath(filePath: string, configDir: string)
   return path.isAbsolute(filePath) ? filePath : path.resolve(configDir, filePath);
 }
 
+/**
+ * Resolve a config-declared file path as the operating system opens it: the folder part through
+ * realpath, so `link/..` climbs from where `link` points. A lexical resolve would name another file.
+ */
+export function openedStyleProofConfigPath(filePath: string, configDir: string): string {
+  const abs = path.isAbsolute(filePath) ? filePath : `${configDir}${path.sep}${filePath}`;
+  const cut = abs.lastIndexOf(path.sep);
+  try {
+    return path.join(fs.realpathSync.native(abs.slice(0, cut) || path.sep), abs.slice(cut + 1));
+  } catch {
+    return resolveStyleProofConfigPath(filePath, configDir);
+  }
+}
+
 function resolvePathFields<T extends object>(
   block: T | undefined,
   configDir: string,
@@ -262,7 +276,16 @@ export function resolveStyleProofConfigFilePaths(config: StyleProofConfig, confi
     'out',
   ]);
   const coverage = resolvePathFields(config.coverage, configDir, ['manifest']);
-  const affected = resolvePathFields(config.affected, configDir, ['graph']);
+  // Selective remap reads these: resolve them as the operating system opens them.
+  const affected = config.affected && {
+    ...config.affected,
+    ...(typeof config.affected.graph === 'string'
+      ? { graph: openedStyleProofConfigPath(config.affected.graph, configDir) }
+      : {}),
+    ...(typeof config.affected.surfaces === 'string'
+      ? { surfaces: openedStyleProofConfigPath(config.affected.surfaces, configDir) }
+      : {}),
+  };
   const productState = resolvePathFields(config.productState, configDir, ['legacyPairs', 'critical']);
   return {
     ...config,
