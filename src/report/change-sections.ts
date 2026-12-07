@@ -733,8 +733,10 @@ function capturedStyles(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { 
     // A pruned pseudo may be absent or have only default values.
     if (pseudo && !entry.pseudo?.[pseudo] && !absent) return [{}];
     const rest = restingStyle(map, maps[1 - side], target, pseudo);
+    // `content: none` marks a state where the box does not exist only for ::before and ::after.
+    const generated = pseudo === '::before' || pseudo === '::after';
     const states = (stateDeltasByTarget(map.states)?.get(sub) ?? []).flatMap((delta) =>
-      delta.content === 'none' || Object.values(delta).every((value) => value === '(gone)')
+      (generated && delta.content === 'none') || Object.values(delta).every((value) => value === '(gone)')
         ? []
         : [{ ...rest, ...delta }],
     );

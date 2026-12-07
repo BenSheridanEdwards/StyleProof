@@ -48,6 +48,22 @@ test('a border that diverges from text on hover keeps its own change', (t) => {
   assert.doesNotMatch(md, /border-color[^\n]*\(follows/);
 });
 
+test('an element state with content none still draws its border', (t) => {
+  const { md } = report(t, (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: { [control]: entry('button', { color, ...border(color) }) },
+      states: {
+        [control]: {
+          hover: { [control]: { content: 'none', 'border-top-style': 'solid', 'border-top-width': '2px' } },
+        },
+      },
+    });
+  });
+  assert.match(md, /border colour.*red.*blue/i);
+  assert.doesNotMatch(md, /border-color[^\n]*\(follows/);
+});
+
 test('responsive grid tracks and a border follower share one change section', (t) => {
   const atWidth = (short, long) => (head) => {
     const color = head ? 'blue' : 'red';
