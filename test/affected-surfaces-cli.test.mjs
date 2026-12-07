@@ -861,6 +861,69 @@ test(
   },
 );
 
+test('styleproof-affected: a graph file that a page imports is judged like any input', () => {
+  withBaseRepo('styleproof-affected-graph-imported-', ({ repo, git }) => {
+    // A dependency viewer: Dashboard imports the very graph.json passed to --graph.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Dashboard.tsx')
+      .dependencies.push({ resolved: 'graph.json', dynamic: false });
+    graph.modules.push({ source: 'graph.json', dependencies: [] });
+    fs.writeFileSync(path.join(repo, 'graph.json'), JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.writeFileSync(path.join(repo, 'graph.json'), JSON.stringify(graph, null, 2));
+    git('commit', '-q', '-am', 'reformat graph');
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'graph.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, ['graph.json']);
+    assert.deepEqual(verdict.recapture, ['dashboard']);
+  });
+});
+
+test('styleproof-affected: an edit inside a submodule is seen whatever its ignore setting', () => {
+  withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
+    const sub = mkTmp('styleproof-affected-submodule-src-');
+    try {
+      const subGit = (...args) => execFileSync('git', args, { cwd: sub, stdio: 'pipe' });
+      subGit('init', '-q', '-b', 'main');
+      subGit('config', 'user.email', 'a@b.c');
+      subGit('config', 'user.name', 'test');
+      fs.writeFileSync(path.join(sub, 'theme.css'), 'body { color: black; }\n');
+      subGit('add', '-A');
+      subGit('commit', '-q', '-m', 'theme');
+      git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'theme');
+      git('config', 'submodule.theme.ignore', 'dirty');
+      git('commit', '-q', '-m', 'add theme');
+      git('commit', '-q', '--allow-empty', '-m', 'head');
+      fs.writeFileSync(path.join(repo, 'theme/theme.css'), 'body { color: red; }\n');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.ok(res.changed.includes('theme'), JSON.stringify(res));
+    } finally {
+      rmTmp(sub);
+    }
+  });
+});
+
+test(
+  'styleproof-affected: a reason escapes control characters in a file name',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-newline-name-', ({ repo, verdict }) => {
+      fs.writeFileSync(path.join(repo, 'src/odd\nname.ts'), 'export const x = 1;\n');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(res.reason, 'src/odd\\u000aname.ts is not in the dependency graph');
+    });
+  },
+);
+
 test(
   'styleproof-affected: an index-only removal of a file with a tab in its name changes nothing',
   { skip: process.platform === 'win32' },

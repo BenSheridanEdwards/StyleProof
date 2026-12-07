@@ -13,6 +13,7 @@ import {
   isRenderInput,
   unboundedStyleChange,
   describeUnboundedStyleChange,
+  logSafeName,
   explainAffectedSurfaces,
 } from '../dist/affected-surfaces.js';
 import { defineCli, exitWhenDrained, fail, gitOutput, readJson } from './cli.mjs';
@@ -186,6 +187,8 @@ const graph = cruise.modules.flatMap((m) =>
   (m.dependencies ?? []).map((d) => ({ from: m.source, to: d.resolved, dynamic: d.dynamic })),
 );
 const files = cruise.modules.map((m) => m.source);
+// Every path the graph places: its modules and their dependency targets.
+const inGraph = new Set([...files, ...graph.map((e) => e.to)].filter(Boolean).map(canonicalPath));
 
 let changedFiles = opts.changed;
 // Set when the verdict must be 'all' whatever the graph says: the changed-file list is incomplete,
@@ -203,7 +206,8 @@ if (changedFiles.length === 0) {
   const topRun = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
   const toplevel = topRun.status === 0 ? topRun.stdout.replace(/\n$/, '') || undefined : undefined;
   if (!toplevel) incomplete = 'the repository top could not be found';
-  const diff = gitList(['diff', '--no-relative', '--name-status', '-z', base], root);
+  // Submodule settings such as `ignore = dirty` must not hide an edit inside a submodule.
+  const diff = gitList(['diff', '--no-relative', '--ignore-submodules=none', '--name-status', '-z', base], root);
   if (diff.status !== 0) incomplete ??= 'the changed files could not be listed';
   // From the repository top with no pathspec, so a setting such as GIT_LITERAL_PATHSPECS cannot narrow it.
   const untracked = toplevel && gitList(['ls-files', '--others', '--exclude-standard', '-z'], toplevel);
@@ -218,7 +222,8 @@ if (changedFiles.length === 0) {
     const allNew = untracked.stdout.split('\0').filter(Boolean);
     // Git lists an untracked nested repository as one folder entry, so its files cannot be judged.
     const nested = allNew.find((f) => f.endsWith('/'));
-    if (nested) incomplete = `${nested} is an untracked nested repository, so its files could not be listed`;
+    if (nested)
+      incomplete = `${logSafeName(nested)} is an untracked nested repository, so its files could not be listed`;
     ({ deleted, renamedFrom } = deletionsAndRenames(diff.stdout));
     const same = unchangedOnDisk(base, deleted, allNew, toplevel);
     const newFiles = allNew.filter((f) => isRenderInput(f));
@@ -237,7 +242,14 @@ if (changedFiles.length === 0) {
   // it runs; it is not app code, so a change to it is not a change to judge. Compare it in git's
   // own coordinates, before --root is applied, so a graph outside --root is recognised too.
   const top = toplevel ? realpath(toplevel) : realpath(root);
-  const graphFiles = new Set([fromTop(top, root, graphPath, realpath), ...linkChain(top, root, graphPath, realpath)]);
+  const prefix = toplevel ? path.relative(top, realpath(root)).split(path.sep).join('/') : '';
+  const onRoot = (f) => (prefix && f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f);
+  // Unless the graph lists the file itself: then a page reads it, and its change is judged.
+  const graphFiles = new Set(
+    [fromTop(top, root, graphPath, realpath), ...linkChain(top, root, graphPath, realpath)].filter(
+      (f) => !inGraph.has(canonicalPath(onRoot(f))),
+    ),
+  );
   // A file renamed onto the graph path was removed from where the app read it: keep its old path.
   const renamedOntoGraph = [...graphFiles].map((f) => renamedFrom.get(f)).filter(Boolean);
   changedFiles = [...new Set([...changedFiles.filter((f) => !graphFiles.has(f)), ...renamedOntoGraph])];
@@ -247,16 +259,14 @@ if (changedFiles.length === 0) {
     ? [fromTop(top, root, opts.surfaces, realpath), ...linkChain(top, root, opts.surfaces, realpath)]
     : [];
   if (surfacesFiles.some((f) => changedFiles.includes(f))) {
-    incomplete ??= `${opts.surfaces} changed, so a capture key may name a different page`;
+    incomplete ??= `${logSafeName(opts.surfaces)} changed, so a capture key may name a different page`;
   }
   // Any other changed symlink, such as a repointed folder link, can redirect what a page or the
   // surfaces map reads under names the graph does not list.
   const changedLink = changedFiles.find((f) => isSymlink(path.join(top, f)));
-  if (changedLink) incomplete ??= `${changedLink} is a symlink that changed, so it may redirect what a page reads`;
-  if (toplevel) {
-    const prefix = path.relative(top, realpath(root)).split(path.sep).join('/');
-    if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
-  }
+  if (changedLink)
+    incomplete ??= `${logSafeName(changedLink)} is a symlink that changed, so it may redirect what a page reads`;
+  changedFiles = changedFiles.map(onRoot);
 }
 
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
@@ -264,12 +274,11 @@ const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, g
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
 // Otherwise name a changed file the graph does not list: the planner cannot place it.
 // The planner places dependency targets too, so a target is listed even without its own module.
-const listed = new Set([...files, ...graph.map((e) => e.to)].filter(Boolean).map(canonicalPath));
-const unlisted = result === 'all' ? changedFiles.find((f) => !listed.has(canonicalPath(f))) : undefined;
+const unlisted = result === 'all' ? changedFiles.find((f) => !inGraph.has(canonicalPath(f))) : undefined;
 const reason =
   incomplete ||
   (culprit && describeUnboundedStyleChange(culprit)) ||
-  (unlisted && `${unlisted} is not in the dependency graph`);
+  (unlisted && `${logSafeName(unlisted)} is not in the dependency graph`);
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {
   console.error(explanation);
