@@ -99,6 +99,8 @@ breaks. Ordered by what a user meets first.
   changed element with no before/after pair, as for a group (from the #1440 review; not blocking).
 - [Issue #1471](https://github.com/BenSheridanEdwards/StyleProof/issues/1471): the PR comment drops a
   paragraph after an unfinished image label (reproduces on main; not blocking).
+- [Issue #1474](https://github.com/BenSheridanEdwards/StyleProof/issues/1474): a test that detaches only a
+  child frame, so the reach self-check's `Page.frameDetached` path is covered (from the #1443 review; not blocking).
 
 ## In progress
 
@@ -113,8 +115,7 @@ breaks. Ordered by what a user meets first.
 - Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
 - #1423 blockers: local branch `fix/report-json-keeps-no-crop-reason`, not yet pushed (keeps why a hidden
   element has no crop in report.json, and each section's page when no Where map is shown).
-- Gap 9, the self-check failure: [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443).
-  Turning `captureReach` on in setup follows once it merges.
+- Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - Review fixes for [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
   `fix/report-one-css-fold` (local, not yet pushed), built on #1442. Gap 4 follows on top of it.
@@ -159,6 +160,10 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443): with
+  `captureReach`, the self-check ignores stale stylesheet handles after navigation and names real reach
+  differences (gap 9; main 133b07e45).
 
 - 2026-12-07: merged [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440): a
   changed group too tall for one crop frames one visible changed member, and the Where map marks them all
