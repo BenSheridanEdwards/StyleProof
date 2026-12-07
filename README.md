@@ -254,6 +254,8 @@ wrapper (Next `layout`/`_app`, SPA `App`/`main`, Remix `root`, SvelteKit
 surface also re-capture everything. SPA page changes stay selective, and test, story,
 script, or undeclared-route importers alone do not force a full re-capture.
 
+A changed CSS Module re-captures every surface, including non-importers, because its rules can style elements outside the files that import it.
+
 StyleProof is not a screenshot diff. Screenshots appear in the report so humans
 can see the change, but the gate compares browser-computed CSS: resolved
 longhands, pseudo-elements, layout boxes, motion longhands, and forced
