@@ -113,8 +113,6 @@ breaks. Ordered by what a user meets first.
 - Review fixes for [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430) (CSS Module
   global selectors; any changed `.module.*` stylesheet now re-captures every surface) and
   [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
-- Gap 10: [pull request #1444](https://github.com/BenSheridanEdwards/StyleProof/pull/1444) (the generated
-  specs show a commented `productState` example; crawl specs already accept the option).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
   `fix/report-one-css-fold`, built on #1439, #1440 and #1442. Gap 4 follows on top of it.
 - Merge order for the report pull requests that touch the same renderer code: #1439, then #1440, then #1442,
@@ -138,15 +136,20 @@ breaks. Ordered by what a user meets first.
   unchanged stylesheet count as unreadable), [#1462](https://github.com/BenSheridanEdwards/StyleProof/issues/1462) (reference-style crop
   images inside table cells stay broken in the job summary) and [#1463](https://github.com/BenSheridanEdwards/StyleProof/issues/1463)
   (`affectedSurfaces` arguments that share one custom iterator can hide a CSS Module change).
-- Test reliability: [#1458](https://github.com/BenSheridanEdwards/StyleProof/issues/1458) (the residual-naming test asserted CPU time and failed under load on hosted
-  runners). [Pull request #1461](https://github.com/BenSheridanEdwards/StyleProof/pull/1461) asserts the bounded
-  work instead.
+- [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (comment without an image host): branch
+  `fix/report-comment-without-image-host`, stacked on #1456; its pull request opens once its review is clean.
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1444](https://github.com/BenSheridanEdwards/StyleProof/pull/1444): generated
+  capture specs show a commented `productState` example (gap 10; main 1ad7eb1b1).
+
+- 2026-12-07: merged [pull request #1461](https://github.com/BenSheridanEdwards/StyleProof/pull/1461): the
+  residual-naming test asserts bounded work instead of CPU time ([#1458](https://github.com/BenSheridanEdwards/StyleProof/issues/1458); main 9b6be8fe0).
 
 - 2026-12-07: merged [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438): the
   visual-first summary gives one change count (gap 3; main e72d8f3ca).
