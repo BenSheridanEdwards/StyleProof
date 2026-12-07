@@ -49,6 +49,8 @@ export type FoldResult = {
   duplicateElements: number;
   /** Missing-crop entries of folded copies: the kept copy's entry already counts the change. */
   gaps: Set<object>;
+  /** The kept copies' missing-crop entries, with the pages of the folded copies' matching entries. */
+  alsoOn: Map<object, string[]>;
   /** Downscaled crops of folded copies, which the report no longer shows. */
   downscaled: number;
   /** Each folded copy: the page block it left, the block of the copy that shows it, and whether an
@@ -206,8 +208,13 @@ function identities(ctx: RenderCtx, copy: Copy): string[] {
 function candidateFolds(copies: Copy[]): Map<Copy, { kept: Copy; extras: string[] }> {
   const kept: Copy[] = [];
   const candidates = new Map<Copy, { kept: Copy; extras: string[] }>();
+  const reasons = (copy: Copy) => JSON.stringify(copy.info.gaps.map((gap) => gap.reason).sort());
   const same = (k: Copy, copy: Copy) =>
-    Boolean(k.onLine) && k.page !== copy.page && k.shape === copy.shape && k.info.findings === copy.info.findings;
+    Boolean(k.onLine) &&
+    k.page !== copy.page &&
+    k.shape === copy.shape &&
+    k.info.findings === copy.info.findings &&
+    reasons(k) === reasons(copy);
   for (const copy of copies) {
     const match = kept
       .filter((k) => same(k, copy))
@@ -217,6 +224,24 @@ function candidateFolds(copies: Copy[]): Map<Copy, { kept: Copy; extras: string[
     else kept.push(copy);
   }
   return candidates;
+}
+
+/**
+ * Each kept copy's missing-crop entries with the pages of its folded copies' entries for the same
+ * reason (copies fold only when those reasons match), so the line still names every page.
+ */
+function gapPages(folds: Map<Copy, { kept: Copy }>): Map<object, string[]> {
+  const pages = new Map<object, string[]>();
+  for (const [later, { kept }] of folds) {
+    const open = kept.info.gaps.slice();
+    for (const gap of later.info.gaps) {
+      const at = open.findIndex((candidate) => candidate.reason === gap.reason);
+      if (at < 0) continue;
+      const [match] = open.splice(at, 1);
+      pages.set(match, [...(pages.get(match) ?? []), gap.where]);
+    }
+  }
+  return pages;
 }
 
 /** Elements of the later copies already counted on the kept copy or an earlier later copy. */
@@ -276,6 +301,7 @@ export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBloc
     sections: folds.size,
     duplicateElements,
     gaps: new Set(folded.flatMap((copy) => copy.info.gaps)),
+    alsoOn: gapPages(folds),
     downscaled: folded.reduce((n, copy) => n + copy.info.downscaled, 0),
     moves: [...folds].map(([later, { kept: into, extras }]) => ({
       from: later.page.block,

@@ -44,7 +44,7 @@ export type SectionCopy = {
   page: string;
   paths: string[];
   findings: string;
-  gaps: object[];
+  gaps: Array<{ reason: string; where: string }>;
   downscaled: number;
 };
 export type SectionRegistry = {

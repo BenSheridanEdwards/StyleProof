@@ -835,7 +835,7 @@ function finishMarkdown(
   },
 ): void {
   if (ctx.sections) finishSections(ctx, md);
-  const layOut = (target: ReportMarkdown, gaps: NonNullable<RenderCtx['cropGaps']>) => {
+  const layOut = (target: ReportMarkdown, gaps: Parameters<typeof cropGapLines>[0]) => {
     if (ctx.layout === 'visual-first') {
       const limits = { maxCrops: ctx.maxCrops, maxFiles: ctx.crops.maxFiles, maxBytes: ctx.crops.maxBytes };
       for (const [i, line] of cropGapLines(gaps, limits).entries()) target.lines.splice(a.gapIndex + i, 0, line);
@@ -849,10 +849,14 @@ function finishMarkdown(
   const fold = a.fold ? foldPagesInto(ctx, md, a.pages, a.headline) : undefined;
   if (fold?.downscaled && a.downscaled.block)
     a.downscaled.block.full = a.downscaled.lines(ctx.crops.downscaled - fold.downscaled);
-  layOut(
-    md,
-    (ctx.cropGaps ?? []).filter((gap) => !fold?.gaps.has(gap)),
-  );
+  // A folded section is one missing-crop entry naming every page it is on.
+  const gaps = (ctx.cropGaps ?? [])
+    .filter((gap) => !fold?.gaps.has(gap))
+    .map((gap) => {
+      const also = fold?.alsoOn.get(gap);
+      return also ? { ...gap, also } : gap;
+    });
+  layOut(md, gaps);
   if (!unfolded || !fold?.sections) return;
   layOut(unfolded, ctx.cropGaps ?? []);
   if (foldKeepsWhatMainShows(fold, (block) => md.indexOf(block), md.layout(), unfolded.layout())) return;

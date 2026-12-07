@@ -882,3 +882,46 @@ test("unfolded output is main's own: byte for byte what a build of main 7d795f58
     rmTmp(root);
   }
 });
+
+/** Pages `names` at 1280px, each with its own change first and the same Save button change second. */
+function savePages(names, screenshot = () => solidPng(400, 300)) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-pages-'));
+  const fixture = { root, beforeDir: path.join(root, 'before'), afterDir: path.join(root, 'after') };
+  names.forEach((name, i) => {
+    const page = (head) =>
+      makeMap({
+        elements: {
+          [`body > h${(i % 6) + 1}`]: {
+            tag: `h${(i % 6) + 1}`,
+            rect: [20, 10, 300, 40],
+            style: { 'font-size': head ? `${20 + i}px` : '16px' },
+          },
+          'body > button': saveButton(head, { rect: [20, 200, 100, 30] }),
+        },
+      });
+    writeCapture(fixture.beforeDir, `${name}@1280`, page(false), screenshot(name));
+    writeCapture(fixture.afterDir, `${name}@1280`, page(true), screenshot(name));
+  });
+  return fixture;
+}
+
+test('the missing-crop line names every page a folded section is on', () => {
+  // One crop per page goes to each page's own change, so the Save button has none on all four; the
+  // budget leaves no room for any page block or summary line, so only the missing-crop line names them.
+  const pages = ['alpha', 'beta', 'gamma', 'delta'];
+  const fixture = savePages(pages);
+  try {
+    const full = both(fixture, { maxCrops: 1 });
+    assert.equal(sectionsTitled(full.folded.md, 'Save button').length, 1, full.folded.md);
+    assert.match(full.folded.md, /^✂️ \*\*1 change is missing crops\*\*/m, full.folded.md);
+    assert.match(full.unfolded.md, /^✂️ \*\*4 changes are missing crops\*\*/m, full.unfolded.md);
+    const { folded, unfolded } = both(fixture, { maxCrops: 1, maxReportBytes: 800 });
+    assert.doesNotMatch(unfolded.md, /^- `/m, 'no page summary line fits');
+    for (const page of pages) {
+      assert.match(unfolded.md, new RegExp(`\`${page} @ 1280\``), unfolded.md);
+      assert.match(folded.md, new RegExp(`\`${page} @ 1280\``), folded.md);
+    }
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
