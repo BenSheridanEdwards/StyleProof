@@ -103,7 +103,7 @@ breaks. Ordered by what a user meets first.
   also drop the duplicate hover table from gap 6).
 - Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
   [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442).
-- Gap 7 and the job summary images: branch `fix/report-comment-every-section`.
+- Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
 - #1423 blockers: [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440) (grouped
   crop), [pull request #1441](https://github.com/BenSheridanEdwards/StyleProof/pull/1441) (HTML images) and
   branch `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
@@ -123,6 +123,15 @@ breaks. Ordered by what a user meets first.
   (a changed file outside the capture root can alias a file inside it) and
   [#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446) (`styleproof-affected --base` lists
   committed changes but reads working-tree contents). Both can make selective remap reuse a stale map.
+  Also blocking, found by the independent reviews and reproduced on main: [#1452](https://github.com/BenSheridanEdwards/StyleProof/issues/1452) (without an image host
+  the PR comment keeps empty crop tables and orphan Where captions), [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
+  one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
+  one element; fixed by the gap 6 branch) and [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
+  out of the Before crop).
+- Follow-ups found by the independent reviews, reproduced on main, not blocking: [#1448](https://github.com/BenSheridanEdwards/StyleProof/issues/1448) (a section
+  grouped across widths names one width's label), [#1449](https://github.com/BenSheridanEdwards/StyleProof/issues/1449) ("Also in view" names elements with opacity 0),
+  [#1450](https://github.com/BenSheridanEdwards/StyleProof/issues/1450) (a recipe on a closed page outside a capture does not say the page is closed) and [#1451](https://github.com/BenSheridanEdwards/StyleProof/issues/1451) (a
+  rule moved between stylesheets gets a generic reach error).
 
 ## Waiting
 
