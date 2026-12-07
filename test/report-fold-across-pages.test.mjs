@@ -669,6 +669,26 @@ test('the legacy layout keeps one block per page and is not folded', () => {
   }
 });
 
+test('text that looks like a crop path is compared, not masked', () => {
+  // The same button path on both pages, labelled "Open crops/red" on home and "Open crops/blue" on
+  // pricing; no screenshots, so only the heading and sentence carry the label.
+  const fixture = pagePair(
+    (page, head) => ({
+      ...ownChange(page, head),
+      'body > button': saveButton(head, { text: page === 'home' ? 'Open crops/red' : 'Open crops/blue' }),
+    }),
+    { screenshot: () => null },
+  );
+  try {
+    const { folded } = both(fixture);
+    assert.equal(sectionsTitled(folded.md, 'Open crops/red button').length, 1, folded.md);
+    assert.equal(sectionsTitled(folded.md, 'Open crops/blue button').length, 1, folded.md);
+    assert.doesNotMatch(folded.md, BOTH_PAGES);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
 test('copies whose whole-page evidence differs stay apart', () => {
   // The Save button is hidden, so neither page has a crop; only the whole-page pair is shown, and
   // pricing's page is twice as tall as home's.

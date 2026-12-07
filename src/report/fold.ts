@@ -60,17 +60,21 @@ function metaShape(meta: SectionMeta): string {
   return JSON.stringify(meta, (key, value: unknown) => (files.has(key) && typeof value === 'string' ? '' : value));
 }
 
-/** A copy's lines minus page label, crop references and "Also in view" lines, and those lines' entries. */
+/**
+ * A copy's lines with its page label and crop images masked only where they are: image sources and
+ * destinations in pair rows and Where maps, and the page in its Where captions and "On" line; its
+ * metadata compared whole; "Also in view" lines set aside with their entries.
+ */
 function shapeOf(ctx: RenderCtx, lines: string[], info: SectionCopy, meta: SectionMeta) {
-  const crops = [ctx.img('crops/'), escapeHtmlAttribute(ctx.img('crops/'))].map(
-    (prefix) => new RegExp(`${escapeRegExp(prefix)}[^"'\\s)|]+`, 'g'),
-  );
+  const prefix = escapeRegExp(escapeHtmlAttribute(ctx.img('crops/')));
+  const images = [new RegExp(`(src=")${prefix}[^"]*(")`, 'g'), new RegExp(`(\\]\\()${prefix}[^)]*(\\))`, 'g')];
   const labels = [info.page, escapeHtmlAttribute(info.page)];
-  const masked = (line: string) =>
-    crops.reduce(
-      (text, crop) => text.replace(crop, 'crops/*'),
-      labels.reduce((t, l) => t.split(l).join('\0'), line),
-    );
+  const masked = (line: string) => {
+    if (line === `_On ${info.page}_`) return '_On \0_';
+    if (!line.startsWith(IMAGE_ROW) && !WHERE_LINE.test(line)) return line;
+    const unpaged = WHERE_LINE.test(line) ? labels.reduce((t, l) => t.split(l).join('\0'), line) : line;
+    return images.reduce((text, image) => text.replace(image, '$1crops/*$2'), unpaged);
+  };
   const shape: string[] = [];
   const alsoInView = new Map<number, string[]>();
   let pairs = 0;
