@@ -586,6 +586,9 @@ function embedVisual(page: string, outDir: string, maxBytes: number): string {
       `<main><svg width="0" height="0" aria-hidden="true"><defs>${defs.join('')}</defs></svg>`,
     );
   if (omitted) page = page.replace('<main>', `<main>${banner(omitted)}`);
+  if (omitted && !defs.length && !page.includes('<img ') && Buffer.byteLength(page) > maxBytes) {
+    page = page.replace(`<style>${EVIDENCE_STYLE}</style>`, '');
+  }
   if (Buffer.byteLength(page) > maxBytes) throw new Error('HTML byte budget cannot fit report text');
   return page;
 }

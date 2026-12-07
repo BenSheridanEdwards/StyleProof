@@ -951,6 +951,7 @@ for (const { name, change = 'text change', options, omitted, capped } of [
   { name: 'text change' },
   { name: 'compact HTML', options: { htmlMaxBytes: 6000 } },
   { name: 'tight HTML budget', options: { htmlMaxBytes: 2500 }, omitted: true },
+  { name: '1,800-byte HTML budget', options: { htmlMaxBytes: 1800 }, omitted: true },
   { name: 'relative image base URL', options: { imageBaseUrl: './assets' } },
   { name: 'relative image base URL with spaces', options: { imageBaseUrl: './Review images' } },
   { name: 'capped Markdown', options: { maxReportBytes: 1800 }, capped: true },
@@ -978,6 +979,7 @@ for (const { name, change = 'text change', options, omitted, capped } of [
     }
     if (omitted) {
       assert.match(html, /role="alert">[1-3] images omitted/);
+      assert.match(html, /Save.*Submit/);
     } else {
       const files = [...markdown.matchAll(/<img src="[^"]*?crops\/([^"]+)"/g)].map(([, file]) => file);
       assert.equal(files.length, 3, 'Markdown shows a Where map and a before/after pair');
