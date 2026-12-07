@@ -116,10 +116,7 @@ breaks. Ordered by what a user meets first.
   when no Where map is shown).
 - Gap 9, the self-check failure: [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443).
   Turning `captureReach` on in setup follows once it merges.
-- Review fixes for [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430) (CSS Module
-  global selectors; through the CLI and CI, any changed `.module.*` stylesheet now re-captures every surface;
-  #1463 tracks one library edge case it leaves: an Array subclass whose iterator shares one cursor) and
-  [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
+- Review fixes for [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
   `fix/report-one-css-fold` (local, not yet pushed), built on #1440 and #1442. Gap 4 follows on top of it.
 - Merge order for the report pull requests that touch the same renderer code: #1440, then #1442,
@@ -163,6 +160,10 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430): through
+  the CLI and CI, any changed `.module.*` stylesheet re-captures every surface (#1413; main 808b9cd10). #1463
+  tracks one library edge case it leaves: an Array subclass whose iterator shares one cursor.
 
 - 2026-12-07: merged [pull request #1439](https://github.com/BenSheridanEdwards/StyleProof/pull/1439): an
   undrawn border colour that follows `color` is shown as `(follows color)`, not as its own change (gap 5;
