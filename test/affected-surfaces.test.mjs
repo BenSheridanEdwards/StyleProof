@@ -97,7 +97,6 @@ test('changedPathsFromNameStatus: a Next wrapper with a pageExtensions name rena
     'packages/web/app/template.page.jsx',
     'pages/_app.mdx',
     'pages/_app.page..tsx',
-    '_app.page.tsx',
     // The cost of not reading the config: vanilla-extract styles beside an app layout count too.
     'app/layout.css.ts',
   ]) {
@@ -112,6 +111,9 @@ test('changedPathsFromNameStatus: a Next wrapper with a pageExtensions name rena
     'components/App.test.tsx',
     'src/layout.stories.tsx',
     'lib/_app.page.tsx',
+    // At the top of the capture root, outside `pages/` and `app/`, these stay ordinary too.
+    'layout.css.ts',
+    '_app.page.tsx',
   ]) {
     assert.deepEqual(changedPathsFromNameStatus(record('R100', file, 'components/x.tsx')), ['components/x.tsx']);
   }
@@ -468,9 +470,6 @@ for (const wrapper of [
   // `pageExtensions` may list `mdx`, or an extension with an empty segment.
   'src/pages/_app.mdx',
   'src/pages/_app.page..tsx',
-  // A capture root at the `pages/` or `app/` folder names the wrapper with no folder.
-  '_app.page.tsx',
-  'layout.page.tsx',
 ]) {
   test(`a change reaching ${wrapper} outside a surface → full re-capture (#1516)`, () => {
     const f = withLayout(wrapper);
@@ -499,6 +498,10 @@ const withPricingStyles = (styles) => {
 test('ordinary files sharing a wrapper name outside pages/ and app/ stay scoped (#1516)', () => {
   const f = withPricingStyles('src/styles/layout.css.ts');
   assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['src/styles/layout.css.ts'] })), ['pricing']);
+});
+test('a layout.css.ts at the top of the capture root stays scoped, as on main (#1516)', () => {
+  const f = withPricingStyles('layout.css.ts');
+  assert.deepEqual(sorted(affectedSurfaces({ ...f, changedFiles: ['layout.css.ts'] })), ['pricing']);
 });
 test('a layout.css.ts inside app/ counts as a Next wrapper: a change to it re-captures all (#1516)', () => {
   // The documented cost of recognising wrappers without reading the Next config.
