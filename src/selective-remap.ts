@@ -12,7 +12,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { captureKeyFromMapFile, loadStyleMap } from './capture/map-io.js';
 import { STATE_LAYER_NAMES } from './capture/forced-states.js';
-import { affectedSurfaces, classifyStyleChange, type AffectedSurfaces } from './affected-surfaces.js';
+import {
+  affectedSurfaces,
+  changedPathsFromNameStatus,
+  unboundedStyleChange,
+  describeUnboundedStyleChange,
+  type AffectedSurfaces,
+} from './affected-surfaces.js';
 import { resolveStyleProofConfigPath } from './config.js';
 import { isMapFile } from './map-store.js';
 import type { AffectedConfig } from './config/schema.js';
@@ -274,6 +280,32 @@ export function selectiveCaptureEnv(plan: SelectiveRemapPlan, baseMapsDir: strin
   };
 }
 
+/**
+ * The head capture's environment: the caller's, minus any capture filter it set, plus the plan's.
+ * A full plan must not inherit `STYLEPROOF_ONLY_SURFACES` or `STYLEPROOF_REUSE_FROM`, or the
+ * capture would skip surfaces the plan re-captures and reuse their stale base maps.
+ */
+export function headCaptureEnv(
+  inherited: Record<string, string | undefined>,
+  plan: SelectiveRemapPlan,
+  baseMapsDir: string,
+): Record<string, string | undefined> {
+  return Object.assign(withoutCaptureFilters(inherited), selectiveCaptureEnv(plan, baseMapsDir));
+}
+
+const CAPTURE_FILTERS = new Set(['STYLEPROOF_ONLY_SURFACES', 'STYLEPROOF_REUSE_FROM']);
+
+/**
+ * The caller's environment without `STYLEPROOF_ONLY_SURFACES` or `STYLEPROOF_REUSE_FROM` in any
+ * letter case (Windows reads environment names case-insensitively). Every CI capture starts from
+ * this, so only the selective plan can narrow a capture or seed it from stored maps.
+ */
+export function withoutCaptureFilters(
+  inherited: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(inherited).filter(([key]) => !CAPTURE_FILTERS.has(key.toUpperCase())));
+}
+
 export type AffectedVerdictAttempt = {
   surfaces: Record<string, string>;
   verdict: AffectedSurfaces | null;
@@ -320,7 +352,7 @@ export function tryComputeAffectedVerdict(options: {
   );
   const files = cruise.modules.map((m) => m.source);
 
-  const diff = spawnSync('git', ['diff', '--name-only', options.baseSha, options.headSha], {
+  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', options.baseSha, options.headSha], {
     cwd: options.root,
     encoding: 'utf8',
   });
@@ -328,10 +360,10 @@ export function tryComputeAffectedVerdict(options: {
     return {
       surfaces,
       verdict: null,
-      reason: `git diff --name-only ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
+      reason: `git diff --name-status ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
     };
   }
-  let changedFiles = diff.stdout.split(/\r?\n/).filter(Boolean);
+  let changedFiles = changedPathsFromNameStatus(diff.stdout);
   try {
     const toplevel = spawnSync('git', ['rev-parse', '--show-toplevel'], {
       cwd: options.root,
@@ -357,9 +389,8 @@ export function tryComputeAffectedVerdict(options: {
   const readFile = (p: string) => fs.readFileSync(path.resolve(options.root, p), 'utf8');
   try {
     const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-    const culprit =
-      verdict === 'all' ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all') : undefined;
-    const reason = culprit ? `${culprit} could not be proven local (global/config/unreadable)` : '';
+    const culprit = verdict === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
+    const reason = culprit ? describeUnboundedStyleChange(culprit) : '';
     return { surfaces, verdict, reason };
   } catch (error) {
     return { surfaces, verdict: null, reason: `affectedSurfaces failed: ${(error as Error).message}` };

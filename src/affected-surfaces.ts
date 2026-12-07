@@ -18,7 +18,9 @@
 export type ModuleEdge = { from: string; to: string; dynamic?: boolean };
 
 export type AffectedSurfacesInput = {
-  /** Repo-relative paths the change touched (as they appear in the graph). */
+  /** Repo-relative paths the change touched (as they appear in the graph).
+   *  If this and `files` are different objects and neither is an Array or Set,
+   *  the verdict is `'all'` because they may share a cursor. The same object is read once. */
   changedFiles: Iterable<string>;
   /** Declared surfaces: capture key → the surface's entry module path. */
   surfaces: Record<string, string>;
@@ -37,25 +39,22 @@ export type AffectedSurfacesInput = {
  *  listed are provably unaffected and may reuse their committed base map. */
 export type AffectedSurfaces = Set<string> | 'all';
 
-// Selectors/at-rules whose scope escapes the importing file. A global selector
-// counts after a rule boundary, a `;` statement, or a `/* */` or `//` comment,
-// and one followed straight by a comment (`body/* x */`) still counts.
-const GLOBAL_CSS =
-  /(^|[{},(;]|\*\/|\/\/[^\n]*\n)\s*(:root|html|body|\*)(?=\s|[,.#:[\]{}()>+~]|\/[*/])|@tailwind\b|@layer\s+base\b|@theme\b|@font-face\b/i;
 // CSS-in-JS global APIs. Soundness depends on this list being complete for the
 // libraries in use: an unlisted global API in a .tsx would be misread as scoped.
 const CSSJS_GLOBAL = /\b(createGlobalStyle|injectGlobal|globalStyle|globalCss|createGlobalTheme)\b/;
-// `:global(...)` escape hatch or cross-module composition pulls in outside scope.
-const MODULE_ESCAPES = /:global\b|\bcompose[sd]?\b[^;]*\bfrom\b/;
-// `@use`/`@forward`/`@import` pull another sheet into a CSS-module file; the JS
-// import graph cannot bound them, so any occurrence fails closed.
-const SASS_LOAD = /@(?:use|forward|import)\b/;
 
 const isConfig = (f: string) =>
   /(?:^|\/)(?:tailwind|postcss|theme|tokens?|panda|uno)\.config\.[cm]?[jt]s$/.test(f) ||
   /(?:^|\/)theme\.[cm]?[jt]s$/.test(f);
-const isStyleSheet = (f: string) => /\.(css|scss|sass|less|styl)$/.test(f);
-const isCssModule = (f: string) => /\.module\.(css|scss|sass|less|styl)$/.test(f);
+const isStyleSheet = (f: string) => /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/i.test(f);
+// Any `.module.<ext>` that is not code or JSON is a stylesheet module under some loader
+// (CSS, Sass, Less, Stylus, PostCSS, custom); letter case does not change what it is.
+export const isCssModule = (f: string) => {
+  // A plain index search on the file name keeps this linear for any input.
+  const name = f.slice(f.lastIndexOf('/') + 1).toLowerCase();
+  const at = name.indexOf('.module.');
+  return at >= 0 && at + '.module.'.length < name.length && !/\.(?:[cm]?[jt]sx?|json)$/.test(name);
+};
 const isCode = (f: string) => /\.[cm]?[jt]sx?$/.test(f);
 // Conventional wrappers can render around pages without an import from a page: Next
 // (`layout`, `template`, `_app`, `_document`), SPA `App` and its `main` mount, Remix /
@@ -71,22 +70,17 @@ const isWrapper = (f: string) => WRAPPERS.some((wrapper) => wrapper.test(f));
 // A single-file component's `<style>` can be global (unscoped Vue, Svelte `:global`, Astro `is:global`).
 const isSfc = (f: string) => /\.(vue|svelte|astro)$/.test(f);
 
-// A CSS Module escapes its hashed scope via `:global`, cross-module `composes … from`,
-// genuinely global selectors, or any Sass/CSS load.
-const moduleEscapes = (src: string) => MODULE_ESCAPES.test(src) || GLOBAL_CSS.test(src) || SASS_LOAD.test(src);
-
 /** Per file kind: does this source's style scope stay bounded to its importers? No test → never. */
 const SCOPED_WHEN: [matches: (file: string) => boolean, scoped?: (src: string) => boolean][] = [
   [isConfig], // design-system config cascades to every surface
   [isCode, (src) => !CSSJS_GLOBAL.test(src)], // .tsx: global CSS-in-JS or colocated scope
-  [isCssModule, (src) => !moduleEscapes(src)],
-  [isStyleSheet], // vanilla stylesheet: global class namespace
+  [isStyleSheet], // CSS Modules and vanilla stylesheets can style elements outside their importers
 ];
 
 /**
- * `'scope'` (follow the import graph) only for provably-scoped changes — a CSS
- * Module without escapes, or colocated CSS-in-JS with no global API; everything
- * else, including anything unreadable or unrecognized, is `'all'`.
+ * `'scope'` (follow the import graph) only for provably-scoped changes — code
+ * with no global CSS-in-JS API. Everything else, including unreadable or
+ * unrecognized files, is `'all'`.
  */
 export function classifyStyleChange(file: string, readFile: (p: string) => string): 'scope' | 'all' {
   const scoped = SCOPED_WHEN.find(([matches]) => matches(file))?.[1];
@@ -98,6 +92,16 @@ export function classifyStyleChange(file: string, readFile: (p: string) => strin
     return 'all';
   }
   return src != null && scoped(src) ? 'scope' : 'all';
+}
+
+/** Explain why a changed file with an unbounded classification requires a full re-capture. */
+export function describeUnboundedStyleChange(file: string): string {
+  // Git gives raw names; escape control characters and line or paragraph separators as
+  // \uXXXX, so a name cannot break the log line in any viewer.
+  const name = file.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return isCssModule(file)
+    ? `${name} is treated as a CSS Module (a .module.* file that is not JavaScript, TypeScript or JSON; its rules can reach elements outside its importers)`
+    : `${name} could not be proven local (global/config/unreadable)`;
 }
 
 // `import(` with a non-string-literal argument, capturing the argument text.
@@ -181,27 +185,37 @@ function buildReverseGraph(
   return rev;
 }
 
+function isIndependentCollection(iterable: Iterable<string>): boolean {
+  return Array.isArray(iterable) || iterable instanceof Set;
+}
+
 /**
  * The declared surfaces a change could have altered, or `'all'`. Any surface not
  * in the returned set is provably unaffected and may reuse its committed base map.
  */
 export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces {
+  const sameInput = input.changedFiles === input.files;
+  // Distinct iterables may share a cursor. Arrays and sets can be read independently.
+  if (!sameInput && !isIndependentCollection(input.files) && !isIndependentCollection(input.changedFiles)) return 'all';
+
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
+  // The dependency scan needs every file. Reuse that list when both inputs are the same object.
   const files = [...input.files];
+  const changedFiles = sameInput ? files : [...input.changedFiles];
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
-  for (const orig of [...files, ...input.changedFiles]) {
+  for (const orig of [...files, ...changedFiles]) {
     const c = canonicalPath(orig);
     if (!originalByCanon.has(c)) originalByCanon.set(c, orig);
   }
-  const changed = [...input.changedFiles].map(canonicalPath);
+  const changed = changedFiles.map(canonicalPath);
   const surfaces = Object.fromEntries(Object.entries(input.surfaces).map(([k, f]) => [k, canonicalPath(f)]));
   const graph = [...input.graph].map((e) => ({ ...e, from: canonicalPath(e.from), to: canonicalPath(e.to) }));
   const read = (canon: string): string | undefined => safeRead(input.readFile, originalByCanon.get(canon) ?? canon);
 
   // 1. A style change that escapes its importers forces a full re-capture.
-  if (changed.some((f) => isStyleOrCode(f) && classifyCanon(f, read) === 'all')) return 'all';
+  if (changed.some((f) => escapesImporters(f, read))) return 'all';
 
   // 2. Reverse reachability (+ recovered context edges; unbounded dynamic → all).
   const rev = buildReverseGraph(graph, canonFiles, read);
@@ -250,6 +264,40 @@ function changeReach(
 
 /** A changed file whose kind participates in style scope (stylesheet, code, config, or single-file component). */
 const isStyleOrCode = (f: string) => isStyleSheet(f) || isCode(f) || isConfig(f) || isSfc(f);
+
+/** Step 1's test: a CSS Module, or a style/code change whose scope escapes its importers. */
+function escapesImporters(file: string, read: (p: string) => string | undefined): boolean {
+  return isCssModule(file) || (isStyleOrCode(file) && classifyCanon(file, read) === 'all');
+}
+
+/** The first changed file that forces a full re-capture by itself, for the explanation. */
+export function unboundedStyleChange(changedFiles: string[], readFile: (p: string) => string): string | undefined {
+  const read = (p: string) => safeRead(readFile, p);
+  return changedFiles.find(isCssModule) ?? changedFiles.find((f) => escapesImporters(f, read));
+}
+
+/**
+ * Changed paths from `git diff --name-status -z`. A rename or copy lists its destination.
+ * A rename also lists its source when that was a stylesheet: a stylesheet renamed away
+ * still changed every page it styled. A copy leaves its source in place, unchanged.
+ */
+export function changedPathsFromNameStatus(output: string): string[] {
+  const fields = output.split('\0');
+  const paths: string[] = [];
+  for (let i = 0; i < fields.length - 1;) {
+    const status = fields[i++]!;
+    if (!status) continue;
+    if (/^[RC]/.test(status)) {
+      const from = fields[i++]!;
+      const to = fields[i++]!;
+      if (status.startsWith('R') && (isStyleSheet(from) || isCssModule(from))) paths.push(from);
+      paths.push(to);
+    } else {
+      paths.push(fields[i++]!);
+    }
+  }
+  return paths;
+}
 
 /** {@link classifyStyleChange} against a reader that returns `undefined` for a missing
  *  file (rather than throwing), matching the reverse-graph reader shape. */
