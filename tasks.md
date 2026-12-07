@@ -102,6 +102,10 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [Issue #1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466) and
+  [issue #1470](https://github.com/BenSheridanEdwards/StyleProof/issues/1470) (block 10.0.0): a tall grouped crop
+  frames a member whose change is painted outside its border box (outline, box-shadow), or that another change
+  partly covers. Branch `fix/report-group-crop-frame-pixels`, on top of #1455's branch.
 - [Issue #1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (blocks 10.0.0): a grouped crop that fits in
   one crop holds every member on both sides when the crop cut around its context would leave one out. Branch
   `fix/report-group-crop-context-trim`.
