@@ -27,6 +27,7 @@ import {
   remapDistrust,
   rootRelative,
   runGit,
+  settingsFilesInEffect,
   topRelative,
 } from '../dist/remap-trust.js';
 import { defineCli, exitWhenDrained, fail, readJson } from './cli.mjs';
@@ -135,7 +136,10 @@ const surfacesSource = opts.surfaces
 // The inputs in effect that no flag overrides: from a config that runs code, or from the settings file.
 const overridden = { surfaces: !!opts.surfaces, graph: !!opts.graph, base: !!opts.base || opts.changed.length > 0 };
 const fromCode = inputs.fromCode && { ...inputs.fromCode, keys: inputs.fromCode.keys.filter((k) => !overridden[k]) };
-const settingsFile = inputs.file?.keys.some((k) => k in overridden && !overridden[k]) ? inputs.file.file : undefined;
+const settingsFiles = settingsFilesInEffect(
+  inputs,
+  Object.keys(overridden).filter((k) => !overridden[k]),
+);
 for (const entry of opts.surface) {
   const eq = entry.indexOf('=');
   if (eq <= 0) usageError(`--surface expects key=path, got '${entry}'`);
@@ -229,7 +233,7 @@ if (changedFiles.length === 0) {
         graphNames,
         surfaces: surfacesSource,
         fromCode,
-        settingsFile,
+        settingsFiles,
       });
       if (distrust) failClosed(distrust);
     }

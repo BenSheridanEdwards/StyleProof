@@ -31,6 +31,7 @@ import {
   remapDistrust,
   rootRelative,
   runGit,
+  settingsFilesInEffect,
 } from './remap-trust.js';
 import { isMapFile } from './map-store.js';
 import type { AffectedConfig } from './config/schema.js';
@@ -389,7 +390,8 @@ export function tryComputeAffectedVerdict(options: {
   const changedFiles = changedPathsFromNameStatus(nameStatusOf(records)).map((f) => rootRelative(prefix, f));
   // A scoped verdict needs every input inside the root, read under its own name, and declared in
   // plain data; otherwise every surface is re-captured and the reason says why.
-  const settingsFile = inputs.file?.keys.some((k) => k === 'surfaces' || k === 'graph') ? inputs.file.file : undefined;
+  // Every plain-data file an input in effect comes from, the selective switch included.
+  const settingsFiles = settingsFilesInEffect(inputs, ['surfaces', 'graph', 'selectiveRemap']);
   const distrust = remapDistrust({
     root,
     top,
@@ -398,7 +400,7 @@ export function tryComputeAffectedVerdict(options: {
     graphNames,
     surfaces: source,
     fromCode: inputs.fromCode && { ...inputs.fromCode, keys: inputs.fromCode.keys.filter((k) => k !== 'base') },
-    settingsFile,
+    settingsFiles,
   });
   if (distrust) return { surfaces, verdict: 'all', reason: distrust };
   const readFile = (p: string) => fs.readFileSync(path.resolve(root, p), 'utf8');

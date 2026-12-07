@@ -127,6 +127,8 @@ export type AffectedInputs = {
   file?: { file: string; keys: string[] };
   /** The config file, when it runs code, and the inputs it supplies that nothing plainer overrides. */
   fromCode?: { name: string; keys: RemapInput[] };
+  /** `styleproof.config.json`, and the inputs it supplies that the plain-data file does not override. */
+  fromConfigJson?: { file: string; keys: RemapInput[] };
   configDir: string;
   configFile: string | undefined;
 };
@@ -158,16 +160,34 @@ export function loadAffectedInputs(
   }
   const affected: AffectedConfig = { ...configAffected };
   Object.assign(affected, fromFile);
-  const codeKeys = runsCode(configFile)
-    ? REMAP_INPUTS.filter((k) => configAffected?.[k] !== undefined && fromFile?.[k] === undefined)
-    : [];
+  const configKeys = REMAP_INPUTS.filter((k) => configAffected?.[k] !== undefined && fromFile?.[k] === undefined);
+  const codeKeys = runsCode(configFile) ? configKeys : [];
+  const jsonKeys = configFile && !runsCode(configFile) ? configKeys : [];
   return {
     affected,
     ...(fromFile ? { file: { file, keys: Object.keys(fromFile) } } : {}),
     ...(codeKeys.length ? { fromCode: { name: configFile!, keys: codeKeys } } : {}),
+    ...(jsonKeys.length ? { fromConfigJson: { file: path.join(configDir, configFile!), keys: jsonKeys } } : {}),
     configDir,
     configFile,
   };
+}
+
+/**
+ * The plain-data settings files that supply something in effect, for the trust checks.
+ * `affected.json` counts when it supplies any of `keys`; `styleproof.config.json` likewise.
+ */
+export function settingsFilesInEffect(
+  inputs: AffectedInputs,
+  keys: readonly string[],
+): Array<{ file: string; name: string }> {
+  const used = (supplied: readonly string[]) => supplied.some((k) => keys.includes(k));
+  return [
+    ...(inputs.file && used(inputs.file.keys) ? [{ file: inputs.file.file, name: AFFECTED_FILE }] : []),
+    ...(inputs.fromConfigJson && used(inputs.fromConfigJson.keys)
+      ? [{ file: inputs.fromConfigJson.file, name: inputs.configFile! }]
+      : []),
+  ];
 }
 
 /** Where the surfaces map comes from, for the trust checks. */
@@ -240,8 +260,8 @@ export type RemapTrustInput = {
   surfaces: SurfacesSource;
   /** Inputs in effect from a config that runs code (after flags and the plain-data file). */
   fromCode?: { name: string; keys: readonly string[] };
-  /** The plain-data file, when an input in effect comes from it. */
-  settingsFile?: string;
+  /** The plain-data settings files (`styleproof.affected.json`, `styleproof.config.json`) an input in effect comes from. */
+  settingsFiles?: Array<{ file: string; name: string }>;
 };
 
 /**
@@ -288,13 +308,9 @@ function plainFileDistrust(input: RemapTrustInput, touched: string[]): string | 
       changed: 'a capture key may name a different page',
     });
   }
-  if (input.settingsFile && !plain.some((p) => p.file === input.settingsFile)) {
-    plain.push({
-      file: input.settingsFile,
-      name: AFFECTED_FILE,
-      what: 'the selective-remap settings',
-      changed: 'the settings this run uses may differ',
-    });
+  for (const settings of input.settingsFiles ?? []) {
+    if (plain.some((p) => p.file === settings.file)) continue;
+    plain.push({ ...settings, what: 'the selective-remap settings', changed: 'the settings this run uses may differ' });
   }
   for (const { file, name: raw, what, changed } of plain) {
     const name = logSafeName(raw);
@@ -309,17 +325,27 @@ function plainFileDistrust(input: RemapTrustInput, touched: string[]): string | 
   return undefined;
 }
 
+const UNDER_ANOTHER_NAME = 'so a change may reach it under another name';
+
 /**
- * Why a graph name may reach a file under another name, or undefined. Blunt by decision: an absolute
- * name (the planner keys names as spelled, and Git lists repository paths), or any symlink on the
- * name's path, installed packages included.
+ * Why a graph name may reach a file under another name, or undefined. Blunt by decision: the planner
+ * keys names as spelled and Git lists one spelling, so a name must be the one path from the capture
+ * root to its file. An absolute name, a `..` or `.` segment, a symlink anywhere on the path (installed
+ * packages included), or a spelling that differs from the name on disk (such as its case) is refused.
  */
 function aliasOf(root: string, name: string): string | undefined {
   if (!name) return undefined;
-  if (path.isAbsolute(name)) return 'is an absolute path in the graph, so a change may reach it under another name';
-  return linkOnPath(`${root}${path.sep}${name}`)
-    ? 'is read through a symlink, so a change may reach it under another name'
-    : undefined;
+  if (path.isAbsolute(name)) return `is an absolute path in the graph, ${UNDER_ANOTHER_NAME}`;
+  const abs = `${root}${path.sep}${name}`;
+  if (linkOnPath(abs)) return `is read through a symlink, ${UNDER_ANOTHER_NAME}`;
+  const segments = name.split(process.platform === 'win32' ? /[\\/]/ : '/');
+  if (segments.some((s) => s === '..' || s === '.' || s === ''))
+    return `is not one plain path from the capture root (it has a '..', '.' or empty segment), ${UNDER_ANOTHER_NAME}`;
+  const real = osRealpath(abs);
+  if (real !== undefined && real !== path.join(root, name)) {
+    return `is spelled ${logSafeName(posix(path.relative(root, real)))} on disk, ${UNDER_ANOTHER_NAME}`;
+  }
+  return undefined;
 }
 
 /** Whether any existing component of `abs`, as spelled, is a symlink. */

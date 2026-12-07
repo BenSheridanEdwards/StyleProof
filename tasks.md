@@ -104,44 +104,28 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- This tracker refresh: [pull request #1447](https://github.com/BenSheridanEdwards/StyleProof/pull/1447)
-  (written directly, no T3 thread).
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
-- #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, on GitHub with no pull request yet (keeps why a hidden
-  element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
   `fix/report-one-css-fold`, on GitHub with no pull request yet, built on #1442 (now merged). Gap 4 follows on top of it.
-- Merge order for the report pull requests that touch the same renderer code (after #1442, merged):
-  `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
-  rebased on the one before and reviewed again at the rebased head.
-- Blocking 10.0.0 (label `blocks-10.0.0`): [#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)
-  (a capture root outside Git's reported worktree skips path rebasing),
-  [#1491](https://github.com/BenSheridanEdwards/StyleProof/issues/1491) (a file read through a symlink and by
-  its own path re-captures only one importer), [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492)
-  (a surfaces map an executable config imports from another file can change unseen) and
-  [#1494](https://github.com/BenSheridanEdwards/StyleProof/issues/1494) (a config path through `link/..` is
-  resolved lexically). Each can make selective remap reuse a stale map. #1484 fixed them for
-  `styleproof-affected --base` with its own flags, by one strict rule (Chief of Staff's decision, as for
-  #1430: over-capture is the only acceptable cost): a `--base` verdict is scoped only when every capture
-  input is tracked, inside the capture root, not reached through a symlink and not produced by an
-  executable config (a regenerated graph file that no page reads may stay untracked); anything else
-  captures every surface and says why in one line. Paths from the config file (`affected.graph`) are still
-  resolved lexically (#1494). Next, [pull request #1495](https://github.com/BenSheridanEdwards/StyleProof/pull/1495)
-  applies the rule to the library entry point `styleproof-ci` uses and closes all four.
-  Decision (Chief of Staff, 7 Dec, revised the same day): no selective-remap input (`surfaces`, `graph`,
-  `base`) is taken from a config that runs code (`.ts`, `.mjs`, `.js`); such a config may set only
-  `selectiveRemap`. Plain-data sources, in order: flags, `styleproof.affected.json` in the config file's
-  folder (a fixed name, so no code chooses it; tracked, unchanged, not a symlink, inside the root), then
-  `styleproof.config.json`. An executable config that supplies an input gives `all` with "move the affected
-  block from <config file> to styleproof.affected.json". This replaces the earlier decision that let an
-  executable config name a surfaces file, which a review showed code could still choose. 10.0.0 behaviour
-  change, documented in `docs/REFERENCE.md` and `CHANGELOG.md`. If the fixed-name file is not clean after
-  two review rounds, #1495 ships with an executable config always giving `all`, and the file becomes a
-  non-blocking follow-up. Two review rounds on #1495 found alias cases, so it applies the fallback: any symlink on a graph path, or an absolute graph path, gives `all`, with no exemptions.
+- Merge order for the report pull requests that touch the same renderer code (after #1442 and #1500,
+  merged): gap 6, then gap 4, then #1423; handed over one at a time, each rebased on the one before and
+  reviewed again at the rebased head.
+- Blocking 10.0.0 (label `blocks-10.0.0`): [#1497](https://github.com/BenSheridanEdwards/StyleProof/issues/1497)
+  (two spellings of one file in the graph, such as `../app/src/x.js` or a case difference, re-capture only
+  one importer) and [#1498](https://github.com/BenSheridanEdwards/StyleProof/issues/1498) (a symlinked
+  `styleproof.config.json` can choose the base or graph unseen), from the #1495 review. Both reproduce on
+  main. Branch `fix/selective-remap-spelling` fixes both in one pull request, bluntly (Chief of Staff, 7
+  Dec): a graph name with a `..` segment, or spelled differently from the name on disk, gives `all`; and
+  `styleproof.config.json` gets the plain-file checks whenever an input in effect comes from it. Limit: two
+  review rounds; alias cases that reproduce on main after that go to the Chief of Staff case by case.
+  Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
+  tracked, inside the capture root, read under its own name and declared in plain data (flags,
+  `styleproof.affected.json`, or `styleproof.config.json`, never a config that runs code); anything else
+  captures every surface and says why in one line.
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
@@ -179,12 +163,35 @@ breaks. Ordered by what a user meets first.
 - [#1496](https://github.com/BenSheridanEdwards/StyleProof/issues/1496): the library verdict
   `tryComputeAffectedVerdict` trusts caller-supplied `affected` inputs when the config file is unknown
   (from the #1495 review; reproduces on main; `styleproof-ci` is not affected).
+- [#1499](https://github.com/BenSheridanEdwards/StyleProof/issues/1499): `--surfaces` can hang on a named
+  pipe (reproduces on main); a `styleproof.affected.json` that only turns selective remap on skipped the
+  plain-data checks in CI, which the `fix/selective-remap-spelling` branch also fixes (from the #1495 review,
+  not blocking).
+- Report follow-ups from the #1500 review, reproduced on main, not blocking:
+  [#1501](https://github.com/BenSheridanEdwards/StyleProof/issues/1501) (report.json keeps only the first
+  missing-crop reason of a section), [#1502](https://github.com/BenSheridanEdwards/StyleProof/issues/1502)
+  (an uncompared forced-state section beyond the crop cap says only max-crops) and
+  [#1503](https://github.com/BenSheridanEdwards/StyleProof/issues/1503) (the missing-crop reason says no
+  screenshots when only one side is missing).
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1500](https://github.com/BenSheridanEdwards/StyleProof/pull/1500):
+  report.json keeps why a visual-first section has no crop, and names its page when no Where map is shown
+  (a #1423 blocker; main f659737ab).
+- 2026-12-07: merged [pull request #1495](https://github.com/BenSheridanEdwards/StyleProof/pull/1495): CI
+  selective remap follows the same strict rule as `styleproof-affected --base`, selective-remap inputs come
+  only from plain data (`styleproof.affected.json`), and graph paths with a symlink or an absolute path
+  give `all` ([#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485),
+  [#1491](https://github.com/BenSheridanEdwards/StyleProof/issues/1491),
+  [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492),
+  [#1494](https://github.com/BenSheridanEdwards/StyleProof/issues/1494); main cf415b90a).
+- 2026-12-07: merged [pull request #1447](https://github.com/BenSheridanEdwards/StyleProof/pull/1447): the
+  tracker records #1435 and #1438, links open work and lists the 10.0.0 blockers (main 11818668e).
 
 - 2026-12-07: merged [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484):
   `styleproof-affected --base` re-captures every surface with a reason when a capture input it checks

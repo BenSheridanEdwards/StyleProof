@@ -749,6 +749,36 @@ test('styleproof-affected: a malformed styleproof.config.json is a usage error',
   });
 });
 
+test(
+  'styleproof-affected: a base from a symlinked styleproof.config.json re-captures all (#1498)',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-config-json-link-', ({ repo, git }) => {
+      // The map comes from --surfaces; the base comes from styleproof.config.json, a link outside the checkout.
+      const outside = `${repo}-shared-config.json`;
+      fs.writeFileSync(outside, JSON.stringify({ affected: { base: 'main~1' } }));
+      fs.symlinkSync(outside, path.join(repo, 'styleproof.config.json'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      try {
+        const res = spawnSync(
+          process.execPath,
+          [AFFECTED, '--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--json'],
+          { cwd: repo, encoding: 'utf8' },
+        );
+        assert.equal(res.status, 3, res.stderr);
+        assert.equal(
+          JSON.parse(res.stdout).reason,
+          'styleproof.config.json is a symlink, so the selective-remap settings may be another file',
+        );
+      } finally {
+        fs.rmSync(outside, { force: true });
+      }
+    });
+  },
+);
+
 test('styleproof-affected: flags override what a config that runs code supplies', () => {
   withBaseRepo('styleproof-affected-flags-over-code-', ({ repo, git, verdict }) => {
     fs.writeFileSync(
