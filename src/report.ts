@@ -88,8 +88,7 @@ import {
   cropGapLines,
 } from './report/headline.js';
 import { countShownChanges, groupBySignature, sectionSummary } from './report/regions.js';
-import { foldAcrossPages, foldKeepsWhatMainShows, type FoldResult } from './report/fold.js';
-import { keepsNames, reportNames } from './report/fold-names.js';
+import { foldAcrossPages, type FoldResult } from './report/fold.js';
 import {
   assessReach,
   publishedReach,
@@ -861,12 +860,8 @@ function finishMarkdown(
   layOut(md, gaps);
   if (!unfolded || !fold?.sections) return undefined;
   layOut(unfolded, ctx.cropGaps ?? []);
-  const [folded, plain] = [md.lines.join('\n'), unfolded.lines.join('\n')];
-  if (
-    foldKeepsWhatMainShows(fold, (block) => md.indexOf(block), md.layout(), unfolded.layout()) &&
-    keepsNames(reportNames(plain), folded, plain)
-  )
-    return unfolded.lines;
+  // Folded only when the byte budget cut nothing: then every change and page main shows is there.
+  if (!md.cut()) return unfolded.lines;
   md.lines.length = 0;
   for (const line of unfolded.lines) md.lines.push(line);
   return undefined;

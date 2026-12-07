@@ -556,7 +556,10 @@ const THEME_SCRIPT = `<script>
 })();
 </script>`;
 
-function embedVisual(page: string, outDir: string, maxBytes: number): string {
+/** Whether a render had to cut anything to fit its byte budget (gap 4: an output cut to a budget is not folded). */
+type Cut = { cut: boolean };
+
+function embedVisual(page: string, outDir: string, maxBytes: number, cut: Cut): string {
   const banner = (count: number) =>
     `<p role="alert">${count} images omitted; use the original diff input for full findings.</p>`;
   let remaining = maxBytes - Buffer.byteLength(page + banner(9999));
@@ -592,11 +595,15 @@ function embedVisual(page: string, outDir: string, maxBytes: number): string {
       '<main>',
       `<main><svg width="0" height="0" aria-hidden="true"><defs>${defs.join('')}</defs></svg>`,
     );
-  if (omitted) page = page.replace('<main>', `<main>${banner(omitted)}`);
+  if (omitted) {
+    page = page.replace('<main>', `<main>${banner(omitted)}`);
+    cut.cut = true;
+  }
   // With no image left, the pair layout style and the viewport tag (both only lay out images)
   // are the first bytes to go, so a report that fits on main never fails here.
   if (!defs.length && !page.includes('<img ') && Buffer.byteLength(page) > maxBytes) {
     page = page.replace(`<style>${EVIDENCE_STYLE}</style>`, '').replace(VIEWPORT_META, '');
+    cut.cut = true;
   }
   if (Buffer.byteLength(page) > maxBytes) throw new Error('HTML byte budget cannot fit report text');
   return page;
@@ -607,8 +614,9 @@ const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initia
 /** Section start and end markers are for the PR comment's parser; the page has no use for them. */
 const isPageLine = (line: string): boolean => line !== TEXT_SECTION_START && line !== SECTION_END;
 
-function compactVisual(page: string, lines: string[], maxBytes: number): string {
+function compactVisual(page: string, lines: string[], maxBytes: number, cut: Cut): string {
   if (Buffer.byteLength(page) <= maxBytes) return page;
+  cut.cut = true;
   const body = renderBlocks(lines.filter(isPageLine), visualImageBlock).join('\n');
   const evidenceStyle = body.includes('class="pair"') ? `<style>${EVIDENCE_STYLE}</style>` : '';
   return `<!doctype html><html lang="en"><meta charset="utf-8">${VIEWPORT_META}<title>StyleProof report</title>${evidenceStyle}<main>${body}</main></html>`;
@@ -634,10 +642,20 @@ ${body}
 `;
 }
 
-export function renderReportHtml(
-  markdown: string,
-  options?: { outDir: string; maxBytes?: number; layout?: 'visual-first' },
-): string {
+type HtmlOptions = { outDir: string; maxBytes?: number; layout?: 'visual-first' };
+
+export function renderReportHtml(markdown: string, options?: HtmlOptions): string {
+  return renderReportHtmlChecked(markdown, options).html;
+}
+
+/** report.html, and whether its byte budget cut anything (a compacted page, an omitted image or style). */
+export function renderReportHtmlChecked(markdown: string, options?: HtmlOptions): { html: string; cut: boolean } {
+  const cut: Cut = { cut: false };
+  const html = renderHtml(markdown, options, cut);
+  return { html, cut: cut.cut };
+}
+
+function renderHtml(markdown: string, options: HtmlOptions | undefined, cut: Cut): string {
   const maxBytes = options?.maxBytes ?? 2_000_000;
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('HTML byte budget must be a positive integer');
   const lines = markdown.split('\n');
@@ -691,7 +709,7 @@ ${body}
     /<!-- styleproof-(?:section |captured )/.test(markdown) ||
     lines.some((_line, index) => visualImageBlock(lines, index) !== null);
   if (visual) page = pageHtml(renderPage(lines));
-  if (visual && options) return embedVisual(compactVisual(page, lines, maxBytes), options.outDir, maxBytes);
+  if (visual && options) return embedVisual(compactVisual(page, lines, maxBytes, cut), options.outDir, maxBytes, cut);
   if (!options) return page;
   const images = [...page.matchAll(/<img src="([^"]*)" alt="([^"]*)" loading="lazy">/g)];
   const captions = images.map((image) => `<span>${image[2]} (image omitted)</span>`);
@@ -722,31 +740,45 @@ ${body}
     omitted -= 1;
   }
   page = page.replace(/<!-- image-(\d+) -->/g, (_match, i) => rendered[Number(i)]);
-  if (omitted) page = page.replace('<main>', `<main>${banner(omitted)}`);
+  if (omitted) {
+    page = page.replace('<main>', `<main>${banner(omitted)}`);
+    cut.cut = true;
+  }
   if (Buffer.byteLength(page) > maxBytes) {
     throw new Error('HTML byte budget cannot fit report text');
   }
   return page;
 }
 
+type ArtifactHtmlOptions = { outDir: string; maxBytes: number; receiptBytes: number; htmlMaxBytes?: number };
+
 /** Preserve receipts when their remaining budget cannot hold the HTML text. */
-export function renderArtifactHtml(
+export function renderArtifactHtml(markdown: string, options: ArtifactHtmlOptions): string {
+  return renderArtifactHtmlChecked(markdown, options).html;
+}
+
+/** The artifact's report.html, and whether its budgets cut anything (the receipts fallback included). */
+export function renderArtifactHtmlChecked(
   markdown: string,
-  options: { outDir: string; maxBytes: number; receiptBytes: number; htmlMaxBytes?: number },
-): string {
+  options: ArtifactHtmlOptions,
+): { html: string; cut: boolean } {
   const htmlMaxBytes = Math.min(options.htmlMaxBytes ?? 2_000_000, options.maxBytes);
   const remaining = options.maxBytes - options.receiptBytes;
 
   if (remaining > 0) {
     try {
-      return renderReportHtml(markdown, { outDir: options.outDir, maxBytes: Math.min(htmlMaxBytes, remaining) });
+      return renderReportHtmlChecked(markdown, {
+        outDir: options.outDir,
+        maxBytes: Math.min(htmlMaxBytes, remaining),
+      });
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'HTML byte budget cannot fit report text') throw error;
     }
   }
 
-  return renderReportHtml(`${markdown}\n\n_Combined artifact byte budget exceeded to preserve report receipts._`, {
-    outDir: options.outDir,
-    maxBytes: htmlMaxBytes,
-  });
+  const { html } = renderReportHtmlChecked(
+    `${markdown}\n\n_Combined artifact byte budget exceeded to preserve report receipts._`,
+    { outDir: options.outDir, maxBytes: htmlMaxBytes },
+  );
+  return { html, cut: true };
 }

@@ -956,59 +956,163 @@ test('the PR comment keeps every section its unfolded version shows at the same 
   }
 });
 
-/** The section titles and page names (`labels`, or their keys) a Markdown or HTML output shows. */
-function shownNames(text, labels, html = false) {
-  const titles = html
-    ? [...text.matchAll(/<section class="change"[^>]*>\s*<div class="head"><div><h2[^>]*>([\s\S]*?)<\/h2>/g)].map((m) =>
-        m[1].replace(/<[^>]*>/g, ''),
-      )
-    : headings(text).map((h) => h.slice(4));
-  const pages = labels.filter((label) => text.includes(label) || text.includes(label.replace(' @ ', '@')));
-  return { titles: new Set(titles), pages: new Set(pages) };
+/**
+ * The rule for every output cut to a budget: it is either the folded output with nothing cut (byte for
+ * byte the folded output with no budget at all), or byte for byte the unfolded output with the same
+ * budget, which is main's.
+ */
+function assertFoldedWholeOrUnfolded(output, whole, unfolded, what) {
+  assert.ok(output === whole || output === unfolded, `${what}: neither the whole folded output nor the unfolded one`);
 }
 
-function assertNamesKept(folded, unfolded, labels, html, what) {
-  const [f, u] = [shownNames(folded, labels, html), shownNames(unfolded, labels, html)];
-  for (const title of u.titles) assert.ok(f.titles.has(title), `${what}: title ${title} hidden\n${folded}`);
-  for (const page of u.pages) assert.ok(f.pages.has(page), `${what}: page ${page} hidden\n${folded}`);
-}
-
-test('across Markdown and comment budgets, folding never hides a title or page the unfolded output names', () => {
+test('at every Markdown and comment budget, each output is whole and folded, or the unfolded one', () => {
   const cases = [
-    { fixture: () => pagePair(sharedSave), labels: ['home @ 1280', 'pricing @ 1280'] },
+    { fixture: () => pagePair(sharedSave) },
     {
       fixture: () =>
         pagePair((page, head) => ({
           ...ownChange(page, head, page === 'home' ? 240 : 70),
           'body > button': saveButton(head),
         })),
-      labels: ['home @ 1280', 'pricing @ 1280'],
     },
-    {
-      fixture: () => savePages(['alpha', 'beta', 'gamma', 'delta']),
-      labels: ['alpha @ 1280', 'beta @ 1280', 'gamma @ 1280', 'delta @ 1280'],
-      options: { maxCrops: 1 },
-    },
+    { fixture: () => savePages(['alpha', 'beta', 'gamma', 'delta']), options: { maxCrops: 1 } },
   ];
-  for (const { fixture: make, labels, options = {} } of cases) {
+  for (const { fixture: make, options = {} } of cases) {
     const fixture = make();
     try {
-      const size = Buffer.byteLength(
-        run(fixture, path.join(fixture.root, 'size'), { ...options, foldPages: false }).md,
-      );
+      const whole = run(fixture, path.join(fixture.root, 'whole'), options);
+      assert.ok(whole.unfoldedMd, 'the fixture folds');
+      const wholeComment = reportCommentSummary(whole.md, { maxChars: Infinity });
+      const size = Buffer.byteLength(whole.unfoldedMd);
       for (let step = 0; step <= 10; step++) {
         const maxReportBytes = Math.round(600 + ((size + 200 - 600) * step) / 10);
         const { folded, unfolded } = both(fixture, { ...options, maxReportBytes });
-        assertNamesKept(folded.md, unfolded.md, labels, false, `report.md at ${maxReportBytes}`);
-        assertNamesKept(folded.html, unfolded.html, labels, true, `report.html at ${maxReportBytes}`);
-        for (let chars = 300; chars <= folded.md.length + 400; chars += 250) {
-          const comment = (md, unfoldedMd) => reportCommentSummary(md, { maxChars: chars, unfolded: unfoldedMd });
-          const what = `comment at ${chars} chars, report.md at ${maxReportBytes}`;
-          assertNamesKept(comment(folded.md, folded.unfoldedMd), comment(unfolded.md), labels, false, what);
+        const what = `report.md at ${maxReportBytes}`;
+        assertFoldedWholeOrUnfolded(folded.md, whole.md, unfolded.md, what);
+        assertFoldedWholeOrUnfolded(folded.html, whole.html, unfolded.html, `report.html with ${what}`);
+        if (folded.md === unfolded.md) assert.equal(folded.unfoldedMd, undefined, `${what}: no twin when unfolded`);
+        else assert.equal(folded.unfoldedMd, unfolded.md, `${what}: the twin is the unfolded report.md`);
+        for (let chars = 300; chars <= wholeComment.length + 400; chars += 250) {
+          const comment = reportCommentSummary(folded.md, { maxChars: chars, unfolded: folded.unfoldedMd });
+          const main = reportCommentSummary(unfolded.md, { maxChars: chars });
+          assertFoldedWholeOrUnfolded(comment, wholeComment, main, `comment at ${chars} chars, ${what}`);
         }
       }
     } finally {
       rmTmp(fixture.root);
     }
+  }
+});
+
+test('a folded report.html over its byte limit falls back to the unfolded one instead of failing', async () => {
+  // At this Markdown budget the folded HTML is larger than the unfolded HTML: the first page is
+  // shown in full with its "On" line while the second keeps its summary line.
+  const { renderArtifactHtmlChecked, renderReportHtml } = await import('../dist/report/html.js');
+  const { foldedUnlessCut } = await import('../dist/report/sections.js');
+  const fixture = pagePair(sharedSave, { screenshot: () => null });
+  try {
+    const maxReportBytes = 1950;
+    const plain = run(fixture, path.join(fixture.root, 'plain'), { foldPages: false, maxReportBytes });
+    assert.match(plain.md, /<!-- styleproof-section compact -->/, 'the Markdown budget cuts the report');
+    // The smallest HTML limit the unfolded report.md fits (compacted); the folded one needs more.
+    const outDir = path.join(fixture.root, 'plain');
+    const fits = (maxBytes) => {
+      try {
+        renderReportHtml(plain.md, { outDir, maxBytes });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let [low, high] = [100, 100_000];
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (fits(mid)) high = mid;
+      else low = mid + 1;
+    }
+    const htmlMaxBytes = low + 5;
+    // Through generateStyleMapReport: no error, and the unfolded HTML.
+    const { folded, unfolded } = both(fixture, { maxReportBytes, htmlMaxBytes });
+    assert.equal(folded.html, unfolded.html);
+    // Through the Action's re-render: a folded report.md whose HTML cannot fit, beside its twin.
+    const render = (text) => {
+      const rendered = renderArtifactHtmlChecked(text, {
+        outDir,
+        maxBytes: htmlMaxBytes,
+        htmlMaxBytes,
+        receiptBytes: 0,
+      });
+      return { text: rendered.html, cut: rendered.cut };
+    };
+    const longer = `${plain.md}\n_On ${'a-page-with-a-long-name @ 1280 and '.repeat(40)}home @ 1280_\n`;
+    const cutOrThrows = () => {
+      try {
+        return render(longer).cut;
+      } catch {
+        return true;
+      }
+    };
+    assert.ok(cutOrThrows(), 'the longer report.md does not fit whole');
+    assert.equal(foldedUnlessCut(render, longer, plain.md), render(plain.md).text);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('two sections that share a title: a comment budget that cuts gives the unfolded comment', () => {
+  // A colour change and a font-size change, both titled "Save button", on both pages.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, 260),
+    'body > button:nth-child(1)': saveButton(head),
+    'body > button:nth-child(2)': saveButton(head, {
+      rect: [20, 140, 100, 30],
+      style: { 'font-size': head ? '20px' : '16px' },
+    }),
+  }));
+  try {
+    const { folded, unfolded } = both(fixture);
+    assert.equal(folded.unfoldedMd, unfolded.md);
+    // The smallest comment budget at which the unfolded comment shows the font-size change.
+    const shows = (comment) => comment.includes('`20px`');
+    let [low, high] = [100, 20_000];
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (shows(reportCommentSummary(unfolded.md, { maxChars: mid }))) high = mid;
+      else low = mid + 1;
+    }
+    assert.ok(!shows(reportCommentSummary(folded.md, { maxChars: low })), 'the folded comment alone loses it');
+    const comment = reportCommentSummary(folded.md, { maxChars: low, unfolded: folded.unfoldedMd });
+    assert.equal(comment, reportCommentSummary(unfolded.md, { maxChars: low }));
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('pages whose names contain one another: a budget that cuts gives the unfolded output', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-new-home-'));
+  const fixture = { root, beforeDir: path.join(root, 'before'), afterDir: path.join(root, 'after') };
+  for (const [i, name] of ['home', 'new-home'].entries()) {
+    const page = (head) =>
+      makeMap({
+        elements: { ...ownChange(i ? 'pricing' : 'home', head), 'body > button': saveButton(head) },
+      });
+    writeCapture(fixture.beforeDir, `${name}@1280`, page(false), solidPng(400, 300));
+    writeCapture(fixture.afterDir, `${name}@1280`, page(true), solidPng(400, 300));
+  }
+  try {
+    const whole = run(fixture, path.join(root, 'whole'), {});
+    assert.match(whole.md, /^_On home @ 1280 and new-home @ 1280_$/m, whole.md);
+    // report.md one byte short of the whole folded report.
+    const maxReportBytes = Buffer.byteLength(whole.md) - 1;
+    const { folded, unfolded } = both(fixture, { maxReportBytes });
+    assert.equal(folded.md, unfolded.md);
+    // The PR comment one character short of the whole folded comment.
+    const maxChars = reportCommentSummary(whole.md, { maxChars: Infinity }).length - 1;
+    assert.equal(
+      reportCommentSummary(whole.md, { maxChars, unfolded: whole.unfoldedMd }),
+      reportCommentSummary(whole.unfoldedMd, { maxChars }),
+    );
+  } finally {
+    rmTmp(root);
   }
 });

@@ -11,8 +11,7 @@ import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
 import { COMPACT_SECTION_MARKER, moreSectionsLine, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
-import { renderArtifactHtml } from './html.js';
-import { keepsNames, reportNames } from './fold-names.js';
+import { renderArtifactHtmlChecked } from './html.js';
 import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
@@ -220,14 +219,11 @@ type Block = ReportBlock;
  * the original diff input). An Evidence tail too large for that is replaced by a
  * one-line stand-in.
  */
-/** How the budget layout showed a queued block. */
-export type BlockLayout = 'full' | 'summary' | 'dropped';
-
 export class ReportMarkdown {
   readonly lines: string[] = [];
   private readonly blocks: Block[] = [];
-  /** Per queued block, in order, once finish() has laid them out. */
-  private laid: BlockLayout[] = [];
+  /** Whether the byte budget cut anything: a trimmed headline or a capped layout. */
+  private trimmed = false;
   constructor(
     private readonly maxBytes: number,
     private readonly visualFirst = false,
@@ -258,17 +254,13 @@ export class ReportMarkdown {
     const copy = new ReportMarkdown(this.maxBytes, this.visualFirst);
     for (const line of this.lines) copy.lines.push(line);
     for (const block of this.blocks) copy.blocks.push({ ...block, full: block.full.slice() });
+    copy.trimmed = this.trimmed;
     return copy;
   }
 
-  /** Where a queued block sits in the queue, the same in a clone. */
-  indexOf(block: Block): number {
-    return this.blocks.indexOf(block);
-  }
-
-  /** How finish() showed each queued block, in queue order. */
-  layout(): readonly BlockLayout[] {
-    return this.laid;
+  /** Whether the byte budget cut anything, once finish() has laid the report out. */
+  cut(): boolean {
+    return this.trimmed;
   }
 
   mapQueued(rewrite: (line: string) => string): void {
@@ -277,14 +269,17 @@ export class ReportMarkdown {
 
   /** Drop trailing lines until the headline itself fits the budget. */
   trimToBudget(): void {
-    while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) this.lines.pop();
+    while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) {
+      this.lines.pop();
+      this.trimmed = true;
+    }
   }
 
   /** Lay out the queued sections, then the tail (the Evidence block), inside the budget. */
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
-    this.laid = this.blocks.map(() => 'full');
     if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
+    this.trimmed = true;
     const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
     if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes)) + count)) {
@@ -304,23 +299,15 @@ export class ReportMarkdown {
     // Full detail while it leaves room for the notice too; a heading that does not fit is skipped.
     for (; i < this.blocks.length; i++) {
       const { full, summary } = this.blocks[i];
-      if (this.push(full, addedBytes(notice) + closing)) continue;
-      if (summary !== undefined) break;
-      this.laid[i] = 'dropped';
+      if (!this.push(full, addedBytes(notice) + closing) && summary !== undefined) break;
     }
     if (i === this.blocks.length) return 0;
-    for (let j = i; j < this.blocks.length; j++) this.laid[j] = 'dropped';
     // No one-liner without the notice that explains it: a budget too small for both counts them all.
     if (!this.push(notice, closing)) return this.summariesFrom(i);
-    return this.layOutSummaries(i, closing);
-  }
-
-  /** One-liners (and headings) from block `from` until one does not fit; returns the summaries left out. */
-  private layOutSummaries(from: number, closing: number): number {
-    for (let j = from; j < this.blocks.length; j++) {
+    // Then one-liners (and headings) until one does not fit; the rest are counted.
+    for (let j = i; j < this.blocks.length; j++) {
       const { full, summary } = this.blocks[j];
       if (!this.push(summary === undefined ? full : [this.compactLine(summary)], closing)) return this.summariesFrom(j);
-      this.laid[j] = summary === undefined ? 'full' : 'summary';
     }
     return 0;
   }
@@ -591,19 +578,24 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
 export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
 
 /**
- * An output built from report.md and cut to its own budget: the folded build when it shows every
- * section title and page name the unfolded build, with the same budget, shows; else the unfolded.
+ * An output built from report.md and cut to a budget of its own, when report.md is folded across
+ * pages (gap 4): the folded build when its budget cuts nothing (then folding has only removed exact
+ * duplicates and added "On" lines); otherwise, including when the folded build throws, the build of
+ * the unfolded report.md with the same budget, which is main's output.
  */
-export function foldedOrUnfolded(
-  build: (lines: string[]) => string,
-  md: string[],
-  unfoldedMd: string[] | undefined,
-  html = false,
+export function foldedUnlessCut(
+  build: (markdown: string) => { text: string; cut: boolean },
+  markdown: string,
+  unfolded: string | undefined,
 ): string {
-  const folded = build(md);
-  if (!unfoldedMd) return folded;
-  const unfolded = build(unfoldedMd);
-  return keepsNames(reportNames(unfoldedMd.join('\n')), folded, unfolded, html) ? folded : unfolded;
+  if (unfolded === undefined) return build(markdown).text;
+  try {
+    const folded = build(markdown);
+    if (!folded.cut) return folded.text;
+  } catch {
+    // The folded build could not fit its budget at all: the unfolded build decides.
+  }
+  return build(unfolded).text;
 }
 
 /** Write the three siblings within one artifact budget. */
@@ -616,18 +608,20 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
 
   fs.writeFileSync(reportMdPath, markdown);
   fs.writeFileSync(reportJsonPath, serialized);
-  // Folded across pages: the PR comment, cut to its own budget, falls back to the unfolded report.
+  // Folded across pages: outputs cut to a budget of their own fall back to the unfolded report.md.
   if (a.unfoldedMd) fs.writeFileSync(path.join(a.outDir, UNFOLDED_REPORT_MD), `${a.unfoldedMd.join('\n')}\n`);
 
   if (!a.deferHtml) {
-    const html = (lines: string[]) =>
-      renderArtifactHtml(lines.join('\n'), {
+    const html = (text: string) => {
+      const rendered = renderArtifactHtmlChecked(text, {
         outDir: a.outDir,
         maxBytes: a.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
         htmlMaxBytes: a.htmlMaxBytes,
         receiptBytes: Buffer.byteLength(markdown) + Buffer.byteLength(serialized) + 256,
       });
-    fs.writeFileSync(reportHtmlPath, foldedOrUnfolded(html, a.md, a.unfoldedMd, true));
+      return { text: rendered.html, cut: rendered.cut };
+    };
+    fs.writeFileSync(reportHtmlPath, foldedUnlessCut(html, a.md.join('\n'), a.unfoldedMd?.join('\n')));
   }
   return { reportMdPath, reportJsonPath, reportHtmlPath };
 }

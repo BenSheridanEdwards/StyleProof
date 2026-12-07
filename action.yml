@@ -870,24 +870,27 @@ runs:
         import fs from 'node:fs';
         import { pathToFileURL } from 'node:url';
 
-        const { renderReportHtml, renderArtifactHtml } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
-        const { foldedOrUnfolded } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
+        const { renderReportHtmlChecked, renderArtifactHtmlChecked } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
+        const { foldedUnlessCut } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
         const dir = 'styleproof-report';
         const markdown = fs.readFileSync(`${dir}/report.md`, 'utf8');
-        // A report folded across pages: the HTML, cut to this budget, falls back to the unfolded twin.
+        // A report folded across pages: when this budget cuts the folded HTML, use the unfolded twin's.
         const unfolded = fs.existsSync(`${dir}/report.unfolded.md`) ? fs.readFileSync(`${dir}/report.unfolded.md`, 'utf8') : undefined;
-        const render = (lines) => process.env.REPORT_STORAGE === 'branch'
-          ? renderReportHtml(lines.join('\n'))
-          : renderArtifactHtml(lines.join('\n'), {
-              outDir: dir,
-              maxBytes: Number(process.env.REPORT_MAX_BYTES),
-              htmlMaxBytes: Number(process.env.REPORT_MAX_BYTES),
-              receiptBytes: fs.statSync(`${dir}/report.md`).size + fs.statSync(`${dir}/report.json`).size,
-            });
+        const render = (text) => {
+          const rendered = process.env.REPORT_STORAGE === 'branch'
+            ? renderReportHtmlChecked(text)
+            : renderArtifactHtmlChecked(text, {
+                outDir: dir,
+                maxBytes: Number(process.env.REPORT_MAX_BYTES),
+                htmlMaxBytes: Number(process.env.REPORT_MAX_BYTES),
+                receiptBytes: fs.statSync(`${dir}/report.md`).size + fs.statSync(`${dir}/report.json`).size,
+              });
+          return { text: rendered.html, cut: rendered.cut };
+        };
         let html;
 
         try {
-          html = foldedOrUnfolded(render, markdown.split('\n'), unfolded?.split('\n'), true);
+          html = foldedUnlessCut(render, markdown, unfolded);
         } catch (error) {
           throw new Error(`report-max-bytes: ${error.message}; increase the budget`);
         }
