@@ -282,19 +282,20 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
   );
 });
 
-test('the summary drops reference-style crop images and their definitions', () => {
+test('the summary still drops every line that opens with an image, reference-style included', () => {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
   const report = path.join(dir, 'report.md');
   fs.writeFileSync(
     report,
-    '### Card\n![Before][shot]\n![shot][]\n![Shot]\n![keep][other]\n\n[shot]: crops/before.png\n[other]: https://example.test/x.png\n',
+    '### Card\n![Before][shot]\n![shot][]\n\n[shot]:\n  crops/before.png\n\n```md\n[demo]: crops/literal.png\n```\nText ![inline](https://example.test/x.png) stays\n',
   );
   const result = spawnSync('node', [path.join(here, '../scripts/action-job-summary.mjs'), report], {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(result.stdout, /crops\/|\[shot\]|\[Shot\]/);
-  assert.match(result.stdout, /!\[keep\]\[other\]\n[\s\S]*\[other\]: https:\/\/example\.test\/x\.png/);
+  assert.doesNotMatch(result.stdout, /^!\[/m);
+  assert.match(result.stdout, /```md\n\[demo\]: crops\/literal\.png\n```/);
+  assert.match(result.stdout, /Text !\[inline\]\(https:\/\/example\.test\/x\.png\) stays/);
 });
 
 test('the summary step fails safe when report.md is missing (#700)', () => {
