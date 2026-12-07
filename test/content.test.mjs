@@ -937,6 +937,24 @@ const vfReport = (dirs, extra = {}) =>
     ...extra,
   });
 
+test('an image-free visual-first report fits the smallest byte cap main fits', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const body = { tag: 'body', rect: [0, 0, 500, 240] };
+  const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
+  writeCapture(dirs.beforeDir, 'home@500', makeMap({ elements: { body, 'body > button': button } }));
+  writeCapture(
+    dirs.afterDir,
+    'home@500',
+    makeMap({ elements: { body, 'body > button': { ...button, text: 'Submit' } } }),
+  );
+  // main writes this report in 1,056 bytes; the layout tags exist only for images.
+  vfReport(dirs, { zoomBelow: 0, htmlMaxBytes: 1100 });
+  const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
+  assert.ok(Buffer.byteLength(html) <= 1100, `${Buffer.byteLength(html)} bytes`);
+  assert.match(html, /Save.*Submit/);
+});
+
 const tonePair = (surface, before, after) =>
   pairFixture({
     surface,

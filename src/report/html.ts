@@ -586,18 +586,22 @@ function embedVisual(page: string, outDir: string, maxBytes: number): string {
       `<main><svg width="0" height="0" aria-hidden="true"><defs>${defs.join('')}</defs></svg>`,
     );
   if (omitted) page = page.replace('<main>', `<main>${banner(omitted)}`);
-  if (omitted && !defs.length && !page.includes('<img ') && Buffer.byteLength(page) > maxBytes) {
-    page = page.replace(`<style>${EVIDENCE_STYLE}</style>`, '');
+  // With no image left, the pair layout style and the viewport tag (both only lay out images)
+  // are the first bytes to go, so a report that fits on main never fails here.
+  if (!defs.length && !page.includes('<img ') && Buffer.byteLength(page) > maxBytes) {
+    page = page.replace(`<style>${EVIDENCE_STYLE}</style>`, '').replace(VIEWPORT_META, '');
   }
   if (Buffer.byteLength(page) > maxBytes) throw new Error('HTML byte budget cannot fit report text');
   return page;
 }
 
+const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+
 function compactVisual(page: string, lines: string[], maxBytes: number): string {
   if (Buffer.byteLength(page) <= maxBytes) return page;
   const body = renderBlocks(lines, visualImageBlock).join('\n');
   const evidenceStyle = body.includes('class="pair"') ? `<style>${EVIDENCE_STYLE}</style>` : '';
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>StyleProof report</title>${evidenceStyle}<main>${body}</main></html>`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8">${VIEWPORT_META}<title>StyleProof report</title>${evidenceStyle}<main>${body}</main></html>`;
 }
 
 function pageHtml(body: string): string {
