@@ -1,13 +1,12 @@
 import { validateProductStateIdentity } from '../capture.js';
-import { warn } from '../capture/shared.js';
 import type { CaptureMetadata } from '../capture/types.js';
 import { applyMediaState, validateMediaStates } from '../media-states.js';
 import {
   applyStateRecipe,
   classifyStateRecipe,
-  cleanupStateRecipeRoutes,
   installStateRecipeRoute,
   parseStateRecipes,
+  scopeStateRecipeRoutes,
   stateRecipeKey,
   StateRecipeError,
   type StateRecipe,
@@ -49,7 +48,6 @@ function expandOne(
   return {
     ...inherited(surface, variant),
     key: `${surface.key}-${variant.key}`,
-    cleanup: cleanupStateRecipeRoutes,
     go: async (page) => {
       await variant.setup?.(page);
       await surface.go(page);
@@ -85,23 +83,14 @@ function expandStateRecipe(surface: Surface, recipe: StateRecipe): ExpandedSurfa
     key: `${surface.key}-${stateKey}`,
     // Route recipes install their network outcome BEFORE the parent navigates; interaction
     // recipes start from the parent baseline.
-    cleanup: cleanupStateRecipeRoutes,
     go: async (page) => {
-      await cleanupStateRecipeRoutes(page);
-      try {
-        if (recipe.action === 'route') {
-          await installStateRecipeRoute(page, recipe);
-          // Park the pointer so route-state setup cannot inherit a sticky hover from navigation.
-          await page.mouse.move(-1, -1);
-        }
-        await surface.go(page);
-        if (!isRoute) await applyStateRecipe(page, recipe);
-      } catch (error) {
-        await cleanupStateRecipeRoutes(page).catch((cleanupError: unknown) => {
-          warn(String(cleanupError));
-        });
-        throw error;
+      if (recipe.action === 'route') {
+        await installStateRecipeRoute(page, recipe);
+        // Park the pointer so route-state setup cannot inherit a sticky hover from navigation.
+        await page.mouse.move(-1, -1);
       }
+      await surface.go(page);
+      if (!isRoute) await applyStateRecipe(page, recipe);
     },
     ...(!isRoute && recipe.observeSelector
       ? { requiredVisibleState: { selector: recipe.observeSelector, stateKey } }
@@ -129,7 +118,6 @@ export function expandSurfaceVariants(surface: Surface): ExpandedSurface[] {
   const productState = validateProductStateIdentity(rawProductState);
   const baseSurface: ExpandedSurface = {
     ...base,
-    cleanup: cleanupStateRecipeRoutes,
     metadata: { surfaceKey: surface.key, ...(productState ? { productState } : {}) },
   };
   const mediaStates = validateMediaStates(surface.mediaStates);
@@ -160,7 +148,7 @@ export function expandSurfaceVariants(surface: Surface): ExpandedSurface[] {
     ...liveStates.map((state) => expandOne(surface, state, 'live-state')),
     ...recipes.map((recipe) => expandStateRecipe(surface, recipe)),
     ...mediaSurfaces,
-  ];
+  ].map((capture) => ({ ...capture, ...scopeStateRecipeRoutes(capture.go) }));
 }
 
 type ExpandedKeyed = { key: string; metadata?: CaptureMetadata };

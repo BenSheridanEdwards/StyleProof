@@ -45,6 +45,21 @@ export async function passLiveStreams(page: Page, url: string): Promise<void> {
   });
 }
 
+type TeardownStep = [operation: string, run: () => void | Promise<void>];
+
+async function teardownCapture(key: string, failed: boolean, steps: TeardownStep[]): Promise<void> {
+  const errors: unknown[] = [];
+  for (const [operation, run] of steps) {
+    try {
+      await run();
+    } catch (error) {
+      warn(`styleproof: ${operation} failed for ${key}`);
+      errors.push(error);
+    }
+  }
+  if (!failed && errors.length) throw errors[0];
+}
+
 /**
  * Replay the baseline's recorded data (or record ours) for the data URLs only, then freeze the clock.
  * Marks inputs live when replay was requested but no HAR exists; stop finalizes recording.
@@ -53,6 +68,7 @@ async function pinInputs(
   page: Page,
   harName: string,
   s: Settings,
+  captureKey: string,
 ): Promise<{ intercepting: boolean; stop: () => Promise<void> }> {
   let stop = async (): Promise<void> => {};
   let intercepting = true;
@@ -76,8 +92,7 @@ async function pinInputs(
 
     return { intercepting, stop };
   } catch (error) {
-    await stop();
-
+    await teardownCapture(captureKey, true, [['HAR finalization', stop]]);
     throw error;
   }
 }
@@ -120,7 +135,7 @@ export async function detectSurfaceWidths(
 
   let detectionFailed = false;
   try {
-    ({ stop } = await pinInputs(page, autoHarName(surface.key, viewport), s));
+    ({ stop } = await pinInputs(page, autoHarName(surface.key, viewport), s, surface.key));
     await surface.go(page);
     const widths = await detectViewportWidths(page);
     const failures = residue.residue();
@@ -136,17 +151,12 @@ export async function detectSurfaceWidths(
     detectionFailed = true;
     throw error;
   } finally {
-    try {
-      await surface.cleanup?.(page).catch((error: unknown) => {
-        if (!detectionFailed) throw error;
-        warn(`styleproof: recipe cleanup failed for ${surface.key}: ${String(error)}`);
-      });
-    } finally {
-      residue.dispose();
-      await stop();
-      // Drop every route on the replay URL (other URL patterns' routes survive); each width pins its own HAR.
-      await page.unroute(s.replayUrl);
-    }
+    await teardownCapture(surface.key, detectionFailed, [
+      ['route cleanup', () => surface.cleanup?.(page)],
+      ['data residue tracking cleanup', () => residue.dispose()],
+      ['HAR finalization', stop],
+      ['replay unroute', () => page.unroute(s.replayUrl)],
+    ]);
   }
 }
 
@@ -205,23 +215,9 @@ export async function captureSurface(
   let selfCheckMs: number | undefined;
   let stop = async (): Promise<void> => {};
 
-  const teardown = async (): Promise<void> => {
-    try {
-      await declared.cleanup?.(page);
-    } finally {
-      requests.dispose();
-      residue.dispose();
-      await servedRules?.dispose();
-      // Screenshot and rule-tracking CDP sessions can clear Chromium's print emulation on detach.
-      // Best-effort on cleanup: a closed page must not replace the capture's own error or skip unrouting.
-      await restoreDeclaredMediaState(page, declared.metadata).catch(() => undefined);
-      await stop();
-      await page.unroute(s.replayUrl);
-    }
-  };
   let captureFailed = false;
   try {
-    const inputs = await pinInputs(page, `${declared.key}@${width}.har`, s);
+    const inputs = await pinInputs(page, `${captureKey}.har`, s, captureKey);
 
     stop = inputs.stop;
 
@@ -296,10 +292,16 @@ export async function captureSurface(
     captureFailed = true;
     throw error;
   } finally {
-    await teardown().catch((error: unknown) => {
-      if (!captureFailed) throw error;
-      warn(`styleproof: teardown failed for ${captureKey}: ${String(error)}`);
-    });
+    await teardownCapture(captureKey, captureFailed, [
+      ['route cleanup', () => declared.cleanup?.(page)],
+      ['request tracking cleanup', () => requests.dispose()],
+      ['data residue tracking cleanup', () => residue.dispose()],
+      ['served rules cleanup', () => servedRules?.dispose()],
+      // Detaching a CDP session can clear Chromium's print emulation.
+      ['media restoration', () => restoreDeclaredMediaState(page, declared.metadata).catch(() => undefined)],
+      ['HAR finalization', stop],
+      ['replay unroute', () => page.unroute(s.replayUrl)],
+    ]);
   }
 }
 

@@ -8,7 +8,7 @@ import { captureSurface, detectSurfaceWidths } from '../dist/runner/surface-capt
 
 import { capturePopupSurfaces } from '../dist/runner/popups.js';
 import { expandSurfaceVariants } from '../dist/runner/variants.js';
-import { stateRecipeGo } from '../dist/state-recipes.js';
+import { applyStateRecipe, stateRecipeGo } from '../dist/state-recipes.js';
 import { UndrainedSurfaceTimeoutError } from '../dist/surface-progress.js';
 
 const VIEWPORT = { width: 1280, height: 720 };
@@ -306,6 +306,9 @@ function routeFixture(page) {
     handlers.delete(recipe.urlPattern);
     let status;
     await handler({
+      fallback: async () => {
+        status = 202;
+      },
       fulfill: async (response) => {
         status = response.status;
       },
@@ -379,6 +382,74 @@ test('declared recipe route registration reports only action and key', async (t)
   await assert.rejects(detectSurfaceWidths(page, expanded, settings, VIEWPORT), {
     message: 'state recipe failed (route key=unavailable)',
   });
+});
+
+test('a route left installed after failed cleanup falls through on the next surface', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const [plain, declared] = expandSurfaceVariants({
+    ...surface,
+    stateRecipes: [recipe],
+    go: async () => {},
+  });
+  const unroute = page.unroute;
+  page.unroute = async (url, handler) => {
+    if (handler) throw new Error('driver removal failed');
+    await unroute(url);
+  };
+  await assert.rejects(detectSurfaceWidths(page, declared, settings, VIEWPORT), /cleanup failed/);
+  await detectSurfaceWidths(
+    page,
+    {
+      ...plain,
+      go: async () => {
+        assert.equal(await requestStatus(), 202);
+      },
+    },
+    settings,
+    VIEWPORT,
+  );
+});
+
+test('a declared recipe preserves a pending fixture owned by its caller', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  await applyStateRecipe(page, { ...recipe, status: 409 });
+  const [, declared] = expandSurfaceVariants({
+    ...surface,
+    stateRecipes: [{ ...recipe, urlPattern: '**/other' }],
+    go: async () => assert.equal(await requestStatus(), 409),
+  });
+  await detectSurfaceWidths(page, declared, settings, VIEWPORT);
+});
+
+test('detection preserves the navigation error when replay removal fails', async (t) => {
+  const { page, surface, settings } = fixture(t, { recordings: ['widget@auto-1280x720.har'] });
+  let navigationFailed = false;
+  page.unroute = async () => {
+    if (navigationFailed) throw new Error('driver replay removal failed');
+  };
+  surface.go = async () => {
+    navigationFailed = true;
+    throw new Error('navigation failed');
+  };
+  await assert.rejects(detectSurfaceWidths(page, surface, settings, VIEWPORT), { message: 'navigation failed' });
+});
+
+test('capture and detection teardown warnings name the operation without driver details', async (t) => {
+  const { page, surface, settings, warnings } = fixture(t);
+  surface.go = async () => {
+    throw new Error('navigation failed');
+  };
+  surface.cleanup = async () => {
+    throw new Error('driver cleanup detail');
+  };
+  await assert.rejects(detectSurfaceWidths(page, surface, settings, VIEWPORT), /navigation failed/);
+  await assert.rejects(captureSurface(page, surface, 720, settings, { index: 1, total: 1 }), /navigation failed/);
+  assert.deepEqual(
+    warnings.mock.calls.map(({ arguments: [message] }) => message).filter((message) => message.includes('cleanup')),
+    ['styleproof: route cleanup failed for widget', 'styleproof: route cleanup failed for widget@720'],
+  );
 });
 
 test('reference limits its preservation claim to recipe cleanup', () => {

@@ -3,6 +3,7 @@
  * and one-shot 400-599 route errors, with stable keys and the destructive-action guard.
  * A recipe collection is a set of INDEPENDENT state variants, never an action sequence.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Locator, Page, Route } from '@playwright/test';
 import { DANGER_SOURCE, DANGER_TEXT_SOURCE, normalizeDangerText } from './danger.js';
 import { realNow } from './spec-clock.js';
@@ -434,29 +435,58 @@ async function driveInteraction(page: Page, recipe: InteractionStateRecipe): Pro
   return liveLabel;
 }
 
-const pendingRecipeRoutes = new WeakMap<Page, Set<() => Promise<void>>>();
+type PendingRecipeRoutes = WeakMap<Page, Set<() => Promise<void>>>;
+const captureRecipeRoutes = new AsyncLocalStorage<PendingRecipeRoutes>();
+const standaloneRecipeRoutes: PendingRecipeRoutes = new WeakMap();
 
-/** Remove only recipe handlers still waiting for their one matching request. */
+async function cleanupRecipeRoutes(page: Page, routes: PendingRecipeRoutes): Promise<void> {
+  const removals = await Promise.allSettled([...(routes.get(page) ?? [])].map((dispose) => dispose()));
+  for (const removal of removals) {
+    if (removal.status === 'rejected') throw removal.reason;
+  }
+}
+
+/** Clean up routes installed outside an expanded capture. */
 export async function cleanupStateRecipeRoutes(page: Page): Promise<void> {
-  await Promise.all([...(pendingRecipeRoutes.get(page) ?? [])].map((dispose) => dispose()));
+  await cleanupRecipeRoutes(page, standaloneRecipeRoutes);
+}
+
+/** Associate recipes installed by navigation and setup with this capture. */
+export function scopeStateRecipeRoutes(go: (page: Page) => Promise<void>): {
+  go: (page: Page) => Promise<void>;
+  cleanup: (page: Page) => Promise<void>;
+} {
+  const routes: PendingRecipeRoutes = new WeakMap();
+  return {
+    go: async (page) => {
+      await cleanupRecipeRoutes(page, routes);
+      await captureRecipeRoutes.run(routes, go, page);
+    },
+    cleanup: (page) => cleanupRecipeRoutes(page, routes),
+  };
 }
 
 /** Install a validated route recipe and retain its exact handler until it is consumed or removed. */
 export async function installStateRecipeRoute(page: Page, recipe: RouteStateRecipe): Promise<void> {
-  const pending = pendingRecipeRoutes.get(page) ?? new Set<() => Promise<void>>();
-  pendingRecipeRoutes.set(page, pending);
+  const routes = captureRecipeRoutes.getStore() ?? standaloneRecipeRoutes;
+  const pending = routes.get(page) ?? new Set<() => Promise<void>>();
+  routes.set(page, pending);
   const fulfill = { status: recipe.status, body: '', contentType: 'text/plain' };
+  let armed = true;
   const handler = (route: Route): Promise<void> => {
+    if (!armed) return route.fallback();
+    armed = false;
     pending.delete(dispose);
     return route.fulfill(fulfill);
   };
   const dispose = async (): Promise<void> => {
+    armed = false;
+    pending.delete(dispose);
     try {
       await page.unroute(recipe.urlPattern, handler);
     } catch {
       throw new StateRecipeError(`state recipe cleanup failed (route key=${deriveValidatedStateRecipeKey(recipe)})`);
     }
-    pending.delete(dispose);
   };
   pending.add(dispose);
   try {
