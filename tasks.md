@@ -109,17 +109,13 @@ breaks. Ordered by what a user meets first.
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
-- Gap 6, the rest (one "Show the CSS" per section, each row once, in main's `:state` and follower row format): branch
-  `fix/report-one-css-fold`, on GitHub with no pull request yet, built on #1442 (now merged). Gap 4 follows on top of it.
-- Merge order for the report pull requests that touch the same renderer code (after #1442 and #1500,
-  merged): gap 6, then gap 4, then #1423; handed over one at a time, each rebased on the one before and
-  reviewed again at the rebased head.
-- Blocking 10.0.0 (label `blocks-10.0.0`): [#1505](https://github.com/BenSheridanEdwards/StyleProof/issues/1505)
-  (a Windows drive-relative graph name such as `C:src/x.js` reaches a file under another name), from the
-  #1504 review; reproduces on main. Its own small pull request (Chief of Staff, 7 Dec): any `:` in a graph
-  name gives `all`, the Windows skip narrowed to the symlink row, and the reference says an import
-  dependency-cruiser cannot resolve now gives `all`. One review round; alias findings that need a
-  hand-written graph are filed without the blocking label.
+- Merge order for the report pull requests that touch the same renderer code: gap 4
+  ([#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509)), then #1423; each rebased on the
+  one before and reviewed again at the rebased head.
+- Blocking 10.0.0 (label `blocks-10.0.0`): [#1508](https://github.com/BenSheridanEdwards/StyleProof/issues/1508)
+  (a page that reaches a changed file only through an unresolved alias import keeps its old map; found by
+  the Chief of Staff's #1507 review; reproduces on main). Branch `fix/selective-remap-unresolved`: any
+  import the graph could not resolve gives `all` with one reason, and the recipe passes `--ts-config`.
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
   tracked, inside the capture root, read under its own name and declared in plain data (flags,
   `styleproof.affected.json`, or `styleproof.config.json`, never a config that runs code); anything else
@@ -177,6 +173,12 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-07: merged [pull request #1507](https://github.com/BenSheridanEdwards/StyleProof/pull/1507):
+  a graph name with a `:` gives `all`
+  ([#1505](https://github.com/BenSheridanEdwards/StyleProof/issues/1505); main 068335336).
+- 2026-12-07: merged [pull request #1506](https://github.com/BenSheridanEdwards/StyleProof/pull/1506):
+  one "Show the CSS" toggle per visual-first section, each row once
+  ([#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454); main e02935849).
 - 2026-12-07: merged [pull request #1504](https://github.com/BenSheridanEdwards/StyleProof/pull/1504):
   selective remap re-captures every surface when a graph name is not the one plain path to its file (a
   `..`, `.` or empty segment, a backslash, or a spelling other than the one on disk), and

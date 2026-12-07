@@ -1202,6 +1202,67 @@ test('tryComputeAffectedVerdict: a Windows drive-relative graph name re-captures
   });
 });
 
+const UNRESOLVED_REASON = (from, specifier) =>
+  `${from} imports ${specifier}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves`;
+
+test('tryComputeAffectedVerdict: a page reaching a changed file only through an unresolved alias re-captures all (#1508)', () => {
+  withCiRepo('styleproof-ci-unresolved-alias-', ({ graph, write, commit, surfaces, verdict }) => {
+    // Dashboard imports Price.tsx as `@/Price` (an alias dependency-cruiser did not know); Pricing by path.
+    graph([
+      { source: 'src/Home.tsx' },
+      { source: 'src/Dashboard.tsx', dependencies: [{ resolved: '@/Price', couldNotResolve: true }] },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+      { source: '@/Price', couldNotResolve: true },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: 'all',
+      reason: UNRESOLVED_REASON('src/Dashboard.tsx', '@/Price'),
+    });
+  });
+});
+
+test('tryComputeAffectedVerdict: an unresolved virtual module gives the unresolved-import reason (#1508)', () => {
+  withCiRepo('styleproof-ci-unresolved-virtual-', ({ graph, write, commit, surfaces, verdict }) => {
+    graph([
+      { source: 'src/Home.tsx', dependencies: [{ resolved: 'virtual:pwa-register', couldNotResolve: true }] },
+      { source: 'src/Dashboard.tsx' },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+      { source: 'virtual:pwa-register', couldNotResolve: true },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: 'all',
+      reason: UNRESOLVED_REASON('src/Home.tsx', 'virtual:pwa-register'),
+    });
+  });
+});
+
+test('tryComputeAffectedVerdict: Node built-ins in the graph stay scoped (#1508)', () => {
+  withCiRepo('styleproof-ci-core-module-', ({ graph, write, commit, surfaces, verdict }) => {
+    graph([
+      { source: 'src/Home.tsx', dependencies: [{ resolved: 'fs', coreModule: true }] },
+      { source: 'src/Dashboard.tsx' },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+      { source: 'fs', coreModule: true },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: ['pricing'],
+      reason: '',
+    });
+  });
+});
+
 test('tryComputeAffectedVerdict: a graph name spelled differently from the file on disk re-captures all (#1497)', (t) => {
   withCiRepo('styleproof-ci-case-', ({ repo, graph, write, commit, surfaces, verdict }) => {
     if (!fs.existsSync(path.join(repo, 'SRC/Price.tsx'))) {
