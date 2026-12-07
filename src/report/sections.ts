@@ -206,7 +206,7 @@ const markdownByteLength = (lines: string[]): number => Buffer.byteLength(`${lin
 // What appending these lines adds to report.md.
 const addedBytes = (lines: string[]): number => (lines.length === 0 ? 0 : markdownByteLength(lines));
 
-/** `shownBy`: the blocks showing every section of a block with no detail of its own (gap 4). */
+/** `shownBy`: the blocks showing this block's sections that are shown on another page (gap 4). */
 type Block = { full: string[]; summary?: string; shownBy?: Block[] };
 const countSummaries = (blocks: Block[]): number => blocks.filter((b) => b.summary !== undefined).length;
 
@@ -236,10 +236,13 @@ export class ReportMarkdown {
     if (lines.length > 0) this.blocks.push({ full: lines });
   }
 
-  /** Queue full detail and the one-line summary that replaces it past the budget. */
-  detail(detail: string[], summary: string): Block | undefined {
+  /**
+   * Queue full detail and the one-line summary that replaces it past the budget. With `shownBy`
+   * (blocks showing some of its sections), the summary is also listed whenever one of them is cut.
+   */
+  detail(detail: string[], summary: string, shownBy?: Block[]): Block | undefined {
     if (!detail.length) return undefined;
-    const block = { full: detail, summary };
+    const block = { full: detail, summary, ...(shownBy ? { shownBy } : {}) };
     this.blocks.push(block);
     return block;
   }
@@ -286,12 +289,14 @@ export class ReportMarkdown {
     // A block shown only by others waits: it needs a line only if one of them is not shown in full.
     for (; i < this.blocks.length; i++) {
       const block = this.blocks[i];
-      if (block.shownBy) continue;
+      if (block.shownBy && !block.full.length) continue;
       if (this.push(block.full, addedBytes(notice) + closing)) inFull.add(block);
       else if (block.summary !== undefined) break;
     }
+    // A page that lost a section to a merge keeps its line whenever a block showing it is cut.
+    const cut = (b: Block) => !b.shownBy?.length || !b.shownBy.every((by) => inFull.has(by));
     const rest = this.blocks.filter((b, j) =>
-      b.shownBy ? !b.shownBy.length || !b.shownBy.every((by) => inFull.has(by)) : j >= i,
+      b.shownBy && !b.full.length ? cut(b) : j >= i || (Boolean(b.shownBy) && inFull.has(b) && cut(b)),
     );
     if (!rest.length) return 0;
     // No one-liner without the notice that explains it: a budget too small for both counts them all.
@@ -380,17 +385,18 @@ export function renderChangedSections(
     out.json.push(rendered.json);
     totalFindings += rendered.findingCount;
     const summary = compactChangeSummary(ctx, group, rendered.json);
-    // Every section of this group is shown in another group's section (gap 4), which names this page
-    // in full; whenever that block is cut to its summary, this page keeps its own one-line summary.
+    // A section of this group shown in another group's section (gap 4) is named there in full;
+    // whenever that block is cut to its summary, this page keeps its own one-line summary.
+    const representatives = shownInRepresentatives(rendered.json);
+    const shownBy: Block[] = [];
+    if (representatives.length) shownElsewhere.push({ representatives, shownBy });
     if (!rendered.md.some(Boolean)) {
-      const entry = { representatives: shownInRepresentatives(rendered.json), shownBy: [] };
-      shownElsewhere.push(entry);
-      out.md.summaryOnly(summary, entry.shownBy);
+      out.md.summaryOnly(summary, shownBy);
       continue;
     }
     const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
     if (groups.chrome.includes(group)) banner = [];
-    const block = out.md.detail(detail, summary);
+    const block = out.md.detail(detail, summary, representatives.length ? shownBy : undefined);
     if (block) blockOf.set(group.rep.sd.surface, block);
   }
   linkShownBy(shownElsewhere, blockOf);

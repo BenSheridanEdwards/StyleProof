@@ -665,3 +665,49 @@ test("the crop-file allowance a page's own section uses on main stays with that 
     rmTmp(fixture.root);
   }
 });
+
+test('past the Markdown budget a page keeps a change it shares with a cut page', () => {
+  // Home has its own heading change and the Save button change it shares with pricing; only pricing
+  // has screenshots. The budget fits home's block in full and cuts pricing's to its summary.
+  const fixture = pagePair(
+    (page, head) => ({
+      ...ownChange(page, head),
+      'body > button': {
+        tag: 'button',
+        cls: 'btn',
+        text: 'Save',
+        rect: [20, 20, 100, 30],
+        style: { color: head ? '#ff0000' : '#000000' },
+      },
+    }),
+    { screenshots: ['pricing'] },
+  );
+  try {
+    const capped = fs.readFileSync(
+      report({ ...fixture, layout: 'visual-first', maxReportBytes: 2400 }).reportMdPath,
+      'utf8',
+    );
+    assert.match(capped, /^### Heading$/m, capped);
+    assert.match(capped, /^- `pricing@1280` · 2 change\(s\)/m, capped);
+    // Home's Save button change is still there: its own section, or home's summary line.
+    const homeBlock = capped.split(/^## … more changed surfaces/m)[0];
+    assert.ok(saveSections(homeBlock).length === 1 || /^- `home@1280` · 2 change\(s\)/m.test(capped), capped);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('a page whose section another block shows keeps its summary line when that block is cut', async () => {
+  const { ReportMarkdown } = await import('../dist/report/sections.js');
+  const md = new ReportMarkdown(700, true);
+  const shownBy = [];
+  // Home's own block fits in full; the block showing one of home's sections does not.
+  md.detail(['', '### Heading', '', 'The heading changes.'], '- `home@1280` · 2 change(s)', shownBy);
+  shownBy.push(md.detail(['', '### Save button', '', 'x'.repeat(2000)], '- `pricing@1280` · 2 change(s)'));
+  md.finish([]);
+  const out = md.lines.join('\n');
+  assert.match(out, /^### Heading$/m, out);
+  assert.doesNotMatch(out, /^### Save button$/m, out);
+  assert.match(out, /^- `pricing@1280` · 2 change\(s\)/m, out);
+  assert.match(out, /^- `home@1280` · 2 change\(s\)/m, out);
+});
