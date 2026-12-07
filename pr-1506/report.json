@@ -11,7 +11,7 @@
     "state": 0
   },
   "reviewableCounts": {
-    "dom": 0,
+    "dom": 1,
     "style": 0,
     "state": 0
   },
@@ -22,7 +22,7 @@
       "state": 0
     },
     "reviewableCounts": {
-      "dom": 0,
+      "dom": 1,
       "style": 0,
       "state": 0
     },
@@ -30,7 +30,7 @@
     "removedSurfaces": 0,
     "rawChangedSurfaces": 0,
     "reviewableChangedSurfaces": 0,
-    "hasReviewableEvidence": false,
+    "hasReviewableEvidence": true,
     "rawOnlyNoReviewable": false,
     "contentGeometryUncertain": false,
     "liveTextFreezeViolated": false,
@@ -65,20 +65,21 @@
   "baselineFailures": [],
   "partialBaseline": false,
   "content": {
-    "evaluated": false,
-    "changes": 0,
-    "advisory": true
+    "evaluated": true,
+    "changes": 1,
+    "advisory": true,
+    "elevatedVisibleStructure": 1
   },
   "surfaces": [],
   "confidence": {
     "counts": {
       "inaccessible": 0,
-      "unproven-determinism": 1,
+      "unproven-determinism": 0,
       "excluded-with-reason": 0,
       "unknown": 0,
-      "captured": 0
+      "captured": 1
     },
-    "completeness": "limited"
+    "completeness": "complete"
   },
   "legacyPairs": {
     "armed": true,
@@ -91,13 +92,13 @@
     "status": "bound",
     "compatibility": "matched",
     "before": {
-      "expected": "f659737ab5a21b9d92cfdd4c7c25d88e23b00d4a",
-      "observed": "f659737ab5a21b9d92cfdd4c7c25d88e23b00d4a",
+      "expected": "d634ae3189ce45a12144203abb1e59204c5737b6",
+      "observed": "d634ae3189ce45a12144203abb1e59204c5737b6",
       "result": "matched"
     },
     "after": {
-      "expected": "676e016c83e69a8e46066f44fba495b48a3f6bbb",
-      "observed": "676e016c83e69a8e46066f44fba495b48a3f6bbb",
+      "expected": "713389341a10ba49160998da32b45400e1f6cae9",
+      "observed": "713389341a10ba49160998da32b45400e1f6cae9",
       "result": "matched"
     }
   },
@@ -105,20 +106,20 @@
     "version": 1,
     "before": {
       "algorithm": "sha256",
-      "digest": "c7dac009453063623cd7a9b1efaf768c1409c04e95d6fdfa5d68255662ef2a94",
+      "digest": "77f59d6d15b404ecaea0dc20346c99b97972ce4574f474306ef68753818be078",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1638
+      "byteCount": 1525
     },
     "after": {
       "algorithm": "sha256",
-      "digest": "292e9632efe3ec54defe02b33150daa54af43a8a4a5d589ac6516f3707448162",
+      "digest": "32516ff47157f2aabb6139ffc1d7980942758bc7f593e6f0df6f5380a82a2388",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1638
+      "byteCount": 1555
     }
   },
-  "actionTrustState": "CERTIFICATION_FAILED",
-  "reviewDigest": "4079ca67b9c27384e10fe84ad34b78fca70abbfdbaa236d5479b5ef09e02c323",
+  "actionTrustState": "STYLE_REVIEW_REQUIRED",
+  "reviewDigest": "c6ca5c11dd1660c28e21acacae6575404501f96f72dbbf4318a9e854f3013db1",
   "untrustedCapture": false
 }
