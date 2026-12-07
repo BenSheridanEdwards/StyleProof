@@ -382,6 +382,53 @@ test('styleproof-affected: --base keeps a code-only rename selective and names t
   }
 });
 
+test('styleproof-affected: --base never reads a changed file outside --root as the package file of the same name', () => {
+  const repo = mkTmp('styleproof-affected-outside-root-');
+  const app = path.join(repo, 'app');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, app, { recursive: true });
+    fs.writeFileSync(path.join(app, 'surfaces.json'), JSON.stringify(SURFACES));
+    // The package has its own shared/Theme.tsx; the repository has another one outside the package.
+    fs.mkdirSync(path.join(app, 'shared'));
+    fs.writeFileSync(path.join(app, 'shared/Theme.tsx'), 'export const t = 1;\n');
+    fs.mkdirSync(path.join(repo, 'shared'));
+    fs.writeFileSync(path.join(repo, 'shared/Theme.tsx'), 'export const s = 1;\n');
+    const graphFile = path.join(app, 'graph.depcruise.json');
+    const cruise = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+    cruise.modules.push(
+      { source: 'shared/Theme.tsx', dependencies: [] },
+      { source: '../shared/Theme.tsx', dependencies: [] },
+    );
+    const dependOn = (source, resolved) =>
+      cruise.modules.find((m) => m.source === source).dependencies.push({ resolved, dynamic: false });
+    dependOn('src/pages/Home.tsx', 'shared/Theme.tsx');
+    dependOn('src/pages/Pricing.tsx', '../shared/Theme.tsx');
+    fs.writeFileSync(graphFile, JSON.stringify(cruise));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    fs.appendFileSync(
+      path.join(repo, 'shared/Theme.tsx'),
+      "import { createGlobalStyle } from 'styled-components';\nexport const G = createGlobalStyle`body { margin: 0 }`;\n",
+    );
+    git('commit', '-q', '-am', 'global style in the shared package');
+
+    const res = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      app,
+    );
+    assert.equal(res.status, 3, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.changed, ['../shared/Theme.tsx']);
+    assert.deepEqual(verdict.reuse, []);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });

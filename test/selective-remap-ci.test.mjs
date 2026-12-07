@@ -76,6 +76,68 @@ test('CI capture plan re-captures all surfaces for a local-only CSS Module edit'
   }
 });
 
+for (const [checkout, pkg, link] of [
+  ['repo', 'app'],
+  ['repo', '..app'],
+  ['repo ', 'app'],
+  ['repo\r', 'app'],
+  ['repo', 'packages/app', 'alias'],
+])
+  test(`CI capture plan never reads a changed file outside the root as the package file (${JSON.stringify(checkout)}/${link ?? pkg})`, () => {
+    const repo = path.join(mkTmp(), checkout);
+    fs.mkdirSync(repo);
+    // `link` is a symlink to the package: the capture root as the CI job names it.
+    const root = path.join(repo, link ?? pkg);
+    const outside = path.posix.normalize(`${pkg}/../shared/Theme.tsx`);
+    const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+    const write = (name, content) => {
+      fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+      fs.writeFileSync(path.join(repo, name), content);
+    };
+    const commit = () => {
+      git('add', '.');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+      return git('rev-parse', 'HEAD');
+    };
+    try {
+      git('init', '-q');
+      write(`${pkg}/Home.tsx`, '');
+      write(`${pkg}/About.tsx`, '');
+      write(`${pkg}/shared/Theme.tsx`, 'export const t = 1;\n');
+      write(outside, 'export const s = 1;\n');
+      // Through a symlinked root, `../shared/Theme.tsx` read from the link would name this file.
+      if (outside !== 'shared/Theme.tsx') write('shared/Theme.tsx', 'export const plain = 1;\n');
+      if (link) fs.symlinkSync(path.join(repo, pkg), root);
+      write(
+        `${pkg}/graph.json`,
+        JSON.stringify({
+          modules: [
+            { source: 'Home.tsx', dependencies: [{ resolved: 'shared/Theme.tsx' }] },
+            { source: 'About.tsx', dependencies: [{ resolved: '../shared/Theme.tsx' }] },
+            { source: 'shared/Theme.tsx' },
+            { source: '../shared/Theme.tsx' },
+          ],
+        }),
+      );
+      const baseSha = commit();
+      write(
+        outside,
+        "import { createGlobalStyle } from 'styled-components';\nexport const G = createGlobalStyle`body { margin: 0 }`;\n",
+      );
+      const headSha = commit();
+      const { verdict } = tryComputeAffectedVerdict({
+        root,
+        baseSha,
+        headSha,
+        configDir: root,
+        affected: { graph: 'graph.json', surfaces: { Home: 'Home.tsx', About: 'About.tsx' } },
+      });
+      assert.equal(verdict, 'all');
+    } finally {
+      rmTmp(path.dirname(repo));
+    }
+  });
+
 // ── resolveSelectiveRemapOptIn ───────────────────────────────────────────────
 
 test('resolveSelectiveRemapOptIn: default is OFF (fail-closed full remap)', () => {

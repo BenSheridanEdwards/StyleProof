@@ -119,7 +119,8 @@ export function canonicalPath(p: string): string {
   const out: string[] = [];
   for (const seg of p.split('/')) {
     if (seg === '' || seg === '.') continue;
-    if (seg === '..') out.pop();
+    // A leading `..` names a file outside the root; keep it, so `../shared/x` never aliases `shared/x`.
+    if (seg === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop();
     else out.push(seg);
   }
   return out.join('/');
@@ -144,7 +145,9 @@ function contextDir(arg: string, fromDir: string): string | null | 'unbounded' {
   // A head ending in a `.`/`..` segment (`../widgets/..${s}`) can climb out of any directory: fail closed.
   if (/^\.{1,2}$/.test(prefix.slice(cut))) return 'unbounded';
   // A head that ends inside a filename (`../widgets/card-`) is rooted at its directory.
-  return normalizeDir(fromDir, prefix.slice(0, cut));
+  const dir = normalizeDir(fromDir, prefix.slice(0, cut));
+  // A directory above the root (`..`) can lead back into it under any name: fail closed.
+  return dir === '..' || dir.startsWith('../') ? 'unbounded' : dir;
 }
 
 /** Recover computed `import()`s the resolver dropped as bundler context-module edges; `'unbounded'` when any has no static prefix. */
