@@ -737,6 +737,31 @@ test('an HTML comment opener in captured text stays literal and keeps the rest o
   }
 });
 
+test('an escaped backtick opens no code span, so a real HTML comment is still removed', () => {
+  const markdown = reportShell(
+    '<!-- styleproof-section text -->',
+    '### Card',
+    'Visible \\` <!-- editorial note --> ` end',
+    '<!-- styleproof-section-end -->',
+  );
+  for (const options of [{}, { imageBase: BASE }]) {
+    const comment = reportCommentSummary(markdown, options);
+    assert.doesNotMatch(comment, /editorial note/);
+    assert.match(comment, /Visible \\` +` end/);
+  }
+});
+
+test('a compact crop link whose label holds an image is filtered like other text', () => {
+  const markdown = reportShell(
+    '- Card [See ![sample](crops/sample.png)](crops/pair.png)<!-- styleproof-section compact -->',
+  );
+  for (const options of [{}, { imageBase: BASE }]) {
+    const comment = reportCommentSummary(markdown, options);
+    assert.doesNotMatch(comment, /!\[sample\]\(crops\//, comment);
+    assert.match(comment, /- Card \[See/, comment);
+  }
+});
+
 test('compact comments resolve crop links against a verified report', () => {
   const markdown = reportShell('- Card colour changed · [crop](crops/p6-after.png)<!-- styleproof-section compact -->');
   assert.match(reportCommentSummary(markdown), /Card colour changed · crop$/);

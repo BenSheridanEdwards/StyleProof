@@ -112,10 +112,12 @@ const isSafeCrop = (file: string): boolean => CROP_FILE.test(file) && !file.incl
  * first owns its text, as in GitHub's renderer, so `<!--` in quoted page text stays literal.
  */
 function outsideCodeSpans(text: string, opener: string, rewrite: (start: number) => { kept: string; end: number }) {
-  const tokens = new RegExp(`\`+|${opener}`, 'g');
+  const tokens = new RegExp(`\\\\[^\\w\\s]|\`+|${opener}`, 'g');
   let output = '';
   let start = 0;
   for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    // A backslash escape is literal text, so an escaped backtick opens no code span.
+    if (token[0].startsWith('\\')) continue;
     if (token[0].startsWith('`')) {
       tokens.lastIndex = codeSpanEnd(text, tokens.lastIndex, token[0].length);
       continue;
@@ -188,6 +190,8 @@ function rewriteCropLink(text: string, start: number, imageBase: string) {
   const labelEnd = readBrackets(text, start);
   const dest = readParenDest(text, labelEnd);
   if (!dest?.url.startsWith('crops/')) return null;
+  // A label with its own markup is left to the ordinary filters, as on main.
+  if (/[![<`\\]/.test(text.slice(start + 1, labelEnd - 1))) return null;
   const file = dest.url.slice(6);
   const kept =
     imageBase && isSafeCrop(file)

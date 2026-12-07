@@ -352,10 +352,10 @@ function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
     details: a.changes(findings.filter((f) => f.kind === 'state' || !a.cg.rep.findings.includes(f))).details,
     alsoInView: a.pngs[0] && a.pngs[1] ? foreignChangeCaption(a, a.pngs[0], a.pngs[1]) : undefined,
   });
-  const spacing = spacingLines(a.spacing);
-  rendered.md.splice(rendered.md.at(-1) === SECTION_END ? -1 : rendered.md.length, 0, ...spacing);
+  // Spacing rows go inside the section, before its closing marker.
+  const at = rendered.md.at(-1) === SECTION_END ? rendered.md.length - 1 : rendered.md.length;
   return {
-    md: rendered.md,
+    md: [...rendered.md.slice(0, at), ...spacingLines(a.spacing), ...rendered.md.slice(at)],
     regionJson: { ...rendered.region, ...spacingJson(a.spacing) },
   };
 }
