@@ -9,6 +9,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - Visual-first HTML report captions now separate Before and After from hover and whole-page labels.
 - Visual-first reports and PR comments show a single change count in the summary.
+- `styleproof setup`'s generated capture specs show a commented `productState` example and point to the comparability contract, so a new adopter can clear the product-state warning.
 
 - Visual-first HTML reports embed the Where maps and before/after crops for structure and content changes.
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
