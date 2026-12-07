@@ -1163,6 +1163,25 @@ test('tryComputeAffectedVerdict: a graph name that climbs out of the root and ba
   });
 });
 
+test('tryComputeAffectedVerdict: a graph name with a backslash re-captures all, since Windows reads it as a separator', () => {
+  withCiRepo('styleproof-ci-backslash-', ({ graph, write, commit, surfaces, verdict }) => {
+    graph([
+      { source: 'src/Home.tsx' },
+      { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'src\\Price.tsx' }] },
+      { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+      { source: 'src/Price.tsx' },
+    ]);
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+      verdict: 'all',
+      reason:
+        'src\\Price.tsx has a backslash, which Windows reads as a separator, so a change may reach it under another name',
+    });
+  });
+});
+
 test('tryComputeAffectedVerdict: a graph name spelled differently from the file on disk re-captures all (#1497)', (t) => {
   withCiRepo('styleproof-ci-case-', ({ repo, graph, write, commit, surfaces, verdict }) => {
     if (!fs.existsSync(path.join(repo, 'SRC/Price.tsx'))) {
@@ -1239,6 +1258,27 @@ test('tryComputeAffectedVerdict: a tracked, unchanged styleproof.config.json sup
     });
   });
 });
+
+test(
+  'tryComputeAffectedVerdict: a symlinked styleproof.config.json that only turns selective remap on re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-config-json-switch-', ({ repo, write, commit, surfaces, verdict }) => {
+      write('styleproof.affected.json', JSON.stringify({ graph: 'graph.json', surfaces }));
+      const outside = path.join(path.dirname(repo), 'shared-config.json');
+      fs.writeFileSync(outside, JSON.stringify({ affected: { selectiveRemap: true } }));
+      fs.symlinkSync(outside, path.join(repo, 'styleproof.config.json'));
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const affected = { selectiveRemap: true };
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.json', affected }), {
+        verdict: 'all',
+        reason: 'styleproof.config.json is a symlink, so the selective-remap settings may be another file',
+      });
+    });
+  },
+);
 
 test('tryComputeAffectedVerdict: a styleproof.affected.json that only turns selective remap on must be tracked (#1499)', () => {
   withCiRepo('styleproof-ci-settings-switch-', ({ write, commit, surfaces, verdict }) => {
