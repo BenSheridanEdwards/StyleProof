@@ -682,8 +682,9 @@ const BORDER_COLOR = /^border(?:-(?:top|right|bottom|left|(?:block|inline)-(?:st
 const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
 
 function absentRestingPseudo(map: StyleMap, entry: ElementEntry, pseudo: string): boolean {
-  if (entry.pseudo?.[pseudo]) return false;
-  if (pseudo === '::before' || pseudo === '::after') return true;
+  if (pseudo === '::before' || pseudo === '::after') {
+    return (entry.pseudo?.[pseudo]?.content ?? map.defaults[entry.tag + pseudo]?.content) === 'none';
+  }
   const display = entry.style.display ?? map.defaults[entry.tag]?.display;
   return pseudo === '::marker' && display !== undefined && !display.split(' ').includes('list-item');
 }
@@ -703,20 +704,22 @@ function drawsBorderSide(style: Record<string, string>, part: string): boolean {
   );
 }
 
-function borderDrawn(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { kind: 'dom' }>): boolean {
+function capturedStyles(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { kind: 'dom' }>) {
   const target = subjectPath(finding);
   const pseudo = pseudoOf(finding);
-  return maps.some((map, side) => {
+  const sub = target + (pseudo ?? '');
+  return maps.flatMap((map, side) => {
     const rest = restingStyle(map, maps[1 - side], target, pseudo);
-    const sub = isStateFinding(finding) ? finding.sub : target + (pseudo ?? '');
-    const draws = (style: Record<string, string>) =>
-      BORDER_SIDES.some((side) => drawsBorderSide(style, `border-${side}`));
-    return (
-      draws(rest) ||
-      Object.values(map.states ?? {}).some((states) =>
-        Object.values(states).some((targets) => targets[sub] && draws({ ...rest, ...targets[sub] })),
-      )
+    const entry = map.elements[target];
+    const states = Object.values(map.states ?? {}).flatMap((layers) =>
+      Object.values(layers).flatMap((targets) => {
+        const delta = targets[sub];
+        if (!delta || delta.content === 'none' || Object.values(delta).every((value) => value === '(gone)')) return [];
+        return [{ ...rest, ...delta }];
+      }),
     );
+    if (!entry || (pseudo && absentRestingPseudo(map, entry, pseudo))) return states;
+    return [rest, ...states];
   });
 }
 
@@ -737,7 +740,10 @@ export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding
           pseudoOf(f),
           isStateFinding(f) ? f.state : '',
           isStateFinding(f) && !ownState(f) ? sectionNoun(ownerSubject(maps, f)) : '',
-          summarize(f),
+          summarize(
+            f,
+            f.props.filter((p) => /(?:^|-)color$/.test(p.prop)),
+          ),
         ]),
       )
       .sort(),
@@ -746,21 +752,18 @@ export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding
 
 function visualPropertySummary(maps: [StyleMap, StyleMap]) {
   return (finding: Exclude<Finding, { kind: 'dom' }>, props = finding.props) => {
-    const drawn = hasBorderColor(finding) && borderDrawn(maps, finding);
+    const styles = hasBorderColor(finding) ? capturedStyles(maps, finding) : [];
+    const drawn = styles.some((style) => BORDER_SIDES.some((side) => drawsBorderSide(style, `border-${side}`)));
     const target = subjectPath(finding);
     const pseudo = pseudoOf(finding);
-    const follows = (prop: PropChange, color: PropChange) =>
-      ([0, 1] as const).every((side) => {
-        const value = resting(maps, target, side, prop, pseudo);
-        return !isNonValue(value) && value === resting(maps, target, side, color, pseudo);
+    const follows = (prop: PropChange) =>
+      styles.length > 0 &&
+      styles.every((style) => {
+        const value = style[prop.prop];
+        return value && !isNonValue(value) && value === style.color;
       });
     const followers = new Set(
-      props
-        .filter(
-          (prop) =>
-            BORDER_COLOR.test(prop.prop) && props.some((color) => color.prop === 'color' && follows(prop, color)),
-        )
-        .map((prop) => prop.prop),
+      props.filter((prop) => BORDER_COLOR.test(prop.prop) && follows(prop)).map((prop) => prop.prop),
     );
     const resolved = props.map((prop) =>
       isStateFinding(finding) && /(?:^|-)color$/.test(prop.prop)
@@ -839,6 +842,7 @@ function resting(maps: [StyleMap, StyleMap], target: string, side: 0 | 1, prop: 
   if (value !== (side === 0 ? '(state does not change it)' : '(state no longer changes it)')) return value;
   const entry = maps[side].elements[target];
   if (pseudo && (!entry || absentRestingPseudo(maps[side], entry, pseudo))) return '(gone)';
+  if (pseudo && !entry?.pseudo?.[pseudo]) return value;
   return restingStyle(maps[side], maps[1 - side], target, pseudo)[prop.prop] ?? value;
 }
 

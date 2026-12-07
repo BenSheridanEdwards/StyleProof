@@ -34,6 +34,50 @@ function report(t, build, narrow) {
   };
 }
 
+test('a border that diverges from text on hover keeps its own change', (t) => {
+  const { md } = report(t, (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: { [panel]: entry('section', { color, ...border(color) }) },
+      states: { [panel]: { hover: { [panel]: { color: 'green' } } } },
+    });
+  });
+  assert.match(md, /border colour.*red.*blue/i);
+  assert.match(md, /border-color.*red.*blue/);
+  assert.doesNotMatch(md, /border-color[^\n]*\(follows/);
+});
+
+test('responsive grid tracks and a border follower share one change section', (t) => {
+  const atWidth = (short, long) => (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: {
+        [panel]: entry('section', {
+          display: 'grid',
+          'grid-template-columns': head ? `${long}px ${short}px` : `${short}px ${long}px`,
+          color,
+          ...border(color),
+        }),
+      },
+    });
+  };
+  const { md } = report(t, atWidth(400, 800), atWidth(120, 240));
+  assert.match(md, /\*\*1 change to review\*\*[^\n]*1 element\./);
+});
+
+test('a default quote pseudo keeps its resting presence in hover rows', (t) => {
+  const quote = 'body > q';
+  const { md, html } = report(t, (head) =>
+    makeMap({
+      elements: { [quote]: entry('q', {}) },
+      defaults: { 'q::before': { content: 'open-quote', color: 'black' } },
+      states: head ? { [quote]: { hover: { [quote + '::before']: { color: 'red' } } } } : {},
+    }),
+  );
+  assert.match(md, /::before color[^\n]*\(state does not change it\)[^\n]*red/);
+  assert.match(html, /::before color<\/code>[^\n]*\(state does not change it\)[^\n]*red/);
+});
+
 test('grouped hover links retain each drawn starting border colour', (t) => {
   const links = ['body > a:nth-child(1)', 'body > a:nth-child(2)'];
   const { md } = report(t, (head) =>
@@ -128,7 +172,7 @@ test('a generated hover pseudo reports an absent Before border colour', (t) => {
   const { md } = report(t, (head) =>
     makeMap({
       elements: { [panel]: entry('section', { color: 'black' }) },
-      defaults: { section: { color: 'black' } },
+      defaults: { section: { color: 'black' }, 'section::before': { content: 'none' } },
       states: head ? { [panel]: { hover: { [pseudo]: { content: '"New"', ...border('red', true) } } } } : {},
     }),
   );
@@ -140,7 +184,10 @@ test('a hover-only pseudo does not borrow its host border', (t) => {
   const { md, html } = report(t, (head) =>
     makeMap({
       elements: { [control]: entry('button', {}) },
-      defaults: { button: { 'border-top-style': 'outset', 'border-top-width': '2px' } },
+      defaults: {
+        button: { 'border-top-style': 'outset', 'border-top-width': '2px' },
+        'button::before': { content: 'none' },
+      },
       states: {
         [control]: {
           hover: {
