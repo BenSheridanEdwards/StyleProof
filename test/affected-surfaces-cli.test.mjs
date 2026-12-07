@@ -40,6 +40,19 @@ function withSurfacesFile(fn) {
 
 test('styleproof-affected: a scoped change exits 0 and names re-capture vs reuse', () => {
   withSurfacesFile((surfaces) => {
+    const res = run(['--graph', GRAPH, '--surfaces', surfaces, '--changed', 'src/components/Chart.tsx', '--json']);
+    assert.equal(res.status, 0, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.equal(verdict.verdict, 'scoped');
+    assert.deepEqual(verdict.recapture, ['dashboard']);
+    assert.deepEqual(verdict.reuse, ['home', 'pricing']);
+    assert.match(res.stderr, /↻ dashboard \(re-capture/);
+    assert.match(res.stderr, /✓ home \(reuse base map/);
+  });
+});
+
+test('styleproof-affected: --changed re-captures all surfaces for a local-only CSS Module', () => {
+  withSurfacesFile((surfaces) => {
     const res = run([
       '--graph',
       GRAPH,
@@ -49,13 +62,14 @@ test('styleproof-affected: a scoped change exits 0 and names re-capture vs reuse
       'src/components/Chart.module.css',
       '--json',
     ]);
-    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.status, 3, res.stderr);
     const verdict = JSON.parse(res.stdout);
-    assert.equal(verdict.verdict, 'scoped');
-    assert.deepEqual(verdict.recapture, ['dashboard']);
-    assert.deepEqual(verdict.reuse, ['home', 'pricing']);
+    assert.equal(verdict.verdict, 'all');
+    assert.deepEqual(verdict.recapture, ['dashboard', 'home', 'pricing']);
+    assert.deepEqual(verdict.reuse, []);
+    assert.match(verdict.reason, /Chart\.module\.css is treated as a CSS Module/);
     assert.match(res.stderr, /↻ dashboard \(re-capture/);
-    assert.match(res.stderr, /✓ home \(reuse base map/);
+    assert.match(res.stderr, /↻ home \(re-capture/);
   });
 });
 
@@ -239,7 +253,7 @@ test('styleproof-affected: inline --surface entries work without a surfaces file
   assert.match(res.stdout, /✓ pricing \(reuse base map/);
 });
 
-test('styleproof-affected: --base derives the changed files from git (merge-base diff)', () => {
+test('styleproof-affected: --base re-captures all surfaces for a local-only CSS Module edit', () => {
   const repo = mkTmp('styleproof-affected-git-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   try {
@@ -258,10 +272,111 @@ test('styleproof-affected: --base derives the changed files from git (merge-base
       ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
       repo,
     );
-    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.status, 3, res.stderr);
     const verdict = JSON.parse(res.stdout);
+    assert.deepEqual(verdict.reuse, []);
     assert.deepEqual(verdict.changed, ['src/components/Chart.module.css']);
-    assert.deepEqual(verdict.recapture, ['dashboard']);
+    assert.deepEqual(verdict.recapture, ['dashboard', 'home', 'pricing']);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
+test('styleproof-affected: --base sees a shared CSS Module outside --root even with diff.relative', () => {
+  const repo = mkTmp('styleproof-affected-git-');
+  const app = path.join(repo, 'app');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, app, { recursive: true });
+    fs.writeFileSync(path.join(app, 'surfaces.json'), JSON.stringify(SURFACES));
+    fs.mkdirSync(path.join(repo, 'shared'));
+    fs.writeFileSync(path.join(repo, 'shared/Tokens.module.css'), '.token{color:red}\n');
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('config', 'diff.relative', 'true');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    fs.appendFileSync(path.join(repo, 'shared/Tokens.module.css'), 'h1{margin:1px}\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'restyle shared tokens');
+
+    const res = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      app,
+    );
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).reuse, []);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
+test('styleproof-affected: --base re-captures all surfaces when a CSS Module is renamed away', () => {
+  const repo = mkTmp('styleproof-affected-rename-');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    // The module becomes raw text an importer still loads: git reports only the rename's destination.
+    git('mv', 'src/components/Chart.module.css', 'src/components/Chart.txt');
+    const graphFile = path.join(repo, 'graph.depcruise.json');
+    fs.writeFileSync(graphFile, fs.readFileSync(graphFile, 'utf8').replaceAll('Chart.module.css', 'Chart.txt'));
+    git('add', '-A');
+    git('commit', '-q', '-m', 'load chart styles as text');
+
+    const res = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      repo,
+    );
+    assert.equal(res.status, 3, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.ok(verdict.changed.includes('src/components/Chart.module.css'), verdict.changed.join(', '));
+    assert.deepEqual(verdict.reuse, []);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
+test('styleproof-affected: --base keeps a code-only rename selective and names the CSS Module that forces all', () => {
+  const repo = mkTmp('styleproof-affected-code-rename-');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    git('mv', 'src/components/Chart.tsx', 'src/components/ChartView.tsx');
+    const graphFile = path.join(repo, 'graph.depcruise.json');
+    fs.writeFileSync(graphFile, fs.readFileSync(graphFile, 'utf8').replaceAll('Chart.tsx', 'ChartView.tsx'));
+    // The graph is regenerated outside git, as CI does; only the source rename is committed.
+    git('add', 'src');
+    git('commit', '-q', '-m', 'rename chart');
+
+    const args = ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'];
+    const renamed = run(args, repo);
+    assert.equal(renamed.status, 0, renamed.stderr);
+    assert.deepEqual(JSON.parse(renamed.stdout).recapture, ['dashboard']);
+
+    // A module change alongside an unrelated asset names the module, not the asset.
+    fs.writeFileSync(path.join(repo, 'src/components/a.svg'), '<svg/>');
+    fs.appendFileSync(path.join(repo, 'src/components/Hero.module.css'), '.hero{margin:1px}\n');
+    git('add', 'src');
+    git('commit', '-q', '-m', 'module and asset');
+    const mixed = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      repo,
+    );
+    assert.equal(mixed.status, 3, mixed.stderr);
+    assert.match(JSON.parse(mixed.stdout).reason, /Hero\.module\.css is treated as a CSS Module/);
   } finally {
     rmTmp(repo);
   }
@@ -282,7 +397,7 @@ test('styleproof-affected: monorepo --root remaps repo-root-relative git paths o
     git('config', 'user.name', 'test');
     git('add', '-A');
     git('commit', '-q', '-m', 'base');
-    fs.appendFileSync(path.join(pkg, 'src/components/Chart.module.css'), '.chart{margin:1px}\n');
+    fs.appendFileSync(path.join(pkg, 'src/components/Chart.tsx'), '\n// Changed chart\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'restyle chart');
 
@@ -292,7 +407,7 @@ test('styleproof-affected: monorepo --root remaps repo-root-relative git paths o
     );
     assert.equal(res.status, 0, res.stderr);
     const verdict = JSON.parse(res.stdout);
-    assert.deepEqual(verdict.changed, ['src/components/Chart.module.css'], 'the --root prefix is stripped');
+    assert.deepEqual(verdict.changed, ['src/components/Chart.tsx'], 'the --root prefix is stripped');
     assert.deepEqual(verdict.recapture, ['dashboard'], 'the scoped verdict survives — not a blanket all');
     assert.deepEqual(verdict.reuse, ['home', 'pricing']);
   } finally {

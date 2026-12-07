@@ -189,24 +189,24 @@ test('styleproof-affected: a fully configured repo runs with no input flags at a
         2,
       ),
     );
-    const bare = spawnSync(process.execPath, [AFFECTED, '--changed', 'src/components/Chart.module.css', '--json'], {
+    const bare = spawnSync(process.execPath, [AFFECTED, '--changed', 'src/components/Hero.tsx', '--json'], {
       cwd: pkg,
       encoding: 'utf8',
     });
     assert.equal(bare.status, 0, bare.stderr);
     const verdict = JSON.parse(bare.stdout);
-    assert.deepEqual(verdict.recapture, ['dashboard']);
-    assert.deepEqual(verdict.reuse, ['home', 'pricing']);
+    assert.deepEqual(verdict.recapture, ['home']);
+    assert.deepEqual(verdict.reuse, ['dashboard', 'pricing']);
 
     // From an unrelated cwd, --root carries BOTH the source resolution and the
     // config (the subpackage's affected block, not the invoker's).
     const viaRoot = spawnSync(
       process.execPath,
-      [AFFECTED, '--changed', 'src/components/Chart.module.css', '--root', pkg, '--json'],
+      [AFFECTED, '--changed', 'src/components/Hero.tsx', '--root', pkg, '--json'],
       { cwd: elsewhere, encoding: 'utf8' },
     );
     assert.equal(viaRoot.status, 0, viaRoot.stderr);
-    assert.deepEqual(JSON.parse(viaRoot.stdout).recapture, ['dashboard']);
+    assert.deepEqual(JSON.parse(viaRoot.stdout).recapture, ['home']);
   } finally {
     rmTmp(pkg);
     rmTmp(elsewhere);
