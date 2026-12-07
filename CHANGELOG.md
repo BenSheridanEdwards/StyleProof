@@ -17,9 +17,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - Visual-first reports label border colours as following text colour in Show the CSS when they match the text colour and the border stays undrawn at rest and in every captured interaction state on both sides.
 - Visual-first HTML reports embed the Where maps and before/after crops for structure and content changes.
-- Visual-first report crops frame the first visible changed member when a group is too tall to fit, and the Where map still marks every member.
-- When a group cannot fit in one crop, the visual-first report names and frames the first visible changed member, framing Before and After separately when needed. The Where map still marks every member.
-- Visual-first reports list undrawn border colours that track text colour under `color` in Show the CSS.
 - Visual-first reports group matching elements in crop captions, show changes for the crop's state, and count text-named buttons and links by their matching text.
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
 - `styleproof-map` can start the pre-map variant crawl on Windows when Node refuses a direct `.cmd` spawn (EINVAL); it falls back to the bundled bin (#1414).
