@@ -206,7 +206,9 @@ const markdownByteLength = (lines: string[]): number => Buffer.byteLength(`${lin
 // What appending these lines adds to report.md.
 const addedBytes = (lines: string[]): number => (lines.length === 0 ? 0 : markdownByteLength(lines));
 
-type Block = { full: string[]; summary?: string };
+/** `shownBy`: the blocks showing every section of a block with no detail of its own (gap 4). */
+type Block = { full: string[]; summary?: string; shownBy?: Block[] };
+const countSummaries = (blocks: Block[]): number => blocks.filter((b) => b.summary !== undefined).length;
 
 /**
  * The report.md accumulator with its byte budget: GitHub refuses to render markdown
@@ -242,9 +244,12 @@ export class ReportMarkdown {
     return block;
   }
 
-  /** A block with no detail of its own: nothing within the budget, its one-line summary past it. */
-  summaryOnly(summary: string): void {
-    this.blocks.push({ full: [], summary });
+  /**
+   * A block with no detail of its own, whose sections `shownBy` blocks show: nothing while they are
+   * all shown in full, its own one-line summary once any of them is cut to its summary.
+   */
+  summaryOnly(summary: string, shownBy: Block[]): void {
+    this.blocks.push({ full: [], summary, shownBy });
   }
 
   mapQueued(rewrite: (line: string) => string): void {
@@ -260,7 +265,7 @@ export class ReportMarkdown {
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
     if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
-    const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
+    const count = addedBytes(['', this.compactLine(moreSectionsLine(countSummaries(this.blocks)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
     if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes)) + count)) {
       tail = [...notices, ...evidenceOmittedLines(this.maxBytes)];
@@ -275,25 +280,29 @@ export class ReportMarkdown {
   private layOutCapped(closing: number): number {
     const fullNotice = cappedNoticeLines(this.maxBytes);
     const notice = this.fits(fullNotice, closing) ? fullNotice : omittedNoticeLines(this.maxBytes);
+    const inFull = new Set<Block>();
     let i = 0;
     // Full detail while it leaves room for the notice too; a heading that does not fit is skipped.
+    // A block shown only by others waits: it needs a line only if one of them is not shown in full.
     for (; i < this.blocks.length; i++) {
-      const { full, summary } = this.blocks[i];
-      if (!this.push(full, addedBytes(notice) + closing) && summary !== undefined) break;
+      const block = this.blocks[i];
+      if (block.shownBy) continue;
+      if (this.push(block.full, addedBytes(notice) + closing)) inFull.add(block);
+      else if (block.summary !== undefined) break;
     }
-    if (i === this.blocks.length) return 0;
+    const rest = this.blocks.filter((b, j) =>
+      b.shownBy ? !b.shownBy.length || !b.shownBy.every((by) => inFull.has(by)) : j >= i,
+    );
+    if (!rest.length) return 0;
     // No one-liner without the notice that explains it: a budget too small for both counts them all.
-    if (!this.push(notice, closing)) return this.summariesFrom(i);
+    if (!this.push(notice, closing)) return countSummaries(rest);
     // Then one-liners (and headings) until one does not fit; the rest are counted.
-    for (let j = i; j < this.blocks.length; j++) {
-      const { full, summary } = this.blocks[j];
-      if (!this.push(summary === undefined ? full : [this.compactLine(summary)], closing)) return this.summariesFrom(j);
+    for (let j = 0; j < rest.length; j++) {
+      const { full, summary } = rest[j];
+      if (!this.push(summary === undefined ? full : [this.compactLine(summary)], closing))
+        return countSummaries(rest.slice(j));
     }
     return 0;
-  }
-
-  private summariesFrom(i: number): number {
-    return this.blocks.slice(i).filter((b) => b.summary !== undefined).length;
   }
 
   /** Whether the lines fit with `reserve` bytes to spare. */
@@ -329,6 +338,21 @@ export function renderOneSidedSections(
   return { greenfieldNewSurfaces };
 }
 
+/** The representative surfaces showing a group's sections that are shown elsewhere (gap 4). */
+function shownInRepresentatives(json: Record<string, unknown>): string[] {
+  const regions = json.regions as Array<{ shownIn?: { representative: string } }>;
+  return [...new Set(regions.flatMap((r) => (r.shownIn ? [r.shownIn.representative] : [])))];
+}
+
+/** Link each fully merged group's block to the blocks showing it, which can come later in render order. */
+function linkShownBy(entries: Array<{ representatives: string[]; shownBy: Block[] }>, blockOf: Map<string, Block>) {
+  for (const entry of entries)
+    for (const rep of entry.representatives) {
+      const block = blockOf.get(rep);
+      if (block) entry.shownBy.push(block);
+    }
+}
+
 export function renderChangedSections(
   ctx: RenderCtx,
   out: SectionState,
@@ -349,21 +373,27 @@ export function renderChangedSections(
         )
       : [];
   let totalFindings = 0;
+  const blockOf = new Map<string, Block>();
+  const shownElsewhere: Array<{ representatives: string[]; shownBy: Block[] }> = [];
   for (const group of ordered) {
     const rendered = renderChangeGroup(ctx, group, out.seq);
     out.json.push(rendered.json);
     totalFindings += rendered.findingCount;
     const summary = compactChangeSummary(ctx, group, rendered.json);
-    // Every section of this group is shown in an earlier group's section (gap 4). That section names
-    // this page in full; past the display budget this page keeps its own one-line summary.
+    // Every section of this group is shown in another group's section (gap 4), which names this page
+    // in full; whenever that block is cut to its summary, this page keeps its own one-line summary.
     if (!rendered.md.some(Boolean)) {
-      out.md.summaryOnly(summary);
+      const entry = { representatives: shownInRepresentatives(rendered.json), shownBy: [] };
+      shownElsewhere.push(entry);
+      out.md.summaryOnly(summary, entry.shownBy);
       continue;
     }
     const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
     if (groups.chrome.includes(group)) banner = [];
-    out.md.detail(detail, summary);
+    const block = out.md.detail(detail, summary);
+    if (block) blockOf.set(group.rep.sd.surface, block);
   }
+  linkShownBy(shownElsewhere, blockOf);
   return { totalFindings };
 }
 

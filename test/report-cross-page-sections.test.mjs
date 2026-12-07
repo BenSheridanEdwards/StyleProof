@@ -533,3 +533,33 @@ test('the copy the crop limit would show is the one a merged section shows', () 
     rmTmp(fixture.root);
   }
 });
+
+test('past the Markdown budget a fully merged page keeps its line when a later page shows it', () => {
+  // Only pricing has screenshots, so home's one section is shown in pricing's later block.
+  const fixture = pagePair(
+    (page, head) => ({
+      ...(page === 'pricing' ? ownChange(page, head) : {}),
+      'body > button': {
+        tag: 'button',
+        cls: 'btn',
+        text: 'Save',
+        rect: [20, 20, 100, 30],
+        style: { color: head ? '#ff0000' : '#000000' },
+      },
+    }),
+    { screenshots: ['pricing'] },
+  );
+  try {
+    const full = read(fixture).md;
+    assert.match(section(full, 'Save button'), /<img src="crops\/pricing-1280-/, full);
+    const capped = fs.readFileSync(
+      report({ ...fixture, layout: 'visual-first', maxReportBytes: 1400 }).reportMdPath,
+      'utf8',
+    );
+    assert.doesNotMatch(capped, /^### /m, capped);
+    assert.match(capped, /^- `pricing@1280` · 2 change\(s\)/m, capped);
+    assert.match(capped, /^- `home@1280` · 1 change\(s\)/m, capped);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
