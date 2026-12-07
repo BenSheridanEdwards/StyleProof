@@ -99,7 +99,7 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         ? red === 30
           ? [320, 1500]
           : [1200, 500]
-        : [320, ['hover-fit', 'fixed'].includes(variant) ? 160 : 5200];
+        : [320, ['hover-fit', 'fixed'].includes(variant) ? 160 : variant === 'tall-base' && red === 30 ? 7500 : 5200];
     const png = PNG.sync.read(solidPng(width, height));
     for (const [index, [x, y, width, height]] of boxes.entries()) {
       if (
@@ -109,8 +109,8 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
       )
         continue;
       // Paint only what lands on the canvas, so a clipped card does not wrap onto the next row.
-      for (let row = y; row < Math.min(y + height, png.height); row++) {
-        for (let col = x; col < Math.min(x + width, png.width); col++) {
+      for (let row = Math.max(0, y); row < Math.min(y + height, png.height); row++) {
+        for (let col = Math.max(0, x); col < Math.min(x + width, png.width); col++) {
           png.data.set([variant === 'hover-fit' && !forced ? 0 : red, index, 0, 255], (row * png.width + col) * 4);
         }
       }
@@ -324,6 +324,34 @@ test('a member partly off the canvas keeps the group frame main shows', (t) => {
   // The crop holds the whole first card and the 40 on-canvas columns of the second.
   assert.deepEqual(report.counts, [4000, 4000]);
   assert.deepEqual(report.secondCounts, [1600, 1600]);
+});
+
+test('a tall group frames the on-canvas part of a first card that starts left of the canvas', (t) => {
+  const boxes = [
+    [-20, 80, 100, 40],
+    [24, 3100, 100, 30],
+  ];
+  const report = groupedReport(t, boxes, boxes);
+  assert.deepEqual(report.counts, [3200, 3200]);
+  assert.deepEqual(report.secondCounts, [0, 0]);
+});
+
+test('a first card on each side of unequal screenshots is framed at its own location', (t) => {
+  // The base screenshot is 7,500px tall and the head 5,200px: the first card moves from y=5,400 to y=80.
+  const report = groupedReport(
+    t,
+    [
+      [24, 5400, 100, 40],
+      [24, 3010, 100, 30],
+    ],
+    [
+      [24, 80, 100, 40],
+      [24, 3010, 100, 30],
+    ],
+    { variant: 'tall-base' },
+  );
+  assert.deepEqual(report.counts, [4000, 4000]);
+  assert.deepEqual(report.secondCounts, [0, 0]);
 });
 
 test('a tall group frames the on-canvas part of a first card that runs off the canvas', (t) => {

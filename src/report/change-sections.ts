@@ -507,15 +507,16 @@ function framedAsMain(ctx: RenderCtx, target: Box, box: Box, [before, after]: [P
   });
 }
 
-function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], [before, after]: [PNG, PNG]) {
-  const rects = locations.filter((rect) => rect !== undefined);
-  // Frame the part of the member both screenshots show; a member off either canvas cannot be shown.
-  const shown = rects
-    .map(rectToBox)
-    .filter(visible)
-    .map((box) => onCanvas(box, before, after));
-  const boxes = shown.filter(visible);
-  if (!boxes.length || boxes.length < shown.length) return;
+function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], pngs: [PNG, PNG]) {
+  const [before, after] = pngs;
+  // Each side's location, clipped to that side's own screenshot; a location off its screenshot cannot be shown.
+  const sides = locations.map((rect, side) => {
+    const box = rect && rectToBox(rect);
+    return visible(box) ? onCanvas(box, pngs[side], pngs[side]) : undefined;
+  });
+  if (sides.includes(null)) return;
+  const boxes = sides.filter(visible);
+  if (!boxes.length) return;
   const bounds = boxes.reduce((all, box) => unionVisibleBoxes(all, box)!);
   // Check that a crop can frame the member before reading its pixels.
   const box = pad(bounds, ctx.padBy);
