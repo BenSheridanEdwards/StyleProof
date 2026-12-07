@@ -413,14 +413,20 @@ function contentNoteLines(input: HeadlineInput, visualFirst = false, structureSa
 }
 
 import { sizeLimitName } from './crop-budget.js';
-type CropGap = { reason: 'budget' | 'size' | 'max-crops'; where: string };
+import { andList } from './change-line.js';
+/** One change missing crops, where; `also`: the other pages a section folded across pages is on. */
+type CropGap = { reason: 'budget' | 'size' | 'max-crops'; where: string; also?: string[] };
 const where = (key: string): string => (key === 'Global chrome' ? key : `\`${formatSurfaceList([key])}\``);
 
-/** "2 on `home @ 1280`, 1 on Global chrome", in first-seen order. */
+/** "2 on `home @ 1280`, 1 on `about @ 1280` and `faq @ 1280`, 1 on Global chrome", in first-seen order. */
 function countsByPlace(gaps: CropGap[]): string {
-  const counts = new Map<string, number>();
-  for (const gap of gaps) counts.set(gap.where, (counts.get(gap.where) ?? 0) + 1);
-  return [...counts].map(([key, n]) => `${n} on ${where(key)}`).join(', ');
+  const counts = new Map<string, { places: string[]; n: number }>();
+  for (const gap of gaps) {
+    const places = [gap.where, ...(gap.also ?? [])];
+    const key = places.join('\0');
+    counts.set(key, { places, n: (counts.get(key)?.n ?? 0) + 1 });
+  }
+  return [...counts.values()].map(({ places, n }) => `${n} on ${andList(places.map(where))}`).join(', ');
 }
 
 /**
