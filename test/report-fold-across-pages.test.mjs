@@ -830,3 +830,32 @@ test('a fold that set aside an "Also in view" entry is not made when the named s
     rmTmp(fixture.root);
   }
 });
+
+test('an "Also in view" entry the later copy lists more often is an extra entry', () => {
+  // Two marker sections share the title "Marker": home's Save crop shows one, pricing's shows both.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head, 270),
+    'body > button': saveButton(head),
+    'body > i:nth-child(3)': {
+      tag: 'i',
+      cls: 'marker',
+      rect: [200, 60, 20, 20],
+      style: { color: head ? '#ff0000' : '#000000' },
+    },
+    'body > i:nth-child(4)': {
+      tag: 'i',
+      cls: 'marker',
+      rect: [240, page === 'home' ? 250 : 90, 20, 20],
+      style: { padding: head ? '4px' : '2px' },
+    },
+  }));
+  try {
+    const { folded, unfolded } = both(fixture);
+    const [home, pricing] = sectionsTitled(unfolded.md, 'Save button');
+    assert.match(home, /^Also in view: `i\.marker` \(Marker\)$/m, home);
+    assert.match(pricing, /^Also in view: `i\.marker` \(Marker\), `i\.marker` \(Marker\)$/m, pricing);
+    assert.equal(sectionsTitled(folded.md, 'Save button').length, 2, folded.md);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});

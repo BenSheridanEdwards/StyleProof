@@ -137,16 +137,20 @@ function copiesIn(ctx: RenderCtx, pages: Array<{ block: ReportBlock; surface: st
 }
 
 /**
- * The "Also in view" entries only the later copy has, or null when the kept copy has an entry the
- * later one lacks (a missing entry keeps the copies apart).
+ * The "Also in view" entries only the later copy has, compared as multisets per pair (an entry the
+ * later copy lists once more is an extra entry), or null when the kept copy has an entry the later
+ * one lacks (a missing entry keeps the copies apart).
  */
 function extraEntries(kept: Copy, later: Copy): string[] | null {
   const extra: string[] = [];
   for (const at of new Set([...kept.alsoInView.keys(), ...later.alsoInView.keys()])) {
-    const mine = later.alsoInView.get(at) ?? [];
-    const theirs = kept.alsoInView.get(at) ?? [];
-    if (theirs.some((entry) => !mine.includes(entry))) return null;
-    for (const entry of mine) if (!theirs.includes(entry)) extra.push(entry);
+    const left = (later.alsoInView.get(at) ?? []).slice();
+    for (const entry of kept.alsoInView.get(at) ?? []) {
+      const i = left.indexOf(entry);
+      if (i < 0) return null;
+      left.splice(i, 1);
+    }
+    for (const entry of left) extra.push(entry);
   }
   return extra;
 }
@@ -156,7 +160,8 @@ const namedTitle = (entry: string): string | undefined => /\(([^()]+)\)$/.exec(e
 
 /**
  * Whether every extra entry names exactly one section on the later copy's own page and that
- * section stays shown (it is not folded away). Exported for direct tests of the rule.
+ * section stays shown (it is not folded away). An entry whose title more than one section has is
+ * not proven to name a shown section. Exported for direct tests of the rule.
  */
 export function extrasStayShown(extras: string[], pageTitles: Array<{ title: string; folded: boolean }>): boolean {
   return extras.every((entry) => {
