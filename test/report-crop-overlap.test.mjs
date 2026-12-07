@@ -65,9 +65,14 @@ test('a crop names the changed label only when the label is in view', async (t) 
           elements: {
             [caret]: { tag: 'span', cls: 'caret', rect: [150, 16, 12, 16], style: { color: after ? 'blue' : 'red' } },
             [checkbox]: { tag: 'input', cls: 'opt', rect: [110, 18, 16, 16] },
-            [label]: { tag: 'label', cls: 'choice', rect: [130, labelY, 60, 20], style: { color: 'black' } },
+            // A resting change: a crop names only changes visible in its own state (#1442).
+            [label]: {
+              tag: 'label',
+              cls: 'choice',
+              rect: [130, labelY, 60, 20],
+              style: { color: after ? 'green' : 'purple' },
+            },
           },
-          states: { [checkbox]: { checked: { [label]: { color: after ? 'green' : 'purple' } } } },
         });
       const dirs = memoryReportFixture(
         t,
