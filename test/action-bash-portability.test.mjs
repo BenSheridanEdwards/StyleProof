@@ -343,6 +343,16 @@ test('a Before/After table with text beside its images, or more rows, is kept wh
   for (const table of [captioned, longer, pipeless]) assert.ok(jobSummary(`${table}\n`).includes(table), table);
 });
 
+test('an image line between a table header and its delimiter keeps the table as main did', () => {
+  const report = `| Before | After |\n![x](crops/a.png)\n${cropTable.split('\n').slice(1).join('\n')}\n`;
+  assert.equal(jobSummary(report), report.replace('![x](crops/a.png)\n', ''));
+});
+
+test('a fence line ending in a non-breaking space does not close the fence', () => {
+  const report = `~~~md\n~~~\u00a0\n\n${cropTable}\n\n~~~\n`;
+  assert.equal(jobSummary(report), report);
+});
+
 test('a line of non-breaking spaces does not end a paragraph around a Where-shaped line', () => {
   const report = 'See `\n\u00a0\n<img src="crops/map.png"><br><sub>Where: Title</sub>\n\u00a0\n` for the shape.\n';
   assert.equal(jobSummary(report), report);
