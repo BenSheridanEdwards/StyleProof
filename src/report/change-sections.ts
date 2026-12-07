@@ -884,7 +884,8 @@ function resting(maps: [StyleMap, StyleMap], target: string, side: 0 | 1, prop: 
   if (value !== (side === 0 ? '(state does not change it)' : '(state no longer changes it)')) return value;
   const entry = maps[side].elements[target];
   if (pseudo) return entry?.pseudo?.[pseudo]?.[prop.prop] ?? value;
-  return restingStyle(maps[side], maps[1 - side], target, pseudo)[prop.prop] ?? value;
+  // An ordinary element's resting value is its own style, else its tag default.
+  return entry ? (entry.style[prop.prop] ?? maps[side].defaults[entry.tag]?.[prop.prop] ?? value) : value;
 }
 
 function stated(maps: [StyleMap, StyleMap], target: string, changes: StateFinding[]) {
