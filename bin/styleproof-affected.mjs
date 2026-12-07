@@ -24,18 +24,25 @@ const GIT_LIST_BYTES = 256 * 1024 * 1024;
 
 const gitList = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: GIT_LIST_BYTES });
 
-/** The paths `git diff --name-status -z` reports as deleted, and each rename's source by its destination. */
-function deletionsAndRenames(output) {
+/** The paths `git diff --name-status -z` reports as deleted. */
+function deletedPaths(output) {
   const fields = output.split('\0');
   const deleted = new Set();
-  const renamedFrom = new Map();
   for (let i = 0; i < fields.length - 1;) {
     const status = fields[i++];
     if (status === 'D') deleted.add(fields[i]);
-    if (status?.startsWith('R')) renamedFrom.set(fields[i + 1], fields[i]);
     if (status) i += /^[RC]/.test(status) ? 2 : 1;
   }
-  return { deleted, renamedFrom };
+  return deleted;
+}
+
+/** Whether `file` (from the repository top) differs between `base` and HEAD, or cannot be told. */
+function committedChange(base, file, top) {
+  const r = spawnSync('git', ['diff', '--quiet', '--no-renames', base, 'HEAD', '--', file], {
+    cwd: top,
+    env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' },
+  });
+  return r.status !== 0;
 }
 
 /** The mode and object of `file` in commit `base`, or undefined when it has no such entry. */
@@ -216,16 +223,13 @@ if (changedFiles.length === 0) {
   // config). Other new files, such as this command's own redirected output (`> verdict.json`),
   // cannot change a page unless changed code imports them.
   // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
-  let deleted;
-  let renamedFrom = new Map();
   if (!incomplete) {
     const allNew = untracked.stdout.split('\0').filter(Boolean);
     // Git lists an untracked nested repository as one folder entry, so its files cannot be judged.
     const nested = allNew.find((f) => f.endsWith('/'));
     if (nested)
       incomplete = `${logSafeName(nested)} is an untracked nested repository, so its files could not be listed`;
-    ({ deleted, renamedFrom } = deletionsAndRenames(diff.stdout));
-    const same = unchangedOnDisk(base, deleted, allNew, toplevel);
+    const same = unchangedOnDisk(base, deletedPaths(diff.stdout), allNew, toplevel);
     const newFiles = allNew.filter((f) => isRenderInput(f));
     const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
     changedFiles = [...new Set(listed)];
@@ -238,20 +242,20 @@ if (changedFiles.length === 0) {
       return path.resolve(p);
     }
   };
-  // The dependency graph is this command's own input, often regenerated in the working tree before
-  // it runs; it is not app code, so a change to it is not a change to judge. Compare it in git's
-  // own coordinates, before --root is applied, so a graph outside --root is recognised too.
   const top = toplevel ? realpath(toplevel) : realpath(root);
   const prefix = toplevel ? path.relative(top, realpath(root)).split(path.sep).join('/') : '';
   const onRoot = (f) => (prefix && f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f);
-  // Unless the graph places any name it is read through: then a page reads that file, and a change
-  // to any link or file on the way is judged.
-  const graphChain = [fromTop(top, root, graphPath, realpath), ...linkChain(top, root, graphPath, realpath)];
-  const graphIsAppInput = graphChain.some((f) => inGraph.has(canonicalPath(onRoot(f))));
-  const graphFiles = new Set(graphIsAppInput ? [] : graphChain);
-  // A file renamed onto the graph path was removed from where the app read it: keep its old path.
-  const renamedOntoGraph = [...graphFiles].map((f) => renamedFrom.get(f)).filter(Boolean);
-  changedFiles = [...new Set([...changedFiles.filter((f) => !graphFiles.has(f)), ...renamedOntoGraph])];
+  // The dependency graph is this command's own input, often regenerated in the working tree just
+  // before it runs. Skip that uncommitted regeneration only: a committed change is judged as on
+  // `main`, and so is a graph that is a symlink or that the graph itself lists as a page's input.
+  const graphFile = fromTop(top, root, graphPath, realpath);
+  if (
+    !isSymlink(path.resolve(root, graphPath)) &&
+    !inGraph.has(canonicalPath(onRoot(graphFile))) &&
+    !committedChange(base, graphFile, top)
+  ) {
+    changedFiles = changedFiles.filter((f) => f !== graphFile);
+  }
   // A changed surfaces map may point a key at a different page, whatever imports the map. Git may
   // list the map by any name it is read through, so check each symlink on the way too.
   const surfacesFiles = opts.surfaces

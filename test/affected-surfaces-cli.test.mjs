@@ -738,7 +738,7 @@ test('styleproof-affected: a repointed folder symlink forces all', { skip: proce
 });
 
 test(
-  'styleproof-affected: a repointed graph symlink is skipped like the graph',
+  'styleproof-affected: a repointed graph symlink is judged, not skipped',
   { skip: process.platform === 'win32' },
   () => {
     withBaseRepo('styleproof-affected-graph-link-', ({ repo, git }) => {
@@ -756,8 +756,12 @@ test(
         [AFFECTED, '--graph', 'graph.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
         { cwd: repo, encoding: 'utf8' },
       );
-      assert.equal(res.status, 0, res.stderr);
-      assert.deepEqual(JSON.parse(res.stdout).changed, []);
+      // A symlinked graph is never skipped: the link may be what a page reads.
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(
+        JSON.parse(res.stdout).reason,
+        'graph.json is a symlink that changed, so it may redirect what a page reads',
+      );
     });
   },
 );
@@ -808,7 +812,7 @@ test('styleproof-affected: an untracked nested repository forces all', () => {
   });
 });
 
-test('styleproof-affected: a file renamed onto the --graph path still counts as removed', () => {
+test('styleproof-affected: a file renamed onto the --graph path is judged as on main (all)', () => {
   withBaseRepo('styleproof-affected-rename-graph-', ({ repo, git }) => {
     // Home fetches src/data.json, whose bytes happen to be a valid graph; a commit renames it to dc.json.
     const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
@@ -826,10 +830,10 @@ test('styleproof-affected: a file renamed onto the --graph path still counts as 
       [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
       { cwd: repo, encoding: 'utf8' },
     );
-    assert.equal(res.status, 0, res.stderr);
-    const verdict = JSON.parse(res.stdout);
-    assert.deepEqual(verdict.changed, ['src/data.json']);
-    assert.deepEqual(verdict.recapture, ['home']);
+    // A committed change to the graph path is not skipped, so the removal of the app input never
+    // goes unseen: dc.json is not in the graph, and the verdict is all.
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).reuse, []);
   });
 });
 
@@ -915,6 +919,35 @@ test(
   },
 );
 
+test(
+  'styleproof-affected: a committed graph edit a page reads through another link is not skipped',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-graph-reverse-link-', ({ repo, git }) => {
+      // Dashboard imports viewer-data.json, a link to dc.json; --graph names dc.json itself.
+      const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+      graph.modules
+        .find((m) => m.source === 'src/pages/Dashboard.tsx')
+        .dependencies.push({ resolved: 'viewer-data.json', dynamic: false });
+      graph.modules.push({ source: 'viewer-data.json', dependencies: [] });
+      fs.writeFileSync(path.join(repo, 'dc.json'), JSON.stringify(graph));
+      fs.symlinkSync('dc.json', path.join(repo, 'viewer-data.json'));
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      fs.writeFileSync(path.join(repo, 'dc.json'), JSON.stringify(graph, null, 2));
+      git('commit', '-q', '-am', 'reformat graph');
+      const res = spawnSync(
+        process.execPath,
+        [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        { cwd: repo, encoding: 'utf8' },
+      );
+      const verdict = JSON.parse(res.stdout);
+      assert.ok(verdict.changed.includes('dc.json'), JSON.stringify(verdict));
+      assert.ok(!verdict.reuse.includes('dashboard'), JSON.stringify(verdict));
+    });
+  },
+);
+
 test('styleproof-affected: an edit inside a submodule is seen whatever its ignore setting', () => {
   withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
     const sub = mkTmp('styleproof-affected-submodule-src-');
@@ -971,19 +1004,23 @@ test(
 );
 
 test('styleproof-affected: the reason names the unlisted file, not a listed dependency target', () => {
-  withBaseRepo('styleproof-affected-target-', ({ repo, git, verdict }) => {
-    // Home imports palette.json, which the graph lists only as a dependency target.
-    const graphFile = path.join(repo, 'graph.depcruise.json');
-    const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+  withBaseRepo('styleproof-affected-target-', ({ repo, git }) => {
+    // Home imports palette.json, which the regenerated (untracked) graph lists only as a target.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
     graph.modules
       .find((m) => m.source === 'src/pages/Home.tsx')
       .dependencies.push({ resolved: 'src/palette.json', dynamic: false });
-    fs.writeFileSync(graphFile, JSON.stringify(graph));
+    fs.writeFileSync(path.join(repo, 'dc.json'), JSON.stringify(graph));
     fs.writeFileSync(path.join(repo, 'src/palette.json'), '{"brand":"red"}\n');
-    git('add', '-A');
+    git('add', 'src/palette.json');
     git('commit', '-q', '--amend', '-m', 'head');
     fs.writeFileSync(path.join(repo, 'src/scratch.ts'), 'export const x = 1;\n');
-    const res = verdict();
+    const run = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    const res = { status: run.status, stderr: run.stderr, ...JSON.parse(run.stdout || '{}') };
     assert.equal(res.status, 3, res.stderr);
     assert.deepEqual(res.changed, ['src/palette.json', 'src/scratch.ts']);
     assert.match(res.reason, /^src\/scratch\.ts is not in the dependency graph$/);
