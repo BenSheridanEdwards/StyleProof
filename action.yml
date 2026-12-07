@@ -676,14 +676,14 @@ runs:
       shell: bash
       run: |
         if [ -f styleproof-report/report.md ]; then
-          summary="$(mktemp)"
-          if node "$GITHUB_ACTION_PATH/scripts/action-job-summary.mjs" styleproof-report/report.md > "$summary"; then
+          if summary="$(mktemp)" &&
+            node "$GITHUB_ACTION_PATH/scripts/action-job-summary.mjs" styleproof-report/report.md > "$summary"; then
             cat "$summary" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::warning::StyleProof could not rewrite report.md for the job summary; showing it with image-only lines dropped."
             grep -v '^!\[' styleproof-report/report.md >> "$GITHUB_STEP_SUMMARY" || true
           fi
-          rm -f "$summary"
+          rm -f "${summary:-}"
         fi
 
     # One machine-readable verdict for every defined diff. Consumers should not

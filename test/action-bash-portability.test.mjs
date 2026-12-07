@@ -382,7 +382,8 @@ test('the summary step falls back to dropping image lines when the rewrite fails
       "process.stdout.write('PARTIAL');\nthrow new Error('boom');\n",
     );
     const script = runBlockContaining('if [ -f styleproof-report/report.md ]; then');
-    const result = spawnSync('bash', ['-u', '-c', script], {
+    // The runner's own flags: `bash --noprofile --norc -eo pipefail`.
+    const result = spawnSync('bash', ['-u', '-e', '-o', 'pipefail', '-c', script], {
       encoding: 'utf8',
       env: { ...process.env, GITHUB_ACTION_PATH: actionPath, GITHUB_STEP_SUMMARY: summaryFile },
       cwd: dir,
@@ -390,6 +391,37 @@ test('the summary step falls back to dropping image lines when the rewrite fails
     assert.equal(result.status, 0, `a cosmetic step must not fail the run: ${result.stderr}`);
     assert.equal(fs.readFileSync(summaryFile, 'utf8'), '## StyleProof report\n\nverdict row\n');
     assert.match(result.stdout, /::warning::/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the summary step falls back when no temporary file can be made', { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
+  try {
+    const summaryFile = path.join(dir, 'github-step-summary');
+    fs.mkdirSync(path.join(dir, 'styleproof-report'));
+    fs.writeFileSync(
+      path.join(dir, 'styleproof-report/report.md'),
+      '## StyleProof report\n\n![crop](crops/a.png)\nverdict row\n',
+    );
+    // A mktemp that always fails, first on PATH.
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'mktemp'), '#!/bin/sh\necho "mktemp: no space" >&2\nexit 1\n', { mode: 0o755 });
+    const script = runBlockContaining('if [ -f styleproof-report/report.md ]; then');
+    const result = spawnSync('bash', ['-u', '-e', '-o', 'pipefail', '-c', script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_ACTION_PATH: path.join(here, '..'),
+        GITHUB_STEP_SUMMARY: summaryFile,
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      },
+      cwd: dir,
+    });
+    assert.equal(result.status, 0, `a cosmetic step must not fail the run: ${result.stderr}`);
+    assert.equal(fs.readFileSync(summaryFile, 'utf8'), '## StyleProof report\n\nverdict row\n');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
