@@ -101,33 +101,66 @@ const graph = cruise.modules.flatMap((m) =>
 const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
+let readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
+let endpointMismatch;
 if (changedFiles.length === 0) {
-  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', `${baseRef}...HEAD`], {
+  const head = gitOutput(['rev-parse', 'HEAD'], root);
+  const prefix = gitOutput(['rev-parse', '--show-prefix'], root);
+  if (!head || prefix === undefined) usageError('could not resolve HEAD and the package path');
+  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', `${baseRef}...${head}`, '--'], {
     cwd: root,
     encoding: 'utf8',
   });
   if (diff.status !== 0) usageError(`git diff --name-status ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
-  changedFiles = changedPathsFromNameStatus(diff.stdout);
-  // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
-  // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
-  const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
-  if (toplevel) {
-    const realpath = (p) => {
-      try {
-        return fs.realpathSync(p);
-      } catch {
-        return path.resolve(p);
-      }
-    };
-    const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
-    if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
+
+  const committedPaths = changedPathsFromNameStatus(diff.stdout);
+  // The graph is package-relative, while git reports paths from the repo root.
+  changedFiles = committedPaths.map((file) => (file.startsWith(prefix) ? file.slice(prefix.length) : file));
+  const outside = committedPaths.find((file) => !file.startsWith(prefix));
+  if (outside) endpointMismatch = `changed file is outside --root: ${JSON.stringify(outside)}`;
+
+  // Generated inputs can be refreshed independently, as in CI. A committed
+  // change to those paths still participates in the ordinary change list.
+  const graphFile = path.resolve(root, graphPath);
+  const surfacesFile = opts.surfaces && path.resolve(root, opts.surfaces);
+  const status = gitOutput(['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'], root);
+  if (status === undefined) {
+    endpointMismatch = 'could not verify the working tree against HEAD';
+  } else {
+    const dirty = status
+      .split('\0')
+      .filter(Boolean)
+      .find((entry) => {
+        const file = entry.slice(3);
+        if (committedPaths.includes(file) || !file.startsWith(prefix)) return true;
+        const absolute = path.resolve(root, file.slice(prefix.length));
+        return absolute !== graphFile && !(entry.startsWith('?? ') && absolute === surfacesFile);
+      });
+    if (dirty) endpointMismatch = `working tree differs from HEAD: ${JSON.stringify(dirty.slice(3))}`;
   }
+
+  readFile = (p) => {
+    const relative = path.relative(root, path.resolve(root, p)).split(path.sep).join('/');
+    const file = path.posix.normalize(prefix + relative);
+    const blob = spawnSync('git', ['show', `${head}:${file}`], { cwd: root, encoding: 'utf8' });
+    const committed = blob.status === 0 ? blob.stdout : undefined;
+    let working;
+    try {
+      working = fs.readFileSync(path.resolve(root, p), 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') endpointMismatch ??= `could not verify source: ${JSON.stringify(p)}`;
+    }
+    // Also catch differences Git status can omit, such as a symlink target or
+    // a graph source ignored by Git. A deleted path is missing on both sides.
+    if (committed !== working) endpointMismatch ??= `working tree differs from HEAD: ${JSON.stringify(p)}`;
+    return committed;
+  };
 }
 
-const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
-const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-const culprit = result === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
-const reason = culprit && describeUnboundedStyleChange(culprit);
+const planned = endpointMismatch ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+const culprit = planned === 'all' && !endpointMismatch ? unboundedStyleChange(changedFiles, readFile) : undefined;
+const result = endpointMismatch ? 'all' : planned;
+const reason = endpointMismatch ?? (culprit && describeUnboundedStyleChange(culprit));
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {
   console.error(explanation);
@@ -142,6 +175,7 @@ if (opts.json) {
   };
   console.log(JSON.stringify(verdict, null, 2));
 } else {
+  if (endpointMismatch) console.error(endpointMismatch);
   console.log(explanation);
 }
 // After the git and import-graph work, exit by draining rather than process.exit(), which can deadlock.

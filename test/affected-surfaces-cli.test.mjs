@@ -282,6 +282,51 @@ test('styleproof-affected: --base re-captures all surfaces for a local-only CSS 
   }
 });
 
+for (const committed of [true, false]) {
+  const scenario = committed
+    ? 'a committed global rule reverted in the working tree'
+    : 'a working-tree-only global edit';
+  test(`styleproof-affected: --base fails closed for ${scenario}`, () => {
+    const repo = mkTmp('styleproof-affected-git-');
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+    try {
+      fs.cpSync(FIXTURE, repo, { recursive: true });
+      fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'a@b.c');
+      git('config', 'user.name', 'test');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'base');
+
+      const file = 'src/components/Chart.tsx';
+      fs.appendFileSync(
+        path.join(repo, file),
+        "\nimport { createGlobalStyle } from 'styled-components';\nexport const Reset = createGlobalStyle`body{margin:0}`;\n",
+      );
+      if (committed) {
+        git('add', file);
+        git('commit', '-q', '-m', 'add global style');
+        git('restore', '--source=HEAD~1', '--worktree', '--', file);
+      }
+
+      const base = committed ? 'HEAD~1' : 'HEAD';
+      const res = run(
+        ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', base, '--json'],
+        repo,
+      );
+      const verdict = JSON.parse(res.stdout);
+      assert.equal(verdict.verdict, 'all');
+      assert.equal(res.status, 3, res.stderr);
+      assert.deepEqual(verdict.changed, committed ? [file] : []);
+      assert.deepEqual(verdict.reuse, []);
+      assert.deepEqual(verdict.recapture, ['dashboard', 'home', 'pricing']);
+      assert.match(res.stderr, /working tree differs from HEAD.*Chart\.tsx/);
+    } finally {
+      rmTmp(repo);
+    }
+  });
+}
+
 test('styleproof-affected: --base sees a shared CSS Module outside --root even with diff.relative', () => {
   const repo = mkTmp('styleproof-affected-git-');
   const app = path.join(repo, 'app');

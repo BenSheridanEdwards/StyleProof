@@ -113,6 +113,8 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- Fixed issue #1446 locally on `fix/affected-base-reads-committed`.
+
 - 2026-12-06: merged [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437):
   visual-first HTML captions read "Before while hovered" instead of "Beforewhile hovered" (gap 6, caption
   part; main 5c5e70db4).
