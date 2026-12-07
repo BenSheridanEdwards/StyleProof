@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { logSafeName } from './affected-surfaces.js';
 import { openedStyleProofConfigPath } from './config/load.js';
-import type { AffectedConfig } from './config/schema.js';
+import { parseConfigRecord, type AffectedConfig } from './config/schema.js';
 import type { ModuleEdge } from './affected-surfaces.js';
 
 // Room for the changed-file and status lists of a large repository (the default is 1 MiB).
@@ -109,16 +109,71 @@ export function topRelative(top: string, abs: string): string {
   return posix(path.relative(top, path.join(dir, path.basename(abs))));
 }
 
-/** Whether `name` names a StyleProof config file in any folder. */
-export const isStyleProofConfig = (name: string) => /(^|\/)styleproof\.config\.[^/]+$/.test(name);
+/** Whether `name` names a StyleProof config file, or the selective-remap settings file, in any folder. */
+export const isStyleProofConfig = (name: string) => /(^|\/)styleproof\.(config\.[^/]+|affected\.json)$/.test(name);
+
+/** The plain-data file for selective remap's inputs, in the config file's folder. Its name is fixed, so no code chooses it. */
+export const AFFECTED_FILE = 'styleproof.affected.json';
+
+/** The `affected` keys that decide what a verdict reads. `selectiveRemap` only turns the feature on. */
+export const REMAP_INPUTS = ['surfaces', 'graph', 'base'] as const;
+export type RemapInput = (typeof REMAP_INPUTS)[number];
+
+/** The `affected` settings in effect, and where they came from. */
+export type AffectedInputs = {
+  /** `styleproof.affected.json` over the config file's `affected` block, key by key. */
+  affected: AffectedConfig;
+  /** `styleproof.affected.json`, when it exists. */
+  file?: { file: string; keys: string[] };
+  /** The config file, when it runs code, and the inputs it supplies that nothing plainer overrides. */
+  fromCode?: { name: string; keys: RemapInput[] };
+  configDir: string;
+  configFile: string | undefined;
+};
+
+const runsCode = (configFile: string | undefined) => !!configFile && !configFile.endsWith('.json');
+
+/**
+ * Selective remap's settings: `styleproof.affected.json` in the config folder over the config file's
+ * `affected` block. A config that runs code may supply `selectiveRemap` only; any other input it
+ * supplies is recorded in `fromCode`, and the trust checks turn the verdict into `all`.
+ */
+export function loadAffectedInputs(
+  configAffected: AffectedConfig | undefined,
+  configDir: string,
+  configFile: string | undefined,
+): AffectedInputs | { error: string } {
+  const file = path.join(configDir, AFFECTED_FILE);
+  let fromFile: AffectedConfig | undefined;
+  if (fs.existsSync(file) || isSymlink(file)) {
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fromFile = parseConfigRecord({ affected: parsed }, AFFECTED_FILE).affected ?? {};
+    } catch (error) {
+      return { error: `${AFFECTED_FILE} is unusable: ${(error as Error).message}` };
+    }
+  }
+  const affected: AffectedConfig = { ...configAffected };
+  for (const [key, value] of Object.entries(fromFile ?? {})) {
+    if (value !== undefined) Object.assign(affected, { [key]: value });
+  }
+  const codeKeys = runsCode(configFile)
+    ? REMAP_INPUTS.filter((k) => configAffected?.[k] !== undefined && fromFile?.[k] === undefined)
+    : [];
+  return {
+    affected,
+    ...(fromFile ? { file: { file, keys: Object.keys(fromFile) } } : {}),
+    ...(codeKeys.length ? { fromCode: { name: configFile!, keys: codeKeys } } : {}),
+    configDir,
+    configFile,
+  };
+}
 
 /** Where the surfaces map comes from, for the trust checks. */
 export type SurfacesSource =
-  /** A JSON file: `--surfaces`, `affected.surfaces` as a path, or `styleproof.config.json` holding an inline map. */
+  /** A JSON file: `--surfaces`, `affected.surfaces` as a path, or the plain-data file holding an inline map. */
   | { kind: 'file'; file: string; name: string }
-  /** An inline map in a config that runs code. */
-  | { kind: 'code'; name: string }
-  /** Only inline `--surface` entries. */
+  /** Inline entries the trust checks cannot place in a file: `--surface` flags, or a config that runs code. */
   | { kind: 'inline' };
 
 export type SurfacesLoad = { surfaces: Record<string, string>; source: SurfacesSource } | { error: string };
@@ -140,15 +195,12 @@ function readSurfacesFile(file: string, declared: string): { map: Record<string,
 }
 
 /**
- * The `affected.surfaces` map and its source. A string is the path of a JSON map, resolved from the
- * config file's folder; an object is an inline map, trusted only in `styleproof.config.json`.
+ * The `affected.surfaces` map in effect and its source. A string is the path of a JSON map, resolved
+ * from the config file's folder; an object is an inline map in the file that supplied it.
  */
-export function loadAffectedSurfaces(
-  affected: AffectedConfig | undefined,
-  configDir: string,
-  configFile: string | undefined,
-): SurfacesLoad {
-  const declared = affected?.surfaces;
+export function loadAffectedSurfaces(inputs: AffectedInputs): SurfacesLoad {
+  const { configDir, configFile } = inputs;
+  const declared = inputs.affected.surfaces;
   if (typeof declared === 'string') {
     const file = openedPath(declared, configDir);
     const read = readSurfacesFile(file, declared);
@@ -157,11 +209,12 @@ export function loadAffectedSurfaces(
     return { surfaces: read.map, source: { kind: 'file', file, name } };
   }
   const surfaces = { ...(declared ?? {}) };
-  if (!declared || !configFile) return { surfaces, source: { kind: 'inline' } };
-  const source: SurfacesSource = configFile.endsWith('.json')
-    ? { kind: 'file', file: path.join(configDir, configFile), name: configFile }
-    : { kind: 'code', name: configFile };
-  return { surfaces, source };
+  if (!declared) return { surfaces, source: { kind: 'inline' } };
+  if (inputs.file?.keys.includes('surfaces')) {
+    return { surfaces, source: { kind: 'file', file: inputs.file.file, name: AFFECTED_FILE } };
+  }
+  if (!configFile || runsCode(configFile)) return { surfaces, source: { kind: 'inline' } };
+  return { surfaces, source: { kind: 'file', file: path.join(configDir, configFile), name: configFile } };
 }
 
 export type RemapTrustInput = {
@@ -174,12 +227,17 @@ export type RemapTrustInput = {
   /** Every path the graph names, modules and dependency targets, as the graph spells them. */
   graphNames: string[];
   surfaces: SurfacesSource;
+  /** Inputs in effect from a config that runs code (after flags and the plain-data file). */
+  fromCode?: { name: string; keys: readonly string[] };
+  /** The plain-data file, when an input in effect comes from it. */
+  settingsFile?: string;
 };
 
 /**
  * Why a scoped verdict cannot be trusted, or undefined. Checks, in order: every change is inside the
- * capture root; nothing is read through a symlink; the surfaces map is a tracked file inside the root,
- * not a symlink, unchanged since the base, and not built by code; no StyleProof config changed.
+ * capture root; nothing is read through a symlink; no input comes from a config that runs code; the
+ * surfaces map and the plain-data settings file are tracked files inside the root, not symlinks, and
+ * unchanged since the base; no StyleProof config changed.
  */
 export function remapDistrust(input: RemapTrustInput): string | undefined {
   const { root, top, prefix, records } = input;
@@ -193,23 +251,48 @@ export function remapDistrust(input: RemapTrustInput): string | undefined {
   const aliased = input.graphNames.find((name) => readThroughLink(root, top, name));
   if (aliased) return `${logSafeName(aliased)} is read through a symlink, so a change may reach it under another name`;
 
-  const source = input.surfaces;
-  if (source.kind === 'code') {
-    return `the surfaces map is written inline in ${logSafeName(source.name)}, which runs code; put the surfaces map in a JSON file and point affected.surfaces at it`;
+  if (input.fromCode?.keys.length) {
+    const name = logSafeName(input.fromCode.name);
+    const keys = input.fromCode.keys.map((k) => `affected.${k}`).join(' and ');
+    return `${name} runs code, so selective remap cannot trust its ${keys}; move the affected block from ${name} to ${AFFECTED_FILE}`;
   }
-  if (source.kind === 'file') {
-    const name = logSafeName(source.name);
-    const mapTop = topRelative(top, source.file);
-    if (isSymlink(source.file)) return `${name} is a symlink, so the surfaces map may be another file`;
-    if (isOutside(rootRelative(prefix, mapTop))) return `${name} is outside the capture root`;
-    if (runGit(['ls-files', '--error-unmatch', '--', mapTop], top).status !== 0) {
-      return `${name} is not tracked, so its base version cannot be compared`;
-    }
-    if (touched.includes(mapTop)) return `${name} changed, so a capture key may name a different page`;
-  }
+  const plainFile = plainFileDistrust(input, touched);
+  if (plainFile) return plainFile;
 
   const config = touched.find(isStyleProofConfig);
   if (config) return `${logSafeName(config)} changed, so the settings this run uses may differ`;
+  return undefined;
+}
+
+/** Why the surfaces map or the plain-data settings file cannot be trusted, or undefined. */
+function plainFileDistrust(input: RemapTrustInput, touched: string[]): string | undefined {
+  const { top, prefix } = input;
+  const plain: Array<{ file: string; name: string; what: string; changed: string }> = [];
+  if (input.surfaces.kind === 'file') {
+    plain.push({
+      ...input.surfaces,
+      what: 'the surfaces map',
+      changed: 'a capture key may name a different page',
+    });
+  }
+  if (input.settingsFile && !plain.some((p) => p.file === input.settingsFile)) {
+    plain.push({
+      file: input.settingsFile,
+      name: AFFECTED_FILE,
+      what: 'the selective-remap settings',
+      changed: 'the settings this run uses may differ',
+    });
+  }
+  for (const { file, name: raw, what, changed } of plain) {
+    const name = logSafeName(raw);
+    const fileTop = topRelative(top, file);
+    if (isSymlink(file)) return `${name} is a symlink, so ${what} may be another file`;
+    if (isOutside(rootRelative(prefix, fileTop))) return `${name} is outside the capture root`;
+    if (runGit(['ls-files', '--error-unmatch', '--', fileTop], top).status !== 0) {
+      return `${name} is not tracked, so its base version cannot be compared`;
+    }
+    if (touched.includes(fileTop)) return `${name} changed, so ${changed}`;
+  }
   return undefined;
 }
 

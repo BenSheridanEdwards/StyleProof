@@ -54,7 +54,7 @@ import {
   surfaceKeysInMapDir,
   tryComputeAffectedVerdict,
 } from '../dist/selective-remap.js';
-import { loadAffectedSurfaces } from '../dist/remap-trust.js';
+import { loadAffectedInputs, loadAffectedSurfaces } from '../dist/remap-trust.js';
 import { harnessMissingAtRef } from './spec-path-env.mjs';
 import { binDir, childEnv, defineCli, emitOutputs, errorMessage, exitWhenDrained, fail } from './cli.mjs';
 import { ExitError, captureMap, checkoutSpec, dirtyAllowArgs, restoreMap } from './ci-shared.mjs';
@@ -562,21 +562,23 @@ async function tryRestoreNearestAncestorBaseline(baseProbeCwd) {
 const uploadFlag = noUpload ? '--no-upload' : '--upload';
 
 /** The declared surface keys, from the inline map or the JSON file `affected.surfaces` names. */
-function declaredSurfaceKeys(loaded) {
-  const declared = loadAffectedSurfaces(loaded.config.affected, loaded.configDir, loaded.configFile);
+function declaredSurfaceKeys(inputs) {
+  const declared = 'error' in inputs ? inputs : loadAffectedSurfaces(inputs);
   return 'error' in declared ? [] : Object.keys(declared.surfaces);
 }
 
 /** Opt-in selective head remap plan. Fail-closed to full remap; never soft-green. */
 function planHeadSelectiveRemap(baseMapsDir, consumerRoot, loaded) {
-  const optIn = resolveSelectiveRemapOptIn(env, loaded.config.affected);
+  // styleproof.affected.json beside the config overrides its affected block, selectiveRemap included.
+  const inputs = loadAffectedInputs(loaded.config.affected, loaded.configDir, loaded.configFile);
+  const optIn = resolveSelectiveRemapOptIn(env, 'error' in inputs ? loaded.config.affected : inputs.affected);
   const baseKeys = surfaceKeysInMapDir(baseMapsDir);
   const basePresent = baseKeys.size > 0;
   if (!optIn) {
     return decideSelectiveRemap({
       optIn: false,
       basePresent,
-      allSurfaces: declaredSurfaceKeys(loaded),
+      allSurfaces: declaredSurfaceKeys(inputs),
       verdict: null,
     });
   }

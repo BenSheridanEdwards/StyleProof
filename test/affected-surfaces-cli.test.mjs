@@ -702,34 +702,54 @@ test(
   },
 );
 
-test('styleproof-affected: a surfaces map inline in a config that runs code re-captures all and names the fix', () => {
-  withBaseRepo('styleproof-affected-config-code-', ({ repo, git, verdict }) => {
+for (const [what, declared] of [
+  ['an inline surfaces map', SURFACES],
+  ['a surfaces path', 'surfaces.json'],
+])
+  test(`styleproof-affected: ${what} from a config that runs code re-captures all and names the fix`, () => {
+    withBaseRepo('styleproof-affected-config-code-', ({ repo, git, verdict }) => {
+      fs.writeFileSync(
+        path.join(repo, 'styleproof.config.mjs'),
+        `export default { affected: { surfaces: ${JSON.stringify(declared)} } };\n`,
+      );
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      const res = verdict([]);
+      assert.equal(res.status, 3, res.stderr);
+      assert.equal(
+        res.reason,
+        'styleproof.config.mjs runs code, so selective remap cannot trust its affected.surfaces; move the affected block from styleproof.config.mjs to styleproof.affected.json',
+      );
+    });
+  });
+
+test('styleproof-affected: styleproof.affected.json beside a config that runs code runs bare and stays scoped', () => {
+  withBaseRepo('styleproof-affected-settings-file-', ({ repo, git }) => {
     fs.writeFileSync(
-      path.join(repo, 'styleproof.config.mjs'),
-      `export default { affected: { surfaces: ${JSON.stringify(SURFACES)} } };\n`,
+      path.join(repo, 'styleproof.affected.json'),
+      JSON.stringify({ surfaces: 'surfaces.json', graph: 'graph.depcruise.json', base: 'main~1' }),
     );
+    fs.writeFileSync(path.join(repo, 'styleproof.config.mjs'), 'export default { blocking: true };\n');
     git('add', '-A');
     git('commit', '-q', '--amend', '-m', 'head');
     git('commit', '-q', '--allow-empty', '-m', 'head 2');
-    const res = verdict([]);
-    assert.equal(res.status, 3, res.stderr);
-    assert.equal(
-      res.reason,
-      'the surfaces map is written inline in styleproof.config.mjs, which runs code; put the surfaces map in a JSON file and point affected.surfaces at it',
-    );
+    const res = spawnSync(process.execPath, [AFFECTED, '--json'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(JSON.parse(res.stdout).verdict, 'scoped');
   });
 });
 
-test('styleproof-affected: affected.surfaces naming a tracked JSON file stays scoped, also from a config that runs code', () => {
-  withBaseRepo('styleproof-affected-surfaces-path-', ({ repo, git, verdict }) => {
+test('styleproof-affected: flags override what a config that runs code supplies', () => {
+  withBaseRepo('styleproof-affected-flags-over-code-', ({ repo, git, verdict }) => {
     fs.writeFileSync(
       path.join(repo, 'styleproof.config.mjs'),
-      "export default { affected: { surfaces: 'surfaces.json' } };\n",
+      "export default { affected: { surfaces: 'other.json', graph: 'other.json', base: 'main' } };\n",
     );
     git('add', '-A');
     git('commit', '-q', '--amend', '-m', 'head');
     git('commit', '-q', '--allow-empty', '-m', 'head 2');
-    const res = verdict([]);
+    const res = verdict();
     assert.equal(res.status, 0, res.stderr);
     assert.equal(res.verdict, 'scoped');
   });

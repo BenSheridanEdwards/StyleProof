@@ -21,6 +21,7 @@ import {
 import {
   type CruiseModules,
   graphOf,
+  loadAffectedInputs,
   loadAffectedSurfaces,
   nameStatusOf,
   openedPath,
@@ -334,13 +335,15 @@ export function tryComputeAffectedVerdict(options: {
   affected: AffectedConfig | undefined;
   configDir: string;
   /**
-   * The config file's name in `configDir`, or undefined when no config file exists. An inline
-   * surfaces map is trusted only from `styleproof.config.json` or, with no config file, from the caller.
+   * The config file's name in `configDir`, or undefined when no config file exists. Selective remap
+   * takes no input from a config that runs code; `styleproof.affected.json` beside it overrides it.
    */
   configFile: string | undefined;
 }): AffectedVerdictAttempt {
-  const affected = options.affected ?? {};
-  const loaded = loadAffectedSurfaces(affected, options.configDir, options.configFile);
+  const inputs = loadAffectedInputs(options.affected, options.configDir, options.configFile);
+  if ('error' in inputs) return { surfaces: {}, verdict: null, reason: inputs.error };
+  const { affected } = inputs;
+  const loaded = loadAffectedSurfaces(inputs);
   if ('error' in loaded) return { surfaces: {}, verdict: null, reason: loaded.error };
   const { surfaces, source } = loaded;
   if (Object.keys(surfaces).length === 0) {
@@ -386,7 +389,17 @@ export function tryComputeAffectedVerdict(options: {
   const changedFiles = changedPathsFromNameStatus(nameStatusOf(records)).map((f) => rootRelative(prefix, f));
   // A scoped verdict needs every input inside the root, read under its own name, and declared in
   // plain data; otherwise every surface is re-captured and the reason says why.
-  const distrust = remapDistrust({ root, top, prefix, records, graphNames, surfaces: source });
+  const settingsFile = inputs.file?.keys.some((k) => k === 'surfaces' || k === 'graph') ? inputs.file.file : undefined;
+  const distrust = remapDistrust({
+    root,
+    top,
+    prefix,
+    records,
+    graphNames,
+    surfaces: source,
+    fromCode: inputs.fromCode && { ...inputs.fromCode, keys: inputs.fromCode.keys.filter((k) => k !== 'base') },
+    settingsFile,
+  });
   if (distrust) return { surfaces, verdict: 'all', reason: distrust };
   const readFile = (p: string) => fs.readFileSync(path.resolve(root, p), 'utf8');
   try {

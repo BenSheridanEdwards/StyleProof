@@ -17,6 +17,7 @@ import {
 import {
   graphOf,
   isStyleProofConfig,
+  loadAffectedInputs,
   loadAffectedSurfaces,
   nameStatusOf,
   openedPath,
@@ -100,25 +101,28 @@ const root = osRealpath(opts.root) ?? path.resolve(opts.root);
 const fromRoot = (file) => openedPath(file, root);
 const usageError = (message) => fail(NAME, message);
 
-// The config's "affected" block is the lowest-precedence layer, loaded from --root (monorepo-aware).
-const affectedConfig = projectConfigOrExit(NAME, root).affected ?? {};
+// Precedence: flags, then styleproof.affected.json beside the config, then the config's "affected"
+// block, loaded from --root (monorepo-aware). A config that runs code supplies no trusted input.
 const { configDir, configFile } = loadStyleProofConfigWithLocation(root);
+const inputs = loadAffectedInputs(projectConfigOrExit(NAME, root).affected, configDir, configFile);
+if (inputs.error) usageError(inputs.error);
+const affectedConfig = inputs.affected;
 const graphPath = opts.graph || (affectedConfig.graph && openedPath(affectedConfig.graph, configDir));
 const baseRef = opts.base || (opts.changed.length === 0 ? affectedConfig.base : '');
 
-if (!graphPath) usageError('--graph <depcruise.json> is required (or set affected.graph in styleproof.config.json)');
+if (!graphPath) usageError('--graph <depcruise.json> is required (or set affected.graph in styleproof.affected.json)');
 if (!opts.surfaces && !opts.surface.length && !affectedConfig.surfaces) {
   usageError(
-    'provide --surfaces <json>, at least one --surface k=path, or affected.surfaces in styleproof.config.json',
+    'provide --surfaces <json>, at least one --surface k=path, or affected.surfaces in styleproof.affected.json',
   );
 }
 if (!baseRef && !opts.changed.length) {
-  usageError('provide --base <ref>, at least one --changed <path>, or affected.base in styleproof.config.json');
+  usageError('provide --base <ref>, at least one --changed <path>, or affected.base in styleproof.affected.json');
 }
 
 // --surfaces replaces the config map wholesale; inline --surface entries merge on top. The config's
 // `affected.surfaces` is an inline map or the path of a JSON file holding one.
-const configSurfaces = opts.surfaces ? undefined : loadAffectedSurfaces(affectedConfig, configDir, configFile);
+const configSurfaces = opts.surfaces ? undefined : loadAffectedSurfaces(inputs);
 if (configSurfaces?.error) usageError(configSurfaces.error);
 const surfaces = opts.surfaces
   ? readJson(NAME, fromRoot(opts.surfaces), 'the surfaces map')
@@ -126,6 +130,10 @@ const surfaces = opts.surfaces
 const surfacesSource = opts.surfaces
   ? { kind: 'file', file: fromRoot(opts.surfaces), name: opts.surfaces }
   : configSurfaces.source;
+// The inputs in effect that no flag overrides: from a config that runs code, or from the settings file.
+const overridden = { surfaces: !!opts.surfaces, graph: !!opts.graph, base: !!opts.base || opts.changed.length > 0 };
+const fromCode = inputs.fromCode && { ...inputs.fromCode, keys: inputs.fromCode.keys.filter((k) => !overridden[k]) };
+const settingsFile = inputs.file?.keys.some((k) => k in overridden && !overridden[k]) ? inputs.file.file : undefined;
 for (const entry of opts.surface) {
   const eq = entry.indexOf('=');
   if (eq <= 0) usageError(`--surface expects key=path, got '${entry}'`);
@@ -211,7 +219,16 @@ if (changedFiles.length === 0) {
         failClosed(`${logSafeName(dirty.path)} ${state}, so a capture would read files this comparison does not list`);
       }
       // Inside --root, under its own name, and declared in plain data.
-      const distrust = remapDistrust({ root, top, prefix, records, graphNames, surfaces: surfacesSource });
+      const distrust = remapDistrust({
+        root,
+        top,
+        prefix,
+        records,
+        graphNames,
+        surfaces: surfacesSource,
+        fromCode,
+        settingsFile,
+      });
       if (distrust) failClosed(distrust);
     }
   }

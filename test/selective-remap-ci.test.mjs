@@ -809,37 +809,111 @@ test(
   },
 );
 
-test('tryComputeAffectedVerdict: an inline surfaces map in a config that runs code re-captures all and names the fix (#1492)', () => {
-  withCiRepo('styleproof-ci-config-code-', ({ write, commit, surfaces, verdict }) => {
-    write('styleproof.config.mjs', `export default { affected: { surfaces: ${JSON.stringify(surfaces)} } };\n`);
-    const baseSha = commit();
-    write('src/Price.tsx', 'export const p = 2;\n');
-    const headSha = commit();
-    assert.deepEqual(
-      verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected: { graph: 'graph.json', surfaces } }),
-      {
-        verdict: 'all',
-        reason:
-          'the surfaces map is written inline in styleproof.config.mjs, which runs code; put the surfaces map in a JSON file and point affected.surfaces at it',
-      },
-    );
-  });
-});
+const CODE_REASON = (keys) =>
+  `styleproof.config.mjs runs code, so selective remap cannot trust its ${keys}; move the affected block from styleproof.config.mjs to styleproof.affected.json`;
 
-test('tryComputeAffectedVerdict: a surfaces map in a tracked, unchanged JSON file stays scoped, also from a config that runs code', () => {
-  withCiRepo('styleproof-ci-surfaces-file-', ({ write, commit, surfaces, verdict }) => {
+for (const [what, surfacesValue] of [
+  ['an inline surfaces map', null],
+  ['a surfaces path', 'surfaces.json'],
+])
+  test(`tryComputeAffectedVerdict: ${what} from a config that runs code re-captures all and names the fix (#1492)`, () => {
+    withCiRepo('styleproof-ci-config-code-', ({ write, commit, surfaces, verdict }) => {
+      // A config that runs code can choose the map, even between two tracked, unchanged files.
+      const declared = surfacesValue ?? surfaces;
+      write('surfaces.json', JSON.stringify(surfaces));
+      write('styleproof.config.mjs', `export default { affected: { surfaces: ${JSON.stringify(declared)} } };\n`);
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const affected = { graph: 'graph.json', surfaces: declared };
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected }), {
+        verdict: 'all',
+        reason: CODE_REASON('affected.surfaces and affected.graph'),
+      });
+    });
+  });
+
+test('tryComputeAffectedVerdict: styleproof.affected.json beside a config that runs code stays scoped', () => {
+  withCiRepo('styleproof-ci-settings-file-', ({ write, commit, surfaces, verdict }) => {
     write('surfaces.json', JSON.stringify(surfaces));
-    write('styleproof.config.mjs', `export default { affected: { surfaces: 'surfaces.json' } };\n`);
+    write('styleproof.affected.json', JSON.stringify({ surfaces: 'surfaces.json', graph: 'graph.json' }));
+    // The config's own block is overridden key by key, so nothing the verdict reads comes from code.
+    const codeBlock = { surfaces: { home: 'src/Pricing.tsx' }, graph: 'elsewhere.json', selectiveRemap: true };
+    write('styleproof.config.mjs', `export default { affected: ${JSON.stringify(codeBlock)} };\n`);
     const baseSha = commit();
     write('src/Price.tsx', 'export const p = 2;\n');
     const headSha = commit();
-    const affected = { graph: 'graph.json', surfaces: 'surfaces.json' };
-    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected }), {
+    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected: codeBlock }), {
       verdict: ['pricing'],
       reason: '',
     });
   });
 });
+
+test('tryComputeAffectedVerdict: a graph path from a config that runs code re-captures all, even with the map in styleproof.affected.json', () => {
+  withCiRepo('styleproof-ci-settings-graph-code-', ({ write, commit, surfaces, verdict }) => {
+    write('styleproof.affected.json', JSON.stringify({ surfaces }));
+    write('styleproof.config.mjs', "export default { affected: { graph: 'graph.json' } };\n");
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const affected = { graph: 'graph.json' };
+    assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected }), {
+      verdict: 'all',
+      reason: CODE_REASON('affected.graph'),
+    });
+  });
+});
+
+for (const [name, change, reason] of [
+  [
+    'changed in the pull request',
+    ({ write }) =>
+      write('styleproof.affected.json', JSON.stringify({ graph: 'graph.json', surfaces: { home: 'src/Home.tsx' } })),
+    'styleproof.affected.json changed, so a capture key may name a different page',
+  ],
+  [
+    'not tracked',
+    ({ git, write }) => {
+      write('.gitignore', 'styleproof.affected.json\n');
+      git('rm', '-q', '--cached', 'styleproof.affected.json');
+    },
+    'styleproof.affected.json is not tracked, so its base version cannot be compared',
+  ],
+])
+  test(`tryComputeAffectedVerdict: styleproof.affected.json ${name} re-captures all`, () => {
+    withCiRepo('styleproof-ci-settings-distrust-', (ctx) => {
+      const { write, commit, surfaces, verdict } = ctx;
+      write('styleproof.affected.json', JSON.stringify({ graph: 'graph.json', surfaces }));
+      write('styleproof.config.mjs', 'export default {};\n');
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      change(ctx);
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: 'styleproof.config.mjs', affected: undefined }), {
+        verdict: 'all',
+        reason,
+      });
+    });
+  });
+
+test(
+  'tryComputeAffectedVerdict: styleproof.affected.json that is a symlink re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-settings-link-', ({ repo, write, commit, surfaces, verdict }) => {
+      write('settings/affected.json', JSON.stringify({ graph: 'graph.json', surfaces }));
+      fs.symlinkSync('settings/affected.json', path.join(repo, 'styleproof.affected.json'));
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, configFile: undefined, affected: undefined }), {
+        verdict: 'all',
+        reason: 'styleproof.affected.json is a symlink, so the surfaces map may be another file',
+      });
+    });
+  },
+);
 
 for (const [name, change, reason] of [
   [
