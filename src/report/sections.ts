@@ -546,15 +546,14 @@ export function buildReportJson(a: ReportArtifacts) {
 }
 
 /**
- * report.json without the cross-page merge metadata (gap 4), dropped in this order: each shown
- * region's `surfaces` (1), each copy's `shownIn` (2), then each copy's own region fields (3).
+ * report.json without the cross-page merge metadata (gap 4), the only region fields main does not
+ * write, dropped in this order: each shown region's `surfaces` (1), then each copy's `shownIn` (2).
+ * A copy's other region fields are main's own and stay.
  */
-function withoutMergeMetadata<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, level: 1 | 2 | 3): T {
+function withoutMergeMetadata<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, level: 1 | 2): T {
   const drop = level === 1 ? ['surfaces'] : ['surfaces', 'shownIn'];
   const lean = (region: Record<string, unknown>) =>
-    level === 3 && region.shownIn
-      ? { paths: region.paths }
-      : Object.fromEntries(Object.entries(region).filter(([key]) => !drop.includes(key)));
+    Object.fromEntries(Object.entries(region).filter(([key]) => !drop.includes(key)));
   const surfaces = json.surfaces.map((s) =>
     Array.isArray(s.regions) ? { ...s, regions: (s.regions as Array<Record<string, unknown>>).map(lean) } : s,
   );
@@ -563,10 +562,11 @@ function withoutMergeMetadata<T extends Pick<ReportArtifacts, 'surfaces'>>(json:
 
 function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(full: T, maxBytes: number) {
   const fitsIn = (candidate: unknown) => Buffer.byteLength(JSON.stringify(candidate, null, 2)) <= maxBytes;
-  // The merge metadata goes before any finding, so a report that fits without it keeps every finding.
-  for (const candidate of [full, ...([1, 2, 3] as const).map((level) => withoutMergeMetadata(full, level))])
+  // The merge metadata goes before any finding, so a report that fits without it keeps every
+  // finding; past that, main's own capping applies to main's own fields.
+  for (const candidate of [full, withoutMergeMetadata(full, 1), withoutMergeMetadata(full, 2)])
     if (fitsIn(candidate)) return { json: candidate, findingsOmitted: { rows: 0, groups: 0 } };
-  const json = withoutMergeMetadata(full, 3);
+  const json = withoutMergeMetadata(full, 2);
 
   const surfaces = json.surfaces.map((s) =>
     Array.isArray(s.findings) && s.findings.length > 0 ? { ...s, findings: [], findingsOmitted: s.findings.length } : s,

@@ -563,3 +563,33 @@ test('past the Markdown budget a fully merged page keeps its line when a later p
     rmTmp(fixture.root);
   }
 });
+
+test("below main's uncapped size report.json keeps a merged copy's region fields", () => {
+  const fixture = twoPages();
+  try {
+    const full = read(fixture).json;
+    const copyOf = (json) =>
+      json.surfaces
+        .find((s) => s.representative === 'pricing@1280')
+        .regions.find((r) => r.paths[0] === 'body > button');
+    const { shownIn, ...own } = copyOf(full);
+    assert.ok(shownIn && own.before && own.images.before, JSON.stringify(own));
+    // One byte under main's uncapped size (this report without `surfaces` and `shownIn`).
+    const asMain = {
+      ...full,
+      surfaces: full.surfaces.map((s) => ({
+        ...s,
+        regions: s.regions.map((region) =>
+          Object.fromEntries(Object.entries(region).filter(([key]) => key !== 'surfaces' && key !== 'shownIn')),
+        ),
+      })),
+    };
+    const maxJsonBytes = Buffer.byteLength(JSON.stringify(asMain, null, 2)) - 1;
+    const capped = JSON.parse(
+      fs.readFileSync(report({ ...fixture, layout: 'visual-first', maxJsonBytes }).reportJsonPath, 'utf8'),
+    );
+    assert.deepEqual(copyOf(capped), own);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
