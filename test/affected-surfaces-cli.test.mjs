@@ -476,6 +476,21 @@ test('styleproof-affected: --base never reuses a capture key whose surface entry
   });
 });
 
+test('styleproof-affected: --base fails closed when git cannot list the changed files', () => {
+  withBaseRepo('styleproof-affected-unlistable-', ({ repo }) => {
+    // An unreadable index stops git listing working-tree changes; the commits still resolve.
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_INDEX_FILE: '/dev/null' } },
+    );
+    assert.equal(res.status, 3, res.stderr);
+    const verdict = JSON.parse(res.stdout);
+    assert.equal(verdict.verdict, 'all');
+    assert.match(verdict.reason, /could not be listed/);
+  });
+});
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });

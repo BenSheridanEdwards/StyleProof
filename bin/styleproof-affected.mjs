@@ -116,17 +116,16 @@ if (changedFiles.length === 0) {
     encoding: 'utf8',
     maxBuffer: GIT_LIST_BYTES,
   });
-  if (diff.status !== 0) usageError(`git diff --name-status ${base} failed\n${(diff.stderr || '').trim()}`);
+  if (diff.status !== 0) incomplete = 'the changed files could not be listed';
   const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', ':/'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: GIT_LIST_BYTES,
   });
-  if (untracked.status !== 0) incomplete = 'the untracked files could not be listed';
-  changedFiles = [
-    ...changedPathsFromNameStatus(diff.stdout),
-    ...(incomplete ? [] : untracked.stdout.split('\0').filter(Boolean)),
-  ];
+  if (untracked.status !== 0) incomplete ??= 'the untracked files could not be listed';
+  changedFiles = incomplete
+    ? []
+    : [...changedPathsFromNameStatus(diff.stdout), ...untracked.stdout.split('\0').filter(Boolean)];
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
