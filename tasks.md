@@ -107,7 +107,7 @@ breaks. Ordered by what a user meets first.
 - This tracker refresh: [pull request #1447](https://github.com/BenSheridanEdwards/StyleProof/pull/1447)
   (written directly, no T3 thread).
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
-  blocked merge on three renderer defects (a grouped crop can miss every changed element, fixed on main by #1440; the HTML drops
+  blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - The job summary step must not fail the run when its rewrite fails ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489), from the #1456 review): [pull request #1493](https://github.com/BenSheridanEdwards/StyleProof/pull/1493), in review.
@@ -119,13 +119,17 @@ breaks. Ordered by what a user meets first.
 - Merge order for the report pull requests that touch the same renderer code (after #1442, merged):
   `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
-- Blocking 10.0.0 (label `blocks-10.0.0`): [#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445)
-  (a changed file outside the capture root can alias a file inside it; [pull request #1486](https://github.com/BenSheridanEdwards/StyleProof/pull/1486)),
+- Blocking 10.0.0 (label `blocks-10.0.0`):
   [#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446) (`styleproof-affected --base` lists
   committed changes but reads working-tree contents; [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484)) and [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487) (an untracked surfaces map,
-  such as one generated in CI, can point a reused key at a different page) and [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492) (a surfaces
-  map an executable config imports from another file can change unseen). Each can make selective remap
-  reuse a stale map.
+  such as one generated in CI, can point a reused key at a different page) [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492) (a surfaces
+  map an executable config imports from another file can change unseen) and [#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)
+  (a capture root outside Git's reported worktree skips path rebasing). Each can make selective remap
+  reuse a stale map. Decision (Chief of Staff, 7 Dec, as for #1430: over-capture is the only acceptable
+  cost): #1484 changes shape to one strict rule. Selective remap runs only when everything it reads is
+  tracked, inside the capture root, not reached through a symlink and not produced by an executable
+  config; anything else captures every surface and says why in one line. The remaining remap blockers
+  close against that rule where it covers them.
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
@@ -157,8 +161,7 @@ breaks. Ordered by what a user meets first.
   blocking: `styleproof-affected --base` can miss a change hidden by `assume-unchanged` or `skip-worktree`
   ([#1476](https://github.com/BenSheridanEdwards/StyleProof/issues/1476)), an ignored file the capture serves ([#1477](https://github.com/BenSheridanEdwards/StyleProof/issues/1477)), an unreadable directory ([#1478](https://github.com/BenSheridanEdwards/StyleProof/issues/1478)), a Git
   clean filter ([#1482](https://github.com/BenSheridanEdwards/StyleProof/issues/1482)) or a new untracked asset a page fetches ([#1488](https://github.com/BenSheridanEdwards/StyleProof/issues/1488)); with no merge base it gives
-  a usage error, not `all` ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)); and a capture root outside Git's reported worktree skips path
-  rebasing ([#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)); a file imported both through a symlink and by its own path
+  a usage error, not `all` ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)); and a file imported both through a symlink and by its own path
   re-captures only one importer ([#1491](https://github.com/BenSheridanEdwards/StyleProof/issues/1491)).
 - [#1490](https://github.com/BenSheridanEdwards/StyleProof/issues/1490): a text-only PR comment keeps each crop's "Also in view" caption without its state (from the
   #1442 review; reproduces on main, not blocking).
@@ -168,6 +171,10 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1486](https://github.com/BenSheridanEdwards/StyleProof/pull/1486): a changed
+  file outside the capture root is never read as the package's file of the same name
+  ([#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445); main b889eb9ab).
 
 - 2026-12-07: merged [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442):
   "Also in view" names each changed element once, groups same-named ones, names a state-only change only
