@@ -12,6 +12,9 @@
  * maps directly); the caller owns graph production. Pure: I/O is injected via `readFile`.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 /** One resolved import edge: `from` imports `to`. Mirrors a dependency-cruiser
  *  `modules[].dependencies[]` entry (use `module.source` as `from`, dependency
  *  `resolved` as `to`). `dynamic` is informational; resolution already happened. */
@@ -125,6 +128,23 @@ export function canonicalPath(p: string): string {
   return out.join('/');
 }
 
+/** Convert Git's repository-relative paths to paths relative to the capture root. */
+export function changedPathsRelativeToRoot(changedFiles: string[], gitRoot: string, captureRoot: string): string[] {
+  const realpath = (file: string) => {
+    try {
+      return fs.realpathSync(file);
+    } catch {
+      return path.resolve(file);
+    }
+  };
+  const prefix = path.relative(realpath(gitRoot), realpath(captureRoot)).split(path.sep).join('/');
+  return prefix ? changedFiles.map((file) => path.posix.relative(prefix, file)) : changedFiles;
+}
+
+function isOutsideRoot(file: string): boolean {
+  return path.parse(file).root !== '' || path.normalize(file).split(path.sep)[0] === '..';
+}
+
 /** Read a source file, mapping any throw/nullish result to `undefined`. */
 function safeRead(readFile: (p: string) => string, path: string): string | undefined {
   try {
@@ -203,6 +223,8 @@ export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces
   // The dependency scan needs every file. Reuse that list when both inputs are the same object.
   const files = [...input.files];
   const changedFiles = sameInput ? files : [...input.changedFiles];
+  // Canonicalization discards leading parent segments, so reject escaping changes first.
+  if (changedFiles.some(isOutsideRoot)) return 'all';
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
   for (const orig of [...files, ...changedFiles]) {

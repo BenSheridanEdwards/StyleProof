@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { tryComputeAffectedVerdict } from '../dist/selective-remap.js';
 import { mkTmp, rmTmp } from './helpers.mjs';
 
 // The CLI over affectedSurfaces — the packaged form of the selective-remap recipe
@@ -450,3 +451,82 @@ test('styleproof-affected: every state sharing an entry is recaptured for entry 
     assert.doesNotMatch(res.stderr, /✓ home(?:-open)? \(reuse base map/);
   }
 });
+
+function withOutsideRootChange(changed, runCase) {
+  const repo = mkTmp('styleproof-affected-outside-');
+  const root = path.join(repo, 'packages/app');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+  const local = 'shared/Theme.tsx';
+  const outside = '../shared/Theme.tsx';
+  // Older git-path mapping can also mistake the repo-relative spelling for a local module.
+  const repoRelative = 'packages/shared/Theme.tsx';
+  const surfaces = { home: 'Home.tsx', about: 'About.tsx' };
+  const modules = [
+    { source: local },
+    { source: repoRelative },
+    { source: outside },
+    { source: surfaces.home, dependencies: [local, repoRelative, outside].map((resolved) => ({ resolved })) },
+    { source: surfaces.about },
+  ];
+  const write = (file, contents) => {
+    const target = path.join(root, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, contents);
+  };
+  const commit = () => {
+    git('add', '-A');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+    return git('rev-parse', 'HEAD');
+  };
+  try {
+    git('init', '-q');
+    for (const { source } of modules) write(source, 'export const theme = {};\n');
+    write(changed, 'export const value = 0;\n');
+    write('graph.json', JSON.stringify({ modules }));
+    const baseSha = commit();
+    write(changed, changed === outside ? 'createGlobalStyle`body { color: red; }`;\n' : 'export const value = 1;\n');
+    const headSha = commit();
+    runCase({ root, baseSha, headSha, surfaces });
+  } finally {
+    rmTmp(repo);
+  }
+}
+
+for (const changed of ['../shared/Theme.tsx', '../shared/Unused.tsx']) {
+  test(`outside capture root: CI planner fully recaptures for ${changed}`, () => {
+    withOutsideRootChange(changed, ({ root, baseSha, headSha, surfaces }) => {
+      const { verdict, reason } = tryComputeAffectedVerdict({
+        root,
+        baseSha,
+        headSha,
+        configDir: root,
+        affected: { graph: 'graph.json', surfaces },
+      });
+      assert.equal(verdict, 'all');
+      if (changed.endsWith('/Theme.tsx')) assert.match(reason, /\.\.\/shared\/Theme\.tsx/);
+    });
+  });
+
+  for (const source of ['--changed', '--base']) {
+    test(`outside capture root: CLI ${source} fully recaptures for ${changed}`, () => {
+      withOutsideRootChange(changed, ({ root, baseSha, surfaces }) => {
+        const res = run(
+          [
+            '--graph',
+            'graph.json',
+            ...Object.entries(surfaces).flatMap(([key, file]) => ['--surface', `${key}=${file}`]),
+            source,
+            source === '--base' ? baseSha : changed,
+            '--json',
+          ],
+          root,
+        );
+        const verdict = JSON.parse(res.stdout);
+        assert.deepEqual(verdict.reuse, []);
+        assert.equal(verdict.verdict, 'all');
+        assert.equal(res.status, 3, res.stderr);
+        if (changed.endsWith('/Theme.tsx')) assert.match(verdict.reason, /\.\.\/shared\/Theme\.tsx/);
+      });
+    });
+  }
+}

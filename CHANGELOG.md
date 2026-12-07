@@ -7,6 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- Selective remap re-captures every surface when a changed file lies outside the capture root, preventing reuse of stale base maps when a sibling package path matches a local module (#1445).
 - Visual-first HTML report captions now separate Before and After from hover and whole-page labels.
 - Visual-first reports and PR comments show a single change count in the summary.
 - `styleproof setup`'s generated capture specs show a commented `productState` example and point to the comparability contract, so a new adopter can clear the product-state warning.

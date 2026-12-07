@@ -113,6 +113,8 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- #1445: changed files outside the capture root force a full remap in CI and the affected CLI.
+
 - 2026-12-06: merged [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437):
   visual-first HTML captions read "Before while hovered" instead of "Beforewhile hovered" (gap 6, caption
   part; main 5c5e70db4).

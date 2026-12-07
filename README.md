@@ -459,6 +459,8 @@ styleproof affected          # resolve surfaces affected by source changes
 styleproof ci                # CI orchestration: restore probes, cold capture
 ```
 
+Selective remap re-captures every surface when a changed file lies outside the capture root.
+
 Capture workers default to `max(ceil(cpus / 2), cpus - 2)`, using Node's
 `os.availableParallelism()` (12 CPUs → 10 workers; 4 → 2; 2 or 1 → 1).
 Set `STYLEPROOF_WORKERS` to a positive integer to override this. Explicit

@@ -9,6 +9,7 @@ import { loadStyleProofConfigWithLocation, resolveStyleProofConfigPath } from '.
 import {
   affectedSurfaces,
   changedPathsFromNameStatus,
+  changedPathsRelativeToRoot,
   unboundedStyleChange,
   describeUnboundedStyleChange,
   explainAffectedSurfaces,
@@ -101,6 +102,7 @@ const graph = cruise.modules.flatMap((m) =>
 const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
+let unresolvedGitRoot = false;
 if (changedFiles.length === 0) {
   const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', `${baseRef}...HEAD`], {
     cwd: root,
@@ -108,26 +110,17 @@ if (changedFiles.length === 0) {
   });
   if (diff.status !== 0) usageError(`git diff --name-status ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
   changedFiles = changedPathsFromNameStatus(diff.stdout);
-  // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
-  // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
-  if (toplevel) {
-    const realpath = (p) => {
-      try {
-        return fs.realpathSync(p);
-      } catch {
-        return path.resolve(p);
-      }
-    };
-    const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
-    if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
-  }
+  if (toplevel) changedFiles = changedPathsRelativeToRoot(changedFiles, toplevel, root);
+  else unresolvedGitRoot = true;
 }
 
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
-const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-const culprit = result === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
-const reason = culprit && describeUnboundedStyleChange(culprit);
+const result = unresolvedGitRoot ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+const culprit = result === 'all' && !unresolvedGitRoot ? unboundedStyleChange(changedFiles, readFile) : undefined;
+const reason = unresolvedGitRoot
+  ? 'could not resolve the Git repository root'
+  : culprit && describeUnboundedStyleChange(culprit);
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {
   console.error(explanation);

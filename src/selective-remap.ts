@@ -15,6 +15,7 @@ import { STATE_LAYER_NAMES } from './capture/forced-states.js';
 import {
   affectedSurfaces,
   changedPathsFromNameStatus,
+  changedPathsRelativeToRoot,
   unboundedStyleChange,
   describeUnboundedStyleChange,
   type AffectedSurfaces,
@@ -363,28 +364,18 @@ export function tryComputeAffectedVerdict(options: {
       reason: `git diff --name-status ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
     };
   }
-  let changedFiles = changedPathsFromNameStatus(diff.stdout);
-  try {
-    const toplevel = spawnSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd: options.root,
-      encoding: 'utf8',
-    });
-    if (toplevel.status === 0) {
-      const real = (p: string) => {
-        try {
-          return fs.realpathSync(p);
-        } catch {
-          return path.resolve(p);
-        }
-      };
-      const prefix = path.relative(real(toplevel.stdout.trim()), real(options.root)).split(path.sep).join('/');
-      if (prefix && !prefix.startsWith('..')) {
-        changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
-      }
-    }
-  } catch {
-    // keep repo-root-relative paths
+  const toplevel = spawnSync('git', ['rev-parse', '--show-toplevel'], {
+    cwd: options.root,
+    encoding: 'utf8',
+  });
+  if (toplevel.status !== 0 || !toplevel.stdout.trim()) {
+    return { surfaces, verdict: 'all', reason: 'could not resolve the Git repository root' };
   }
+  const changedFiles = changedPathsRelativeToRoot(
+    changedPathsFromNameStatus(diff.stdout),
+    toplevel.stdout.trim(),
+    options.root,
+  );
 
   const readFile = (p: string) => fs.readFileSync(path.resolve(options.root, p), 'utf8');
   try {
