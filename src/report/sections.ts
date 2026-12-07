@@ -12,6 +12,7 @@ import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
 import { COMPACT_SECTION_MARKER, moreSectionsLine, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { renderArtifactHtml } from './html.js';
+import { keepsNames, reportNames } from './fold-names.js';
 import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
@@ -455,6 +456,8 @@ export type ReportArtifacts = Pick<
   | 'criticalStates'
 > & {
   outDir: string;
+  /** The unfolded report.md when report.md is folded across pages (gap 4); otherwise absent. */
+  unfoldedMd?: string[];
   htmlMaxBytes?: number;
   deferHtml?: boolean;
   maxJsonBytes?: number;
@@ -584,6 +587,25 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
   };
 }
 
+/** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
+export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
+
+/**
+ * An output built from report.md and cut to its own budget: the folded build when it shows every
+ * section title and page name the unfolded build, with the same budget, shows; else the unfolded.
+ */
+export function foldedOrUnfolded(
+  build: (lines: string[]) => string,
+  md: string[],
+  unfoldedMd: string[] | undefined,
+  html = false,
+): string {
+  const folded = build(md);
+  if (!unfoldedMd) return folded;
+  const unfolded = build(unfoldedMd);
+  return keepsNames(reportNames(unfoldedMd.join('\n')), folded, unfolded, html) ? folded : unfolded;
+}
+
 /** Write the three siblings within one artifact budget. */
 export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(a).json) {
   const reportMdPath = path.join(a.outDir, 'report.md');
@@ -594,17 +616,18 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
 
   fs.writeFileSync(reportMdPath, markdown);
   fs.writeFileSync(reportJsonPath, serialized);
+  // Folded across pages: the PR comment, cut to its own budget, falls back to the unfolded report.
+  if (a.unfoldedMd) fs.writeFileSync(path.join(a.outDir, UNFOLDED_REPORT_MD), `${a.unfoldedMd.join('\n')}\n`);
 
   if (!a.deferHtml) {
-    fs.writeFileSync(
-      reportHtmlPath,
-      renderArtifactHtml(a.md.join('\n'), {
+    const html = (lines: string[]) =>
+      renderArtifactHtml(lines.join('\n'), {
         outDir: a.outDir,
         maxBytes: a.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
         htmlMaxBytes: a.htmlMaxBytes,
         receiptBytes: Buffer.byteLength(markdown) + Buffer.byteLength(serialized) + 256,
-      }),
-    );
+      });
+    fs.writeFileSync(reportHtmlPath, foldedOrUnfolded(html, a.md, a.unfoldedMd, true));
   }
   return { reportMdPath, reportJsonPath, reportHtmlPath };
 }

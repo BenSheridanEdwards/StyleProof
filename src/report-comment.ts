@@ -1,3 +1,4 @@
+import { keepsNames, reportNames } from './report/fold-names.js';
 import {
   codeSpanEnd,
   htmlAttributes,
@@ -379,16 +380,28 @@ const moreLine = (left: number): string =>
     ? `\n\n_This comment reached GitHub's size limit. ${left} more ${left === 1 ? 'change is' : 'changes are'} listed in the full report: open it from the link at the end of this comment._`
     : "\n\n_This comment reached GitHub's size limit. The rest is in the full report: open it from the link at the end of this comment._";
 
-/** The comment's report content, inside `maxChars`. */
-export function reportCommentSummary(
-  markdown: string,
-  options: {
-    imageBase?: string;
-    /** Keep image lines as they are: the caller already made their sources resolvable (the README example). */
-    keepImages?: boolean;
-    maxChars?: number;
-  } = {},
-): string {
+type CommentOptions = {
+  imageBase?: string;
+  /** Keep image lines as they are: the caller already made their sources resolvable (the README example). */
+  keepImages?: boolean;
+  maxChars?: number;
+};
+
+/**
+ * The comment's report content, inside `maxChars`. When report.md is folded across pages (gap 4),
+ * pass the unfolded report (report.unfolded.md) as `unfolded`: the comment is built from both with
+ * the same budget, and the folded one is kept only when it shows every section title and page name
+ * the unfolded one shows.
+ */
+export function reportCommentSummary(markdown: string, options: CommentOptions & { unfolded?: string } = {}): string {
+  const { unfolded, ...budget } = options;
+  const folded = commentFor(markdown, budget);
+  if (unfolded === undefined) return folded;
+  const plain = commentFor(unfolded, budget);
+  return keepsNames(reportNames(unfolded), folded, plain) ? folded : plain;
+}
+
+function commentFor(markdown: string, options: CommentOptions): string {
   const lines = markdown.split('\n');
   if (
     !lines.some(

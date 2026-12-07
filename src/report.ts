@@ -89,6 +89,7 @@ import {
 } from './report/headline.js';
 import { countShownChanges, groupBySignature, sectionSummary } from './report/regions.js';
 import { foldAcrossPages, foldKeepsWhatMainShows, type FoldResult } from './report/fold.js';
+import { keepsNames, reportNames } from './report/fold-names.js';
 import {
   assessReach,
   publishedReach,
@@ -763,7 +764,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         ]
       : [];
 
-  finishMarkdown(ctx, md, {
+  // The unfolded report.md, when report.md is folded: report.html and the PR comment fall back to it.
+  artifacts.unfoldedMd = finishMarkdown(ctx, md, {
     fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
     pages: changed.pages,
     gapIndex,
@@ -833,7 +835,7 @@ function finishMarkdown(
     downscaled: { block: ReturnType<ReportMarkdown['append']>; lines: (n: number) => string[] };
     headline: { opening: string[]; folded: (fold: FoldResult) => string[] };
   },
-): void {
+): string[] | undefined {
   if (ctx.sections) finishSections(ctx, md);
   const layOut = (target: ReportMarkdown, gaps: Parameters<typeof cropGapLines>[0]) => {
     if (ctx.layout === 'visual-first') {
@@ -857,11 +859,17 @@ function finishMarkdown(
       return also ? { ...gap, also } : gap;
     });
   layOut(md, gaps);
-  if (!unfolded || !fold?.sections) return;
+  if (!unfolded || !fold?.sections) return undefined;
   layOut(unfolded, ctx.cropGaps ?? []);
-  if (foldKeepsWhatMainShows(fold, (block) => md.indexOf(block), md.layout(), unfolded.layout())) return;
+  const [folded, plain] = [md.lines.join('\n'), unfolded.lines.join('\n')];
+  if (
+    foldKeepsWhatMainShows(fold, (block) => md.indexOf(block), md.layout(), unfolded.layout()) &&
+    keepsNames(reportNames(plain), folded, plain)
+  )
+    return unfolded.lines;
   md.lines.length = 0;
   for (const line of unfolded.lines) md.lines.push(line);
+  return undefined;
 }
 
 /**
