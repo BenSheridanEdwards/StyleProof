@@ -1,3 +1,4 @@
+import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { cropGapReason } from './crop-budget.js';
 import type { PNG } from 'pngjs';
 import { captureKeysIn, isUnder, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
@@ -354,7 +355,11 @@ function surfaceCropLines(
   return ctx.layout === 'visual-first' ? countUncropped(ctx, surface) : cropCapNote('this surface', ctx.maxCrops);
 }
 
-function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurface, seq: number) {
+/**
+ * `intro`, in the visual-first layout, is the layer's verdict note. It goes inside the first
+ * section, under its title, so a PR comment that keeps only sections still says which changes are advisory.
+ */
+function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurface, seq: number, intro?: string) {
   // seq numbers crop files across the whole section; the cap counts this surface's crops only (#971).
   const firstSeq = seq;
   const rawMapA = ctx.load(ctx.beforeDir, surface);
@@ -363,17 +368,26 @@ function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurfa
   // remapped base geometry, structural inventory against the raw base map.
   const comparableMapA = correspondContentShiftedPaths(rawMapA, mapB);
   const [pngA, pngB] = screenshotPair(ctx, surface);
-  const md: string[] = ['', `### \`${safeKey(surface)}\` · ${changes.length} content/structure change(s)`];
-  const cropMark = ctx.layout === 'visual-first' ? '| <img ' : '![';
-  for (const c of changes) {
+  const heading = `### \`${safeKey(surface)}\` · ${changes.length} content/structure change(s)`;
+  const visual = ctx.layout === 'visual-first';
+  const cropMark = visual ? '| <img ' : '![';
+  const sections = changes.map((c) => {
     const mapA = c.kind === 'text' ? comparableMapA : rawMapA;
     const sides = pngA && pngB ? { ctx, mapA, mapB, pngA, pngB } : null;
     const cropLines = surfaceCropLines(ctx, sides, surface, c, `content-${seq + 1}`, seq - firstSeq);
     if (cropLines.some((line) => line.startsWith(cropMark))) seq++;
-    md.push('', `**${codeValue(prettyLabel(c.path, c.cls))}**`, '');
-    changeLines(ctx, c).forEach((appended) => md.push(appended));
-    cropLines.forEach((appended) => md.push(appended));
-  }
+    return [`**${codeValue(prettyLabel(c.path, c.cls))}**`, '', ...changeLines(ctx, c), ...cropLines];
+  });
+  const md = visual
+    ? sections.flatMap((lines, index) => [
+        '',
+        TEXT_SECTION_START,
+        ...(index === 0 ? [heading, '', ...(intro ? [intro, ''] : [])] : []),
+        ...lines,
+        '',
+        SECTION_END,
+      ])
+    : ['', heading, ...sections.flatMap((lines) => ['', ...lines])];
   return { md, seq };
 }
 
@@ -492,13 +506,16 @@ export function renderChromeStructureSection(
     '',
     `## 🧱 Global chrome — ${n} element ${n === 1 ? 'change' : 'changes'} on every surface base that renders its container`,
     '',
-    chromeIntro(ctx, chrome, verdictBlurb),
+    ...(ctx.layout === 'visual-first' ? [] : [chromeIntro(ctx, chrome, verdictBlurb)]),
     ...chrome.flatMap((entry, seq) => {
       const lines = chromeStructureLines(ctx, entry, seq);
       if (ctx.layout !== 'visual-first') return lines;
-      const out: string[] = [];
-      appendSayingNotesOnce(out, lines, said);
-      return out;
+      // The intro goes under the first section's title, so a PR comment that keeps only sections still has it.
+      const [title, ...rest] = lines.slice(1);
+      const body = seq === 0 ? [title!, '', chromeIntro(ctx, chrome, verdictBlurb), ...rest] : [title!, ...rest];
+      const out = ['', TEXT_SECTION_START];
+      appendSayingNotesOnce(out, body, said);
+      return [...out, '', SECTION_END];
     }),
   ];
 }
@@ -523,11 +540,12 @@ export function renderContentSection(
           `invisible/zero-size DOM churn, retags, and live/age/clock text stay advisory and do not alone change the verdict._`
       : `_${count} content/structure change(s). **Advisory only** — content and DOM structure are not part of the ` +
         `computed-style certification and do not affect the check._`;
-  const md: string[] = ['', '---', '', heading, '', blurb];
+  const visual = ctx.layout === 'visual-first';
+  const md: string[] = visual ? ['', '---', '', heading] : ['', '---', '', heading, '', blurb];
   let seq = 0;
   const said = new Set<string>();
-  for (const surface of surfaces) {
-    const out = renderContentSurface(ctx, surface, seq);
+  for (const [index, surface] of surfaces.entries()) {
+    const out = renderContentSurface(ctx, surface, seq, visual && index === 0 ? blurb : undefined);
     if (ctx.layout === 'visual-first') appendSayingNotesOnce(md, out.md, said);
     else out.md.forEach((appended) => md.push(appended));
     seq = out.seq;

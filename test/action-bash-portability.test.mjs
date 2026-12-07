@@ -260,20 +260,109 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
   fs.mkdirSync(path.join(dir, 'styleproof-report'));
   fs.writeFileSync(
     path.join(dir, 'styleproof-report/report.md'),
-    '## StyleProof report\n\nverdict row\n\n![crop](crops/a.png)\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n',
+    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<img src="crops/where.png"><br><sub>Where: Card titles</sub>\n\n| Before | After |\n| --- | --- |\n| <img src="crops/before.png"> | <img src="crops/after.png"> |\n\n![crop](crops/a.png)\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal ![Preview](crops/example.png)\n',
   );
-  const script = runBlockContaining('grep -v');
+  fs.appendFileSync(
+    path.join(dir, 'styleproof-report/report.md'),
+    '\n<img src="crops/popup-where.png" alt="Where on `cart`"><br><sub>Where: `cart` popup</sub>\n',
+  );
+  const script = runBlockContaining('if [ -f styleproof-report/report.md ]; then');
   const result = spawnSync('bash', ['-u', '-c', script], {
     encoding: 'utf8',
-    env: { ...process.env, GITHUB_STEP_SUMMARY: summaryFile },
+    env: { ...process.env, GITHUB_ACTION_PATH: path.join(here, '..'), GITHUB_STEP_SUMMARY: summaryFile },
     cwd: dir,
   });
   assert.equal(result.status, 0, `summary step output: ${result.stderr}`);
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  assert.ok(summary.endsWith('\n<sub>Where: `cart` popup</sub>\n'), summary);
   assert.equal(
-    fs.readFileSync(summaryFile, 'utf8'),
-    '## StyleProof report\n\nverdict row\n\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n',
-    'the summary must carry every line except relative-path images',
+    summary.slice(0, summary.lastIndexOf('\n<sub>Where: `cart` popup')).replace(/\n{3,}/g, '\n\n'),
+    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<sub>Where: Card titles</sub>\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal ![Preview](crops/example.png)\n',
+    'the summary must carry every line except the crop shapes the report writes',
   );
+});
+
+test('the summary still drops every line that opens with an image, reference-style included', () => {
+  const summary = jobSummary(
+    '### Card\n![Before][shot]\n![shot][]\n\n[shot]:\n  crops/before.png\n\n```md\n[demo]: crops/literal.png\n```\nText ![inline](https://example.test/x.png) stays\n',
+  );
+  assert.doesNotMatch(summary, /^!\[/m);
+  assert.match(summary, /```md\n\[demo\]: crops\/literal\.png\n```/);
+  assert.match(summary, /Text !\[inline\]\(https:\/\/example\.test\/x\.png\) stays/);
+});
+
+const jobSummary = (markdown) => {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
+  const report = path.join(dir, 'report.md');
+  try {
+    fs.writeFileSync(report, markdown);
+    const result = spawnSync('node', [path.join(here, '../scripts/action-job-summary.mjs'), report], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+};
+const cropTable =
+  '| Before | After |\n| --- | --- |\n| <img src="crops/b.png" alt="Before"> | <img src="crops/a.png" alt="After"> |';
+
+test('the summary keeps lines main kept and leaves fenced examples as written', () => {
+  const fenced = `~~~md\nExample: <img src="crops/x.png"><br><sub>Where: x</sub>\n${cropTable}\n~~~`;
+  const summary = jobSummary(`<img src="crops/a.png">![badge](badge.png) Caption stays\n\n${fenced}\n`);
+  assert.match(summary, /^<img src="crops\/a\.png">!\[badge\]\(badge\.png\) Caption stays$/m);
+  assert.ok(summary.includes(fenced), summary);
+});
+
+test('the summary does not join an unfinished image label to a later paragraph', () => {
+  const report = 'Before ![draft\n\nKeep this paragraph](crops/a.png) after\n';
+  assert.equal(jobSummary(report), report);
+});
+
+test('the summary keeps a fenced example inside a blockquote as written', () => {
+  const report = '> ~~~md\n> Caption with ![literal](crops/example.png)\n> ~~~\n';
+  assert.equal(jobSummary(report), report);
+});
+
+test('a code span on a line of its own does not hide the next crop table as fenced code', () => {
+  const summary = jobSummary(`\`\`\`a code span\`\`\`\n\n${cropTable}\n\nAfter the table\n`);
+  assert.doesNotMatch(summary, /crops\//);
+  assert.match(summary, /^```a code span```$/m);
+  assert.match(summary, /^After the table$/m);
+});
+
+test('a Before/After table with text beside its images, or more rows, is kept whole', () => {
+  const captioned =
+    '| Before | After |\n| --- | --- |\n| <img src="crops/b.png"> Old price | <img src="crops/a.png"> New price |';
+  const longer = `${cropTable}\n| 10px | 20px |`;
+  const pipeless = `${cropTable}\n10px | 20px`;
+  for (const table of [captioned, longer, pipeless]) assert.ok(jobSummary(`${table}\n`).includes(table), table);
+});
+
+test('an image line between a table header and its delimiter keeps the table as main did', () => {
+  const report = `| Before | After |\n![x](crops/a.png)\n${cropTable.split('\n').slice(1).join('\n')}\n`;
+  assert.equal(jobSummary(report), report.replace('![x](crops/a.png)\n', ''));
+});
+
+test('a fence line ending in a non-breaking space does not close the fence', () => {
+  const report = `~~~md\n~~~\u00a0\n\n${cropTable}\n\n~~~\n`;
+  assert.equal(jobSummary(report), report);
+});
+
+test('a line of non-breaking spaces does not end a paragraph around a Where-shaped line', () => {
+  const report = 'See `\n\u00a0\n<img src="crops/map.png"><br><sub>Where: Title</sub>\n\u00a0\n` for the shape.\n';
+  assert.equal(jobSummary(report), report);
+});
+
+test('a Where-shaped line inside a multi-line code span is kept as written', () => {
+  const report = 'See `\n<img src="crops/map.png"><br><sub>Where: Title</sub>\n` for the shape.\n';
+  assert.equal(jobSummary(report), report);
+});
+
+test('a Before/After table with a hosted image is kept whole', () => {
+  const hosted = cropTable.replace('crops/a.png', 'https://example.test/a.png');
+  assert.ok(jobSummary(`${hosted}\n`).includes(hosted));
 });
 
 test('the summary step fails safe when report.md is missing (#700)', () => {
@@ -281,10 +370,10 @@ test('the summary step fails safe when report.md is missing (#700)', () => {
   const summaryFile = path.join(dir, 'github-step-summary');
   // The report directory exists but report.md does not.
   fs.mkdirSync(path.join(dir, 'styleproof-report'));
-  const script = runBlockContaining('grep -v');
+  const script = runBlockContaining('if [ -f styleproof-report/report.md ]; then');
   const result = spawnSync('bash', ['-u', '-c', script], {
     encoding: 'utf8',
-    env: { ...process.env, GITHUB_STEP_SUMMARY: summaryFile },
+    env: { ...process.env, GITHUB_ACTION_PATH: path.join(here, '..'), GITHUB_STEP_SUMMARY: summaryFile },
     cwd: dir,
   });
   assert.equal(result.status, 0, `summary step output: ${result.stderr}`);
@@ -327,3 +416,14 @@ for (const bytes of ['', '0', '00', '-1', '1.5', 'abc', '1;id', '900719925474099
     if (result.status) assert.match(result.stderr, /report-max-bytes must be a positive integer/);
   });
 }
+
+test('a Before/After table inside a <pre> block is kept as written', () => {
+  // Blank lines do not end a <pre> block, so the table shape inside it is text.
+  const report = `<pre>\n\n${cropTable}\n\n</pre>\n\n${cropTable}\n\nAfter\n`;
+  assert.equal(jobSummary(report), `<pre>\n\n${cropTable}\n\n</pre>\n\n\nAfter\n`);
+});
+
+test('a Before/After table that continues an HTML block such as <div> is kept as written', () => {
+  const report = `<div>\n${cropTable}\n\n</div>\n`;
+  assert.equal(jobSummary(report), report);
+});

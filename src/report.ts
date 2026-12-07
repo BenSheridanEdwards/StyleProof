@@ -9,6 +9,7 @@ import type { ChangeReachLevel } from './config.js';
 import { captureKeysIn, mergeSurfaceKeyLookup, surfaceElementPaths } from './capture.js';
 import { withStyleMapReadScope } from './capture/map-io.js';
 import { collectStructureElevation, elevateReviewable, type StructureElevation } from './structure-elevation.js';
+import { structureChangeIdentity, type ElevatedVisibleStructure } from './visible-structure-gate.js';
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
 import {
   diffStyleMapDirs,
@@ -352,6 +353,7 @@ function renderContentLayer(
   surfaceKeyOf: (captureKey: string) => string | undefined,
   elevatedNavigableChromeAdds = 0,
   elevatedVisibleStructure = 0,
+  elevatedVisible: ElevatedVisibleStructure[] = [],
 ) {
   const withContent = mode.includeContent || mode.migration ? contentSurfaces(ctx) : [];
   if (!mode.includeContent) {
@@ -362,6 +364,7 @@ function renderContentLayer(
       renderChromeMd: () => [],
       globalChrome: 0,
       total: 0,
+      reviewable: false,
     };
   }
   // Content chrome hosts only over paired surfaces — unpaired co-hosts must not
@@ -374,6 +377,7 @@ function renderContentLayer(
         surfaceKeyOf,
       );
   const contentCount = split.rest.reduce((sum, surface) => sum + surface.changes.length, 0);
+  const elevatedIds = new Set(elevatedVisible.map((e) => structureChangeIdentity(e.change)));
   const globalChrome = split.chrome.length;
   // Rendering writes crops, and crops share one budget. The body renders these after the
   // reviewable style sections, so advisory content crops cannot take the budget first.
@@ -390,6 +394,11 @@ function renderContentLayer(
     renderChromeMd,
     globalChrome,
     total: contentCount + globalChrome,
+    // Visible additions and removals that this section lists (not Global chrome) gate the check,
+    // so the section is not wholly advisory.
+    reviewable: split.rest.some((surface) =>
+      surface.changes.some((c) => c.kind !== 'text' && elevatedIds.has(structureChangeIdentity(c))),
+    ),
   };
 }
 
@@ -490,7 +499,7 @@ function renderReportBody(
   if (contentMd.length > 0) {
     md.detail(
       contentMd,
-      `- ${content.contentCount} advisory content/structure change(s); full image evidence remains in the published report artifacts.`,
+      `- ${content.contentCount}${content.reviewable ? '' : ' advisory'} content/structure change(s); full image evidence remains in the published report artifacts.`,
     );
   }
   const reachBlock =
@@ -573,6 +582,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     surfaceKeyOf,
     elevation.chrome.count,
     elevation.visible.count,
+    elevation.visible.elevated,
   );
   // Confidence is resolved once and shared with report.json so badge and JSON can never disagree.
   const confidenceLedger = resolveBundleConfidence(afterDir);
@@ -586,7 +596,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
-  const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES);
+  const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
   const headline = headlineParts(
     {
       ...(ctx.layout === 'visual-first'
