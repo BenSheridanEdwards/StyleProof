@@ -689,6 +689,33 @@ test('text-only comments keep ordinary crop path text', (t) => {
   );
 });
 
+test('comments preserve literal image syntax in captured text', (t) => {
+  const value = '![Preview](crops/example.png)';
+  const markdown = mixedReport(t, {}, value);
+  for (const options of [{}, { imageBase: BASE }]) {
+    assert.ok(reportCommentSummary(markdown, options).includes(`- after: \`${value}\``));
+  }
+});
+
+test('when both budgets cut sections the comment names both counts', () => {
+  const marker = '<!-- styleproof-section compact -->';
+  const markdown = reportShell(
+    '- First retained change' + marker,
+    ...Array.from({ length: 3 }, (_, i) => `- Retained change ${i}: ${'x'.repeat(350)}${marker}`),
+    '_…and 83 more section(s) not listed here — use the original diff input for full data._' + marker,
+  );
+  const comment = reportCommentSummary(markdown, { maxChars: 380 });
+  assert.match(comment, /3 more changes are listed in the full report/);
+  assert.match(comment, /83 more section\(s\).*original diff input/);
+  assert.ok(comment.length <= 380);
+});
+
+test('compact comments resolve crop links against a verified report', () => {
+  const markdown = reportShell('- Card colour changed · [crop](crops/p6-after.png)<!-- styleproof-section compact -->');
+  assert.match(reportCommentSummary(markdown), /Card colour changed · crop$/);
+  assert.ok(reportCommentSummary(markdown, { imageBase: BASE }).includes(`[crop](${BASE}crops/p6-after.png?raw=1)`));
+});
+
 test('compact comments keep the retained summaries and report omission count', (t) => {
   const extra = Array.from({ length: 6 }, (_, index) => [
     `page-${index}@1280`,

@@ -262,6 +262,10 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
     path.join(dir, 'styleproof-report/report.md'),
     '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<img src="crops/where.png"><br><sub>Where: Card titles</sub>\n\n| Before | After |\n| --- | --- |\n| <img src="crops/before.png"> | <img src="crops/after.png"> |\n\n![crop](crops/a.png)\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal ![Preview](crops/example.png)\n',
   );
+  fs.appendFileSync(
+    path.join(dir, 'styleproof-report/report.md'),
+    '\n<img src="crops/popup-where.png" alt="Where on `cart`"><br><sub>Where: `cart` popup</sub>\n',
+  );
   const script = runBlockContaining('if [ -f styleproof-report/report.md ]; then');
   const result = spawnSync('bash', ['-u', '-c', script], {
     encoding: 'utf8',
@@ -269,9 +273,11 @@ test('the summary step mirrors report.md minus image-only lines (#700)', () => {
     cwd: dir,
   });
   assert.equal(result.status, 0, `summary step output: ${result.stderr}`);
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  assert.ok(summary.endsWith('\n<sub>Where: `cart` popup</sub>\n'), summary);
   assert.equal(
-    fs.readFileSync(summaryFile, 'utf8').replace(/\n{3,}/g, '\n\n'),
-    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<sub>Where: Card titles</sub>\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal ![Preview](crops/example.png)\n',
+    summary.slice(0, summary.lastIndexOf('\n<sub>Where: `cart` popup')).replace(/\n{3,}/g, '\n\n'),
+    '## StyleProof report\n\nverdict row\n\n### Card titles\n\nThe card titles change colour.\n\n<sub>Where: Card titles</sub>\n\n<sub>caption</sub>\n! 2 surfaces changed\nsee ![badge](badge.png) inline\n- after: `![Preview](crops/example.png)`\n- before: ``literal ` <img src="crops/example.png">``\nA caption with `![example](crops/example.png)` inline\n- after: literal \n',
     'the summary must carry every line except relative-path images',
   );
 });
