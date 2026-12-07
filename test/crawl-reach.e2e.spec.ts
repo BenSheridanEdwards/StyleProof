@@ -5,7 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { defineCrawlCapture } from '../dist/index.js';
+import { defineCrawlCapture, loadStyleMap } from '../dist/index.js';
 import { generateStyleMapReport } from '../dist/report.js';
 import { rmTmp } from './helpers.mjs';
 
@@ -80,6 +80,12 @@ test.describe.serial('crawl reach', () => {
     defineCrawlCapture({ ...shared, dir: 'head' });
   });
   test('reports the changed served CSS rule on both pages', () => {
+    for (const side of ['base', 'head']) {
+      for (const page of ['index', 'pricing-html']) {
+        const { reach } = loadStyleMap(path.join(directory, side, `${page}@1280.json.gz`));
+        expect(reach?.rules.some((rule) => rule.key === 'h1' && reach.sheets[rule.sheet] === '/app.css')).toBe(true);
+      }
+    }
     const result = generateStyleMapReport({
       beforeDir: path.join(directory, 'base'),
       afterDir: path.join(directory, 'head'),

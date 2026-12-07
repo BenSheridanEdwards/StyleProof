@@ -3,6 +3,7 @@
 // tracking reports the matched ranges, captured forced states included; the
 // stylesheet text names the rules. Stylesheets StyleProof injects never enter it.
 import { createHash } from 'node:crypto';
+import { STYLEPROOF_SHEET_MARKER } from './browser.js';
 import { registerStyleProofSession } from './script-coverage-ownership.js';
 import { captureExpression } from './script-evaluation.js';
 import type { CDPSession, Page } from '@playwright/test';
@@ -930,7 +931,7 @@ async function readSheets(
     const label = sheetLabel(header);
     // Chromium keeps a linked sheet's text only when the CSS domain was enabled before it loaded.
     if (text === undefined || (!text && label !== 'inline' && label !== 'constructed')) unreadable++;
-    else if (!ownCss.includes(text.trim())) read.push({ label, text, header });
+    else if (!STYLEPROOF_SHEET_MARKER.test(text) && !ownCss.includes(text.trim())) read.push({ label, text, header });
   }
   // Discovery order varies between runs; the ledger must not.
   const order = (s: ReadSheet): string => JSON.stringify([s.label, s.text]);
