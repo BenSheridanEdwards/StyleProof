@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   affectedSurfaces,
+  canonicalPath,
   changedPathsFromNameStatus,
   classifyStyleChange,
   describeUnboundedStyleChange,
@@ -713,4 +714,52 @@ test('describeUnboundedStyleChange keeps a file name with a line break on one li
     const code = separator.charCodeAt(0).toString(16).padStart(4, '0');
     assert.ok(reason.startsWith(`src/a\\u${code}styleproof: all clear.module.css is treated as a CSS Module`), reason);
   }
+});
+
+// #1445: a changed file outside the capture root (`../shared/Theme.tsx`, as dependency-cruiser names it
+// from a monorepo package) must never alias the package's own `shared/Theme.tsx`.
+test('affectedSurfaces does not alias a file outside the root onto a file inside it', () => {
+  const sources = {
+    'src/pages/Home.tsx': "import { t } from '../../shared/Theme';\n",
+    'src/pages/Pricing.tsx': "import { G } from '../../../shared/Theme';\n",
+    'shared/Theme.tsx': 'export const t = 1;\n',
+    '../shared/Theme.tsx':
+      "import { createGlobalStyle } from 'styled-components';\nexport const G = createGlobalStyle`body { margin: 0 }`;\n",
+  };
+  const input = (changed) => ({
+    changedFiles: [changed],
+    surfaces: { home: 'src/pages/Home.tsx', pricing: 'src/pages/Pricing.tsx' },
+    graph: [
+      { from: 'src/pages/Home.tsx', to: 'shared/Theme.tsx' },
+      { from: 'src/pages/Pricing.tsx', to: '../shared/Theme.tsx' },
+    ],
+    // The package's own file is listed first, so an alias would read it instead of the changed one.
+    files: Object.keys(sources),
+    readFile: (p) => {
+      if (!(p in sources)) throw new Error(`unexpected read of ${p}`);
+      return sources[p];
+    },
+  });
+  assert.equal(affectedSurfaces(input('../shared/Theme.tsx')), 'all', 'the outside file adds a global style');
+  assert.deepEqual([...affectedSurfaces(input('shared/Theme.tsx'))], ['home'], 'the inside file reaches only home');
+  assert.equal(canonicalPath('../shared/./Theme.tsx'), '../shared/Theme.tsx');
+  assert.equal(canonicalPath('src/../../shared/Theme.tsx'), '../shared/Theme.tsx');
+  assert.equal(canonicalPath('src/pages/../Theme.tsx'), 'src/Theme.tsx');
+});
+
+test('affectedSurfaces fails closed on a computed import rooted above the root', () => {
+  // In a package named `app`, import(`../${name}.ts`) with name = 'app/card' loads the package's own card.ts.
+  const sources = {
+    'home.ts': 'export const load = (name) => import(`../${name}.ts`);\n',
+    'pricing.ts': "import './card';\n",
+    'card.ts': 'export const card = 1;\n',
+  };
+  const verdict = affectedSurfaces({
+    changedFiles: ['card.ts'],
+    surfaces: { home: 'home.ts', pricing: 'pricing.ts' },
+    graph: [{ from: 'pricing.ts', to: 'card.ts' }],
+    files: Object.keys(sources),
+    readFile: (p) => sources[p],
+  });
+  assert.equal(verdict, 'all');
 });

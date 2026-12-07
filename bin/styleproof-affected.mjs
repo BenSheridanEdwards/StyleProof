@@ -210,7 +210,7 @@ if (changedFiles.length === 0) {
   if (mergeBase.status !== 0) usageError(`git merge-base ${baseRef} HEAD failed\n${(mergeBase.stderr || '').trim()}`);
   const base = mergeBase.stdout.trim();
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
-  // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
+  // prefix (realpath both sides: macOS temp dirs are symlinked).
   // Strip only Git's closing newline: a folder name may end in a space.
   const topRun = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
   const toplevel = topRun.status === 0 ? topRun.stdout.replace(/\n$/, '') || undefined : undefined;
@@ -261,7 +261,10 @@ if (changedFiles.length === 0) {
   };
   const top = toplevel ? realpath(toplevel) : realpath(root);
   const prefix = toplevel ? path.relative(top, realpath(root)).split(path.sep).join('/') : '';
-  const onRoot = (f) => (prefix && f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f);
+  // Rebase every repository path onto --root: an outside file becomes `../shared/x`, so it can
+  // never be read as the root's own `shared/x`.
+  const rebases = prefix && prefix !== '..' && !prefix.startsWith('../');
+  const onRoot = (f) => (rebases ? path.posix.relative(prefix, f) : f);
   // The dependency graph is this command's own input, often regenerated in the working tree just
   // before it runs. Skip that uncommitted regeneration only: a committed change is judged as on
   // `main`, and so is a graph that is a symlink or that the graph itself lists as a page's input.
@@ -296,7 +299,16 @@ if (changedFiles.length === 0) {
   changedFiles = changedFiles.map(onRoot);
 }
 
-const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
+// Read against the physical root: `../shared/x` was computed from it, and through a symlinked
+// root it would name a different file.
+const readRoot = (() => {
+  try {
+    return fs.realpathSync(root);
+  } catch {
+    return root;
+  }
+})();
+const readFile = (p) => fs.readFileSync(path.resolve(readRoot, p), 'utf8');
 const result = incomplete ? 'all' : affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
 const culprit = result === 'all' && !incomplete ? unboundedStyleChange(changedFiles, readFile) : undefined;
 // Otherwise name a changed file the graph does not list, when the planner gives 'all' only because it
