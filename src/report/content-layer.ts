@@ -355,7 +355,11 @@ function surfaceCropLines(
   return ctx.layout === 'visual-first' ? countUncropped(ctx, surface) : cropCapNote('this surface', ctx.maxCrops);
 }
 
-function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurface, seq: number) {
+/**
+ * `intro`, in the visual-first layout, is the layer's verdict note. It goes inside the first
+ * section, under its title, so a PR comment that keeps only sections still says which changes are advisory.
+ */
+function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurface, seq: number, intro?: string) {
   // seq numbers crop files across the whole section; the cap counts this surface's crops only (#971).
   const firstSeq = seq;
   const rawMapA = ctx.load(ctx.beforeDir, surface);
@@ -378,7 +382,7 @@ function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurfa
     ? sections.flatMap((lines, index) => [
         '',
         TEXT_SECTION_START,
-        ...(index === 0 ? [heading, ''] : []),
+        ...(index === 0 ? [heading, '', ...(intro ? [intro, ''] : [])] : []),
         ...lines,
         '',
         SECTION_END,
@@ -502,12 +506,15 @@ export function renderChromeStructureSection(
     '',
     `## 🧱 Global chrome — ${n} element ${n === 1 ? 'change' : 'changes'} on every surface base that renders its container`,
     '',
-    chromeIntro(ctx, chrome, verdictBlurb),
+    ...(ctx.layout === 'visual-first' ? [] : [chromeIntro(ctx, chrome, verdictBlurb)]),
     ...chrome.flatMap((entry, seq) => {
       const lines = chromeStructureLines(ctx, entry, seq);
       if (ctx.layout !== 'visual-first') return lines;
+      // The intro goes under the first section's title, so a PR comment that keeps only sections still has it.
+      const [title, ...rest] = lines.slice(1);
+      const body = seq === 0 ? [title!, '', chromeIntro(ctx, chrome, verdictBlurb), ...rest] : [title!, ...rest];
       const out = ['', TEXT_SECTION_START];
-      appendSayingNotesOnce(out, lines.slice(1), said);
+      appendSayingNotesOnce(out, body, said);
       return [...out, '', SECTION_END];
     }),
   ];
@@ -533,11 +540,12 @@ export function renderContentSection(
           `invisible/zero-size DOM churn, retags, and live/age/clock text stay advisory and do not alone change the verdict._`
       : `_${count} content/structure change(s). **Advisory only** — content and DOM structure are not part of the ` +
         `computed-style certification and do not affect the check._`;
-  const md: string[] = ['', '---', '', heading, '', blurb];
+  const visual = ctx.layout === 'visual-first';
+  const md: string[] = visual ? ['', '---', '', heading] : ['', '---', '', heading, '', blurb];
   let seq = 0;
   const said = new Set<string>();
-  for (const surface of surfaces) {
-    const out = renderContentSurface(ctx, surface, seq);
+  for (const [index, surface] of surfaces.entries()) {
+    const out = renderContentSurface(ctx, surface, seq, visual && index === 0 ? blurb : undefined);
     if (ctx.layout === 'visual-first') appendSayingNotesOnce(md, out.md, said);
     else out.md.forEach((appended) => md.push(appended));
     seq = out.seq;
