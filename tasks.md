@@ -68,8 +68,8 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gap 4 (state sections with two tables): after the rest of gap 6 (In progress below) lands, since
-  they share its code.
+- Gap 4 (group identical changes across pages): after the rest of gap 6 (In progress below) lands,
+  since they share its code.
 - Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
   `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
   well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
@@ -98,10 +98,8 @@ breaks. Ordered by what a user meets first.
 
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
-  structure and content images; report.json loses why a hidden element has no crop) plus CLI, test and
-  doc fixes on the branch. Then the crop check.
-- Gap 5: [pull request #1439](https://github.com/BenSheridanEdwards/StyleProof/pull/1439) (its review fixes
-  also drop the duplicate hover table from gap 6).
+  structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
+  crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
   [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442).
 - Gap 7 and the job summary images: [pull request #1456](https://github.com/BenSheridanEdwards/StyleProof/pull/1456).
@@ -113,8 +111,8 @@ breaks. Ordered by what a user meets first.
   global selectors; any changed `.module.*` stylesheet now re-captures every surface) and
   [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
 - Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
-  `fix/report-one-css-fold`, built on #1439, #1440 and #1442. Gap 4 follows on top of it.
-- Merge order for the report pull requests that touch the same renderer code: #1439, then #1440, then #1442,
+  `fix/report-one-css-fold`, built on #1440 and #1442. Gap 4 follows on top of it.
+- Merge order for the report pull requests that touch the same renderer code: #1440, then #1442,
   then `fix/report-json-keeps-no-crop-reason`, then gap 6, then gap 4; handed over one at a time, each
   rebased on the one before and reviewed again at the rebased head.
 - Blocking 10.0.0 (label `blocks-10.0.0`): [#1445](https://github.com/BenSheridanEdwards/StyleProof/issues/1445)
@@ -146,6 +144,10 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1439](https://github.com/BenSheridanEdwards/StyleProof/pull/1439): an
+  undrawn border colour that follows `color` is shown as `(follows color)`, not as its own change (gap 5;
+  main 147887125).
 
 - 2026-12-07: merged [pull request #1441](https://github.com/BenSheridanEdwards/StyleProof/pull/1441): the
   visual-first HTML report embeds structure and content crops (a #1423 blocker; main 3e461d4e9).
