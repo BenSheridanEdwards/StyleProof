@@ -68,8 +68,8 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gap 4 and the rest of gap 6 (state sections with two tables or two "Show the CSS" toggles): after
-  the gap 5 fix lands (they share its code).
+- Gap 4 (state sections with two tables): after the rest of gap 6 (In progress below) lands, since
+  they share its code.
 - Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
   `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
   well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
@@ -87,8 +87,9 @@ breaks. Ordered by what a user meets first.
   [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
   `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
   crop size after 10.0.0. Already filed: the large-page render slowdown (#1329), artifact storage (#1418).
-- Open pull requests from earlier work, triaged 6 Dec: #1429, #1433 and #1434 wait until after 10.0.0 (each
-  needs only a rebase); #1431 (config-file trust, draft) gets a rebase and review after the report work.
+- Open pull requests from earlier work, triaged 6 Dec: #1429, #1433 and #1434 wait until after 10.0.0. Each
+  needs a rebase. Their last CI runs (November) failed the dependency audit on `picomatch@4.0.5`. That audit
+  passes on today's `main`, so the rebase reruns it. #1431 (config-file trust, draft) gets a rebase and review after the report work.
 - [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the release commit.
 - [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording, after 10.0.0.
 - [Issue #1319](https://github.com/BenSheridanEdwards/StyleProof/issues/1319): GitHub ignores `.gitattributes` `merge=union` for `CHANGELOG.md`.
@@ -136,7 +137,8 @@ breaks. Ordered by what a user meets first.
   every image from the HTML report) and [#1460](https://github.com/BenSheridanEdwards/StyleProof/issues/1460) (with `captureReach`, a renderer swap can make an
   unchanged stylesheet count as unreadable).
 - Test reliability: [#1458](https://github.com/BenSheridanEdwards/StyleProof/issues/1458) (the residual-naming test asserted CPU time and failed under load on hosted
-  runners); fixed in its own pull request by asserting the bounded work instead.
+  runners). The fix asserts the bounded work instead, on branch `fix/test-residual-naming-bounded-work`, in its
+  own pull request.
 
 ## Waiting
 
