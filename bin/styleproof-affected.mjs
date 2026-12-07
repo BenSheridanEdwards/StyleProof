@@ -35,14 +35,42 @@ function deletedPaths(output) {
   return deleted;
 }
 
+/** The mode and object of `file` in commit `base`, or undefined when it has no such entry. */
+function baseEntry(base, file, top) {
+  const r = spawnSync('git', ['ls-tree', '-z', '--full-tree', base, '--', file], {
+    cwd: top,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_LITERAL_PATHSPECS: '1' },
+  });
+  const [meta = '', name] = (r.status === 0 ? r.stdout : '').split('\0')[0].split('\t');
+  const [mode, , oid] = meta.split(' ');
+  return name === file ? { mode, oid } : undefined;
+}
+
 /** A file removed from the index but still on disk (`git rm --cached`) is listed both as deleted
- *  and as untracked. When its bytes are the merge base's, no page changed: count it in neither. */
+ *  and as untracked. When it is a regular file with the merge base's bytes, and was one there too
+ *  (a symlink's object is its target's name), no page changed: count it in neither list. */
 function unchangedOnDisk(base, deleted, untracked, top) {
   const same = (f) => {
-    const disk = gitOutput(['hash-object', '--', f], top);
-    return disk !== undefined && disk === gitOutput(['rev-parse', '--verify', '-q', `${base}:${f}`], top);
+    const entry = baseEntry(base, f, top);
+    if (!entry?.mode?.startsWith('100')) return false;
+    let stat;
+    try {
+      stat = fs.lstatSync(path.join(top, f));
+    } catch {
+      return false;
+    }
+    return stat.isFile() && gitOutput(['hash-object', '--', f], top) === entry.oid;
   };
   return new Set(untracked.filter((f) => deleted.has(f) && same(f)));
+}
+
+/** `file` (resolved from `root`) as a path from the repository top, in Git's `/` form. */
+function fromTop(top, root, file, realpath) {
+  return path
+    .relative(top, realpath(path.resolve(root, file)))
+    .split(path.sep)
+    .join('/');
 }
 const cli = defineCli({
   name: NAME,
@@ -129,7 +157,8 @@ const graph = cruise.modules.flatMap((m) =>
 const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
-// Set when the changed-file list is known to be incomplete: the verdict then fails closed.
+// Set when the verdict must be 'all' whatever the graph says: the changed-file list is incomplete,
+// or the surfaces map itself changed. Its text is the verdict's reason.
 let incomplete;
 if (changedFiles.length === 0) {
   // Contents are read from the working tree, so list changes up to the working tree too: from the
@@ -151,9 +180,11 @@ if (changedFiles.length === 0) {
   // cannot change a page unless changed code imports them.
   // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
   if (!incomplete) {
-    const newFiles = untracked.stdout.split('\0').filter((f) => f && isRenderInput(f));
-    const same = unchangedOnDisk(base, deletedPaths(diff.stdout), newFiles, toplevel);
-    changedFiles = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
+    const allNew = untracked.stdout.split('\0').filter(Boolean);
+    const same = unchangedOnDisk(base, deletedPaths(diff.stdout), allNew, toplevel);
+    const newFiles = allNew.filter((f) => isRenderInput(f));
+    const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
+    changedFiles = [...new Set(listed)];
   }
   const realpath = (p) => {
     try {
@@ -164,14 +195,15 @@ if (changedFiles.length === 0) {
   };
   // The dependency graph is this command's own input, often regenerated in the working tree before
   // it runs; it is not app code, so a change to it is not a change to judge. Compare it in git's
-  // own coordinates, before --root is applied, so a graph outside --root is recognised too. The
-  // surfaces map stays listed: a key mapped to a different entry must not reuse its base map.
+  // own coordinates, before --root is applied, so a graph outside --root is recognised too.
   const top = toplevel ? realpath(toplevel) : realpath(root);
-  const graphFile = path
-    .relative(top, realpath(path.resolve(root, graphPath)))
-    .split(path.sep)
-    .join('/');
+  const graphFile = fromTop(top, root, graphPath, realpath);
   changedFiles = changedFiles.filter((f) => f !== graphFile);
+  // A changed surfaces map may point a key at a different page, whatever imports the map.
+  const surfacesFile = opts.surfaces && fromTop(top, root, opts.surfaces, realpath);
+  if (surfacesFile && changedFiles.includes(surfacesFile)) {
+    incomplete ??= `${opts.surfaces} changed, so a capture key may name a different page`;
+  }
   if (toplevel) {
     const prefix = path.relative(top, realpath(root)).split(path.sep).join('/');
     if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));

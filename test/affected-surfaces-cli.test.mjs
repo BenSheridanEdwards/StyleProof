@@ -600,6 +600,64 @@ test('styleproof-affected: a file only removed from the index, unchanged on disk
   });
 });
 
+test('styleproof-affected: index-only removals are judged by every untracked file, each listed once', () => {
+  withBaseRepo('styleproof-affected-rm-cached-map-', ({ git, verdict }) => {
+    // The surfaces map is not a render input, but its unchanged bytes still cancel its deletion.
+    git('rm', '-q', '--cached', 'surfaces.json');
+    const res = verdict();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(res.changed, []);
+  });
+  withBaseRepo('styleproof-affected-rm-cached-edit-', ({ repo, git, verdict }) => {
+    git('rm', '-q', '--cached', 'src/components/Hero.module.css');
+    fs.appendFileSync(path.join(repo, 'src/components/Hero.module.css'), '.extra { color: red; }\n');
+    assert.deepEqual(verdict().changed, ['src/components/Hero.module.css']);
+  });
+});
+
+test(
+  'styleproof-affected: a symlink replaced by a file holding its target name is a change',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-symlink-', ({ repo, git, verdict }) => {
+      // The base tracks src/theme.css as a symlink to tokens.css; Git stores the target's name.
+      const link = path.join(repo, 'src/theme.css');
+      fs.symlinkSync('tokens.css', link);
+      git('add', '-A');
+      git('commit', '-q', '-m', 'link');
+      git('commit', '-q', '--allow-empty', '-m', 'head');
+      // On disk it becomes a regular file whose bytes are that name: same object, lost rules.
+      git('rm', '-q', '--cached', 'src/theme.css');
+      fs.rmSync(link);
+      fs.writeFileSync(link, 'tokens.css');
+      const res = verdict();
+      assert.equal(res.status, 3, res.stderr);
+      assert.ok(res.changed.includes('src/theme.css'), JSON.stringify(res));
+    });
+  },
+);
+
+test('styleproof-affected: a changed surfaces map forces all even when a page imports it', () => {
+  withBaseRepo('styleproof-affected-imported-map-', ({ repo, git, verdict }) => {
+    // Pricing imports surfaces.json, so the graph could place the edit on Pricing alone.
+    const graphFile = path.join(repo, 'graph.depcruise.json');
+    const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Pricing.tsx')
+      .dependencies.push({ resolved: 'surfaces.json', dynamic: false });
+    graph.modules.push({ source: 'surfaces.json', dependencies: [] });
+    fs.writeFileSync(graphFile, JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify({ ...SURFACES, home: SURFACES.dashboard }));
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.reuse, []);
+    assert.equal(res.reason, 'surfaces.json changed, so a capture key may name a different page');
+  });
+});
+
 test('styleproof-affected: the reason names the unlisted file, not a listed dependency target', () => {
   withBaseRepo('styleproof-affected-target-', ({ repo, git, verdict }) => {
     // Home imports palette.json, which the graph lists only as a dependency target.
