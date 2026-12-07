@@ -14,6 +14,7 @@ import {
   SECTION_END,
   STATE_LABEL,
   TEXT_SECTION_START,
+  WHERE_LINE,
 } from './report/section-meta.js';
 
 /**
@@ -229,9 +230,27 @@ function filterKeptImages(
 }
 
 /** Omit the generated image pair rows and their state label in text-only mode. */
+/** The report writes each crop as `<img src="crops/…" …>`; a hosted or other image is not one. */
+const isCropImage = (tag: string) => tag.startsWith('<img src="crops/');
+const blank = (line: string | undefined) => line === undefined || !line.trim();
+
+/** A Where map line with a crop, as a paragraph of its own (so not inside a code span). */
+function whereCrop(body: string[], i: number): boolean {
+  const where = WHERE_LINE.exec(body[i]);
+  return Boolean(where && isCropImage(where[1]) && blank(body[i - 1]) && blank(body[i + 1]));
+}
+
+/** A line the report wrote to show crops: an image-only before/after row of two crops, or a Where map line. */
+function cropLine(line: string, i: number, body: string[]): boolean {
+  if (isImagePairRow(line)) return line.slice(2, -2).split(' | ').every(isCropImage);
+  return whereCrop(body, i);
+}
+
 function textOnlyLine(line: string, body: string[], i: number): string | null {
   // The table header, delimiter and an image-only row go; a row with text beside its images stays.
   if (PAIR_ROW.test(line) && (!line.startsWith('| <img ') || isImagePairRow(line))) return null;
+  // A Where map line on its own keeps its caption without the map.
+  if (whereCrop(body, i)) return `<sub>${WHERE_LINE.exec(line)![2]}</sub>`;
   // A state label stays only when it heads a note, not a pair table.
   if (
     STATE_LABEL.test(line) &&
@@ -306,10 +325,12 @@ function pointAtFullReport(line: string): string {
 
 type Block = { text: string; sep: string; section: boolean };
 
+const CROPS_NOTICE = 'The before/after crops are in the full report.';
+
 /** Join blocks until `maxChars`, then close with what was left out. */
-function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string): string {
+function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string): { text: string; omitted: number } {
   const full = blocks.map((block, i) => (i === 0 ? block.text : block.sep + block.text)).join('');
-  if (full.length + reportOmission.length <= maxChars) return full + reportOmission;
+  if (full.length + reportOmission.length <= maxChars) return { text: full + reportOmission, omitted: 0 };
   let length = full.length;
   let omitted = 0;
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -317,9 +338,9 @@ function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string):
     length -= block.text.length + (i === 0 ? 0 : block.sep.length);
     omitted += Number(block.section);
     const closing = moreLine(omitted) + reportOmission;
-    if (length + closing.length <= maxChars) return full.slice(0, length) + closing;
+    if (length + closing.length <= maxChars) return { text: full.slice(0, length) + closing, omitted };
   }
-  return '';
+  return { text: '', omitted };
 }
 
 /**
@@ -359,16 +380,24 @@ export function reportCommentSummary(
   const images = Boolean(imageBase || keepImages);
   const keepUnverified = Boolean(images && keepImages && !imageBase);
   const { top, sections } = parse(markdown.split('\n'));
-  const blocks: Block[] = [
-    ...openingLines(top, imageBase, keepUnverified).map((text) => ({ text, sep: '\n', section: false })),
-    ...sections
-      .filter((s) => !s.reportOmission)
-      .map((s) => ({
-        text: sectionLines(s, images, imageBase, keepImages).join('\n'),
-        sep: '\n\n',
-        section: true,
-      })),
+  const changes = sections.filter((s) => !s.reportOmission);
+  const sectionBlocks: Block[] = changes.map((s) => ({
+    text: sectionLines(s, images, imageBase, keepImages).join('\n'),
+    sep: '\n\n',
+    section: true,
+  }));
+  const opening = openingLines(top, imageBase, keepUnverified);
+  const withOpening = (lines: string[]): Block[] => [
+    ...lines.map((text) => ({ text, sep: '\n', section: false })),
+    ...sectionBlocks,
   ];
   const omission = sections.find((section) => section.reportOmission)?.reportOmission;
-  return cutToBudget(blocks, options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS, omission ? `\n\n${omission}` : '');
+  const suffix = omission ? `\n\n${omission}` : '';
+  const maxChars = options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS;
+  const plain = cutToBudget(withOpening(opening), maxChars, suffix);
+  const dropsCrops = !images && changes.some((s) => withoutHtmlComments(s.body).some(cropLine));
+  if (!dropsCrops) return plain.text;
+  // Say once where the crops are, but never at the cost of a change section.
+  const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), maxChars, suffix);
+  return noticed.omitted <= plain.omitted ? noticed.text : plain.text;
 }
