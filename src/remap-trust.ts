@@ -344,9 +344,9 @@ const UNDER_ANOTHER_NAME = 'so a change may reach it under another name';
 /**
  * Why a graph name may reach a file under another name, or undefined. Blunt by decision: the planner
  * keys names as spelled and Git lists one spelling, so a name must be the one path from the capture
- * root to its file. An absolute name, a backslash (a separator on Windows), a `..` or `.` segment, a
- * symlink anywhere on the path (installed packages included), or a spelling that differs from the name on
- * disk (such as its case) is refused.
+ * root to its file. An absolute name, a backslash (a separator on Windows), a `:` (a drive on Windows, as
+ * in `C:src/x.js`), a `..` or `.` segment, a symlink anywhere on the path (installed packages included), or
+ * a spelling that differs from the name on disk (such as its case) is refused.
  */
 function aliasOf(root: string, name: string): string | undefined {
   if (!name) return undefined;
@@ -354,6 +354,7 @@ function aliasOf(root: string, name: string): string | undefined {
   const abs = `${root}${path.sep}${name}`;
   if (linkOnPath(abs)) return `is read through a symlink, ${UNDER_ANOTHER_NAME}`;
   if (name.includes('\\')) return `has a backslash, which Windows reads as a separator, ${UNDER_ANOTHER_NAME}`;
+  if (name.includes(':')) return `has a ':', which can make it a Windows drive name, ${UNDER_ANOTHER_NAME}`;
   const segments = name.split('/');
   if (segments.some((s) => s === '..' || s === '.' || s === ''))
     return `is not one plain path from the capture root (it has a '..', '.' or empty segment), ${UNDER_ANOTHER_NAME}`;
