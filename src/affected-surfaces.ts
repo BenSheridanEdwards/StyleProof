@@ -44,8 +44,10 @@ const CSSJS_GLOBAL = /\b(createGlobalStyle|injectGlobal|globalStyle|globalCss|cr
 const isConfig = (f: string) =>
   /(?:^|\/)(?:tailwind|postcss|theme|tokens?|panda|uno)\.config\.[cm]?[jt]s$/.test(f) ||
   /(?:^|\/)theme\.[cm]?[jt]s$/.test(f);
-const isStyleSheet = (f: string) => /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/.test(f);
-const isCssModule = (f: string) => /\.module\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/.test(f);
+const isStyleSheet = (f: string) => /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/i.test(f);
+// Any `.module.<ext>` that is not code or JSON is a stylesheet module under some loader
+// (CSS, Sass, Less, Stylus, PostCSS, custom); letter case does not change what it is.
+export const isCssModule = (f: string) => /\.module\.[^./]+$/i.test(f) && !/\.module\.(?:[cm]?[jt]sx?|json)$/i.test(f);
 const isCode = (f: string) => /\.[cm]?[jt]sx?$/.test(f);
 // Conventional wrappers can render around pages without an import from a page: Next
 // (`layout`, `template`, `_app`, `_document`), SPA `App` and its `main` mount, Remix /
@@ -181,8 +183,9 @@ export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
   const files = [...input.files];
-  // Read a one-shot iterable once: it feeds both the path lookup and the change list.
-  const changedFiles = [...input.changedFiles];
+  // Read a one-shot iterable once: it feeds both the path lookup and the change list,
+  // and may be the very iterator passed as `files`.
+  const changedFiles = input.changedFiles === input.files ? files : [...input.changedFiles];
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
   for (const orig of [...files, ...changedFiles]) {
@@ -195,7 +198,7 @@ export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces
   const read = (canon: string): string | undefined => safeRead(input.readFile, originalByCanon.get(canon) ?? canon);
 
   // 1. A style change that escapes its importers forces a full re-capture.
-  if (changed.some((f) => isStyleOrCode(f) && classifyCanon(f, read) === 'all')) return 'all';
+  if (changed.some((f) => escapesImporters(f, read))) return 'all';
 
   // 2. Reverse reachability (+ recovered context edges; unbounded dynamic → all).
   const rev = buildReverseGraph(graph, canonFiles, read);
@@ -244,6 +247,40 @@ function changeReach(
 
 /** A changed file whose kind participates in style scope (stylesheet, code, config, or single-file component). */
 const isStyleOrCode = (f: string) => isStyleSheet(f) || isCode(f) || isConfig(f) || isSfc(f);
+
+/** Step 1's test: a CSS Module, or a style/code change whose scope escapes its importers. */
+function escapesImporters(file: string, read: (p: string) => string | undefined): boolean {
+  return isCssModule(file) || (isStyleOrCode(file) && classifyCanon(file, read) === 'all');
+}
+
+/** The first changed file that forces a full re-capture by itself, for the explanation. */
+export function unboundedStyleChange(changedFiles: string[], readFile: (p: string) => string): string | undefined {
+  const read = (p: string) => safeRead(readFile, p);
+  return changedFiles.find(isCssModule) ?? changedFiles.find((f) => escapesImporters(f, read));
+}
+
+/**
+ * Changed paths from `git diff --name-status -z`. A rename or copy lists its destination,
+ * and also its source when that was a stylesheet: a stylesheet renamed away still
+ * changed every page it styled. Code renames keep only the destination.
+ */
+export function changedPathsFromNameStatus(output: string): string[] {
+  const fields = output.split('\0');
+  const paths: string[] = [];
+  for (let i = 0; i < fields.length - 1;) {
+    const status = fields[i++]!;
+    if (!status) continue;
+    if (/^[RC]/.test(status)) {
+      const from = fields[i++]!;
+      const to = fields[i++]!;
+      if (isStyleSheet(from) || isCssModule(from)) paths.push(from);
+      paths.push(to);
+    } else {
+      paths.push(fields[i++]!);
+    }
+  }
+  return paths;
+}
 
 /** {@link classifyStyleChange} against a reader that returns `undefined` for a missing
  *  file (rather than throwing), matching the reverse-graph reader shape. */

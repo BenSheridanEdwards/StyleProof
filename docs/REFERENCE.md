@@ -1662,7 +1662,7 @@ On a large app, capturing every surface on every PR is the slow part. `affectedS
 
 It is **opt-in and never the default gate** — without opt-in the gate still captures every surface and lets the map be the oracle. Soft-pass HOLD: selective remap never soft-greens; compare stays fail-closed on real diffs. The engine is built to be wrong only in the safe direction: when it cannot _prove_ a surface is unaffected, it returns the sentinel `'all'` (re-capture everything). A global stylesheet or token, a vanilla (unscoped) stylesheet, a `createGlobalStyle`, a design-system config, a changed `.vue`/`.svelte`/`.astro` single-file component (its `<style>` can be global), an unbounded `import(x)`, a file it can't place, or a change that reaches a conventional wrapper before a declared surface — all resolve to `'all'`.
 
-Any changed CSS Module (`.module.css`, `.module.scss`, `.module.sass`, `.module.less`, or `.module.styl`) re-captures every surface because its rules can style elements outside the files that import it.
+Any changed CSS Module (any `.module.*` stylesheet in any letter case: `.module.css`, `.module.scss`, `.module.sass`, `.module.less`, `.module.styl`, `.module.stylus`, `.module.pcss`, `.module.postcss`, `.module.sss`, or a custom loader suffix) re-captures every surface because its rules can style elements outside the files that import it. A stylesheet renamed away counts as changed under its old path too.
 
 Wrapper detection matches the files frameworks wrap every page in by convention: `layout`, `template`, `_app`, `_document`, `App`, `main`, `root`, `gatsby-browser` and `gatsby-ssr` with JavaScript/TypeScript extensions (including JSX/TSX); SvelteKit `+layout` files (`.svelte`, `.js`, `.ts`, including `+layout@` resets and `.server` loads); and Vue/Nuxt `App.vue`, `app.vue` and `layouts/*.vue`. It stops at declared surface entries: in `main.tsx → App.tsx → routes.tsx → pages`, a page-only change still selects just that page. A separate dependency imported directly by `App` or a layout forces a full re-capture, even if tests also import the wrapper. Test, spec, story, script, and undeclared-route importers do not by themselves force a full re-capture; a resolved dependency with no declared consumer selects no surfaces. The existing fallback for a changed file with no resolved source importer or declared entry remains. Custom wrappers with other names must be represented by graph edges from each surface they wrap (or selective remap must stay off); arbitrary filenames cannot reveal framework-injected rendering.
 
@@ -1683,7 +1683,7 @@ const graph = cruise.modules.flatMap((m) =>
 );
 
 const result = affectedSurfaces({
-  changedFiles: ['src/components/PriceTable.tsx'], // e.g. `git diff --name-only origin/main`
+  changedFiles: ['src/components/PriceTable.tsx'], // e.g. `git diff --name-only --no-renames origin/main` (keeps a renamed-away stylesheet's old path)
   surfaces: { home: 'src/pages/Home.tsx', pricing: 'src/pages/Pricing.tsx' },
   graph,
   files: cruise.modules.map((m) => m.source),

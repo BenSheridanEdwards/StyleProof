@@ -8,7 +8,8 @@ import { projectConfigOrExit } from '../dist/cli-errors.js';
 import { loadStyleProofConfigWithLocation, resolveStyleProofConfigPath } from '../dist/config.js';
 import {
   affectedSurfaces,
-  classifyStyleChange,
+  changedPathsFromNameStatus,
+  unboundedStyleChange,
   describeUnboundedStyleChange,
   explainAffectedSurfaces,
 } from '../dist/affected-surfaces.js';
@@ -98,12 +99,12 @@ const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
 if (changedFiles.length === 0) {
-  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', `${baseRef}...HEAD`], {
+  const diff = spawnSync('git', ['diff', '--name-status', '-z', `${baseRef}...HEAD`], {
     cwd: root,
     encoding: 'utf8',
   });
   if (diff.status !== 0) usageError(`git diff --name-only ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
-  changedFiles = diff.stdout.split(/\r?\n/).filter(Boolean);
+  changedFiles = changedPathsFromNameStatus(diff.stdout);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
@@ -122,7 +123,7 @@ if (changedFiles.length === 0) {
 
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');
 const result = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-const culprit = result === 'all' ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all') : undefined;
+const culprit = result === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
 const reason = culprit && describeUnboundedStyleChange(culprit);
 const explanation = explainAffectedSurfaces(result, Object.keys(surfaces), reason);
 if (opts.json) {

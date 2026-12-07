@@ -185,6 +185,27 @@ for (const extension of ['pcss', 'postcss', 'sss', 'stylus']) {
     assert.equal(verdict, 'all');
   });
 }
+for (const extension of ['CSS', 'Module.Scss', 'vanilla']) {
+  test(`a resolved .module.${extension} change re-captures every surface (any case, any loader suffix)`, () => {
+    const base = fixture();
+    const target = extension === 'Module.Scss' ? 'PriceTable.Module.Scss' : `PriceTable.module.${extension}`;
+    const rename = (f) => f.replace('PriceTable.module.css', target);
+    const changed = `src/components/${target}`;
+    const verdict = affectedSurfaces({
+      ...base,
+      changedFiles: [changed],
+      files: base.files.map(rename),
+      graph: base.graph.map((e) => ({ ...e, from: rename(e.from), to: rename(e.to) })),
+      readFile: (p) => (p === changed ? '.tbl{border:1px}' : base.readFile(p)),
+    });
+    assert.equal(verdict, 'all');
+  });
+}
+test('one iterator passed as both files and changedFiles still re-captures every surface', () => {
+  const base = fixture();
+  const shared = base.files.values();
+  assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles: shared }), 'all');
+});
 test('a one-shot changedFiles iterable is read once and still re-captures every surface', () => {
   assert.equal(run(['src/components/PriceTable.module.css'].values()), 'all');
 });

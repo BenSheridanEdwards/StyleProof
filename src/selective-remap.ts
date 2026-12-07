@@ -14,7 +14,8 @@ import { captureKeyFromMapFile, loadStyleMap } from './capture/map-io.js';
 import { STATE_LAYER_NAMES } from './capture/forced-states.js';
 import {
   affectedSurfaces,
-  classifyStyleChange,
+  changedPathsFromNameStatus,
+  unboundedStyleChange,
   describeUnboundedStyleChange,
   type AffectedSurfaces,
 } from './affected-surfaces.js';
@@ -325,7 +326,7 @@ export function tryComputeAffectedVerdict(options: {
   );
   const files = cruise.modules.map((m) => m.source);
 
-  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', options.baseSha, options.headSha], {
+  const diff = spawnSync('git', ['diff', '--name-status', '-z', options.baseSha, options.headSha], {
     cwd: options.root,
     encoding: 'utf8',
   });
@@ -336,7 +337,7 @@ export function tryComputeAffectedVerdict(options: {
       reason: `git diff --name-only ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
     };
   }
-  let changedFiles = diff.stdout.split(/\r?\n/).filter(Boolean);
+  let changedFiles = changedPathsFromNameStatus(diff.stdout);
   try {
     const toplevel = spawnSync('git', ['rev-parse', '--show-toplevel'], {
       cwd: options.root,
@@ -362,8 +363,7 @@ export function tryComputeAffectedVerdict(options: {
   const readFile = (p: string) => fs.readFileSync(path.resolve(options.root, p), 'utf8');
   try {
     const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
-    const culprit =
-      verdict === 'all' ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all') : undefined;
+    const culprit = verdict === 'all' ? unboundedStyleChange(changedFiles, readFile) : undefined;
     const reason = culprit ? describeUnboundedStyleChange(culprit) : '';
     return { surfaces, verdict, reason };
   } catch (error) {

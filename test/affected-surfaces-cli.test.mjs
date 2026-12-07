@@ -313,6 +313,45 @@ test('styleproof-affected: --base re-captures all surfaces when a CSS Module is 
   }
 });
 
+test('styleproof-affected: --base keeps a code-only rename selective and names the CSS Module that forces all', () => {
+  const repo = mkTmp('styleproof-affected-code-rename-');
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    git('mv', 'src/components/Chart.tsx', 'src/components/ChartView.tsx');
+    const graphFile = path.join(repo, 'graph.depcruise.json');
+    fs.writeFileSync(graphFile, fs.readFileSync(graphFile, 'utf8').replaceAll('Chart.tsx', 'ChartView.tsx'));
+    // The graph is regenerated outside git, as CI does; only the source rename is committed.
+    git('add', 'src');
+    git('commit', '-q', '-m', 'rename chart');
+
+    const args = ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'];
+    const renamed = run(args, repo);
+    assert.equal(renamed.status, 0, renamed.stderr);
+    assert.deepEqual(JSON.parse(renamed.stdout).recapture, ['dashboard']);
+
+    // A module change alongside an unrelated asset names the module, not the asset.
+    fs.writeFileSync(path.join(repo, 'src/components/a.svg'), '<svg/>');
+    fs.appendFileSync(path.join(repo, 'src/components/Hero.module.css'), '.hero{margin:1px}\n');
+    git('add', 'src');
+    git('commit', '-q', '-m', 'module and asset');
+    const mixed = run(
+      ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      repo,
+    );
+    assert.equal(mixed.status, 3, mixed.stderr);
+    assert.match(JSON.parse(mixed.stdout).reason, /Hero\.module\.css is a CSS Module/);
+  } finally {
+    rmTmp(repo);
+  }
+});
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
