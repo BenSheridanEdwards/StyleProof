@@ -115,16 +115,21 @@ function isMeaningful(p: PropChange): boolean {
 }
 
 /** Peel currentColor followers off `color` into nested followOns (report display). */
-function nestCurrentColorFollowOns(map: Map<string, PropChange>): SummarizedProp[] {
+function nestCurrentColorFollowOns(
+  map: Map<string, PropChange>,
+  extraFollower?: (prop: PropChange, color: PropChange) => boolean,
+): SummarizedProp[] {
   const color = map.get('color');
   const followOns: PropChange[] = [];
   if (color) {
-    for (const follower of CURRENTCOLOR_FOLLOWERS) {
-      const f = map.get(follower);
-      if (f && sameChange(f, color)) {
-        followOns.push(cleanedProp(f));
-        map.delete(follower);
-      }
+    const matching = CURRENTCOLOR_FOLLOWERS.flatMap((name) => {
+      const prop = map.get(name);
+      return prop && sameChange(prop, color) ? [prop] : [];
+    });
+    const extra = extraFollower ? [...map.values()].filter((prop) => extraFollower(prop, color)) : [];
+    for (const prop of [...extra, ...matching]) {
+      followOns.push(cleanedProp(prop));
+      map.delete(prop.prop);
     }
   }
   const rows: SummarizedProp[] = [...map.values()]
@@ -149,11 +154,24 @@ export function summarizeProps(props: PropChange[]): PropChange[] {
  * nest under it (`followOns`) instead of disappearing — one primary property card,
  * not peer diffs for caret/outline/text-decoration echoes.
  */
-export function summarizePropsWithFollowOns(props: PropChange[]): SummarizedProp[] {
+export function summarizePropsWithFollowOns(
+  props: PropChange[],
+  extraFollower?: (prop: PropChange, color: PropChange) => boolean,
+): SummarizedProp[] {
   const map = new Map(props.map((p) => [p.prop, { ...p }]));
   for (const [logical, physical] of Object.entries(LOGICAL_TO_PHYSICAL)) dropEcho(map, logical, physical);
-  for (const family of FOLDS) fold(map, family);
-  return nestCurrentColorFollowOns(map);
+  const color = map.get('color');
+  for (const family of FOLDS) {
+    if (color && extraFollower) {
+      const followers = family.parts.filter((name) => {
+        const prop = map.get(name);
+        return prop && extraFollower(prop, color);
+      });
+      if (followers.length && followers.length < family.parts.length) continue;
+    }
+    fold(map, family);
+  }
+  return nestCurrentColorFollowOns(map, extraFollower);
 }
 
 /** Leaf tag from a path: `html > body > div.page-title:nth-child(2)` → `div`. */
