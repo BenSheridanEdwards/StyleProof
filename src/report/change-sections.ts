@@ -457,10 +457,6 @@ function contains(frame: Box, box: Box): boolean {
   );
 }
 
-function insideCapture(box: Box, png: PNG): boolean {
-  return contains({ x: 0, y: 0, w: png.width, h: png.height }, box);
-}
-
 /** Compare the member's pixels row by row in the decoded screenshots, without copying them. */
 function changedPixels(box: Box, before: PNG, after: PNG): boolean {
   const x0 = Math.max(0, Math.floor(box.x));
@@ -513,9 +509,14 @@ function framedAsMain(ctx: RenderCtx, target: Box, box: Box, [before, after]: [P
 
 function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], [before, after]: [PNG, PNG]) {
   const rects = locations.filter((rect) => rect !== undefined);
-  const boxes = rects.map(rectToBox).filter(visible);
-  const bounds = unionRects(rects);
-  if (!bounds || !boxes.every((box) => insideCapture(box, before) && insideCapture(box, after))) return;
+  // Frame the part of the member both screenshots show; a member off either canvas cannot be shown.
+  const shown = rects
+    .map(rectToBox)
+    .filter(visible)
+    .map((box) => onCanvas(box, before, after));
+  const boxes = shown.filter(visible);
+  if (!boxes.length || boxes.length < shown.length) return;
+  const bounds = boxes.reduce((all, box) => unionVisibleBoxes(all, box)!);
   // Check that a crop can frame the member before reading its pixels.
   const box = pad(bounds, ctx.padBy);
   const changed = () => boxes.some((member) => changedPixels(member, before, after));

@@ -108,8 +108,9 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
         x >= png.width
       )
         continue;
-      for (let row = y; row < y + height; row++) {
-        for (let col = x; col < x + width; col++) {
+      // Paint only what lands on the canvas, so a clipped card does not wrap onto the next row.
+      for (let row = y; row < Math.min(y + height, png.height); row++) {
+        for (let col = x; col < Math.min(x + width, png.width); col++) {
           png.data.set([variant === 'hover-fit' && !forced ? 0 : red, index, 0, 255], (row * png.width + col) * 4);
         }
       }
@@ -162,22 +163,24 @@ function groupedReport(t, beforeBoxes, afterBoxes, { hiddenFirst = false, button
   const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
   const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
   const group = regions.find((region) => region.paths.length === beforeBoxes.length);
-  const pixels = (side, red) => {
+  const shownMember = Number(
+    hiddenFirst || ['opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(variant),
+  );
+  const pixels = (side, red, member = shownMember) => {
     if (!group.images[side]) return 0;
     const crop = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
     return crop.data.filter(
       (value, index) =>
         index % 4 === 0 &&
         value === red &&
-        (['hover-fit', 'hover-unequal'].includes(variant) ||
-          crop.data[index + 1] ===
-            Number(hiddenFirst || ['opacity', 'clipped', 'scroller', 'expanded', 'offscreen'].includes(variant))),
+        (['hover-fit', 'hover-unequal'].includes(variant) || crop.data[index + 1] === member),
     ).length;
   };
   return {
     images: group.images,
     size: group.size,
     counts: [pixels('before', 30), pixels('after', 150)],
+    secondCounts: [pixels('before', 30, 1), pixels('after', 150, 1)],
     boxes: group.where?.[0]?.boxes,
     markdown: fs.readFileSync(result.reportMdPath, 'utf8'),
     html: fs.readFileSync(path.join(fixture.outDir, 'report.html'), 'utf8'),
@@ -318,6 +321,20 @@ test('a member partly off the canvas keeps the group frame main shows', (t) => {
   const report = groupedReport(t, boxes, boxes);
   assert.doesNotMatch(report.section, /Showing the first visible/);
   assert.ok(report.size.h >= 560, JSON.stringify(report.size));
+  // The crop holds the whole first card and the 40 on-canvas columns of the second.
+  assert.deepEqual(report.counts, [4000, 4000]);
+  assert.deepEqual(report.secondCounts, [1600, 1600]);
+});
+
+test('a tall group frames the on-canvas part of a first card that runs off the canvas', (t) => {
+  const boxes = [
+    [280, 80, 100, 40],
+    [24, 3100, 100, 30],
+  ];
+  const report = groupedReport(t, boxes, boxes);
+  // The pair shows the first card's 40 visible columns, not the second card.
+  assert.deepEqual(report.counts, [1600, 1600]);
+  assert.deepEqual(report.secondCounts, [0, 0]);
 });
 
 test('a changing badge over a hidden member cannot make it the member shown', (t) => {
