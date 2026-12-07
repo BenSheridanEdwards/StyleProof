@@ -348,6 +348,7 @@ async function trackedLedger(sheets, opts = {}) {
       });
     }
   };
+  const navigate = (frame, type = 'Navigation') => listeners.get('Page.frameNavigated')?.({ frame, type });
   const client = {
     on: (event, listener) => listeners.set(event, listener),
     send: async (command, params) => {
@@ -356,7 +357,15 @@ async function trackedLedger(sheets, opts = {}) {
         if (opts.registrationFails) throw new Error('registrations unavailable');
         return { cssPropertyRegistrations: opts.registrations ?? [], cssPropertyRules: opts.propertyRules ?? [] };
       }
-      if (command === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+      if (command === 'Page.getFrameTree') {
+        const childFrames = opts.childFrame
+          ? currentSheets.map(({ frameId }) => ({
+              frame: { id: 'container', parentId: 'main' },
+              childFrames: [{ frame: { id: frameId, parentId: 'container' } }],
+            }))
+          : [];
+        return { frameTree: { frame: { id: 'main' }, childFrames } };
+      }
       if (command === 'DOM.getDocument') {
         return { root: opts.document ?? { children: opts.shadow ? [{ shadowRoots: [{}] }] : [] } };
       }
@@ -408,12 +417,14 @@ async function trackedLedger(sheets, opts = {}) {
     },
   });
   try {
+    if (opts.restore) navigate({ id: 'main' }, 'BackForwardCacheRestore');
     await tracker.start();
     const first = await tracker.stop([], opts.compared ?? ['html']);
     if (!opts.afterNavigation) return first;
-    listeners.get('Page.frameNavigated')?.({ frame: { id: 'main', loaderId: 'next' } });
+    if (!opts.restore) navigate({ id: 'main', loaderId: 'next' });
     currentSheets = opts.afterNavigation;
     addSheets(currentSheets);
+    if (opts.restore) navigate({ id: 'main' }, 'BackForwardCacheRestore');
     await tracker.start();
     const again = await tracker.stop([], opts.compared ?? ['html']);
     return [first, again];
@@ -534,6 +545,27 @@ test('identical imports on consecutive documents pass the reach self-check', asy
   assert.doesNotThrow(() => assertDeterministicReach({ reach: first }, { reach: again }, 'home'));
 });
 
+test('recreating an iframe with an unchanged import passes the reach self-check', async () => {
+  const sheet = { isInline: false, sourceURL: 'https://example.test/import.css', text: '.a { color: red; }' };
+  const [first, again] = await trackedLedger([{ ...sheet, styleSheetId: 'old', frameId: 'old-child' }], {
+    childFrame: true,
+    afterNavigation: [{ ...sheet, styleSheetId: 'new', frameId: 'new-child' }],
+  });
+  assert.deepEqual(first.sheets, ['/import.css']);
+  assertDeterministicReach({ reach: first }, { reach: again }, 'home');
+});
+
+test('stylesheet announcements before cache restore preserve CSS drift in the reach self-check', async () => {
+  const [first, again] = await trackedLedger([{ styleSheetId: 'old', text: '.a { color: red; }' }], {
+    restore: true,
+    afterNavigation: [{ styleSheetId: 'restored', text: '.a { color: blue; }' }],
+  });
+  assert.throws(
+    () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
+    /rule content or match evidence changed for \.a/,
+  );
+});
+
 for (const [before, after, reason] of [
   [['.a', '.b'], ['.new', '.a', '.b'], /rule added.*\.new/],
   [['.new', '.a', '.b'], ['.a', '.b'], /rule removed.*\.new/],
@@ -546,6 +578,16 @@ for (const [before, after, reason] of [
     assert.throws(() => assertDeterministicReach(capture(before), capture(after), 'home'), reason);
   });
 }
+
+test('reach self-check names the source and destination of a moved rule', () => {
+  const capture = (sheet) => ({
+    reach: { sheets: ['/first.css', '/second.css'], rules: [{ sheet, key: '.moved', hash: 'abc' }] },
+  });
+  assert.throws(
+    () => assertDeterministicReach(capture(0), capture(1), 'home'),
+    /rule moved.*\.moved.*\/first\.css.*\/second\.css/,
+  );
+});
 
 test('reach self-check rejects ledger drift and missing evidence with unchanged styles', () => {
   const reach = { sheets: ['inline'], rules: [{ sheet: 0, key: '.a', hash: 'abc', used: true }] };

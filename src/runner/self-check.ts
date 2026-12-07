@@ -136,7 +136,12 @@ function reachDifference(first?: ServedRules, again?: ServedRules): string {
   const removed = first.rules.find((rule) => !againByKey.has(rule.key));
   if (removed) return `rule removed: ${removed.key}`;
   const changed = again.rules.find((rule) => !isDeepStrictEqual(firstByKey.get(rule.key), rule));
-  if (changed) return `rule content or match evidence changed for ${changed.key}`;
+  if (changed) {
+    const previous = firstByKey.get(changed.key)!;
+    if (previous.sheet !== changed.sheet)
+      return `rule moved: ${changed.key} from ${first.sheets[previous.sheet]} to ${again.sheets[changed.sheet]}`;
+    return `rule content or match evidence changed for ${changed.key}`;
+  }
   return isDeepStrictEqual(first.rules, again.rules) ? 'ledger metadata changed' : 'served rule order changed';
 }
 

@@ -9,6 +9,8 @@ import type { CDPSession, Page } from '@playwright/test';
 import type { ServedRule, ServedRules, StyleMap } from './types.js';
 import { GENERATED_PSEUDOS } from '../pseudo-references.js';
 
+type FrameTree = { frame: { id: string; parentId?: string }; childFrames?: FrameTree[] };
+
 type UsedRange = { startOffset: number; endOffset: number };
 type SheetHeader = {
   styleSheetId: string;
@@ -1053,15 +1055,59 @@ export async function trackServedRules(
   const sheets = new Map<string, SheetHeader>();
   client.on('CSS.styleSheetAdded', ({ header }) => sheets.set(header.styleSheetId, header));
   client.on('CSS.styleSheetRemoved', ({ styleSheetId }) => sheets.delete(styleSheetId));
-  client.on('Page.frameNavigated', ({ frame }) => {
-    // The frame keeps its ID across documents, and Chromium may omit CSS.styleSheetRemoved.
+  const parents = new Map<string, string>();
+  const rememberFrame = (id: string, parentId?: string): void => {
+    if (parentId) parents.set(id, parentId);
+  };
+  const rememberTree = ({ frame, childFrames }: FrameTree): void => {
+    rememberFrame(frame.id, frame.parentId);
+    childFrames?.forEach(rememberTree);
+  };
+  const clearSubtree = (frameId: string): void => {
+    const subtree = new Set([frameId]);
+    const visit = (parent: string): void => {
+      for (const [id, ancestor] of parents) {
+        if (ancestor !== parent) continue;
+        subtree.add(id);
+        parents.delete(id);
+        visit(id);
+      }
+    };
+    visit(frameId);
     for (const [id, header] of sheets) {
-      if (header.frameId === frame.id) sheets.delete(id);
+      if (header.frameId && subtree.has(header.frameId)) sheets.delete(id);
+    }
+  };
+  let needsRefresh = false;
+  client.on('Page.frameAttached', ({ frameId, parentFrameId }) => rememberFrame(frameId, parentFrameId));
+  client.on('Page.frameDetached', ({ frameId, reason }) => {
+    if (reason !== 'remove') return;
+    clearSubtree(frameId);
+    parents.delete(frameId);
+  });
+  client.on('Page.frameNavigated', ({ frame, type }) => {
+    rememberFrame(frame.id, frame.parentId);
+    if (type === 'BackForwardCacheRestore') {
+      // Restored sheets may already have been announced alongside the outgoing inventory.
+      needsRefresh = true;
+    } else {
+      clearSubtree(frame.id);
     }
   });
+  // Refresh outside rule-usage tracking because disabling CSS resets the agent.
+  const refreshSheets = async (): Promise<void> => {
+    while (needsRefresh) {
+      needsRefresh = false;
+      await client.send('CSS.disable');
+      sheets.clear();
+      await client.send('CSS.enable');
+      rememberTree((await client.send('Page.getFrameTree')).frameTree);
+    }
+  };
   const dispose = (): Promise<void> => client.detach().catch(() => undefined);
   try {
     await client.send('Page.enable');
+    rememberTree((await client.send('Page.getFrameTree')).frameTree);
     await client.send('DOM.enable');
     await client.send('CSS.enable');
     // Armed before navigation, a caller may need this session to carry state across process swaps.
@@ -1072,6 +1118,7 @@ export async function trackServedRules(
   }
   let started: string | undefined;
   const start = async (): Promise<void> => {
+    await refreshSheets();
     await client.send('CSS.startRuleUsageTracking');
     started = digest((await page.evaluate(comparedSnapshot, undefined)).fingerprint);
   };
@@ -1090,6 +1137,7 @@ export async function trackServedRules(
     const readLedger = async (): Promise<ServedRules> => {
       const { root } = await client.send('DOM.getDocument', { depth: -1, pierce: true });
       const { frameTree } = await client.send('Page.getFrameTree');
+      await refreshSheets();
       const { read, unreadable } = await readSheets(
         client,
         [...sheets.values()],

@@ -1,16 +1,18 @@
 import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { defineCrawlCapture } from '../dist/index.js';
 import { generateStyleMapReport } from '../dist/report.js';
-import { mkTmp, rmTmp } from './helpers.mjs';
+import { rmTmp } from './helpers.mjs';
 
 // With Playwright 1.65.2, the unfixed crawl counts stale stylesheet IDs across the two reads.
-const directory = mkTmp('styleproof-crawl-reach-');
+const directory = path.join(os.tmpdir(), `styleproof-crawl-reach-${randomUUID()}`);
 let color = 'navy';
-const server = http.createServer((req, res) => {
+const serve: http.RequestListener = (req, res) => {
   res.setHeader('cache-control', 'no-cache');
   const etag = `"${color}"`;
   res.setHeader('etag', etag);
@@ -34,15 +36,25 @@ const server = http.createServer((req, res) => {
   res.end(
     '<!doctype html><html><head><script type="module" crossorigin src="/app.js"></script><link rel="stylesheet" crossorigin href="/app.css"></head><body><nav><a href="/">Home</a> <a href="/pricing.html">Pricing</a></nav><h1>Shop</h1><button>Buy</button></body></html>',
   );
+};
+let server: http.Server;
+let baseURL: string;
+test.beforeAll(async () => {
+  fs.mkdirSync(directory);
+  server = http.createServer(serve);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  baseURL = `http://localhost:${(server.address() as AddressInfo).port}/`;
 });
-await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-test.afterAll(() => {
-  server.close();
+test.afterAll(async () => {
+  if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
   rmTmp(directory);
 });
 
 const shared = {
-  from: `http://localhost:${(server.address() as AddressInfo).port}/`,
+  from: '/',
   baseDir: directory,
   captureReach: true,
   inventory: true,
@@ -55,7 +67,9 @@ const shared = {
 };
 
 test.describe.serial('crawl reach', () => {
-  test.use({ baseURL: shared.from });
+  test.use({
+    contextOptions: async ({ contextOptions }, use) => use({ ...contextOptions, baseURL }),
+  });
   test.describe('base', () => {
     defineCrawlCapture({ ...shared, dir: 'base' });
   });
