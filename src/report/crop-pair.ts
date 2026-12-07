@@ -2,7 +2,7 @@ import { escapeHtmlAttribute } from '../code-span.js';
 import type { PNG } from 'pngjs';
 import type { Rect } from '../capture.js';
 import { pad, unionRects, type Box } from './geometry.js';
-import { annotateCrop, compositePair, cropPng, cropStem, zoomCrop } from './png.js';
+import { annotateCrop, compositePair, cropPng, cropStem, zoomCrop, type Crop } from './png.js';
 import { cropBudgetNote, cropBudgetOpen, writeBudgetedPair, writeBudgetedPng } from './crop-budget.js';
 import type { RenderCtx } from './shared.js';
 
@@ -25,6 +25,7 @@ export type CropPairSpec = {
   suffix: string;
   /** The SAME page rectangle on both sides so the pair lines up like-for-like. */
   box: Box;
+  sideBoxes?: [Box, Box];
   pngA: PNG;
   pngB: PNG;
   /** Leaf rects to outline on each side. */
@@ -33,8 +34,7 @@ export type CropPairSpec = {
   labels?: { left: string; right: string };
   /** Caption fragments: the annotated suffix, the zoom suffix. */
   captions: { annotated: string; zoom: (factor: number) => string };
-  /** Skip (return null) when the crop renders identically on both sides. */
-  alsoInView?: string;
+  alsoInView?: (windows: [Box, Box]) => string | undefined;
   what?: string;
   skipIdentical?: boolean;
 };
@@ -55,7 +55,7 @@ const escapeCellAttribute = (value: string): string => escapeHtmlAttribute(value
 
 export type PairSize = { w: number; h: number; base?: { w: number; h: number } };
 
-function cleanPair(ctx: RenderCtx, spec: CropPairSpec, before: PNG, after: PNG) {
+function cleanPair(ctx: RenderCtx, spec: CropPairSpec, before: PNG, after: PNG, alsoInView?: string) {
   if (ctx.crops.files + 2 > ctx.crops.maxFiles) {
     ctx.crops.exhausted = true;
     return omittedCrop(ctx);
@@ -77,7 +77,7 @@ function cleanPair(ctx: RenderCtx, spec: CropPairSpec, before: PNG, after: PNG) 
     '| --- | --- |',
     `| ${image(beforeRel, 'Before')} | ${image(afterRel, 'After')} |`,
   ];
-  if (spec.alsoInView) md.push('', spec.alsoInView);
+  if (alsoInView) md.push('', alsoInView);
   return { md, images: { before: beforeRel, after: afterRel }, size };
 }
 
@@ -105,6 +105,19 @@ function zoomOverlay(ctx: RenderCtx, spec: CropPairSpec, images: CropImages): st
   return ['', `![zoomed ${left} ◀ │ ▶ ${right}](${ctx.img(rel)})`, '', `<sub>🔬 ${captions.zoom(zoom.factor)}</sub>`];
 }
 
+function cropPairPixels(ctx: RenderCtx, { box, pngA, pngB, sideBoxes }: CropPairSpec): [Crop, Crop] {
+  if (sideBoxes) {
+    const cropSide = (png: PNG, frame: Box) => {
+      const { w, h } = cropWindow(ctx, frame, png, png);
+      return cropPng(png, frame, w, h);
+    };
+    return [cropSide(pngA, sideBoxes[0]), cropSide(pngB, sideBoxes[1])];
+  }
+  const { aligned, inCommon, w, h } = cropWindow(ctx, box, pngA, pngB);
+  const frame = inCommon ? aligned : box;
+  return [cropPng(pngA, frame, w, h), cropPng(pngB, frame, w, h)];
+}
+
 /**
  * Crop, composite, annotate and (for small changes) zoom one before/after pair,
  * writing the PNGs and returning the image markdown plus the images sidecar.
@@ -114,16 +127,20 @@ export function renderCropPair(
   ctx: RenderCtx,
   spec: CropPairSpec,
 ): { md: string[]; images: CropImages; size?: PairSize; omitted?: boolean } | null {
-  const { box, pngA, pngB, rectsA, rectsB, captions } = spec;
+  const { rectsA, rectsB, captions } = spec;
   const left = spec.labels?.left ?? 'before';
   const right = spec.labels?.right ?? 'after';
-  const { aligned, inCommon, w, h } = cropWindow(ctx, box, pngA, pngB);
-  const before = cropPng(pngA, inCommon ? aligned : box, w, h);
-  const after = cropPng(pngB, inCommon ? aligned : box, w, h);
+  const [before, after] = cropPairPixels(ctx, spec);
   if (spec.skipIdentical && before.png.data.equals(after.png.data)) return null;
 
   if (!cropBudgetOpen(ctx.crops)) return omittedCrop(ctx);
-  if (ctx.layout === 'visual-first') return cleanPair(ctx, spec, before.png, after.png);
+  if (ctx.layout === 'visual-first') {
+    const alsoInView = spec.alsoInView?.([
+      { x: before.ox, y: before.oy, w: before.png.width, h: before.png.height },
+      { x: after.ox, y: after.oy, w: after.png.width, h: after.png.height },
+    ]);
+    return cleanPair(ctx, spec, before.png, after.png, alsoInView);
+  }
   const stem = cropStem(spec.surface, spec.suffix);
   const images: CropImages = { composite: `${stem}-composite.png` };
 

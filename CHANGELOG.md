@@ -9,6 +9,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - Visual-first HTML report captions now separate Before and After from hover and whole-page labels.
 - Visual-first reports and PR comments show a single change count in the summary.
+- Visual-first report crops frame the first visible changed member when a group is too tall to fit, and the Where map still marks every member.
+- When a group cannot fit in one crop, the visual-first report names and frames the first visible changed member, framing Before and After separately when needed. The Where map still marks every member.
 
 - Visual-first reports list undrawn border colours that track text colour under `color` in Show the CSS.
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
