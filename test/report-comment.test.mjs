@@ -799,7 +799,7 @@ test('a text-only comment keeps the text beside images in a before/after row', (
 });
 
 // #1452: without an image host, the comment drops the crops the report wrote and says once where they are.
-const NOTICE = 'The before/after crops are in the full report.';
+const NOTICE = 'The crops are in the full report.';
 const pairTable = [
   '| Before | After |',
   '| --- | --- |',
@@ -816,6 +816,12 @@ test('a text-only comment keeps the Where caption, drops the crop table and says
   assert.doesNotMatch(comment, /crops\/|^\| Before \| After \|$|^\|[ \t|]*\|$/m);
   assert.equal(notices(comment), 1);
   assert.match(comment, /The title changes colour\.[\s\S]*Another change\./);
+});
+
+test('a new surface with only a head crop does not claim a before/after pair', () => {
+  const comment = reportCommentSummary(reportShell(newSurfaceBlock()));
+  assert.equal(notices(comment), 1);
+  assert.doesNotMatch(comment, /before\/after/i);
 });
 
 test('a comment with hosted crops or no crops has no crops notice', () => {

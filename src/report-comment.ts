@@ -347,7 +347,7 @@ function pointAtFullReport(line: string): string {
 
 type Block = { text: string; sep: string; section: boolean };
 
-const CROPS_NOTICE = 'The before/after crops are in the full report.';
+const CROPS_NOTICE = 'The crops are in the full report.';
 
 /** Join blocks until `maxChars`, then close with what was left out. */
 function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string): { text: string; omitted: number } {
