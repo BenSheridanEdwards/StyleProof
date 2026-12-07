@@ -7,7 +7,7 @@ test('saved reach contains only application rules after a back/forward-cache res
   const client = new EventEmitter();
   const ownCss = '*{animation:none!important;transition:none!important}';
   const serialized = '* { animation: none !important; transition: none !important; }';
-  let restored = false;
+  const textReads = [];
   client.send = async (command, params) => {
     switch (command) {
       case 'CSS.enable':
@@ -21,7 +21,7 @@ test('saved reach contains only application rules after a back/forward-cache res
         });
         client.emit('CSS.styleSheetAdded', {
           header: {
-            styleSheetId: restored ? 'restored' : 'injected',
+            styleSheetId: 'injected',
             origin: 'regular',
             frameId: 'main',
             isConstructed: true,
@@ -29,6 +29,7 @@ test('saved reach contains only application rules after a back/forward-cache res
         });
         return {};
       case 'CSS.getStyleSheetText':
+        textReads.push(params.styleSheetId);
         return { text: { app: 'h1 { color: navy; }', injected: ownCss, restored: serialized }[params.styleSheetId] };
       case 'DOM.getDocument':
         return { root: {} };
@@ -54,10 +55,18 @@ test('saved reach contains only application rules after a back/forward-cache res
       ['h1'],
     );
 
-    restored = true;
+    client.emit('CSS.styleSheetAdded', {
+      header: {
+        styleSheetId: 'restored',
+        origin: 'regular',
+        frameId: 'main',
+        isConstructed: true,
+      },
+    });
     client.emit('Page.frameNavigated', { frame: { id: 'main' }, type: 'BackForwardCacheRestore' });
     await tracker.start();
-    assert.deepEqual(await tracker.stop([ownCss], []), ordinary);
+    assert.deepEqual(await tracker.stop([ownCss, serialized], []), ordinary);
+    assert.ok(textReads.includes('restored'), 'the restored stylesheet text was read');
   } finally {
     await tracker.dispose();
   }

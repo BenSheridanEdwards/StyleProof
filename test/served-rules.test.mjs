@@ -593,6 +593,26 @@ for (const [kind, header] of [
   });
 }
 
+test('reach self-check rejects unreadable imports with recorded usage after cache restore', async () => {
+  const app = { styleSheetId: 'app', text: 'h1 { color: navy; }', used: true };
+  const imported = {
+    styleSheetId: 'import',
+    isInline: false,
+    sourceURL: 'https://example.test/import.css',
+    text: 'h1 { color: blue; }',
+    used: true,
+    invalidId: true,
+  };
+  const [first, again] = await trackedLedger([app], {
+    restore: true,
+    afterNavigation: [app, imported],
+  });
+  assert.throws(
+    () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
+    /unreadable stylesheet count changed \(0 → 1\)/,
+  );
+});
+
 test('stylesheet announcements before cache restore preserve CSS drift in the reach self-check', async () => {
   const [first, again] = await trackedLedger([{ styleSheetId: 'old', text: '.a { color: red; }' }], {
     restore: true,

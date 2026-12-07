@@ -904,6 +904,7 @@ async function readSheets(
   owners: ReturnType<typeof stylesheetOwners>,
   mainFrame: string,
   navigatedSheets: ReadonlySet<string>,
+  sheetsWithUsage: ReadonlySet<string>,
 ): Promise<{ read: ReadSheet[]; unreadable: number }> {
   const read: ReadSheet[] = [];
   let unreadable = 0;
@@ -915,12 +916,13 @@ async function readSheets(
       .then((r) => r.text)
       .catch((error: unknown) => {
         // Chromium can invalidate a sheet on navigation without emitting styleSheetRemoved.
-        // Keep read failures for live owners and frames the DOM snapshot cannot verify.
+        // Keep read failures for sheets with recorded usage, live owners, and unverifiable frames.
         const liveOwner = header.ownerNode !== undefined && owners.present.has(header.ownerNode);
         const adopted = owners.adopted.has(header.styleSheetId);
         if (
           error instanceof Error &&
           error.message.endsWith('No style sheet with given id found') &&
+          !sheetsWithUsage.has(header.styleSheetId) &&
           !liveOwner &&
           !adopted &&
           (navigatedSheets.has(header.styleSheetId) ||
@@ -1119,6 +1121,7 @@ export async function trackServedRules(
   };
   const stop: ServedRuleTracker['stop'] = async (ownCss, compared, captured) => {
     const { ruleUsage } = await client.send('CSS.stopRuleUsageTracking');
+    const sheetsWithUsage = new Set(ruleUsage.map((rule) => rule.styleSheetId));
     const comparedPaths = new Set(compared);
 
     // Form forcing is optional and can be omitted after a partial read. Only relax
@@ -1139,6 +1142,7 @@ export async function trackServedRules(
         stylesheetOwners(root),
         frameTree.frame.id,
         navigatedSheets,
+        sheetsWithUsage,
       );
       read.forEach((sheet) => guardAmbiguousURLs(sheet.text));
       const shadow = hasShadowRoot(root);
