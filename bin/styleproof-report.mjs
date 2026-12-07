@@ -155,7 +155,12 @@ try {
     return { text: rendered.html, cut: rendered.cut };
   };
   const [markdown, twin] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
-  const html = artifactHtml(render, { md: result.reportMdPath, twin: twinPath }, markdown, twin);
+  const html = artifactHtml(
+    render,
+    { md: result.reportMdPath, twin: twinPath, html: result.reportHtmlPath },
+    markdown,
+    twin,
+  );
   fs.writeFileSync(result.reportHtmlPath, html);
 } catch (error) {
   console.error(`report-max-bytes: ${error.message}; increase the budget`);

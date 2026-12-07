@@ -898,7 +898,7 @@ runs:
         let html;
 
         try {
-          html = artifactHtml(render, { md: `${dir}/report.md`, twin: twinPath }, markdown, unfolded);
+          html = artifactHtml(render, { md: `${dir}/report.md`, twin: twinPath, html: `${dir}/report.html` }, markdown, unfolded);
         } catch (error) {
           throw new Error(`report-max-bytes: ${error.message}; increase the budget`);
         }

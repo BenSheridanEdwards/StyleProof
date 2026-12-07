@@ -10,6 +10,7 @@ import { PNG } from 'pngjs';
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
 import { reportCommentSummary } from '../dist/report-comment.js';
 import { decodeSectionMeta } from '../dist/report/section-meta.js';
+import { replaceFile } from '../dist/report/sections.js';
 import { sha256 } from '../dist/node-util.js';
 import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
 import { stampCertifyingFixture } from './certifying-fixture.mjs';
@@ -1062,7 +1063,11 @@ test('a folded report.html over its byte limit falls back to the unfolded one in
     };
     assert.ok(cutOrThrows(), 'the longer report.md does not fit whole');
     // The longer report.md on disk beside its twin: report.md becomes the twin, the twin goes.
-    const files = { md: path.join(fixture.root, 'pair.md'), twin: path.join(fixture.root, 'pair.unfolded.md') };
+    const files = {
+      md: path.join(fixture.root, 'pair.md'),
+      twin: path.join(fixture.root, 'pair.unfolded.md'),
+      html: path.join(fixture.root, 'pair.html'),
+    };
     fs.writeFileSync(files.md, longer);
     fs.writeFileSync(files.twin, plain.md);
     assert.equal(artifactHtml(render, files, longer, plain.md), render(plain.md).text);
@@ -1334,6 +1339,39 @@ test("when report.html cannot render, report.md and report.json on disk are main
     assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
   } finally {
     rmTmp(nothingFolds.root);
+    rmTmp(root);
+  }
+});
+
+test("a failed report.html in a reused folder leaves no earlier report.html beside this run's report.md", () => {
+  const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-html-reused-'));
+  try {
+    const captures = writeFoldReferenceCaptures(root);
+    const outDir = path.join(root, 'out');
+    report({ ...captures, outDir, layout: 'visual-first' });
+    assert.ok(fs.existsSync(path.join(outDir, 'report.html')), 'the first run writes its folded report.html');
+    assert.throws(
+      () => report({ ...captures, outDir, layout: 'visual-first', htmlMaxBytes: 1 }),
+      /HTML byte budget cannot fit report text/,
+    );
+    for (const name of ['report.md', 'report.json'])
+      assert.ok(fs.readFileSync(path.join(outDir, name)).equals(reference(name)), name);
+    assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
+    assert.equal(fs.existsSync(path.join(outDir, 'report.html')), false, "the earlier run's report.html is gone");
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('replaceFile removes its temporary file when the replace fails', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'replace-file-'));
+  try {
+    const target = path.join(root, 'report.unfolded.md');
+    fs.mkdirSync(path.join(target, 'inside'), { recursive: true });
+    assert.throws(() => replaceFile(target, 'text'));
+    assert.deepEqual(fs.readdirSync(root), ['report.unfolded.md']);
+  } finally {
     rmTmp(root);
   }
 });

@@ -600,8 +600,14 @@ export function isRegularFile(file: string): boolean {
  */
 export function replaceFile(file: string, content: string): void {
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
-  fs.writeFileSync(temp, content, { flag: 'wx' });
+  // `wx` creates the temp file or fails; once it exists it is ours, so any later failure removes it.
+  const fd = fs.openSync(temp, 'wx');
   try {
+    try {
+      fs.writeFileSync(fd, content);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(temp, file);
   } catch (error) {
     fs.rmSync(temp, { force: true });
@@ -619,7 +625,7 @@ export function replaceFile(file: string, content: string): void {
  */
 export function artifactHtml(
   render: (markdown: string) => { text: string; cut: boolean },
-  files: { md: string; twin: string },
+  files: { md: string; twin: string; html: string },
   markdown: string,
   twin: string | undefined,
 ): string {
@@ -633,7 +639,13 @@ export function artifactHtml(
     replaceFile(files.md, twin);
     fs.unlinkSync(files.twin);
   }
-  return render(twin ?? markdown).text;
+  try {
+    return render(twin ?? markdown).text;
+  } catch (error) {
+    // No report.html for this run: remove an earlier run's, so it never sits beside this report.md.
+    if (isRegularFile(files.html)) fs.unlinkSync(files.html);
+    throw error;
+  }
 }
 
 /** Write the three siblings within one artifact budget: report.md and report.json first, as main. */
@@ -668,7 +680,10 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
       });
       return { text: rendered.html, cut: rendered.cut };
     };
-    fs.writeFileSync(reportHtmlPath, artifactHtml(render, { md: reportMdPath, twin: twinPath }, markdown, twin));
+    fs.writeFileSync(
+      reportHtmlPath,
+      artifactHtml(render, { md: reportMdPath, twin: twinPath, html: reportHtmlPath }, markdown, twin),
+    );
   }
   return { reportMdPath, reportJsonPath, reportHtmlPath };
 }
