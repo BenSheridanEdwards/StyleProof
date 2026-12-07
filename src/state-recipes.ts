@@ -438,7 +438,8 @@ async function driveInteraction(page: Page, recipe: InteractionStateRecipe): Pro
 type RecipeRoute = { disarm: () => void; remove: () => Promise<void> };
 type RecipeScope = { closed: boolean; pending: Set<WeakRef<RecipeRoute>> };
 
-const captureRecipeRoutes = new AsyncLocalStorage<{ page: Page; scope: RecipeScope }>();
+const captureRecipeRoutes = new AsyncLocalStorage<{ page: WeakRef<Page>; scope: RecipeScope }>();
+const surfaceRecipeScopes = new WeakMap<Page, RecipeScope>();
 const openCaptureScopes = new WeakMap<Page, RecipeScope>();
 // Playwright owns the handler. Once it drops the handler, the pending set
 // must not keep the registration alive.
@@ -453,6 +454,7 @@ function newRecipeScope(): RecipeScope {
 }
 
 async function closeRecipeScope(scope: RecipeScope): Promise<void> {
+  if (scope.closed) return;
   scope.closed = true;
   const routes = [...scope.pending].flatMap((reference) => reference.deref() ?? []);
   for (const route of routes) route.disarm();
@@ -468,6 +470,28 @@ export async function cleanupStateRecipeRoutes(page: Page): Promise<void> {
   if (!scope) return;
   standaloneRecipeRoutes.delete(page);
   await closeRecipeScope(scope);
+}
+
+/** Keep the surface scope visible to page events through the last teardown step. */
+export function withSurfaceRecipeScope<Args extends unknown[], Result>(
+  run: (page: Page, ...args: Args) => Promise<Result>,
+): (page: Page, ...args: Args) => Promise<Result> {
+  return async (page, ...args) => {
+    const scope = newRecipeScope();
+    surfaceRecipeScopes.set(page, scope);
+    try {
+      return await captureRecipeRoutes.run({ page: new WeakRef(page), scope }, () => run(page, ...args));
+    } finally {
+      // Setup can fail before the surface reaches its teardown block.
+      await closeRecipeScope(scope).catch(() => undefined);
+      if (surfaceRecipeScopes.get(page) === scope) surfaceRecipeScopes.delete(page);
+    }
+  };
+}
+
+export async function closeSurfaceRecipeScope(page: Page): Promise<void> {
+  const scope = surfaceRecipeScopes.get(page);
+  if (scope) await closeRecipeScope(scope);
 }
 
 /** Associate recipes installed by navigation and setup with this capture. */
@@ -491,10 +515,11 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
   };
   const goWithSetup = async (page: Page, setup?: () => Promise<void>): Promise<void> => {
     if (scopes.has(page)) await cleanup(page);
-    const scope = newRecipeScope();
+    const surfaceScope = surfaceRecipeScopes.get(page);
+    const scope = surfaceScope && !surfaceScope.closed ? surfaceScope : newRecipeScope();
     scopes.set(page, scope);
     openCaptureScopes.set(page, scope);
-    await captureRecipeRoutes.run({ page, scope }, async () => {
+    await captureRecipeRoutes.run({ page: new WeakRef(page), scope }, async () => {
       if (setup) await setup();
       await capture.go(page);
     });
@@ -505,7 +530,8 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
 function recipeScopeFor(page: Page): RecipeScope {
   const active = captureRecipeRoutes.getStore();
   // Work inherited from a finished capture must not adopt a later capture's scope.
-  const capture = active?.page === page ? active.scope : openCaptureScopes.get(page);
+  const capture =
+    active?.page.deref() === page ? active.scope : (openCaptureScopes.get(page) ?? surfaceRecipeScopes.get(page));
   if (capture) return capture;
   const scope = standaloneRecipeRoutes.get(page) ?? newRecipeScope();
   standaloneRecipeRoutes.set(page, scope);

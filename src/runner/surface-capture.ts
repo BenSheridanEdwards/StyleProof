@@ -1,3 +1,4 @@
+import { closeSurfaceRecipeScope, withSurfaceRecipeScope } from '../state-recipes.js';
 import { teardownCapture } from './teardown.js';
 import { test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -98,7 +99,7 @@ function autoHarName(key: string, viewport: { width: number; height: number } | 
  * detect live at that viewport, never at a narrower capture width that could hide a new band.
  * Failed data requests reject detection: a fallback state may omit bands even when go() resolves.
  */
-export async function detectSurfaceWidths(
+export const detectSurfaceWidths = withSurfaceRecipeScope(async function (
   page: Page,
   surface: ExpandedSurface,
   s: Settings,
@@ -138,13 +139,14 @@ export async function detectSurfaceWidths(
     throw error;
   } finally {
     await teardownCapture(surface.key, detectionFailed, [
+      ['route cleanup', () => closeSurfaceRecipeScope(page)],
       ['route cleanup', () => surface.cleanup?.(page)],
       ['data residue tracking cleanup', () => residue.dispose()],
       ['HAR finalization', stop],
       ['replay unroute', () => page.unroute(s.replayUrl)],
     ]);
   }
-}
+});
 
 /** One heartbeat unit per declared surface×width; an auto-width surface is ONE unit. */
 export function heartbeatUnitCount(surfaces: ReadonlyArray<{ widths?: number[] }>): number {
@@ -170,7 +172,7 @@ function attachDataResidue(map: StyleMap, residue: DataResidueEntry[]): void {
  * The per-surface ceiling enforced HERE names the surface and phase when one hangs; each
  * completed capture logs one heartbeat line. The caller owns the Playwright test timeout.
  */
-export async function captureSurface(
+export const captureSurface = withSurfaceRecipeScope(async function (
   page: Page,
   declared: ExpandedSurface,
   width: number,
@@ -281,6 +283,7 @@ export async function captureSurface(
     await teardownCapture(captureKey, captureFailed, [
       ['route cleanup', () => declared.cleanup?.(page)],
       ['request tracking cleanup', () => requests.dispose()],
+      ['route cleanup', () => closeSurfaceRecipeScope(page)],
       ['data residue tracking cleanup', () => residue.dispose()],
       ['served rules cleanup', () => servedRules?.dispose()],
       // Detaching a CDP session can clear Chromium's print emulation.
@@ -295,7 +298,7 @@ export async function captureSurface(
       ['replay unroute', () => page.unroute(s.replayUrl)],
     ]);
   }
-}
+});
 
 /**
  * Emit a test that records the coverage ledger so the GATE can state its completeness

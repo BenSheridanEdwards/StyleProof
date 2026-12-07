@@ -320,6 +320,88 @@ function routeFixture(page) {
   };
 }
 
+for (const phase of ['detection resize', 'capture resize', 'final replay unroute']) {
+  test(`a recipe applied during ${phase} cannot mock the next surface`, async (t) => {
+    const { page, surface, settings } = fixture(t, { replay: false });
+    const requestStatus = routeFixture(page);
+    const [expanded] = expandSurfaceVariants(surface);
+    let installation;
+    page.once('load', () => {
+      installation = applyStateRecipe(page, recipe);
+    });
+    const load = async () => {
+      page.emit('load');
+      await installation;
+    };
+    if (phase === 'final replay unroute') {
+      const unroute = page.unroute;
+      let replayRemovals = 0;
+      page.unroute = async (url, handler) => {
+        await unroute(url, handler);
+        if (url === REPLAY_URL && ++replayRemovals === 2) await load();
+      };
+    } else {
+      page.setViewportSize = load;
+    }
+
+    if (phase === 'capture resize') {
+      const navigationError = new Error('navigation interrupted');
+      const [interrupted] = expandSurfaceVariants({
+        ...surface,
+        go: async () => {
+          throw navigationError;
+        },
+      });
+      await assert.rejects(captureSurface(page, interrupted, 720, settings, { index: 1, total: 1 }), navigationError);
+    } else {
+      await detectSurfaceWidths(page, expanded, settings, VIEWPORT);
+    }
+
+    const [next] = expandSurfaceVariants({
+      ...surface,
+      async go() {
+        assert.equal(await requestStatus(), 202);
+      },
+    });
+    await detectSurfaceWidths(page, next, settings, VIEWPORT);
+  });
+}
+
+test('background navigation work does not keep completed pages alive', () => {
+  const result = execFileSync(
+    process.execPath,
+    [
+      '--expose-gc',
+      '--input-type=module',
+      '-e',
+      `
+    import { expandSurfaceVariants } from ${JSON.stringify(new URL('../dist/runner/variants.js', import.meta.url).href)};
+    const intervals = [];
+    const [surface] = expandSurfaceVariants({
+      key: 'widget',
+      async go() {
+        intervals.push(setInterval(() => {}, 1000).unref());
+      },
+    });
+    async function capture() {
+      const page = {};
+      await surface.go(page);
+      await surface.cleanup(page);
+      return new WeakRef(page);
+    }
+    const pages = [];
+    for (let index = 0; index < 50; index++) pages.push(await capture());
+    await new Promise(setImmediate);
+    globalThis.gc();
+    console.log(pages.filter((page) => page.deref()).length);
+    intervals.forEach(clearInterval);
+  `,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(Number(result), 0, 'completed pages retained by background work');
+});
+
 test('breakpoint detection leaves a fresh response after either recipe declaration', async (t) => {
   const { page, surface, settings } = fixture(t, { replay: false });
   const requestStatus = routeFixture(page);
@@ -513,6 +595,7 @@ test('capture and detection teardown warnings name the operation without driver 
 test('reference limits its preservation claim to recipe cleanup', () => {
   const reference = fs.readFileSync(new URL('../docs/REFERENCE.md', import.meta.url), 'utf8');
   assert.ok(reference.includes('Recipe cleanup removes only its own handler'));
+  assert.match(reference, /Capture and\s+breakpoint detection also clear all handlers on the replay URL glob\./);
 });
 
 test('a load callback without async context leaves a fresh response for the next surface', async (t) => {
