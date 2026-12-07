@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { execFileSync } from 'node:child_process';
+import { AsyncResource } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { captureSurface, detectSurfaceWidths } from '../dist/runner/surface-capture.js';
+
+import { assertDeterministic } from '../dist/runner/self-check.js';
+import { capturePopupSurfaces } from '../dist/runner/popups.js';
+import { expandSurfaceVariants } from '../dist/runner/variants.js';
+import { applyStateRecipe, stateRecipeGo } from '../dist/state-recipes.js';
+import { UndrainedSurfaceTimeoutError } from '../dist/surface-progress.js';
 
 const VIEWPORT = { width: 1280, height: 720 };
 const REPLAY_URL = '**/api/**';
@@ -283,3 +291,513 @@ test('failed detection finalizes its recording before the next load', async (t) 
     [],
   );
 });
+
+const recipe = { action: 'route', stateKey: 'unavailable', urlPattern: '**/status', status: 503 };
+
+function routeFixture(page) {
+  const handlers = new Map();
+  page.mouse = { move: async () => {} };
+  page.route = async (url, handler) => {
+    handlers.set(url, handler);
+  };
+  page.unroute = async (url, handler) => {
+    if (!handler || handler === handlers.get(url)) handlers.delete(url);
+  };
+  return async () => {
+    const handler = handlers.get(recipe.urlPattern);
+    if (!handler) return 202;
+    handlers.delete(recipe.urlPattern);
+    let status;
+    await handler({
+      fallback: async () => {
+        status = 202;
+      },
+      fulfill: async (response) => {
+        status = response.status;
+      },
+    });
+    return status;
+  };
+}
+
+for (const phase of ['detection resize', 'capture resize', 'final replay unroute']) {
+  test(`a recipe applied during ${phase} cannot mock the next surface`, async (t) => {
+    const { page, surface, settings } = fixture(t, { replay: false });
+    const requestStatus = routeFixture(page);
+    const [expanded] = expandSurfaceVariants(surface);
+    let installation;
+    page.once('load', () => {
+      installation = applyStateRecipe(page, recipe);
+    });
+    const load = async () => {
+      page.emit('load');
+      await installation;
+    };
+    if (phase === 'final replay unroute') {
+      const unroute = page.unroute;
+      let replayRemovals = 0;
+      page.unroute = async (url, handler) => {
+        await unroute(url, handler);
+        if (url === REPLAY_URL && ++replayRemovals === 2) await load();
+      };
+    } else {
+      page.setViewportSize = load;
+    }
+
+    if (phase === 'capture resize') {
+      const navigationError = new Error('navigation interrupted');
+      const [interrupted] = expandSurfaceVariants({
+        ...surface,
+        go: async () => {
+          throw navigationError;
+        },
+      });
+      await assert.rejects(captureSurface(page, interrupted, 720, settings, { index: 1, total: 1 }), navigationError);
+    } else {
+      await detectSurfaceWidths(page, expanded, settings, VIEWPORT);
+    }
+
+    const [next] = expandSurfaceVariants({
+      ...surface,
+      async go() {
+        assert.equal(await requestStatus(), 202);
+      },
+    });
+    await detectSurfaceWidths(page, next, settings, VIEWPORT);
+  });
+}
+
+test('background navigation work does not keep completed pages alive', () => {
+  const result = execFileSync(
+    process.execPath,
+    [
+      '--expose-gc',
+      '--input-type=module',
+      '-e',
+      `
+    import { expandSurfaceVariants } from ${JSON.stringify(new URL('../dist/runner/variants.js', import.meta.url).href)};
+    const intervals = [];
+    const [surface] = expandSurfaceVariants({
+      key: 'widget',
+      async go() {
+        intervals.push(setInterval(() => {}, 1000).unref());
+      },
+    });
+    async function capture() {
+      const page = {};
+      await surface.go(page);
+      await surface.cleanup(page);
+      return new WeakRef(page);
+    }
+    const pages = [];
+    for (let index = 0; index < 50; index++) pages.push(await capture());
+    await new Promise(setImmediate);
+    globalThis.gc();
+    console.log(pages.filter((page) => page.deref()).length);
+    intervals.forEach(clearInterval);
+  `,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(Number(result), 0, 'completed pages retained by background work');
+});
+
+test('breakpoint detection leaves a fresh response after either recipe declaration', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const requestStatus = routeFixture(page);
+  const [, declared, explicit] = expandSurfaceVariants({
+    ...surface,
+    variants: [{ key: 'explicit', go: stateRecipeGo(recipe) }],
+    stateRecipes: [recipe],
+  });
+  for (const expanded of [explicit, declared]) {
+    await detectSurfaceWidths(page, expanded, settings, VIEWPORT);
+    assert.equal(await requestStatus(), 202, expanded.key);
+  }
+});
+
+test('fatal shared-page timeout survives a recipe teardown failure', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  routeFixture(page);
+  const [, expanded] = expandSurfaceVariants({
+    ...surface,
+    go: () => new Promise(() => {}),
+    stateRecipes: [recipe],
+  });
+  const unroute = page.unroute;
+  page.unroute = async (url, handler) => {
+    if (handler) throw new Error('driver teardown failed');
+    await unroute(url);
+  };
+  await assert.rejects(
+    captureSurface(page, expanded, 720, { ...settings, surfaceTimeoutMs: 10 }, { index: 1, total: 1 }, undefined, {
+      pageIsShared: true,
+    }),
+    (error) => {
+      assert.match(error.message, /shared page could not be reused/);
+      return error instanceof UndrainedSurfaceTimeoutError;
+    },
+  );
+});
+
+test('a route cleanup failure after a failed resize warns and keeps the resize error', async (t) => {
+  const { page, surface, settings, warnings } = fixture(t, { replay: false });
+  routeFixture(page);
+  const [expanded] = expandSurfaceVariants(surface);
+  const resizeError = new Error('resize failed');
+  page.setViewportSize = async () => {
+    await applyStateRecipe(page, recipe);
+    throw resizeError;
+  };
+  const unroute = page.unroute;
+  page.unroute = async (url, handler) => {
+    if (handler) throw new Error('driver detail: socket closed');
+    await unroute(url);
+  };
+  await assert.rejects(captureSurface(page, expanded, 720, settings, { index: 1, total: 1 }), resizeError);
+  const messages = warnings.mock.calls.map((call) => String(call.arguments[0]));
+  assert.ok(messages.includes('styleproof: route cleanup failed during surface setup'), messages.join('\n'));
+  assert.ok(!messages.some((message) => message.includes('socket closed')), messages.join('\n'));
+});
+
+test('an Escape-triggered request gets the fresh response during popup reset', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const requestStatus = routeFixture(page);
+  const [, expanded] = expandSurfaceVariants({ ...surface, stateRecipes: [recipe] });
+  page.evaluate = async (_snapshot, args) =>
+    args.relocatePath
+      ? { keys: [], found: false }
+      : { keys: [], candidates: [{ index: 0, path: 'button', label: 'Open' }] };
+  const responses = [];
+  page.keyboard = {
+    press: async () => {
+      responses.push(await requestStatus());
+    },
+  };
+  await capturePopupSurfaces(page, expanded, VIEWPORT, { ...settings, popups: true });
+  assert.deepEqual(responses, [202]);
+});
+
+test('a recipe installed during popup reset cannot mock the next surface', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const requestStatus = routeFixture(page);
+  const [expanded] = expandSurfaceVariants(surface);
+  page.evaluate = async (_snapshot, args) =>
+    args.relocatePath
+      ? { keys: [], found: false }
+      : { keys: [], candidates: [{ index: 0, path: 'button', label: 'Open' }] };
+  let installation;
+  page.once('load', () => {
+    installation = applyStateRecipe(page, recipe);
+  });
+  page.keyboard = {
+    press: async () => {
+      page.emit('load');
+      await installation;
+    },
+  };
+  await capturePopupSurfaces(page, expanded, VIEWPORT, { ...settings, popups: true });
+  await expanded.cleanup(page);
+  assert.equal(await requestStatus(), 202);
+});
+
+test('standalone mocks release their handlers after the caller removes them', () => {
+  const result = execFileSync(
+    process.execPath,
+    [
+      '--expose-gc',
+      '--input-type=module',
+      '-e',
+      `
+    import { applyStateRecipe } from ${JSON.stringify(new URL('../dist/state-recipes.js', import.meta.url).href)};
+    const recipe = ${JSON.stringify(recipe)};
+    const handlers = new Map();
+    const page = {
+      route: async (url, handler) => handlers.set(url, handler),
+      unroute: async (url) => handlers.delete(url),
+    };
+    const removed = [];
+    for (let index = 0; index < 50; index++) {
+      await applyStateRecipe(page, recipe);
+      removed.push(new WeakRef(handlers.get(recipe.urlPattern)));
+      await page.unroute(recipe.urlPattern);
+    }
+    await new Promise(setImmediate);
+    globalThis.gc();
+    console.log(removed.filter((handler) => handler.deref()).length);
+    await page.unroute(recipe.urlPattern);
+  `,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(Number(result), 0, 'removed mocks retaining their handlers');
+});
+
+test('declared recipe route registration reports only action and key', async (t) => {
+  const { page, surface, settings } = fixture(t, { replay: false });
+  const [, expanded] = expandSurfaceVariants({ ...surface, stateRecipes: [recipe] });
+  page.route = async (url) => {
+    if (url === recipe.urlPattern) throw new Error('driver registration failed');
+  };
+  await assert.rejects(detectSurfaceWidths(page, expanded, settings, VIEWPORT), {
+    message: 'state recipe failed (route key=unavailable)',
+  });
+});
+
+test('a route left installed after failed cleanup falls through on the next surface', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const [plain, declared] = expandSurfaceVariants({
+    ...surface,
+    stateRecipes: [recipe],
+    go: async () => {},
+  });
+  const unroute = page.unroute;
+  page.unroute = async (url, handler) => {
+    if (handler) throw new Error('driver removal failed');
+    await unroute(url);
+  };
+  await assert.rejects(detectSurfaceWidths(page, declared, settings, VIEWPORT), /cleanup failed/);
+  await detectSurfaceWidths(
+    page,
+    {
+      ...plain,
+      go: async () => {
+        assert.equal(await requestStatus(), 202);
+      },
+    },
+    settings,
+    VIEWPORT,
+  );
+});
+
+test('a declared recipe preserves a pending fixture owned by its caller', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  await applyStateRecipe(page, { ...recipe, status: 409 });
+  const [, declared] = expandSurfaceVariants({
+    ...surface,
+    stateRecipes: [{ ...recipe, urlPattern: '**/other' }],
+    go: async () => assert.equal(await requestStatus(), 409),
+  });
+  await detectSurfaceWidths(page, declared, settings, VIEWPORT);
+});
+
+test('detection preserves the navigation error when replay removal fails', async (t) => {
+  const { page, surface, settings } = fixture(t, { recordings: ['widget@auto-1280x720.har'] });
+  let navigationFailed = false;
+  page.unroute = async () => {
+    if (navigationFailed) throw new Error('driver replay removal failed');
+  };
+  surface.go = async () => {
+    navigationFailed = true;
+    throw new Error('navigation failed');
+  };
+  await assert.rejects(detectSurfaceWidths(page, surface, settings, VIEWPORT), { message: 'navigation failed' });
+});
+
+test('capture and detection teardown warnings name the operation without driver details', async (t) => {
+  const { page, surface, settings, warnings } = fixture(t);
+  surface.go = async () => {
+    throw new Error('navigation failed');
+  };
+  surface.cleanup = async () => {
+    throw new Error('driver cleanup detail');
+  };
+  await assert.rejects(detectSurfaceWidths(page, surface, settings, VIEWPORT), /navigation failed/);
+  await assert.rejects(captureSurface(page, surface, 720, settings, { index: 1, total: 1 }), /navigation failed/);
+  assert.deepEqual(
+    warnings.mock.calls.map(({ arguments: [message] }) => message).filter((message) => message.includes('cleanup')),
+    ['styleproof: route cleanup failed for widget', 'styleproof: route cleanup failed for widget@720'],
+  );
+});
+
+test('reference limits its preservation claim to recipe cleanup', () => {
+  const reference = fs.readFileSync(new URL('../docs/REFERENCE.md', import.meta.url), 'utf8');
+  assert.ok(reference.includes('Recipe cleanup removes only its own handler'));
+  assert.match(reference, /Capture and\s+breakpoint detection also clear all handlers on the replay URL glob\./);
+});
+
+test('a load callback without async context leaves a fresh response for the next surface', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const load = new AsyncResource('load');
+  const [first] = expandSurfaceVariants({
+    ...surface,
+    async go(capturePage) {
+      const installed = new Promise((resolve, reject) => {
+        capturePage.once('load', (loaded) => applyStateRecipe(loaded, recipe).then(resolve, reject));
+      });
+      load.runInAsyncScope(() => page.emit('load', page));
+      await installed;
+    },
+  });
+  await detectSurfaceWidths(page, first, settings, VIEWPORT);
+  assert.equal(await requestStatus(), 202);
+});
+
+test('recipe-free navigation recognizes its page in a context load event', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const context = new EventEmitter();
+  page.context = () => context;
+  const [expanded] = expandSurfaceVariants({
+    ...surface,
+    async go(capturePage) {
+      let matched = false;
+      capturePage.context().once('pageload', (loaded) => {
+        matched = loaded === capturePage;
+      });
+      context.emit('pageload', page);
+      if (!matched) throw new Error('navigation did not recognize its loaded page');
+    },
+  });
+  assert.deepEqual(await detectSurfaceWidths(page, expanded, settings, VIEWPORT), [360, 720, 1100]);
+});
+
+test('a late variant setup cannot mock the next surface after teardown', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const gate = Promise.withResolvers();
+  let lateSetup;
+  const [, variant] = expandSurfaceVariants({
+    ...surface,
+    variants: [
+      {
+        key: 'late',
+        async setup() {
+          lateSetup = gate.promise.then(() => applyStateRecipe(page, recipe));
+          await Promise.all([Promise.reject(new Error('setup failed')), lateSetup]);
+        },
+      },
+    ],
+  });
+  await assert.rejects(detectSurfaceWidths(page, variant, settings, VIEWPORT), /setup failed/);
+  gate.resolve();
+  await lateSetup;
+  assert.equal(await requestStatus(), 202);
+});
+
+test('recipe-free navigation can read its surface key through this', async (t) => {
+  const { page, settings } = fixture(t);
+  let destination;
+  page.goto = async (url) => {
+    destination = url;
+  };
+  const [surface] = expandSurfaceVariants({
+    key: 'account',
+    async go(page) {
+      await page.goto('/' + this.key);
+    },
+  });
+  await detectSurfaceWidths(page, surface, settings, VIEWPORT);
+  assert.equal(destination, '/account');
+});
+
+test('successful detection reports a sanitized teardown failure', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  surface.cleanup = async () => {
+    throw new Error('private driver detail');
+  };
+  await assert.rejects(detectSurfaceWidths(page, surface, settings, VIEWPORT), {
+    message: 'styleproof: route cleanup failed for widget',
+  });
+});
+
+test('a failed standalone installation falls through even when removal fails', async (t) => {
+  const { page } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const route = page.route;
+  page.route = async (...args) => {
+    await route(...args);
+    throw new Error('driver rejected registration');
+  };
+  page.unroute = async () => {
+    throw new Error('driver rejected removal');
+  };
+  await assert.rejects(applyStateRecipe(page, recipe), /state recipe failed/);
+  assert.equal(await requestStatus(), 202);
+});
+
+test('media restoration failure warns without replacing the navigation error', async (t) => {
+  const { page, surface, settings, warnings } = fixture(t);
+  surface.metadata = { mediaState: { colorScheme: 'dark' } };
+  let navigated = false;
+  page.emulateMedia = async () => {
+    if (navigated) throw new Error('private driver detail');
+  };
+  surface.go = async () => {
+    navigated = true;
+    throw new Error('navigation failed');
+  };
+  await assert.rejects(captureSurface(page, surface, 720, settings, { index: 1, total: 1 }), /navigation failed/);
+  assert.equal(warnings.mock.calls.at(-1).arguments[0], 'styleproof: media restoration failed for widget@720');
+});
+
+test('a delayed load callback with inherited async context cannot mock a later capture on the shared page', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const gate = Promise.withResolvers();
+  let delayed;
+  const [first, second] = expandSurfaceVariants({
+    ...surface,
+    async go(capturePage) {
+      if (delayed) return;
+      capturePage.once('load', (loaded) => {
+        delayed = gate.promise.then(() => applyStateRecipe(loaded, recipe));
+      });
+      page.emit('load', page);
+    },
+    variants: [
+      {
+        key: 'next',
+        async go() {
+          gate.resolve();
+          await delayed;
+          assert.equal(await requestStatus(), 202);
+        },
+      },
+    ],
+  });
+  await detectSurfaceWidths(page, first, settings, VIEWPORT);
+  await detectSurfaceWidths(page, second, settings, VIEWPORT);
+});
+
+test('late setup completes without a recipe error after the page closes', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const gate = Promise.withResolvers();
+  let delayed;
+  const [expanded] = expandSurfaceVariants({
+    ...surface,
+    async go(capturePage) {
+      delayed = gate.promise.then(() => applyStateRecipe(capturePage, recipe));
+    },
+  });
+  await detectSurfaceWidths(page, expanded, settings, VIEWPORT);
+  page.route = async () => {
+    throw new Error('page closed');
+  };
+  gate.resolve();
+  await assert.doesNotReject(delayed);
+});
+
+for (const reopen of ['self-check', 'popup discovery', 'popup candidate']) {
+  test(`${reopen} cleanup failure identifies the capture and width`, async (t) => {
+    const { page, surface, settings } = fixture(t);
+    routeFixture(page);
+    const [, expanded] = expandSurfaceVariants({ ...surface, stateRecipes: [recipe] });
+    page.evaluate = async () => ({
+      keys: [],
+      candidates: [{ index: 0, path: 'button', label: 'Open' }],
+    });
+    page.unroute = async () => {
+      throw new Error('private driver detail');
+    };
+    if (reopen !== 'popup candidate') await expanded.go(page);
+    const viewport = { width: 720, height: 800 };
+    const result =
+      reopen === 'self-check'
+        ? assertDeterministic(page, expanded, {}, settings, () => 0, undefined, 'widget-unavailable@720')
+        : capturePopupSurfaces(page, expanded, viewport, { ...settings, popups: true });
+    await assert.rejects(result, { message: 'styleproof: route cleanup failed for widget-unavailable@720' });
+  });
+}

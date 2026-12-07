@@ -339,22 +339,42 @@ test('unsupported escaped and substituted dependencies fail with unknown reach',
 });
 
 async function trackedLedger(sheets, opts = {}) {
-  let added;
+  const listeners = new Map();
+  let currentSheets = sheets;
+  let cssEnabled = false;
+  const addSheets = (active) => {
+    for (const sheet of active) {
+      listeners.get('CSS.styleSheetAdded')({
+        header: { origin: 'regular', isInline: true, sourceURL: '', frameId: 'main', ...sheet },
+      });
+    }
+  };
+  const navigate = (frame, type = 'Navigation') => listeners.get('Page.frameNavigated')?.({ frame, type });
+  // Chromium reports the start of a cross-document navigation before a restore announces its sheets.
+  const startNavigation = (frameId, navigationType) =>
+    listeners.get('Page.frameStartedNavigating')?.({ frameId, navigationType, url: '', loaderId: 'next' });
   const client = {
-    on: (event, listener) => {
-      if (event === 'CSS.styleSheetAdded') added = listener;
-    },
+    on: (event, listener) => listeners.set(event, listener),
     send: async (command, params) => {
       if (command === 'CSS.enable') {
-        for (const sheet of sheets) {
-          added({ header: { origin: 'regular', isInline: true, sourceURL: '', frameId: 'main', ...sheet } });
-        }
+        if (cssEnabled && currentSheets === opts.afterNavigation && opts.afterRefresh)
+          currentSheets = opts.afterRefresh;
+        cssEnabled = true;
+        addSheets(currentSheets);
       }
       if (command === 'CSS.getMatchedStylesForNode') {
         if (opts.registrationFails) throw new Error('registrations unavailable');
         return { cssPropertyRegistrations: opts.registrations ?? [], cssPropertyRules: opts.propertyRules ?? [] };
       }
-      if (command === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } };
+      if (command === 'Page.getFrameTree') {
+        const childFrames = opts.childFrame
+          ? currentSheets.map(({ frameId }) => ({
+              frame: { id: 'container', parentId: 'main' },
+              childFrames: [{ frame: { id: frameId, parentId: 'container' } }],
+            }))
+          : [];
+        return { frameTree: { frame: { id: 'main' }, childFrames } };
+      }
       if (command === 'DOM.getDocument') {
         return { root: opts.document ?? { children: opts.shadow ? [{ shadowRoots: [{}] }] : [] } };
       }
@@ -380,11 +400,13 @@ async function trackedLedger(sheets, opts = {}) {
       }
       if (command === 'CSS.getStyleSheetText') {
         opts.onRead?.();
-        return sheets.find((s) => s.styleSheetId === params.styleSheetId);
+        const sheet = currentSheets.find((s) => s.styleSheetId === params.styleSheetId);
+        if (!sheet || sheet.invalidId) throw new Error('No style sheet with given id found');
+        return sheet;
       }
       if (command === 'CSS.stopRuleUsageTracking') {
         return {
-          ruleUsage: sheets.flatMap((s) =>
+          ruleUsage: currentSheets.flatMap((s) =>
             s.used ? [{ styleSheetId: s.styleSheetId, used: true, startOffset: 0, endOffset: s.text.length }] : [],
           ),
         };
@@ -404,8 +426,18 @@ async function trackedLedger(sheets, opts = {}) {
     },
   });
   try {
+    if (opts.restore) navigate({ id: 'main' }, 'BackForwardCacheRestore');
     await tracker.start();
-    return await tracker.stop([], opts.compared ?? ['html']);
+    const first = await tracker.stop([], opts.compared ?? ['html']);
+    if (!opts.afterNavigation) return first;
+    if (!opts.missedStart) startNavigation('main', opts.restore ? 'historyDifferentDocument' : 'differentDocument');
+    if (!opts.restore) navigate({ id: 'main', loaderId: 'next' });
+    currentSheets = opts.afterNavigation;
+    addSheets(currentSheets);
+    if (opts.restore) navigate({ id: 'main' }, 'BackForwardCacheRestore');
+    await tracker.start();
+    const again = await tracker.stop([], opts.compared ?? ['html']);
+    return [first, again];
   } finally {
     await tracker.dispose();
   }
@@ -487,21 +519,161 @@ test('author shadow sheets duplicating document sheets remain ambiguous', async 
   assert.equal(ledger.unknown, 'ambiguous identical stylesheets');
 });
 
+for (const [name, sheet, unreadable] of [
+  ['removed link', { styleSheetId: 'removed-link', ownerNode: 7 }, 0],
+  ['active link', { styleSheetId: 'active-link', ownerNode: 8 }, 1],
+  ['removed constructed sheet', { styleSheetId: 'removed-constructed', isConstructed: true }, 0],
+  ['active constructed sheet', { styleSheetId: 'active-constructed', isConstructed: true }, 1],
+  [
+    'active import',
+    { styleSheetId: 'active-import', isInline: false, sourceURL: 'https://example.test/import.css' },
+    1,
+  ],
+]) {
+  test(`the ledger counts ${unreadable} unreadable stylesheets for an invalid ${name}`, async () => {
+    const ledger = await trackedLedger(
+      [
+        { ...sheet, invalidId: true },
+        { styleSheetId: 'readable', text: '.a { color: red; }' },
+      ],
+      { document: { adoptedStyleSheets: ['active-constructed'], children: [{ backendNodeId: 8 }] } },
+    );
+    assert.equal(ledger.unreadable ?? 0, unreadable);
+    assert.deepEqual(
+      ledger.rules.map((rule) => rule.key),
+      ['.a'],
+    );
+  });
+}
+
+test('identical imports on consecutive documents pass the reach self-check', async () => {
+  const imported = { isInline: false, sourceURL: 'https://example.test/import.css', text: '.a { color: red; }' };
+  const [first, again] = await trackedLedger([{ ...imported, styleSheetId: 'previous' }], {
+    afterNavigation: [{ ...imported, styleSheetId: 'current' }],
+  });
+  assert.deepEqual(first.sheets, ['/import.css']);
+  assert.doesNotThrow(() => assertDeterministicReach({ reach: first }, { reach: again }, 'home'));
+});
+
+test('recreating an iframe with an unchanged import passes the reach self-check', async () => {
+  const sheet = { isInline: false, sourceURL: 'https://example.test/import.css', text: '.a { color: red; }' };
+  const [first, again] = await trackedLedger([{ ...sheet, styleSheetId: 'old', frameId: 'old-child' }], {
+    childFrame: true,
+    afterNavigation: [{ ...sheet, styleSheetId: 'new', frameId: 'new-child' }],
+  });
+  assert.deepEqual(first.sheets, ['/import.css']);
+  assertDeterministicReach({ reach: first }, { reach: again }, 'home');
+});
+
+test('unchanged authored CSS passes the reach self-check after cache restore', async () => {
+  const sheet = { styleSheetId: 'app', text: 'h1{color:navy}', used: true };
+  const [first, again] = await trackedLedger([sheet], {
+    restore: true,
+    afterNavigation: [sheet],
+    afterRefresh: [{ ...sheet, text: 'h1 { color: navy; }' }],
+  });
+  assert.equal(first.rules[0]?.used, true);
+  assert.equal(again.rules[0]?.used, true);
+  assertDeterministicReach({ reach: first }, { reach: again }, 'home');
+});
+
+for (const [kind, header] of [
+  ['linked', { isInline: false, sourceURL: 'https://example.test/app.css' }],
+  ['constructed', { isConstructed: true }],
+]) {
+  test(`reach self-check rejects drift in an application-owned ${kind} sheet with a marker-like rule`, async () => {
+    const sheet = {
+      ...header,
+      styleSheetId: 'app',
+      text: ':not(*){--styleproof-injected-sheet:1;}.closed-panel{color:red}',
+    };
+    const [first, again] = await trackedLedger([sheet], {
+      afterNavigation: [{ ...sheet, text: sheet.text.replace('red', 'blue') }],
+    });
+    assert.throws(
+      () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
+      /rule content or match evidence changed for \.closed-panel/,
+    );
+  });
+}
+
+for (const [used, missedStart] of [
+  [true, false],
+  [false, false],
+  [false, true],
+]) {
+  test(`reach self-check rejects unreadable imports ${used ? 'with' : 'without'} recorded usage after cache restore${missedStart ? ' when the navigation start was missed' : ''}`, async () => {
+    const app = { styleSheetId: 'app', text: 'h1 { color: navy; }', used: true };
+    const imported = {
+      styleSheetId: 'import',
+      isInline: false,
+      sourceURL: 'https://example.test/import.css',
+      text: 'h1 { color: blue; }',
+      used,
+      invalidId: true,
+    };
+    const [first, again] = await trackedLedger([app], {
+      restore: true,
+      missedStart,
+      afterNavigation: [app, imported],
+    });
+    assert.throws(
+      () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
+      /unreadable stylesheet count changed \(0 → 1\)/,
+    );
+  });
+}
+
+test('stylesheet announcements before cache restore preserve CSS drift in the reach self-check', async () => {
+  const [first, again] = await trackedLedger([{ styleSheetId: 'old', text: '.a { color: red; }' }], {
+    restore: true,
+    afterNavigation: [{ styleSheetId: 'restored', text: '.a { color: blue; }' }],
+  });
+  assert.throws(
+    () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
+    /rule content or match evidence changed for \.a/,
+  );
+});
+
+for (const [before, after, reason] of [
+  [['.a', '.b'], ['.new', '.a', '.b'], /rule added.*\.new/],
+  [['.new', '.a', '.b'], ['.a', '.b'], /rule removed.*\.new/],
+]) {
+  test(`reach self-check identifies ${reason.source}`, () => {
+    const capture = (keys) => ({
+      elements: [],
+      reach: { sheets: ['inline'], rules: keys.map((key) => ({ sheet: 0, key, hash: 'abc' })) },
+    });
+    assert.throws(() => assertDeterministicReach(capture(before), capture(after), 'home'), reason);
+  });
+}
+
+test('reach self-check names the source and destination of a moved rule', () => {
+  const capture = (sheet) => ({
+    reach: { sheets: ['/first.css', '/second.css'], rules: [{ sheet, key: '.moved', hash: 'abc' }] },
+  });
+  assert.throws(
+    () => assertDeterministicReach(capture(0), capture(1), 'home'),
+    /rule moved.*\.moved.*\/first\.css.*\/second\.css/,
+  );
+});
+
 test('reach self-check rejects ledger drift and missing evidence with unchanged styles', () => {
   const reach = { sheets: ['inline'], rules: [{ sheet: 0, key: '.a', hash: 'abc', used: true }] };
   const first = { elements: [], reach };
   assert.doesNotThrow(() => assertDeterministicReach(first, structuredClone(first), 'home'));
-  for (const changed of [
-    undefined,
-    { ...reach, rules: [{ ...reach.rules[0], used: undefined }] },
-    { ...reach, rules: [{ ...reach.rules[0], used: undefined, outside: true }] },
-    { ...reach, rules: [{ ...reach.rules[0], hash: 'def' }] },
-    { ...reach, sheets: ['constructed'] },
-    { ...reach, unreadable: 1 },
+  for (const [changed, reason] of [
+    [undefined, /ledger missing/],
+    [{ ...reach, rules: [{ ...reach.rules[0], used: undefined }] }, /match evidence changed for \.a/],
+    [{ ...reach, rules: [{ ...reach.rules[0], used: undefined, outside: true }] }, /match evidence changed for \.a/],
+    [{ ...reach, rules: [{ ...reach.rules[0], hash: 'def' }] }, /rule content .* changed for \.a/],
+    [{ ...reach, sheets: ['constructed'] }, /served stylesheet list changed/],
+    [{ ...reach, unreadable: 1 }, /unreadable stylesheet count changed \(0 → 1\)/],
   ]) {
     assert.throws(
       () => assertDeterministicReach(first, { elements: [], reach: changed }, 'home'),
-      /self-check failed: home is non-deterministic.*reach/,
+      (error) =>
+        /self-check failed: home is non-deterministic.*reach/.test(error.message) && reason.test(error.message),
     );
   }
   assert.throws(() => assertDeterministicReach({ elements: [] }, { elements: [] }, 'home'), /reach.*missing/);

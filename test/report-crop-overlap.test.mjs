@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { makeMap, pairFixture, solidPng, rmTmp } from './helpers.mjs';
+import { makeMap, memoryReportFixture, pairFixture, solidPng, rmTmp } from './helpers.mjs';
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
 
 const caret = 'body > header:nth-child(1) > span:nth-child(1)';
@@ -53,4 +53,35 @@ test('visual-first crops name foreign changes inside the expanded window', () =>
   } finally {
     rmTmp(dirs.root);
   }
+});
+
+test('a crop names the changed label only when the label is in view', async (t) => {
+  const checkbox = 'body > input:nth-child(2)';
+  const label = 'body > label:nth-child(3)';
+  for (const labelY of [30, 350])
+    await t.test(`label at y=${labelY}`, (t) => {
+      const map = (after) =>
+        makeMap({
+          elements: {
+            [caret]: { tag: 'span', cls: 'caret', rect: [150, 16, 12, 16], style: { color: after ? 'blue' : 'red' } },
+            [checkbox]: { tag: 'input', cls: 'opt', rect: [110, 18, 16, 16] },
+            [label]: { tag: 'label', cls: 'choice', rect: [130, labelY, 60, 20], style: { color: 'black' } },
+          },
+          states: { [checkbox]: { checked: { [label]: { color: after ? 'green' : 'purple' } } } },
+        });
+      const dirs = memoryReportFixture(
+        t,
+        'page@900',
+        [map(false), map(true)],
+        [solidPng(900, 500), solidPng(900, 500)],
+      );
+      const result = report({ ...dirs, layout: 'visual-first' });
+      const section = fs
+        .readFileSync(result.reportMdPath, 'utf8')
+        .split(/^### /m)
+        .find((part) => part.startsWith('Caret'));
+      assert.doesNotMatch(section, /Also in view:.*input\.opt/);
+      if (labelY === 30) assert.match(section, /Also in view:.*label\.choice/);
+      else assert.doesNotMatch(section, /Also in view:.*label\.choice/);
+    });
 });
