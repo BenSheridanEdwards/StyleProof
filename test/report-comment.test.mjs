@@ -799,6 +799,112 @@ test('a text-only comment keeps the text beside images in a before/after row', (
   assert.match(comment, /blue/);
 });
 
+// #1452: without an image host, the comment drops the crops the report wrote and says once where they are.
+const NOTICE = 'The crops are in the full report.';
+const pairTable = [
+  '| Before | After |',
+  '| --- | --- |',
+  '| <img src="crops/shop-1-before.png" width="340" alt="Before: the title"> | <img src="crops/shop-1-after.png" width="340" alt="After: the title"> |',
+];
+const whereLine =
+  '<img src="crops/shop-where.png" width="320" alt="Where on the page: Title highlighted"><br><sub>Where: Title on the page</sub>';
+const cropSection = changeBlock(['The title changes colour.', '', whereLine, '', ...pairTable].join('\n'));
+const notices = (comment) => comment.split(NOTICE).length - 1;
+
+test('a text-only comment keeps the Where caption, drops the crop table and says once where the crops are', () => {
+  const comment = reportCommentSummary(reportShell(cropSection, changeBlock('Another change.')));
+  assert.match(comment, /^<sub>Where: Title on the page<\/sub>$/m);
+  assert.doesNotMatch(comment, /crops\/|^\| Before \| After \|$|^\|[ \t|]*\|$/m);
+  assert.equal(notices(comment), 1);
+  assert.match(comment, /The title changes colour\.[\s\S]*Another change\./);
+});
+
+test('a new surface with only a head crop does not claim a before/after pair', () => {
+  const comment = reportCommentSummary(reportShell(newSurfaceBlock()));
+  assert.equal(notices(comment), 1);
+  assert.doesNotMatch(comment, /before\/after/i);
+});
+
+test('a comment with hosted crops or no crops has no crops notice', () => {
+  assert.equal(notices(reportCommentSummary(reportShell(cropSection), { imageBase: BASE })), 0);
+  assert.equal(notices(reportCommentSummary(reportShell(changeBlock()))), 0);
+});
+
+// The third table still loses its header and delimiter, as on main (#1464); its text cells stay.
+test('a table the report did not write as a crop pair keeps its text cells', () => {
+  const tables = [
+    ['| ![a](crops/a.png) | |', '| - | - |', '| color | red |'],
+    ['| Property | Value |', '| - | - |', '| ![a](crops/a.png) | |', '| color | red |'],
+    ['| Before | After |', '| --- | --- |', '| <img src="crops/b.png"> red | <img src="crops/a.png"> blue |'],
+  ];
+  for (const table of tables) {
+    const comment = reportCommentSummary(reportShell(changeBlock(table.join('\n'))));
+    // The crop image the filter drops from it is what the notice reports.
+    assert.equal(notices(comment), 1, table.join('\n'));
+    assert.match(comment, /red/);
+    if (table[0] !== '| Before | After |')
+      assert.ok(
+        table.slice(1).every((row) => row.includes('crops/') || comment.includes(row)),
+        table.join('\n'),
+      );
+  }
+});
+
+test('a Where-shaped line inside a multi-line code span is kept and adds no notice', () => {
+  const example = 'See `\n<img src="crops/map.png"><br><sub>Where: Title</sub>\n` for the shape.';
+  const comment = reportCommentSummary(reportShell(changeBlock(example)));
+  assert.equal(notices(comment), 0);
+  assert.match(comment, /^See `$/m);
+  assert.doesNotMatch(comment, /^<sub>Where: Title<\/sub>$/m);
+});
+
+test('crop examples inside a code span keep the comment free of the notice', () => {
+  const row = '| <img src="crops/a.png"> | <img src="crops/b.png"> |';
+  const where = '<img src="crops/map.png"><br><sub>Where: Title</sub>';
+  for (const example of [`See \`\n${row}\n\``, `See \`\n\u00a0\n${where}\n\u00a0\n\``]) {
+    const comment = reportCommentSummary(reportShell(changeBlock(example)));
+    assert.equal(notices(comment), 0, example);
+  }
+  const comment = reportCommentSummary(reportShell(changeBlock(`See \`\n\u00a0\n${where}\n\u00a0\n\``)));
+  assert.doesNotMatch(comment, /^<sub>Where: Title<\/sub>$/m);
+});
+
+test('crop paths in attributes other than the image source add no notice', () => {
+  const lookalikes = [
+    '| <img src="outside.png" alt="example src=crops/a.png"> | <img src="outside.png"> |',
+    '<div src="crops/a.png" poster="x"></div>',
+  ];
+  for (const line of lookalikes) {
+    assert.equal(notices(reportCommentSummary(reportShell(changeBlock(`Text.\n\n${line}`)))), 0, line);
+  }
+});
+
+test('the crops notice fits beside every section that fits, and never costs one', () => {
+  const markdown = reportShell(cropSection, changeBlock('x'.repeat(2_000)));
+  const full = reportCommentSummary(markdown, { maxChars: 1_000_000 });
+  // A budget that cuts the long section but leaves room for the notice and the closing line keeps both.
+  const roomy = reportCommentSummary(markdown, { maxChars: full.indexOf('x'.repeat(10)) + 200 });
+  assert.equal(notices(roomy), 1);
+  assert.match(roomy, /The title changes colour\.[\s\S]*1 more change is listed/);
+  // With room for that section and the closing line but not the notice, the section stays.
+  const plain = roomy.replace(`\n\n${NOTICE}`, '');
+  const tight = reportCommentSummary(markdown, { maxChars: plain.length });
+  assert.equal(tight, plain);
+});
+
+test('Where-shaped text inside an HTML attribute stays as written and adds no notice', () => {
+  const body = `<div title='before\n\n<img src="crops/map.png"><br><sub>Where: literal</sub>\n\nafter'>example</div>`;
+  const comment = reportCommentSummary(reportShell(changeBlock(body)));
+  assert.equal(notices(comment), 0);
+  assert.ok(comment.includes('<img src="crops/map.png"><br><sub>Where: literal</sub>'), comment);
+});
+
+test('a code span that closes inside a pair row adds no notice', () => {
+  const body =
+    'See `example\n| Before | After |\n| --- | --- |\n| <img src="crops/a.png"> | <img src="crops/b.png" alt="`"> |\n\nEnd.';
+  assert.equal(notices(reportCommentSummary(reportShell(changeBlock(body)))), 0);
+});
+
 test('a report cut off right after a text-section marker still gives a comment', () => {
   const comment = reportCommentSummary(reportShell(changeBlock(), '<!-- styleproof-section text -->'));
   assert.match(comment, /The titles change colour\./);
