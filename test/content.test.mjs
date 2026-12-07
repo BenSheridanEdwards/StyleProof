@@ -5,6 +5,7 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import { diffContentMaps, diffContentDirs, diffStyleMaps } from '../dist/diff.js';
 import { generateStyleMapReport } from '../dist/report.js';
+import { reportCommentSummary } from '../dist/report-comment.js';
 import { makeMap, pairFixture, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
 
 // ------------------------------------------------------------- diffContentMaps
@@ -1122,4 +1123,21 @@ test('visual-first Global chrome uses clean pairs and shorter intro', () => {
   assert.match(md, /\| <img /);
   assert.match(md, /Where/);
   rmTmp(dirs.root);
+});
+
+test('a visual-first PR comment keeps the note that content changes are advisory', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const body = { tag: 'body', rect: [0, 0, 500, 240] };
+  const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
+  writeCapture(dirs.beforeDir, 'home@500', makeMap({ elements: { body, 'body > button': button } }));
+  writeCapture(
+    dirs.afterDir,
+    'home@500',
+    makeMap({ elements: { body, 'body > button': { ...button, text: 'Submit' } } }),
+  );
+  const result = vfReport(dirs, { zoomBelow: 0 });
+  const comment = reportCommentSummary(fs.readFileSync(result.reportMdPath, 'utf8'));
+  assert.match(comment, /Save.*Submit|Submit[\s\S]*Save|Save[\s\S]*Submit/);
+  assert.match(comment, /\*\*Advisory only\*\*/);
 });
