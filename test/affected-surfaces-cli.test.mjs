@@ -779,6 +779,26 @@ test(
   },
 );
 
+test('styleproof-affected: --base re-captures all when the graph has an unresolved import (#1508)', () => {
+  withBaseRepo('styleproof-affected-unresolved-', ({ repo, git, verdict }) => {
+    const file = path.join(repo, 'graph.depcruise.json');
+    const graph = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const from = graph.modules[0].source;
+    (graph.modules[0].dependencies ??= []).push({ resolved: '@/lib/x', couldNotResolve: true });
+    graph.modules.push({ source: '@/lib/x', couldNotResolve: true, dependencies: [] });
+    fs.writeFileSync(file, JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(
+      res.reason,
+      `${from} imports @/lib/x, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves, or exclude it when it names no file in the repository`,
+    );
+  });
+});
+
 test('styleproof-affected: flags override what a config that runs code supplies', () => {
   withBaseRepo('styleproof-affected-flags-over-code-', ({ repo, git, verdict }) => {
     fs.writeFileSync(

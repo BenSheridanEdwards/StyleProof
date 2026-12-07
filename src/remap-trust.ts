@@ -73,15 +73,34 @@ export function nameStatusOf(records: DiffRecord[]): string {
 }
 
 /** A dependency-cruiser module list. */
-export type CruiseModules = Array<{ source: string; dependencies?: Array<{ resolved: string; dynamic?: boolean }> }>;
+export type CruiseModules = Array<{
+  source: string;
+  dependencies?: Array<{ resolved: string; dynamic?: boolean; couldNotResolve?: boolean; coreModule?: boolean }>;
+}>;
 
-/** The graph's edges and modules, and every path it names as it spells them (modules and targets). */
-export function graphOf(modules: CruiseModules): { graph: ModuleEdge[]; files: string[]; graphNames: string[] } {
+/** An import the graph could not resolve, as its module wrote it. */
+export type UnresolvedImport = { from: string; specifier: string };
+
+/**
+ * The graph's edges and modules, every path it names as it spells them (modules and targets), and the
+ * imports it could not resolve (Node built-ins excluded).
+ */
+export function graphOf(modules: CruiseModules): {
+  graph: ModuleEdge[];
+  files: string[];
+  graphNames: string[];
+  unresolved: UnresolvedImport[];
+} {
   const graph = modules.flatMap((m) =>
     (m.dependencies ?? []).map((d) => ({ from: m.source, to: d.resolved, dynamic: d.dynamic })),
   );
+  const unresolved = modules.flatMap((m) =>
+    (m.dependencies ?? [])
+      .filter((d) => d.couldNotResolve && !d.coreModule)
+      .map((d) => ({ from: m.source, specifier: d.resolved })),
+  );
   const files = modules.map((m) => m.source);
-  return { graph, files, graphNames: [...files, ...graph.map((e) => e.to)].filter(Boolean) };
+  return { graph, files, graphNames: [...files, ...graph.map((e) => e.to)].filter(Boolean), unresolved };
 }
 
 /** Where the physical capture root sits in its repository, or why that cannot be established. */
@@ -271,6 +290,8 @@ export type RemapTrustInput = {
   records: DiffRecord[];
   /** Every path the graph names, modules and dependency targets, as the graph spells them. */
   graphNames: string[];
+  /** Imports the graph could not resolve; any one of them may name a file a page reaches. */
+  unresolved?: UnresolvedImport[];
   surfaces: SurfacesSource;
   /** Inputs in effect from a config that runs code (after flags and the plain-data file). */
   fromCode?: { name: string; keys: readonly string[] };
@@ -293,6 +314,10 @@ export function remapDistrust(input: RemapTrustInput): string | undefined {
 
   const link = records.find((r) => r.modes.includes('120000'));
   if (link) return `${logSafeName(link.paths.at(-1)!)} is a symlink that changed, so it may redirect what a page reads`;
+  const lost = input.unresolved?.[0];
+  if (lost) {
+    return `${logSafeName(lost.from)} imports ${logSafeName(lost.specifier)}, which the graph could not resolve, so a page may reach a changed file through it unseen; give dependency-cruiser your tsConfig or webpackConfig so it resolves, or exclude it when it names no file in the repository`;
+  }
   for (const name of input.graphNames) {
     const alias = aliasOf(root, name);
     if (alias) return `${logSafeName(name)} ${alias}`;

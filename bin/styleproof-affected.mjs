@@ -154,7 +154,7 @@ const cruise = readJson(NAME, fromRoot(graphPath), 'the dependency-cruiser graph
 if (!Array.isArray(cruise?.modules))
   usageError(`${graphPath} has no modules[] — expected dependency-cruiser --output-type json`);
 // Every path the graph places, as it spells them: its modules and their dependency targets.
-const { graph, files, graphNames } = graphOf(cruise.modules);
+const { graph, files, graphNames, unresolved } = graphOf(cruise.modules);
 const inGraph = new Set(graphNames.map(canonicalPath));
 
 // Read against the physical root: `../shared/x` is computed from it, and through a symlinked
@@ -231,6 +231,7 @@ if (changedFiles.length === 0) {
         prefix,
         records,
         graphNames,
+        unresolved,
         surfaces: surfacesSource,
         fromCode,
         settingsFiles,

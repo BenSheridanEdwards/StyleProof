@@ -367,7 +367,7 @@ export function tryComputeAffectedVerdict(options: {
   if (!Array.isArray(cruise?.modules)) {
     return { surfaces, verdict: null, reason: `affected.graph has no modules[] (${affected.graph})` };
   }
-  const { graph, files, graphNames } = graphOf(cruise.modules);
+  const { graph, files, graphNames, unresolved } = graphOf(cruise.modules);
 
   // The physical root: Git places changed paths against it, and pages are read from it.
   const root = osRealpath(options.root) ?? path.resolve(options.root);
@@ -398,6 +398,7 @@ export function tryComputeAffectedVerdict(options: {
     prefix,
     records,
     graphNames,
+    unresolved,
     surfaces: source,
     fromCode: inputs.fromCode && { ...inputs.fromCode, keys: inputs.fromCode.keys.filter((k) => k !== 'base') },
     settingsFiles,
