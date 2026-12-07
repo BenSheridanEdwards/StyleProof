@@ -1016,7 +1016,7 @@ test('a folded report.html over its byte limit falls back to the unfolded one in
   // At this Markdown budget the folded HTML is larger than the unfolded HTML: the first page is
   // shown in full with its "On" line while the second keeps its summary line.
   const { renderArtifactHtmlChecked, renderReportHtml } = await import('../dist/report/html.js');
-  const { artifactPair } = await import('../dist/report/sections.js');
+  const { artifactHtml } = await import('../dist/report/sections.js');
   const fixture = pagePair(sharedSave, { screenshot: () => null });
   try {
     const maxReportBytes = 1950;
@@ -1061,11 +1061,13 @@ test('a folded report.html over its byte limit falls back to the unfolded one in
       }
     };
     assert.ok(cutOrThrows(), 'the longer report.md does not fit whole');
-    assert.deepEqual(artifactPair(render, longer, plain.md), {
-      markdown: plain.md,
-      html: render(plain.md).text,
-      twin: false,
-    });
+    // The longer report.md on disk beside its twin: report.md becomes the twin, the twin goes.
+    const files = { md: path.join(fixture.root, 'pair.md'), twin: path.join(fixture.root, 'pair.unfolded.md') };
+    fs.writeFileSync(files.md, longer);
+    fs.writeFileSync(files.twin, plain.md);
+    assert.equal(artifactHtml(render, files, longer, plain.md), render(plain.md).text);
+    assert.equal(fs.readFileSync(files.md, 'utf8'), plain.md);
+    assert.equal(fs.existsSync(files.twin), false);
   } finally {
     rmTmp(fixture.root);
   }
@@ -1301,5 +1303,37 @@ test('a directory named report.unfolded.md is left alone and no twin is written'
   } finally {
     rmTmp(nothingFolds.root);
     rmTmp(folds.root);
+  }
+});
+
+test("when report.html cannot render, report.md and report.json on disk are main's, as main writes them first", () => {
+  const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+  // No fold: the Save button changes differently on each page.
+  const nothingFolds = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > button': saveButton(head, {
+      style: { color: head ? (page === 'home' ? '#ff0000' : '#00ff00') : '#000000' },
+    }),
+  }));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-html-throws-'));
+  try {
+    const written = (fixture, outDir, options) => {
+      assert.throws(
+        () => report({ ...fixture, outDir, layout: 'visual-first', htmlMaxBytes: 1, ...options }),
+        /HTML byte budget cannot fit report text/,
+      );
+      return (name) => fs.readFileSync(path.join(outDir, name));
+    };
+    const plain = written(nothingFolds, path.join(nothingFolds.root, 'plain'), { foldPages: false });
+    const fresh = written(nothingFolds, path.join(nothingFolds.root, 'fresh'), {});
+    for (const name of ['report.md', 'report.json']) assert.ok(fresh(name).equals(plain(name)), name);
+    // A fold: main's report.md and report.json (from a build of main), and no twin.
+    const outDir = path.join(root, 'out');
+    const folded = written(writeFoldReferenceCaptures(root), outDir, {});
+    for (const name of ['report.md', 'report.json']) assert.ok(folded(name).equals(reference(name)), name);
+    assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
+  } finally {
+    rmTmp(nothingFolds.root);
+    rmTmp(root);
   }
 });

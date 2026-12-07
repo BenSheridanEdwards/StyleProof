@@ -871,11 +871,11 @@ runs:
         import { pathToFileURL } from 'node:url';
 
         const { renderReportHtmlChecked, renderArtifactHtmlChecked } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
-        const { artifactPair, isRegularFile } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
+        const { artifactHtml, isRegularFile } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
         const dir = 'styleproof-report';
         const markdown = fs.readFileSync(`${dir}/report.md`, 'utf8');
         // report.md and report.html share this budget: a report folded across pages stays folded only
-        // when its HTML is not cut; otherwise report.md becomes its twin (main's) and the twin goes.
+        // when its HTML is not cut; otherwise report.md becomes its twin (main's) before its HTML renders.
         const twinPath = `${dir}/report.unfolded.md`;
         const unfolded = isRegularFile(twinPath) ? fs.readFileSync(twinPath, 'utf8') : undefined;
         const render = (text) => {
@@ -893,12 +893,7 @@ runs:
         let html;
 
         try {
-          const pair = artifactPair(render, markdown, unfolded);
-          if (unfolded !== undefined && !pair.twin) {
-            fs.writeFileSync(`${dir}/report.md`, pair.markdown);
-            fs.rmSync(twinPath);
-          }
-          html = pair.html;
+          html = artifactHtml(render, { md: `${dir}/report.md`, twin: twinPath }, markdown, unfolded);
         } catch (error) {
           throw new Error(`report-max-bytes: ${error.message}; increase the budget`);
         }

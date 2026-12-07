@@ -593,28 +593,33 @@ export function isRegularFile(file: string): boolean {
 }
 
 /**
- * The artifact's report.md and report.html (gap 4). They share the artifact budget, so they fold
- * together or not at all: both folded only when the folded report.html's budget cuts nothing;
- * otherwise, including when the folded build throws, the unfolded report.md (`unfolded`, main's)
- * and its report.html, and no twin, so the artifact is exactly main's. `render` takes a whole
- * report.md and counts it as the receipts, so they always are the report.md shipped beside it.
+ * report.html for the report.md already on disk (gap 4). report.md and report.html share the
+ * artifact budget, so they fold together or not at all. With a twin (`twin`, main's report.md),
+ * the folded HTML is kept only when its budget cuts nothing. Otherwise, including when it throws,
+ * report.md is first replaced by the twin and the twin removed, and the HTML is rendered from it:
+ * main's HTML, and should that render throw, main's error with main's report.md on disk. `render`
+ * takes a whole report.md and counts it as the receipts, so they are the report.md shipped.
  */
-export function artifactPair(
+export function artifactHtml(
   render: (markdown: string) => { text: string; cut: boolean },
+  files: { md: string; twin: string },
   markdown: string,
-  unfolded: string | undefined,
-): { markdown: string; html: string; twin: boolean } {
-  if (unfolded === undefined) return { markdown, html: render(markdown).text, twin: false };
-  try {
-    const folded = render(markdown);
-    if (!folded.cut) return { markdown, html: folded.text, twin: true };
-  } catch {
-    // The folded report.html could not fit its budget at all: main's pair decides.
+  twin: string | undefined,
+): string {
+  if (twin !== undefined) {
+    try {
+      const folded = render(markdown);
+      if (!folded.cut) return folded.text;
+    } catch {
+      // The folded report.html could not fit its budget at all: main's pair decides.
+    }
+    fs.writeFileSync(files.md, twin);
+    fs.rmSync(files.twin);
   }
-  return { markdown: unfolded, html: render(unfolded).text, twin: false };
+  return render(twin ?? markdown).text;
 }
 
-/** Write the three siblings within one artifact budget. */
+/** Write the three siblings within one artifact budget: report.md and report.json first, as main. */
 export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(a).json) {
   const reportMdPath = path.join(a.outDir, 'report.md');
   const reportJsonPath = path.join(a.outDir, 'report.json');
@@ -624,11 +629,17 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   // twin can be written only where no directory or link has its name: otherwise nothing folds.
   const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
   const twinFree = !entryAt(twinPath) || isRegularFile(twinPath);
-  const folded = a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
   const unfolded = a.unfoldedMd ? `${a.unfoldedMd.join('\n')}\n` : undefined;
-  const markdown = unfolded !== undefined && !twinFree ? unfolded : folded;
   const twin = twinFree ? unfolded : undefined;
-  let pair = { markdown, html: '', twin: twin !== undefined };
+  const markdown =
+    unfolded !== undefined && twin === undefined ? unfolded : a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
+
+  fs.writeFileSync(reportMdPath, markdown);
+  fs.writeFileSync(reportJsonPath, serialized);
+  // A report with no twin removes a twin file an earlier report left; anything else is left alone.
+  if (twin !== undefined) fs.writeFileSync(twinPath, twin);
+  else if (isRegularFile(twinPath)) fs.rmSync(twinPath);
+
   if (!a.deferHtml) {
     const render = (text: string) => {
       const rendered = renderArtifactHtmlChecked(text.replace(/\n$/, ''), {
@@ -639,14 +650,7 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
       });
       return { text: rendered.html, cut: rendered.cut };
     };
-    pair = artifactPair(render, markdown, twin);
+    fs.writeFileSync(reportHtmlPath, artifactHtml(render, { md: reportMdPath, twin: twinPath }, markdown, twin));
   }
-
-  fs.writeFileSync(reportMdPath, pair.markdown);
-  fs.writeFileSync(reportJsonPath, serialized);
-  // A report with no twin removes a twin file an earlier report left; anything else is left alone.
-  if (pair.twin && twin !== undefined) fs.writeFileSync(twinPath, twin);
-  else if (isRegularFile(twinPath)) fs.rmSync(twinPath);
-  if (!a.deferHtml) fs.writeFileSync(reportHtmlPath, pair.html);
   return { reportMdPath, reportJsonPath, reportHtmlPath };
 }
