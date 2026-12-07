@@ -239,3 +239,24 @@ test('a new hover width on a button that rests at 1px at both widths stays one c
   assert.equal(found.length, 1);
   assert.match(lineOf(found[0].text), /changes from `1px` to `3px` when hovered/);
 });
+
+test('a new hover radius keeps elliptical corners apart from alternating circular ones (#1453)', (t) => {
+  const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
+  // First: `border-radius: 1px / 2px` (elliptical). Second: `border-radius: 1px 2px` (alternating circles).
+  const radius = (p) =>
+    Object.fromEntries(
+      corners.map((c, i) => [`border-${c}-radius`, p === first ? '1px 2px' : i % 2 === 0 ? '1px' : '2px']),
+    );
+  const md = report(t, {
+    style: radius,
+    states: both(Object.fromEntries(corners.map((c) => [`border-${c}-radius`, '3px']))),
+  });
+  const found = sections(md);
+  assert.deepEqual(
+    found.map((s) => s.paths),
+    [[first], [second]],
+    'different resting corners get their own sections',
+  );
+  assert.match(found[0].text, /\| `1px \/ 2px` \| `3px` \|/);
+  assert.match(found[1].text, /\| `1px 2px` \| `3px` \|/);
+});
