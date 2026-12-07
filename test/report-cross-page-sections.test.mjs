@@ -360,8 +360,8 @@ test('merging never hides a button name or element path a page section shows', (
   }
 });
 
-test('the page with a before/after pair shows a merged section', () => {
-  // Screenshots exist only for pricing; home comes first in render order.
+test('a later page with a pair the first copy lacks keeps its own section', () => {
+  // Screenshots exist only for pricing; home comes first in render order, so its copy would be shown.
   const png = solidPng(400, 300);
   const page = (own, head) =>
     makeMap({
@@ -381,17 +381,15 @@ test('the page with a before/after pair shows a merged section', () => {
   writeCapture(fixture.afterDir, 'pricing@1280', page('p', true), png);
   try {
     const { md, json } = read(fixture);
-    const save = section(md, 'Save button');
-    assert.equal(headings(md).filter((h) => h === '### Save button').length, 1, md);
-    assert.match(save, /^_On home @ 1280 · pricing @ 1280_$/m, save);
+    const saves = saveSections(md);
+    assert.equal(saves.length, 2, md);
+    assert.doesNotMatch(md, /^_On home @ 1280 · pricing @ 1280_$/m);
     assert.match(
-      save,
+      saves[1],
       /<img src="crops\/pricing-1280-\d+-before\.png"[^>]*> \| <img src="crops\/pricing-1280-\d+-after\.png"/,
-      save,
+      saves[1],
     );
-    const home = json.surfaces.find((s) => s.representative === 'home@1280');
-    const copy = home.regions.find((r) => r.paths[0] === 'body > button');
-    assert.equal(copy.shownIn.representative, 'pricing@1280');
+    for (const surface of json.surfaces) for (const region of surface.regions) assert.equal(region.shownIn, undefined);
   } finally {
     rmTmp(fixture.root);
   }
@@ -512,7 +510,7 @@ test('the same target changed by hovering a different trigger on each page stays
   }
 });
 
-test('the copy the crop limit would show is the one a merged section shows', () => {
+test('a copy past its page crop limit does not merge with one whose page shows its crop', () => {
   // With one crop per page, the shared button is second on home (no crop) and first on pricing.
   const fixture = pagePair((page, head) => ({
     ...ownChange(page, head, page === 'home' ? 10 : 200),
@@ -526,16 +524,17 @@ test('the copy the crop limit would show is the one a merged section shows', () 
   }));
   try {
     const md = fs.readFileSync(report({ ...fixture, layout: 'visual-first', maxCrops: 1 }).reportMdPath, 'utf8');
-    const save = section(md, 'Save button');
-    assert.match(save, /^_On home @ 1280 · pricing @ 1280_$/m, md);
-    assert.match(save, /<img src="crops\/pricing-1280-\d+-before\.png"/, save);
+    const saves = saveSections(md);
+    assert.equal(saves.length, 2, md);
+    assert.doesNotMatch(md, /^_On home @ 1280 · pricing @ 1280_$/m);
+    assert.match(saves[1], /<img src="crops\/pricing-1280-\d+-before\.png"/, saves[1]);
   } finally {
     rmTmp(fixture.root);
   }
 });
 
-test('past the Markdown budget a fully merged page keeps its line when a later page shows it', () => {
-  // Only pricing has screenshots, so home's one section is shown in pricing's later block.
+test('past the Markdown budget each page keeps its line when only a later page has screenshots', () => {
+  // Only pricing has screenshots, so home's copy (first) cannot show pricing's pair: no merge.
   const fixture = pagePair(
     (page, head) => ({
       ...(page === 'pricing' ? ownChange(page, head) : {}),
@@ -551,14 +550,16 @@ test('past the Markdown budget a fully merged page keeps its line when a later p
   );
   try {
     const full = read(fixture).md;
-    assert.match(section(full, 'Save button'), /<img src="crops\/pricing-1280-/, full);
+    const saves = saveSections(full);
+    assert.equal(saves.length, 2, full);
+    assert.match(saves[1], /<img src="crops\/pricing-1280-/, saves[1]);
     const capped = fs.readFileSync(
-      report({ ...fixture, layout: 'visual-first', maxReportBytes: 1400 }).reportMdPath,
+      report({ ...fixture, layout: 'visual-first', maxReportBytes: 1600 }).reportMdPath,
       'utf8',
     );
-    assert.doesNotMatch(capped, /^### /m, capped);
+    // Each page is still there: its own section in full, or its one-line summary.
     assert.match(capped, /^- `pricing@1280` · 2 change\(s\)/m, capped);
-    assert.match(capped, /^- `home@1280` · 1 change\(s\)/m, capped);
+    assert.ok(saveSections(capped).length === 1 || /^- `home@1280` · 1 change\(s\)/m.test(capped), capped);
   } finally {
     rmTmp(fixture.root);
   }
@@ -626,6 +627,40 @@ test('swapped trigger and target pairs stay one section per page', () => {
     const { md } = read(fixture);
     assert.equal(headings(md).filter((h) => h === '### Panels').length, 2, md);
     assert.doesNotMatch(md, /^_On home @ 1280 · pricing @ 1280_$/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test("the crop-file allowance a page's own section uses on main stays with that section", () => {
+  // The Save button changes at rest and on hover. Home has only resting screenshots; pricing has
+  // both. Two crop files fit home's resting pair, as on main, where it shows under home's section.
+  const fixture = pagePair(
+    (page, head) => ({
+      ...ownChange(page, head),
+      'body > button': {
+        tag: 'button',
+        cls: 'btn',
+        text: 'Save',
+        rect: [20, 20, 100, 30],
+        style: { color: head ? '#ff0000' : '#000000' },
+      },
+    }),
+    {
+      states: (_, head) => ({ 'body > button': { hover: { 'body > button': { opacity: head ? '0.5' : '0.8' } } } }),
+    },
+  );
+  const png = solidPng(400, 300);
+  for (const dir of [fixture.beforeDir, fixture.afterDir])
+    fs.writeFileSync(path.join(dir, 'pricing@1280.hover.png'), png);
+  try {
+    const md = fs.readFileSync(report({ ...fixture, layout: 'visual-first', maxCropFiles: 2 }).reportMdPath, 'utf8');
+    const home = saveSections(md)[0] ?? '';
+    assert.match(
+      home,
+      /<img src="crops\/home-1280-\d+-before\.png"[^>]*> \| <img src="crops\/home-1280-\d+-after\.png"/,
+      md,
+    );
   } finally {
     rmTmp(fixture.root);
   }

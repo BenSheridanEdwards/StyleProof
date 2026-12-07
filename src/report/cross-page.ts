@@ -93,66 +93,95 @@ function mergeKey(
 }
 
 /**
- * How many of the section's pairs (at rest and in each state) its page would show: none past the
- * group's crop limit, else those whose screenshots exist and show a changed element, as
- * renderChangeSection requires before cropping.
+ * The pairs (at rest and in each state) a copy's page would show: none past the group's crop limit,
+ * else those whose screenshots exist and show a changed element, as renderChangeSection requires
+ * before cropping.
  */
-function shownPairs(ctx: RenderCtx, { surface, maps, section }: Member, index: number): number {
-  if (index >= ctx.maxCrops) return 0;
-  return section.states.filter((state) => {
-    const pngs = screenshotPair(ctx, surface, state === 'rest' ? '' : `.${state}`);
-    return Boolean(pngs[0] && pngs[1]) && hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs);
-  }).length;
+function shownStates(ctx: RenderCtx, { surface, maps, section }: Member, index: number): Set<string> {
+  if (index >= ctx.maxCrops) return new Set();
+  return new Set(
+    section.states.filter((state) => {
+      const pngs = screenshotPair(ctx, surface, state === 'rest' ? '' : `.${state}`);
+      return Boolean(pngs[0] && pngs[1]) && hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs);
+    }),
+  );
 }
 
 /**
- * Plan which groups' sections merge. The copy whose page would show the most before/after pairs
- * shows the change, and the first in render order among equals.
+ * Plan which groups' sections merge. A merged section is always shown by its first copy in render
+ * order, so it renders where main renders that copy, with the crop budget main gives it; the budget
+ * only shrinks after it, and once it runs out it stays closed for every later copy. A later copy
+ * joins only when its page would show no pair the shown copy's page would not; otherwise it keeps
+ * its own section.
  */
 export function planCrossPageSections(
   ctx: RenderCtx,
   groups: ChangeGroup[],
   inRenderOrder: RenderOrder,
 ): CrossPagePlan {
-  const byKey = new Map<string, Member[]>();
+  const copies = new Map<string, Member[]>();
   const indexOf = new Map<Member, number>();
-  for (const cg of groups) {
-    if (!cg.rep.findings.length) continue;
-    const maps = presentationMaps(ctx, cg.rep.sd.surface);
-    const sections = inRenderOrder(buildChangeSections(cg.rep.findings, maps, true), maps);
-    // A section that sibling spacing lines attach to stays per page: those lines are the page's own.
-    const spacing = siblingSpacingChanges(ctx.load(ctx.beforeDir, cg.rep.sd.surface), maps[1]);
-    const keys = sections.map((s) =>
-      claimSpacing(spacing, s.paths, new Set()).length ? null : mergeKey(ctx, s, maps, cg.rep.folded ?? []),
-    );
-    sections.forEach((section, i) => {
-      const key = keys[i];
-      // Surface-wide state layers, sections that must stay on their page, and a key split in one
-      // group (owners not shared) stay per page.
-      if (section.paths[0] === SURFACE_SUBJECT || key === null || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
-      const member = { surface: cg.rep.sd.surface, surfaces: cg.surfaces, maps, section };
-      indexOf.set(member, i);
-      const members = byKey.get(key) ?? [];
-      members.push(member);
-      byKey.set(key, members);
-    });
-  }
+  for (const cg of groups) collectCopies(ctx, cg, inRenderOrder, { copies, indexOf });
   const plan: CrossPagePlan = { across: new Map(), shownIn: new Map() };
-  for (const candidates of byKey.values()) {
-    if (candidates.length < 2) continue;
-    const pairs = new Map(candidates.map((m) => [m, shownPairs(ctx, m, indexOf.get(m)!)]));
-    const shown = candidates.reduce((best, m) => (pairs.get(m)! > pairs.get(best)! ? m : best));
-    plan.across.set(slot(shown.surface, shown.section), {
-      surfaces: [...new Set(candidates.flatMap((m) => m.surfaces))],
-    });
-    for (const member of candidates.filter((m) => m !== shown))
-      plan.shownIn.set(slot(member.surface, member.section), {
-        representative: shown.surface,
-        paths: shown.section.paths,
-        title: shown.section.title,
-      });
-  }
+  for (const candidates of copies.values())
+    for (const members of clusterCopies(ctx, candidates, indexOf)) if (members.length > 1) addMerge(plan, members);
   return plan;
+}
+
+/** Add a group's mergeable sections, in render order, to the copies of their merge key. */
+function collectCopies(
+  ctx: RenderCtx,
+  cg: ChangeGroup,
+  inRenderOrder: RenderOrder,
+  into: { copies: Map<string, Member[]>; indexOf: Map<Member, number> },
+): void {
+  if (!cg.rep.findings.length) return;
+  const maps = presentationMaps(ctx, cg.rep.sd.surface);
+  const sections = inRenderOrder(buildChangeSections(cg.rep.findings, maps, true), maps);
+  // A section that sibling spacing lines attach to stays per page: those lines are the page's own.
+  const spacing = siblingSpacingChanges(ctx.load(ctx.beforeDir, cg.rep.sd.surface), maps[1]);
+  const keys = sections.map((s) =>
+    claimSpacing(spacing, s.paths, new Set()).length ? null : mergeKey(ctx, s, maps, cg.rep.folded ?? []),
+  );
+  sections.forEach((section, i) => {
+    const key = keys[i];
+    // Surface-wide state layers, sections that must stay on their page, and a key split in one
+    // group (owners not shared) stay per page.
+    if (section.paths[0] === SURFACE_SUBJECT || key === null || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
+    const member = { surface: cg.rep.sd.surface, surfaces: cg.surfaces, maps, section };
+    into.indexOf.set(member, i);
+    const members = into.copies.get(key) ?? [];
+    members.push(member);
+    into.copies.set(key, members);
+  });
+}
+
+/**
+ * Split one key's copies, in render order, into the sections that merge: each starts at a copy, and
+ * a later copy joins the first whose page shows every pair it would show.
+ */
+function clusterCopies(ctx: RenderCtx, candidates: Member[], indexOf: Map<Member, number>): Member[][] {
+  const clusters: Array<{ states: Set<string>; members: Member[] }> = [];
+  for (const member of candidates) {
+    const states = shownStates(ctx, member, indexOf.get(member)!);
+    const cluster = clusters.find((c) => [...states].every((state) => c.states.has(state)));
+    if (cluster) cluster.members.push(member);
+    else clusters.push({ states, members: [member] });
+  }
+  return clusters.map((c) => c.members);
+}
+
+/** Record one merged section: its first member shows it, every later member points to it. */
+function addMerge(plan: CrossPagePlan, [shown, ...rest]: Member[]): void {
+  plan.across.set(slot(shown.surface, shown.section), {
+    surfaces: [...new Set([shown, ...rest].flatMap((m) => m.surfaces))],
+  });
+  for (const member of rest)
+    plan.shownIn.set(slot(member.surface, member.section), {
+      representative: shown.surface,
+      paths: shown.section.paths,
+      title: shown.section.title,
+    });
 }
 
 /** The section's cross-page role: shown for several groups (`across`), shown in another group (`shownIn`), or neither. */
