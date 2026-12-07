@@ -438,8 +438,8 @@ async function driveInteraction(page: Page, recipe: InteractionStateRecipe): Pro
 type RecipeRoute = { disarm: () => void; remove: () => Promise<void> };
 type RecipeScope = { closed: boolean; pending: Set<RecipeRoute> };
 
-const captureRecipeRoutes = new AsyncLocalStorage<RecipeScope>();
-const openCapture = new WeakMap<Page, RecipeScope>();
+const captureRecipeRoutes = new AsyncLocalStorage<{ page: Page; scope: RecipeScope }>();
+const scopedPages = new WeakMap<Page, RecipeScope>();
 const standaloneRecipeRoutes = new WeakMap<Page, RecipeScope>();
 
 function newRecipeScope(): RecipeScope {
@@ -476,7 +476,6 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
     const scope = scopes.get(page);
     if (!scope) return;
     scopes.delete(page);
-    if (openCapture.get(page) === scope) openCapture.delete(page);
     await closeRecipeScope(scope);
   };
   return {
@@ -484,15 +483,27 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
       if (scopes.has(page)) await cleanup(page);
       const scope = newRecipeScope();
       scopes.set(page, scope);
-      openCapture.set(page, scope);
-      await captureRecipeRoutes.run(scope, () => capture.go(page));
+      // The page argument carries ownership even when an event emitter loses async context.
+      const scopedPage = new Proxy(page, {
+        get(target, property) {
+          const value: unknown = Reflect.get(target, property);
+          if (typeof value !== 'function') return value;
+          return (...args: unknown[]) => {
+            const result: unknown = Reflect.apply(value, target, args);
+            return result === target ? scopedPage : result;
+          };
+        },
+      });
+      scopedPages.set(scopedPage, scope);
+      await captureRecipeRoutes.run({ page, scope }, () => capture.go(scopedPage));
     },
     cleanup,
   };
 }
 
 function recipeScopeFor(page: Page): RecipeScope {
-  const capture = captureRecipeRoutes.getStore() ?? openCapture.get(page);
+  const active = captureRecipeRoutes.getStore();
+  const capture = scopedPages.get(page) ?? (active?.page === page ? active.scope : undefined);
   if (capture) return capture;
   const scope = standaloneRecipeRoutes.get(page) ?? newRecipeScope();
   standaloneRecipeRoutes.set(page, scope);
@@ -502,8 +513,9 @@ function recipeScopeFor(page: Page): RecipeScope {
 /** Install a validated route recipe and retain its exact handler until it is consumed or removed. */
 export async function installStateRecipeRoute(page: Page, recipe: RouteStateRecipe): Promise<void> {
   const scope = recipeScopeFor(page);
+  if (scope.closed) return;
   const fulfill = { status: recipe.status, body: '', contentType: 'text/plain' };
-  let armed = !scope.closed;
+  let armed = true;
   const handler = (route: Route): Promise<void> => {
     if (!armed) return route.fallback();
     registration.disarm();
@@ -522,7 +534,7 @@ export async function installStateRecipeRoute(page: Page, recipe: RouteStateReci
       }
     },
   };
-  if (armed) scope.pending.add(registration);
+  scope.pending.add(registration);
   try {
     await page.route(recipe.urlPattern, handler, { times: 1 });
   } catch {

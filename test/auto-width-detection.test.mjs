@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { captureSurface, detectSurfaceWidths } from '../dist/runner/surface-capture.js';
 
+import { assertDeterministic } from '../dist/runner/self-check.js';
 import { capturePopupSurfaces } from '../dist/runner/popups.js';
 import { expandSurfaceVariants } from '../dist/runner/variants.js';
 import { applyStateRecipe, stateRecipeGo } from '../dist/state-recipes.js';
@@ -464,9 +465,9 @@ test('a load callback without async context leaves a fresh response for the next
   const load = new AsyncResource('load');
   const [first] = expandSurfaceVariants({
     ...surface,
-    async go() {
+    async go(capturePage) {
       const installed = new Promise((resolve, reject) => {
-        page.once('load', () => applyStateRecipe(page, recipe).then(resolve, reject));
+        capturePage.once('load', () => applyStateRecipe(capturePage, recipe).then(resolve, reject));
       });
       load.runInAsyncScope(() => page.emit('load'));
       await installed;
@@ -554,3 +555,73 @@ test('media restoration failure warns without replacing the navigation error', a
   await assert.rejects(captureSurface(page, surface, 720, settings, { index: 1, total: 1 }), /navigation failed/);
   assert.equal(warnings.mock.calls.at(-1).arguments[0], 'styleproof: media restoration failed for widget@720');
 });
+
+test('a delayed load callback cannot mock a later capture on the shared page', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const load = new AsyncResource('load');
+  const gate = Promise.withResolvers();
+  let delayed;
+  const [first, second] = expandSurfaceVariants({
+    ...surface,
+    async go(capturePage) {
+      if (delayed) return;
+      capturePage.once('load', () => {
+        delayed = gate.promise.then(() => applyStateRecipe(capturePage, recipe));
+      });
+      load.runInAsyncScope(() => page.emit('load'));
+    },
+    variants: [
+      {
+        key: 'next',
+        async go() {
+          gate.resolve();
+          await delayed;
+          assert.equal(await requestStatus(), 202);
+        },
+      },
+    ],
+  });
+  await detectSurfaceWidths(page, first, settings, VIEWPORT);
+  await detectSurfaceWidths(page, second, settings, VIEWPORT);
+});
+
+test('late setup completes without a recipe error after the page closes', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const gate = Promise.withResolvers();
+  let delayed;
+  const [expanded] = expandSurfaceVariants({
+    ...surface,
+    async go(capturePage) {
+      delayed = gate.promise.then(() => applyStateRecipe(capturePage, recipe));
+    },
+  });
+  await detectSurfaceWidths(page, expanded, settings, VIEWPORT);
+  page.route = async () => {
+    throw new Error('page closed');
+  };
+  gate.resolve();
+  await assert.doesNotReject(delayed);
+});
+
+for (const reopen of ['self-check', 'popup discovery', 'popup candidate']) {
+  test(`${reopen} cleanup failure identifies the capture and width`, async (t) => {
+    const { page, surface, settings } = fixture(t);
+    routeFixture(page);
+    const [, expanded] = expandSurfaceVariants({ ...surface, stateRecipes: [recipe] });
+    page.evaluate = async () => ({
+      keys: [],
+      candidates: [{ index: 0, path: 'button', label: 'Open' }],
+    });
+    page.unroute = async () => {
+      throw new Error('private driver detail');
+    };
+    if (reopen !== 'popup candidate') await expanded.go(page);
+    const viewport = { width: 720, height: 800 };
+    const result =
+      reopen === 'self-check'
+        ? assertDeterministic(page, expanded, {}, settings, () => 0, undefined, 'widget-unavailable@720')
+        : capturePopupSurfaces(page, expanded, viewport, { ...settings, popups: true });
+    await assert.rejects(result, { message: 'styleproof: route cleanup failed for widget-unavailable@720' });
+  });
+}

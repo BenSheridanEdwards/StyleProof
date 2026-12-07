@@ -1,3 +1,4 @@
+import { teardownCapture } from './teardown.js';
 import { test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { trackScriptReach } from '../capture/script-reach.js';
@@ -43,22 +44,6 @@ export async function passLiveStreams(page: Page, url: string): Promise<void> {
     if ((route.request().headers()['accept'] ?? '').includes('text/event-stream')) await route.continue();
     else await route.fallback();
   });
-}
-
-type TeardownStep = [operation: string, run: () => void | Promise<void>];
-
-async function teardownCapture(key: string, failed: boolean, steps: TeardownStep[]): Promise<void> {
-  let firstFailure: string | undefined;
-  for (const [operation, run] of steps) {
-    try {
-      await run();
-    } catch {
-      const message = `styleproof: ${operation} failed for ${key}`;
-      warn(message);
-      firstFailure ??= message;
-    }
-  }
-  if (!failed && firstFailure) throw new Error(firstFailure);
 }
 
 /**
@@ -267,7 +252,7 @@ export async function captureSurface(
         if (s.selfCheck) {
           phase = 'self-check';
           const selfCheckStartedAtMs = realNow();
-          await assertDeterministic(page, surface, map, s, requests.pending, servedRules);
+          await assertDeterministic(page, surface, map, s, requests.pending, servedRules, captureKey);
           selfCheckMs = realNow() - selfCheckStartedAtMs;
           phase = 'capture';
         }
