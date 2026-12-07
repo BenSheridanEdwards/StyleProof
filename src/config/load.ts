@@ -249,7 +249,8 @@ export function openedStyleProofConfigPath(filePath: string, configDir: string):
   try {
     return path.join(fs.realpathSync.native(abs.slice(0, cut) || path.sep), abs.slice(cut + 1));
   } catch {
-    return resolveStyleProofConfigPath(filePath, configDir);
+    // Keep the spelling: the operating system fails to open `missing/../x`, so must the reader.
+    return abs;
   }
 }
 

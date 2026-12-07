@@ -944,3 +944,63 @@ test(
     });
   },
 );
+
+test(
+  'tryComputeAffectedVerdict: an absolute graph name read through a symlink re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-absolute-alias-', ({ repo, graph, write, commit, surfaces, verdict }) => {
+      // Dashboard reads Price.tsx through an absolute path that climbs a link to src.
+      fs.symlinkSync('src', path.join(repo, 'alias'));
+      const real = fs.realpathSync.native(repo);
+      graph([
+        { source: 'src/Home.tsx' },
+        { source: 'src/Dashboard.tsx', dependencies: [{ resolved: `${real}/alias/Price.tsx` }] },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+      ]);
+      const baseSha = commit();
+      write('src/Price.tsx', 'export const p = 2;\n');
+      const headSha = commit();
+      const res = verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } });
+      assert.equal(res.verdict, 'all');
+      assert.match(res.reason, /alias\/Price\.tsx is read through a symlink/);
+    });
+  },
+);
+
+test(
+  'tryComputeAffectedVerdict: a graph name through a symlink whose target was deleted re-captures all',
+  { skip: process.platform === 'win32' },
+  () => {
+    withCiRepo('styleproof-ci-dangling-', ({ repo, graph, write, commit, surfaces, verdict, git }) => {
+      // Dashboard loads `src/optional.tsx`, a link to Price.tsx; Pricing loads Price.tsx by name.
+      fs.symlinkSync('Price.tsx', path.join(repo, 'src/optional.tsx'));
+      graph([
+        { source: 'src/Home.tsx' },
+        { source: 'src/Dashboard.tsx', dependencies: [{ resolved: 'src/optional.tsx' }] },
+        { source: 'src/Pricing.tsx', dependencies: [{ resolved: 'src/Price.tsx' }] },
+        { source: 'src/Price.tsx' },
+      ]);
+      const baseSha = commit();
+      git('rm', '-q', 'src/Price.tsx');
+      write('src/Pricing.tsx', '// Price.tsx is gone\n');
+      const headSha = commit();
+      assert.deepEqual(verdict({ baseSha, headSha, affected: { graph: 'graph.json', surfaces } }), {
+        verdict: 'all',
+        reason: 'src/optional.tsx is read through a symlink, so a change may reach it under another name',
+      });
+    });
+  },
+);
+
+test('tryComputeAffectedVerdict: affected.graph through a missing folder is unreadable, not the graph beside it', () => {
+  withCiRepo('styleproof-ci-graph-missing-dir-', ({ commit, write, surfaces, verdict }) => {
+    const baseSha = commit();
+    write('src/Price.tsx', 'export const p = 2;\n');
+    const headSha = commit();
+    const res = verdict({ baseSha, headSha, affected: { graph: 'missing/../graph.json', surfaces } });
+    assert.equal(res.verdict, null);
+    assert.match(res.reason, /^affected\.graph unreadable \(missing\/\.\.\/graph\.json\)/);
+  });
+});

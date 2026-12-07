@@ -333,8 +333,11 @@ export function tryComputeAffectedVerdict(options: {
   headSha: string;
   affected: AffectedConfig | undefined;
   configDir: string;
-  /** The config file's name in `configDir`: an inline surfaces map is trusted only in JSON. */
-  configFile?: string;
+  /**
+   * The config file's name in `configDir`, or undefined when no config file exists. An inline
+   * surfaces map is trusted only from `styleproof.config.json` or, with no config file, from the caller.
+   */
+  configFile: string | undefined;
 }): AffectedVerdictAttempt {
   const affected = options.affected ?? {};
   const loaded = loadAffectedSurfaces(affected, options.configDir, options.configFile);

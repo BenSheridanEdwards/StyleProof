@@ -215,15 +215,34 @@ export function remapDistrust(input: RemapTrustInput): string | undefined {
 
 /**
  * Whether a graph name opens a different file than its spelling says: through a symlink, or through
- * `link/..`. Installed packages that a package manager links in are exempt: they are never tracked,
+ * `link/..`. A name that cannot be opened counts when a symlink lies on its path (a link whose target
+ * is gone). Installed packages that a package manager links in are exempt: they are never tracked,
  * so their changes are never listed. A link from `node_modules` into tracked source still counts.
  */
 function readThroughLink(root: string, top: string, name: string): boolean {
-  if (!name || path.isAbsolute(name)) return false;
-  const spelled = path.join(root, name);
-  const real = osRealpath(`${root}${path.sep}${name}`);
-  if (real === undefined || real === spelled) return false;
+  if (!name) return false;
+  const abs = path.isAbsolute(name) ? name : `${root}${path.sep}${name}`;
+  const spelled = path.resolve(abs);
+  const real = osRealpath(abs);
+  if (real === undefined) return linkOnPath(abs);
+  if (real === spelled) return false;
   const installed = (p: string) => posix(path.relative(top, p)).split('/').includes('node_modules');
   const realFromTop = posix(path.relative(top, real));
-  return !(name.split('/').includes('node_modules') && (isOutside(realFromTop) || installed(real)));
+  return !(posix(name).split('/').includes('node_modules') && (isOutside(realFromTop) || installed(real)));
+}
+
+/** Whether any existing component of `abs`, as spelled, is a symlink. */
+function linkOnPath(abs: string): boolean {
+  // Windows takes either separator; elsewhere a backslash is part of a name.
+  const parts = abs.split(process.platform === 'win32' ? /[\\/]/ : '/');
+  for (let i = 2; i <= parts.length; i++) {
+    const prefix = parts.slice(0, i).join(path.sep);
+    if (!prefix) continue;
+    try {
+      if (fs.lstatSync(prefix).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
