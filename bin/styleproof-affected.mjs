@@ -33,7 +33,7 @@ const cli = defineCli({
     surface: { value: 'k=path', help: 'one mapping entry inline; merges over the rest.', repeat: true },
     base: {
       value: 'ref',
-      help: 'derive changed files from git diff --name-status <ref>...HEAD (config: affected.base)',
+      help: 'derive changed files from the merge base of <ref> and HEAD to the working tree, uncommitted and untracked files included (config: affected.base)',
     },
     changed: {
       value: 'path',
@@ -102,12 +102,22 @@ const files = cruise.modules.map((m) => m.source);
 
 let changedFiles = opts.changed;
 if (changedFiles.length === 0) {
-  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', `${baseRef}...HEAD`], {
+  // Contents are read from the working tree, so list changes up to the working tree too: from the
+  // merge base (as <ref>...HEAD would) to the files on disk, uncommitted and untracked ones included.
+  const mergeBase = spawnSync('git', ['merge-base', baseRef, 'HEAD'], { cwd: root, encoding: 'utf8' });
+  if (mergeBase.status !== 0) usageError(`git merge-base ${baseRef} HEAD failed\n${(mergeBase.stderr || '').trim()}`);
+  const base = mergeBase.stdout.trim();
+  const diff = spawnSync('git', ['diff', '--no-relative', '--name-status', '-z', base], {
     cwd: root,
     encoding: 'utf8',
   });
-  if (diff.status !== 0) usageError(`git diff --name-status ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
-  changedFiles = changedPathsFromNameStatus(diff.stdout);
+  if (diff.status !== 0) usageError(`git diff --name-status ${base} failed\n${(diff.stderr || '').trim()}`);
+  const untracked = spawnSync('git', ['ls-files', '--others', '--exclude-standard', '--full-name', '-z', ':/'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  if (untracked.status !== 0) usageError(`git ls-files --others failed\n${(untracked.stderr || '').trim()}`);
+  changedFiles = [...changedPathsFromNameStatus(diff.stdout), ...untracked.stdout.split('\0').filter(Boolean)];
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.
   const toplevel = gitOutput(['rev-parse', '--show-toplevel'], root);
@@ -122,6 +132,10 @@ if (changedFiles.length === 0) {
     const prefix = path.relative(realpath(toplevel), realpath(root)).split(path.sep).join('/');
     if (prefix) changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
   }
+  // The graph and surfaces files are this command's own inputs, often regenerated in the working
+  // tree before it runs; they are not app code, so a change to them is not a change to judge.
+  const inputs = new Set([graphPath, opts.surfaces].filter(Boolean).map((p) => path.resolve(root, p)));
+  changedFiles = changedFiles.filter((f) => !inputs.has(path.resolve(root, f)));
 }
 
 const readFile = (p) => fs.readFileSync(path.resolve(root, p), 'utf8');

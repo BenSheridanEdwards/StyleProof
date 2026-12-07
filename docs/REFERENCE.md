@@ -2205,15 +2205,15 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 
 `styleproof-affected` — each input falls back to the `affected` block of the config.
 
-| Flag                 | Default                    | Purpose                                                                                 |
-| -------------------- | -------------------------- | --------------------------------------------------------------------------------------- |
-| `--graph <json>`     | config `affected.graph`    | dependency-cruiser JSON for the source tree.                                            |
-| `--surfaces <json>`  | config `affected.surfaces` | File mapping capture key to surface entry module.                                       |
-| `--surface <k=path>` | none                       | One mapping entry inline; merges over the rest. Repeatable.                             |
-| `--base <ref>`       | config `affected.base`     | Derive changed files from `git diff --name-status <ref>...HEAD`.                        |
-| `--changed <path>`   | none                       | A changed file, repo-relative as in the graph; replaces the git derivation. Repeatable. |
-| `--root <dir>`       | current directory          | Package the verdict is about; inputs resolve against it.                                |
-| `--json`             | off                        | Print the machine verdict to stdout.                                                    |
+| Flag                 | Default                    | Purpose                                                                                                                                                                 |
+| -------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--graph <json>`     | config `affected.graph`    | dependency-cruiser JSON for the source tree.                                                                                                                            |
+| `--surfaces <json>`  | config `affected.surfaces` | File mapping capture key to surface entry module.                                                                                                                       |
+| `--surface <k=path>` | none                       | One mapping entry inline; merges over the rest. Repeatable.                                                                                                             |
+| `--base <ref>`       | config `affected.base`     | Derive changed files from the merge base of `<ref>` and `HEAD` to the working tree, uncommitted and untracked files included; the graph and surfaces files are skipped. |
+| `--changed <path>`   | none                       | A changed file, repo-relative as in the graph; replaces the git derivation. Repeatable.                                                                                 |
+| `--root <dir>`       | current directory          | Package the verdict is about; inputs resolve against it.                                                                                                                |
+| `--json`             | off                        | Print the machine verdict to stdout.                                                                                                                                    |
 
 `styleproof-publish-report` — publishes a generated report folder to the report branch through the git-data API (requires `GH_TOKEN`), verifies the receipt at the published commit, and writes `sha`, `url`, and `raw-base` to `$GITHUB_OUTPUT` (printed when unset). The Action runs it when `report-storage` is `branch`. All flags are required.
 

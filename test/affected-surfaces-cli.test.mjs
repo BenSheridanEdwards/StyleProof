@@ -382,6 +382,90 @@ test('styleproof-affected: --base keeps a code-only rename selective and names t
   }
 });
 
+// #1446: the changed-file list and the contents it is judged by come from the same tree, the
+// working tree, which is what a capture renders.
+function withBaseRepo(prefix, fn) {
+  const repo = mkTmp(prefix);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  try {
+    fs.cpSync(FIXTURE, repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, 'surfaces.json'), JSON.stringify(SURFACES));
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'a@b.c');
+    git('config', 'user.name', 'test');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'base');
+    git('commit', '-q', '--allow-empty', '-m', 'head');
+    const verdict = () => {
+      const res = run(
+        ['--graph', 'graph.depcruise.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        repo,
+      );
+      return { status: res.status, stderr: res.stderr, ...JSON.parse(res.stdout || '{}') };
+    };
+    fn({ repo, git, verdict });
+  } finally {
+    rmTmp(repo);
+  }
+}
+
+const GLOBAL_HERO = [
+  "import { createGlobalStyle } from 'styled-components';",
+  "import styles from './Hero.module.css';",
+  '',
+  'export const Global = createGlobalStyle`body { margin: 0 }`;',
+  '',
+  'export function Hero() {',
+  '  return <section className={styles.hero}>hero</section>;',
+  '}',
+  '',
+].join('\n');
+
+test('styleproof-affected: --base sees a global style edit that is not committed yet', () => {
+  withBaseRepo('styleproof-affected-uncommitted-', ({ repo, verdict }) => {
+    fs.writeFileSync(path.join(repo, 'src/components/Hero.tsx'), GLOBAL_HERO);
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual(res.changed, ['src/components/Hero.tsx']);
+    assert.deepEqual(res.reuse, []);
+  });
+});
+
+test('styleproof-affected: --base sees an untracked global stylesheet an uncommitted edit imports', () => {
+  withBaseRepo('styleproof-affected-untracked-', ({ repo, verdict }) => {
+    fs.writeFileSync(path.join(repo, 'src/reset.css'), 'body { margin: 0 }\n');
+    const home = path.join(repo, 'src/pages/Home.tsx');
+    fs.writeFileSync(home, `import '../reset.css';\n${fs.readFileSync(home, 'utf8')}`);
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.deepEqual([...res.changed].sort(), ['src/pages/Home.tsx', 'src/reset.css']);
+    assert.deepEqual(res.reuse, []);
+  });
+});
+
+test('styleproof-affected: --base judges a committed change by the file on disk, not a stale list', () => {
+  withBaseRepo('styleproof-affected-restored-', ({ repo, git, verdict }) => {
+    // HEAD adds a global rule; the working copy is restored to the base text, uncommitted.
+    const hero = path.join(repo, 'src/components/Hero.tsx');
+    const original = fs.readFileSync(hero, 'utf8');
+    fs.writeFileSync(hero, GLOBAL_HERO);
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head adds a global rule');
+    fs.writeFileSync(hero, original);
+    const restored = verdict();
+    // The list and the contents both come from the working tree: nothing differs from the base.
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.deepEqual(restored.changed, []);
+
+    // Once the working copy matches HEAD again, the committed global rule forces every surface.
+    git('checkout', '--', 'src/components/Hero.tsx');
+    const committed = verdict();
+    assert.equal(committed.status, 3, committed.stderr);
+    assert.deepEqual(committed.changed, ['src/components/Hero.tsx']);
+    assert.deepEqual(committed.reuse, []);
+  });
+});
+
 test('styleproof-affected: monorepo --root remaps repo-root-relative git paths onto the package', () => {
   const repo = mkTmp('styleproof-affected-monorepo-');
   const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
