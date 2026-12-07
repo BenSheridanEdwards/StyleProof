@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { AsyncResource } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -455,4 +456,101 @@ test('capture and detection teardown warnings name the operation without driver 
 test('reference limits its preservation claim to recipe cleanup', () => {
   const reference = fs.readFileSync(new URL('../docs/REFERENCE.md', import.meta.url), 'utf8');
   assert.ok(reference.includes('Recipe cleanup removes only its own handler'));
+});
+
+test('a load callback without async context leaves a fresh response for the next surface', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const load = new AsyncResource('load');
+  const [first] = expandSurfaceVariants({
+    ...surface,
+    async go() {
+      const installed = new Promise((resolve, reject) => {
+        page.once('load', () => applyStateRecipe(page, recipe).then(resolve, reject));
+      });
+      load.runInAsyncScope(() => page.emit('load'));
+      await installed;
+    },
+  });
+  await detectSurfaceWidths(page, first, settings, VIEWPORT);
+  assert.equal(await requestStatus(), 202);
+});
+
+test('a late variant setup cannot mock the next surface after teardown', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const gate = Promise.withResolvers();
+  let lateSetup;
+  const [, variant] = expandSurfaceVariants({
+    ...surface,
+    variants: [
+      {
+        key: 'late',
+        async setup() {
+          lateSetup = gate.promise.then(() => applyStateRecipe(page, recipe));
+          await Promise.all([Promise.reject(new Error('setup failed')), lateSetup]);
+        },
+      },
+    ],
+  });
+  await assert.rejects(detectSurfaceWidths(page, variant, settings, VIEWPORT), /setup failed/);
+  gate.resolve();
+  await lateSetup;
+  assert.equal(await requestStatus(), 202);
+});
+
+test('recipe-free navigation can read its surface key through this', async (t) => {
+  const { page, settings } = fixture(t);
+  let destination;
+  page.goto = async (url) => {
+    destination = url;
+  };
+  const [surface] = expandSurfaceVariants({
+    key: 'account',
+    async go(page) {
+      await page.goto('/' + this.key);
+    },
+  });
+  await detectSurfaceWidths(page, surface, settings, VIEWPORT);
+  assert.equal(destination, '/account');
+});
+
+test('successful detection reports a sanitized teardown failure', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  surface.cleanup = async () => {
+    throw new Error('private driver detail');
+  };
+  await assert.rejects(detectSurfaceWidths(page, surface, settings, VIEWPORT), {
+    message: 'styleproof: route cleanup failed for widget',
+  });
+});
+
+test('a failed standalone installation falls through even when removal fails', async (t) => {
+  const { page } = fixture(t);
+  const requestStatus = routeFixture(page);
+  const route = page.route;
+  page.route = async (...args) => {
+    await route(...args);
+    throw new Error('driver rejected registration');
+  };
+  page.unroute = async () => {
+    throw new Error('driver rejected removal');
+  };
+  await assert.rejects(applyStateRecipe(page, recipe), /state recipe failed/);
+  assert.equal(await requestStatus(), 202);
+});
+
+test('media restoration failure warns without replacing the navigation error', async (t) => {
+  const { page, surface, settings, warnings } = fixture(t);
+  surface.metadata = { mediaState: { colorScheme: 'dark' } };
+  let navigated = false;
+  page.emulateMedia = async () => {
+    if (navigated) throw new Error('private driver detail');
+  };
+  surface.go = async () => {
+    navigated = true;
+    throw new Error('navigation failed');
+  };
+  await assert.rejects(captureSurface(page, surface, 720, settings, { index: 1, total: 1 }), /navigation failed/);
+  assert.equal(warnings.mock.calls.at(-1).arguments[0], 'styleproof: media restoration failed for widget@720');
 });

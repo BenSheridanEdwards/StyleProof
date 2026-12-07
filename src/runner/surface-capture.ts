@@ -48,16 +48,17 @@ export async function passLiveStreams(page: Page, url: string): Promise<void> {
 type TeardownStep = [operation: string, run: () => void | Promise<void>];
 
 async function teardownCapture(key: string, failed: boolean, steps: TeardownStep[]): Promise<void> {
-  const errors: unknown[] = [];
+  let firstFailure: string | undefined;
   for (const [operation, run] of steps) {
     try {
       await run();
-    } catch (error) {
-      warn(`styleproof: ${operation} failed for ${key}`);
-      errors.push(error);
+    } catch {
+      const message = `styleproof: ${operation} failed for ${key}`;
+      warn(message);
+      firstFailure ??= message;
     }
   }
-  if (!failed && errors.length) throw errors[0];
+  if (!failed && firstFailure) throw new Error(firstFailure);
 }
 
 /**
@@ -298,7 +299,13 @@ export async function captureSurface(
       ['data residue tracking cleanup', () => residue.dispose()],
       ['served rules cleanup', () => servedRules?.dispose()],
       // Detaching a CDP session can clear Chromium's print emulation.
-      ['media restoration', () => restoreDeclaredMediaState(page, declared.metadata).catch(() => undefined)],
+      [
+        'media restoration',
+        () =>
+          restoreDeclaredMediaState(page, declared.metadata).catch(() => {
+            warn(`styleproof: media restoration failed for ${captureKey}`);
+          }),
+      ],
       ['HAR finalization', stop],
       ['replay unroute', () => page.unroute(s.replayUrl)],
     ]);
