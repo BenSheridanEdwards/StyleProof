@@ -242,6 +242,11 @@ export class ReportMarkdown {
     return block;
   }
 
+  /** A block with no detail of its own: nothing within the budget, its one-line summary past it. */
+  summaryOnly(summary: string): void {
+    this.blocks.push({ full: [], summary });
+  }
+
   mapQueued(rewrite: (line: string) => string): void {
     for (const block of this.blocks) block.full = block.full.map(rewrite);
   }
@@ -348,11 +353,16 @@ export function renderChangedSections(
     const rendered = renderChangeGroup(ctx, group, out.seq);
     out.json.push(rendered.json);
     totalFindings += rendered.findingCount;
-    // Every section of this group is shown in an earlier group's sections (gap 4).
-    if (!rendered.md.some(Boolean)) continue;
+    const summary = compactChangeSummary(ctx, group, rendered.json);
+    // Every section of this group is shown in an earlier group's section (gap 4). That section names
+    // this page in full; past the display budget this page keeps its own one-line summary.
+    if (!rendered.md.some(Boolean)) {
+      out.md.summaryOnly(summary);
+      continue;
+    }
     const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
     if (groups.chrome.includes(group)) banner = [];
-    out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));
+    out.md.detail(detail, summary);
   }
   return { totalFindings };
 }

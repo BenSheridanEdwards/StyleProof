@@ -252,3 +252,23 @@ test("a later page's folded size row keeps its own section", () => {
     rmTmp(fixture.root);
   }
 });
+
+test('past the Markdown budget a page whose every section merged keeps its summary line', () => {
+  const fixture = pagesWithButton((_, head) => ({ style: { color: head ? '#ff0000' : '#000000' } }), {
+    pricingOwn: false,
+  });
+  try {
+    const full = read(fixture).md;
+    // Only the shared button is on pricing, so its whole page is in home's section.
+    assert.match(full, /^_On home @ 1280 · pricing @ 1280_$/m, full);
+    const capped = fs.readFileSync(
+      report({ ...fixture, layout: 'visual-first', maxReportBytes: 1400 }).reportMdPath,
+      'utf8',
+    );
+    assert.doesNotMatch(capped, /^### /m, capped);
+    assert.match(capped, /^- `home@1280` · 2 change\(s\)/m, capped);
+    assert.match(capped, /^- `pricing@1280` · 1 change\(s\)/m, capped);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
