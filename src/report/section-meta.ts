@@ -54,11 +54,21 @@ export const sectionRefIndex = (line: string): number | null => {
 };
 const PREFIX = '<!-- styleproof-section ';
 const SUFFIX = ' -->';
+export const TEXT_SECTION_START = '<!-- styleproof-section text -->';
+export const COMPACT_SECTION_MARKER = '<!-- styleproof-section compact -->';
 export const SECTION_END = '<!-- styleproof-section-end -->';
 export const isSectionMetaLine = (line: string): boolean => line.startsWith(PREFIX) && line.endsWith(SUFFIX);
 export const WHERE_LINE = /^(<img [^<>]*>)<br><sub>([^<>]*)<\/sub>$/;
 export const PAIR_ROW = /^\| (?:Before \| After|--- \| ---|<img [^|]*\| <img [^|]*) \|$/;
 export const STATE_LABEL = /^\*\*While [^*]+\*\*$/;
+/** The report's before/after image row: each of its two cells is one `<img>` tag and nothing else. */
+export const isImagePairRow = (line: string): boolean =>
+  line.startsWith('| <img ') &&
+  PAIR_ROW.test(line) &&
+  line
+    .slice(2, -2)
+    .split(' | ')
+    .every((cell) => /^<img [^<>]*>$/.test(cell));
 export function encodeSectionMeta(meta: SectionMeta): string {
   return `${PREFIX}${encodeURIComponent(JSON.stringify(meta)).replace(/-/g, '%2D')}${SUFFIX}`;
 }
@@ -150,4 +160,9 @@ export function decodeCapturedMeta(line: string): CapturedMeta | null {
   } catch {
     return null;
   }
+}
+
+/** The closing count for summaries that no longer fit (#953). */
+export function moreSectionsLine(n: number): string {
+  return `_…and ${n} more section(s) not listed here — use the original diff input for full data._`;
 }
