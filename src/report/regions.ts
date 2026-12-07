@@ -583,17 +583,14 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   const topY = (g: Group) => (visible(g.after) ? g.after.y : visible(g.before) ? g.before.y : Infinity);
   groups.sort((l, r) => topY(l) - topY(r));
   const claimed = new Set<SiblingSpacingChange>();
-  // A section shown in another group's section is not rendered here; it still names itself in
-  // "Also in view" captions, and report.json says where it is shown.
-  const shownHere = groups.filter((g) => !g.shownIn);
-  const rendered = groups.map((g) => {
-    if (g.shownIn) return { md: [], regionJson: { paths: g.paths, shownIn: g.shownIn } };
-    const index = shownHere.indexOf(g);
+  // A section shown in another group's section (gap 4) is rendered for report.json only, as main
+  // renders it (boxes, crops, Where maps), plus `shownIn`; it registers no section and notes no crop gap.
+  const jsonOnly: RenderCtx = { ...ctx, sections: undefined, cropGaps: undefined };
+  const rendered = groups.map((g, index) => {
     const region = visible(g.after) ? g.after : g.before;
     const own = claimSpacing(spacing, g.paths, claimed);
-
-    return renderRoutedRegion({
-      ctx,
+    const out = renderRoutedRegion({
+      ctx: g.shownIn ? jsonOnly : ctx,
       g,
       groups,
       cg,
@@ -608,6 +605,7 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
       spacing: own,
       changes,
     });
+    return g.shownIn ? { md: [], regionJson: { ...out.regionJson, shownIn: g.shownIn } } : out;
   });
   const regions = rendered.map((r) => r.regionJson);
   // Keep reflow ancestors in one capped table outside the crop budget.

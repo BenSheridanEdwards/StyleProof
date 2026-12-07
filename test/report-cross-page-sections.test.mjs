@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
 import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
@@ -209,6 +210,25 @@ test('the same padding from four longhands on one page and eight on another stay
     assert.equal(sections.length, 2, md);
     assert.match(sections[0], /^\| `padding` \(4 longhands\) \|/m);
     assert.match(sections[1], /^\| `padding` \(8 longhands\) \|/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test("report.json keeps a merged page's own region fields beside shownIn", () => {
+  const fixture = twoPages();
+  try {
+    const { json } = read(fixture);
+    const pricing = json.surfaces.find((s) => s.representative === 'pricing@1280');
+    const region = pricing.regions.find((r) => r.paths[0] === 'body > button');
+    assert.deepEqual(region.shownIn, { representative: 'home@1280', paths: ['body > button'], title: 'Buttons' });
+    assert.deepEqual(region.before, { x: 8, y: 8, w: 124, h: 54 });
+    assert.deepEqual(region.after, { x: 8, y: 8, w: 124, h: 54 });
+    for (const side of ['before', 'after']) {
+      assert.match(region.images[side], /^crops\/pricing-1280-\d+-(before|after)\.png$/);
+      assert.ok(fs.existsSync(path.join(fixture.outDir, region.images[side])), region.images[side]);
+    }
+    assert.ok(region.size && region.where?.length, JSON.stringify(region));
   } finally {
     rmTmp(fixture.root);
   }
