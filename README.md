@@ -179,6 +179,8 @@ _Tick **Approve all changes** to turn the **StyleProof** check green — write a
   captured at (`demo-button @ 900`), and the property changes in one line.
 - **The before/after crop** shows the element on the base branch and on the pull request. Cards for `:hover`,
   `:focus`, and `:active` show both sides in that state. A highlight overlay marking the change is one click away.
+  In the visual-first report, when a group is too tall for one crop, the pair frames one visible changed
+  element and says so, and the Where map marks all group members.
 - **The table** lists every changed computed property with its old and new value. Properties that follow
   `currentColor` are nested under the colour that drove them.
 - **Warnings appear only when something is wrong**, such as a page that was not captured or captures that may not
