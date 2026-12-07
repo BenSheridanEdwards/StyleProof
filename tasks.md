@@ -104,6 +104,9 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [Issue #1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (blocks 10.0.0): a grouped crop that fits in
+  one crop holds every member on both sides when the crop cut around its context would leave one out. Branch
+  `fix/report-group-crop-context-trim`.
 - [Issue #1516](https://github.com/BenSheridanEdwards/StyleProof/issues/1516) (blocks 10.0.0): selective remap
   recognises Next wrappers with a custom `pageExtensions` name (`pages/_app.page.tsx`, `app/layout.page.tsx`) by
   where Next looks for them, reading no config, for both the bounded-reach check and renames.

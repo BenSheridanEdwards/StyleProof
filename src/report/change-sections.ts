@@ -629,6 +629,30 @@ function framedAsMain(ctx: RenderCtx, target: Box, box: Box, [before, after]: [P
   });
 }
 
+/**
+ * Main's crop of `box`, moved as little as needed to hold `target` (the group's members on both
+ * sides), when the moved crop as each side actually cuts it holds them all (#1455).
+ */
+function slidToFit(ctx: RenderCtx, target: Box, box: Box, pngs: [PNG, PNG]): Box | undefined {
+  const { aligned, inCommon, w, h } = cropWindow(ctx, box, pngs[0], pngs[1]);
+  if (!inCommon) return;
+  const slide = (at: number, start: number, end: number, size: number) =>
+    Math.max(Math.ceil(end) - size, Math.min(at, Math.floor(start)));
+  const slid = {
+    x: slide(aligned.x, target.x, target.x + target.w, w),
+    y: slide(aligned.y, target.y, target.y + target.h, h),
+    w,
+    h,
+  };
+  return framedAsMain(ctx, target, slid, pngs) ? slid : undefined;
+}
+
+/** A group that fits one crop: main's crop when it holds every member (`true`), else that crop moved to hold them. */
+function groupFit(ctx: RenderCtx, shown: Box | null | undefined, box: Box | null | undefined, pngs: [PNG, PNG]) {
+  if (!shown || !box) return;
+  return framedAsMain(ctx, shown, box, pngs) || slidToFit(ctx, shown, box, pngs);
+}
+
 function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], pngs: [PNG, PNG]) {
   const [before, after] = pngs;
   // Each side's location, clipped to that side's own screenshot; a location off its screenshot cannot be shown.
@@ -686,7 +710,10 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   );
   // Only the part of the group the screenshots show has to fit main's frame.
   const shown = group && onCanvas(group, before, after);
-  if (shown && input.box && framedAsMain(ctx, shown, input.box, pngs)) return;
+  // When main's crop cuts a member on a side, it moves to hold every member if the group fits in it.
+  const fit = groupFit(ctx, shown, input.box, pngs);
+  if (fit === true) return;
+  if (fit) return { box: fit, whole: true };
   // Prefer the member shown highest: its head location, or its base location when hidden on head.
   // The caption claims no order, only that the member shown changed.
   const shows = (side: 0 | 1, path: string) =>
@@ -750,19 +777,21 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
   const [pngA, pngB] = pngs;
   const frame = sectionFrame(ctx, input, pngs, state);
   const cropBox = frame?.box ?? box;
-  if (!cropBox || (!frame && !hasExposedChangedEntry(input.maps[0], input.maps[1], section.paths, pngs))) {
+  // A crop that holds the whole group is main's frame, moved: it says what main says.
+  const member = frame && !('whole' in frame) ? frame : undefined;
+  if (!cropBox || (!member && !hasExposedChangedEntry(input.maps[0], input.maps[1], section.paths, pngs))) {
     // Both screenshots exist, so no changed element shows in them: a crop would mislead.
     const evidence: CropEvidence = { visualEvidence: 'not-rendered', reason: MISLEADING_CROP_REASON };
     return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages, evidence };
   }
-  const what = frame
+  const what = member
     ? `one changed ${section.noun}`
     : `${section.paths.length > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}`;
   const pair = renderCropPair(ctx, {
     surface: input.surface,
     suffix: String(++input.seq.crop),
     box: cropBox,
-    sideBoxes: frame?.sideBoxes,
+    sideBoxes: member?.sideBoxes,
     pngA,
     pngB,
     rectsA: [],
@@ -771,7 +800,7 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
     alsoInView: (windows) => input.alsoInView?.(windows, state),
   })!;
-  if (frame && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(what)}.</sub>`);
+  if (member && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(what)}.</sub>`);
   return { ...pair, what };
 }
 type SectionPairs = {
