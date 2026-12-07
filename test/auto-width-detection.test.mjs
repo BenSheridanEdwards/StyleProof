@@ -467,14 +467,32 @@ test('a load callback without async context leaves a fresh response for the next
     ...surface,
     async go(capturePage) {
       const installed = new Promise((resolve, reject) => {
-        capturePage.once('load', () => applyStateRecipe(capturePage, recipe).then(resolve, reject));
+        capturePage.once('load', (loaded) => applyStateRecipe(loaded, recipe).then(resolve, reject));
       });
-      load.runInAsyncScope(() => page.emit('load'));
+      load.runInAsyncScope(() => page.emit('load', page));
       await installed;
     },
   });
   await detectSurfaceWidths(page, first, settings, VIEWPORT);
   assert.equal(await requestStatus(), 202);
+});
+
+test('recipe-free navigation recognizes its page in a context load event', async (t) => {
+  const { page, surface, settings } = fixture(t);
+  const context = new EventEmitter();
+  page.context = () => context;
+  const [expanded] = expandSurfaceVariants({
+    ...surface,
+    async go(capturePage) {
+      let matched = false;
+      capturePage.context().once('pageload', (loaded) => {
+        matched = loaded === capturePage;
+      });
+      context.emit('pageload', page);
+      if (!matched) throw new Error('navigation did not recognize its loaded page');
+    },
+  });
+  assert.deepEqual(await detectSurfaceWidths(page, expanded, settings, VIEWPORT), [360, 720, 1100]);
 });
 
 test('a late variant setup cannot mock the next surface after teardown', async (t) => {
@@ -556,20 +574,19 @@ test('media restoration failure warns without replacing the navigation error', a
   assert.equal(warnings.mock.calls.at(-1).arguments[0], 'styleproof: media restoration failed for widget@720');
 });
 
-test('a delayed load callback cannot mock a later capture on the shared page', async (t) => {
+test('a delayed load callback with inherited async context cannot mock a later capture on the shared page', async (t) => {
   const { page, surface, settings } = fixture(t);
   const requestStatus = routeFixture(page);
-  const load = new AsyncResource('load');
   const gate = Promise.withResolvers();
   let delayed;
   const [first, second] = expandSurfaceVariants({
     ...surface,
     async go(capturePage) {
       if (delayed) return;
-      capturePage.once('load', () => {
-        delayed = gate.promise.then(() => applyStateRecipe(capturePage, recipe));
+      capturePage.once('load', (loaded) => {
+        delayed = gate.promise.then(() => applyStateRecipe(loaded, recipe));
       });
-      load.runInAsyncScope(() => page.emit('load'));
+      page.emit('load', page);
     },
     variants: [
       {

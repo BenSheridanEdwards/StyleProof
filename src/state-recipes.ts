@@ -439,7 +439,7 @@ type RecipeRoute = { disarm: () => void; remove: () => Promise<void> };
 type RecipeScope = { closed: boolean; pending: Set<RecipeRoute> };
 
 const captureRecipeRoutes = new AsyncLocalStorage<{ page: Page; scope: RecipeScope }>();
-const scopedPages = new WeakMap<Page, RecipeScope>();
+const openCaptureScopes = new WeakMap<Page, RecipeScope>();
 const standaloneRecipeRoutes = new WeakMap<Page, RecipeScope>();
 
 function newRecipeScope(): RecipeScope {
@@ -476,26 +476,19 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
     const scope = scopes.get(page);
     if (!scope) return;
     scopes.delete(page);
-    await closeRecipeScope(scope);
+    try {
+      await closeRecipeScope(scope);
+    } finally {
+      if (openCaptureScopes.get(page) === scope) openCaptureScopes.delete(page);
+    }
   };
   return {
     go: async (page) => {
       if (scopes.has(page)) await cleanup(page);
       const scope = newRecipeScope();
       scopes.set(page, scope);
-      // The page argument carries ownership even when an event emitter loses async context.
-      const scopedPage = new Proxy(page, {
-        get(target, property) {
-          const value: unknown = Reflect.get(target, property);
-          if (typeof value !== 'function') return value;
-          return (...args: unknown[]) => {
-            const result: unknown = Reflect.apply(value, target, args);
-            return result === target ? scopedPage : result;
-          };
-        },
-      });
-      scopedPages.set(scopedPage, scope);
-      await captureRecipeRoutes.run({ page, scope }, () => capture.go(scopedPage));
+      openCaptureScopes.set(page, scope);
+      await captureRecipeRoutes.run({ page, scope }, () => capture.go(page));
     },
     cleanup,
   };
@@ -503,7 +496,8 @@ export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Pro
 
 function recipeScopeFor(page: Page): RecipeScope {
   const active = captureRecipeRoutes.getStore();
-  const capture = scopedPages.get(page) ?? (active?.page === page ? active.scope : undefined);
+  // Work inherited from a finished capture must not adopt a later capture's scope.
+  const capture = active?.page === page ? active.scope : openCaptureScopes.get(page);
   if (capture) return capture;
   const scope = standaloneRecipeRoutes.get(page) ?? newRecipeScope();
   standaloneRecipeRoutes.set(page, scope);
