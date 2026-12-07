@@ -1133,3 +1133,61 @@ test('a report that does not fold removes an unfolded twin left in its directory
     rmTmp(fixture.root);
   }
 });
+
+/** Every file under `dir` (relative path → bytes), so two output folders compare file list and bytes. */
+function treeOf(dir) {
+  const files = {};
+  const walk = (at) => {
+    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+      const full = path.join(at, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else files[path.relative(dir, full)] = fs.readFileSync(full);
+    }
+  };
+  walk(dir);
+  return files;
+}
+
+test("with no fold, the output folder's files and bytes are main's: no twin", () => {
+  // The Save button changes differently on each page, so nothing folds.
+  const fixture = pagePair((page, head) => ({
+    ...ownChange(page, head),
+    'body > button': saveButton(head, {
+      style: { color: head ? (page === 'home' ? '#ff0000' : '#00ff00') : '#000000' },
+    }),
+  }));
+  try {
+    const out = (name, options) => {
+      const outDir = path.join(fixture.root, name);
+      report({ ...fixture, outDir, layout: 'visual-first', ...options });
+      return treeOf(outDir);
+    };
+    const folded = out('folded', {});
+    const unfolded = out('unfolded', { foldPages: false });
+    assert.deepEqual(Object.keys(folded).sort(), Object.keys(unfolded).sort());
+    assert.equal(Object.hasOwn(folded, 'report.unfolded.md'), false);
+    for (const [name, bytes] of Object.entries(folded)) assert.ok(bytes.equals(unfolded[name]), name);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test("a fold writes report.unfolded.md byte for byte as main's report.md, and nothing links or ships it", async () => {
+  const { collectReportFiles } = await import('../dist/report-publish.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-twin-'));
+  try {
+    const outDir = path.join(root, 'out');
+    report({ ...writeFoldReferenceCaptures(root), outDir, layout: 'visual-first' });
+    const reference = fs.readFileSync(new URL('./fixtures/fold-main-reference/report.md', import.meta.url));
+    const files = treeOf(outDir);
+    assert.ok(files['report.unfolded.md'].equals(reference), "report.unfolded.md is main's report.md");
+    // The folder is main's plus the twin; the report's own files never name it.
+    for (const name of ['report.md', 'report.html', 'report.json'])
+      assert.equal(files[name].toString().includes('report.unfolded.md'), false, `${name} names the twin`);
+    // Branch delivery publishes report.md, report.json and the crops only.
+    const published = collectReportFiles(outDir).map((file) => file.relativePath);
+    assert.equal(published.includes('report.unfolded.md'), false, published.join(', '));
+  } finally {
+    rmTmp(root);
+  }
+});
