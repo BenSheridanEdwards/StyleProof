@@ -125,10 +125,12 @@ breaks. Ordered by what a user meets first.
   (a surfaces map an executable config imports from another file can change unseen) and
   [#1494](https://github.com/BenSheridanEdwards/StyleProof/issues/1494) (a config path through `link/..` is
   resolved lexically). Each can make selective remap reuse a stale map. #1484 fixed them for
-  `styleproof-affected` with one strict rule (Chief of Staff's decision, as for #1430: over-capture is the
-  only acceptable cost): selective remap runs only when everything it reads is tracked, inside the capture
-  root, not reached through a symlink and not produced by an executable config; anything else captures
-  every surface and says why in one line. Next, branch `fix/selective-remap-strict-ci` (local only, not on
+  `styleproof-affected --base` with its own flags, by one strict rule (Chief of Staff's decision, as for
+  #1430: over-capture is the only acceptable cost): a `--base` verdict is scoped only when every capture
+  input is tracked, inside the capture root, not reached through a symlink and not produced by an
+  executable config (a regenerated graph file that no page reads may stay untracked); anything else
+  captures every surface and says why in one line. Paths from the config file (`affected.graph`) are still
+  resolved lexically (#1494). Next, branch `fix/selective-remap-strict-ci` (local only, not on
   GitHub yet) applies the rule to the library entry point `styleproof-ci` uses and closes all four.
   Decision (Chief of Staff, 7 Dec): `affected.surfaces` may also be a path to a JSON file, resolved from
   the config's folder as `affected.graph` is. Selective remap in CI runs only when that file is tracked,
@@ -179,7 +181,7 @@ breaks. Ordered by what a user meets first.
 ## Done
 
 - 2026-12-07: merged [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484):
-  `styleproof-affected --base` gives a scoped verdict only when everything it reads can be compared with
+  `styleproof-affected --base` gives a scoped verdict only when every capture input can be compared with
   the base, else re-captures every surface with a reason
   ([#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446),
   [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487),
