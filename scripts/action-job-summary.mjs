@@ -7,7 +7,8 @@ import { isImagePairRow, WHERE_LINE } from '../dist/report/section-meta.js';
 // - a Before/After table whose one row holds two <img> tags and nothing else;
 // - a Where map line, `<img …><br><sub>caption</sub>`, as a paragraph of its own.
 // The summary drops the first two when their images are crops and keeps the Where caption.
-// Every other line is kept as written, and so is fenced code.
+// Every other line is kept as written, and so is fenced code and raw HTML (`<pre>`, `<script>`,
+// `<style>`, `<textarea>`), where Markdown does not read a table.
 // Shapes are matched on the original lines; main's rule (drop every line that opens with an
 // image) is applied as each line is written out.
 const lines = readFileSync(process.argv[2], 'utf8').split('\n');
@@ -31,17 +32,27 @@ function fenceMarker(line) {
   return match[1];
 }
 
+/** CommonMark HTML block type 1: it runs to the line holding its closing tag. */
+const RAW_OPEN = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i;
+
 const output = [];
 const emit = (line) => {
   if (keptByMain(line)) output.push(line);
 };
 let fence = null;
+let raw = null;
 for (let index = 0; index < lines.length; index++) {
   const line = lines[index];
   const marker = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
   if (fence) {
     emit(line);
     if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null;
+    continue;
+  }
+  raw ??= RAW_OPEN.exec(line)?.[1].toLowerCase() ?? null;
+  if (raw) {
+    emit(line);
+    if (line.toLowerCase().includes(`</${raw}>`)) raw = null;
     continue;
   }
   fence = fenceMarker(line);
