@@ -133,7 +133,7 @@ export function withoutColorEchoes<T extends StateProp>(props: T[]): T[] {
       p === color ||
       p.painted ||
       p.pseudo !== color.pseudo ||
-      !CURRENTCOLOR_FOLLOWERS.includes(p.prop) ||
+      !(CURRENTCOLOR_FOLLOWERS.includes(p.prop) || /^border(?:-(?:top|right|bottom|left))?-color$/.test(p.prop)) ||
       p.before !== color.before ||
       p.after !== color.after,
   );

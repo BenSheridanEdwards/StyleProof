@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { generateStructuralStyleMapReportForTesting as generateReport } from '../dist/report.js';
+import { buildChangeSections } from '../dist/report/change-sections.js';
 import { makeMap, pairFixture, rmTmp, writeCapture } from './helpers.mjs';
 
 const surface = 'page@1280';
@@ -168,7 +169,7 @@ test('a gone focus pseudo does not make its hover border drawn', (t) => {
   assert.doesNotMatch(md, /^.*border colour.*when hovered.*$/m);
 });
 
-test('a generated hover pseudo reports an absent Before border colour', (t) => {
+test('a generated hover pseudo keeps the state placeholder for its Before border colour', (t) => {
   const { md } = report(t, (head) =>
     makeMap({
       elements: { [panel]: entry('section', { color: 'black' }) },
@@ -176,7 +177,7 @@ test('a generated hover pseudo reports an absent Before border colour', (t) => {
       states: head ? { [panel]: { hover: { [pseudo]: { content: '"New"', ...border('red', true) } } } } : {},
     }),
   );
-  assert.match(md, /border-color.*\(gone\).*\x60red\x60/);
+  assert.match(md, /border-color.*\(state does not change it\).*\x60red\x60/);
 });
 
 test('a hover-only pseudo does not borrow its host border', (t) => {
@@ -216,9 +217,13 @@ test('hover that generates a black marker retains its colour row', (t) => {
         : {},
     }),
   );
-  assert.equal((md.match(/^\| .*::marker color.*\(gone\).*black/gm) ?? []).length, 1, 'Markdown marker row');
   assert.equal(
-    (html.match(/<tr>[^\n]*?::marker color<\/code>.*?\(gone\).*?black/g) ?? []).length,
+    (md.match(/^\| .*::marker color.*\(state does not change it\).*black/gm) ?? []).length,
+    1,
+    'Markdown marker row',
+  );
+  assert.equal(
+    (html.match(/<tr>[^\n]*?::marker color<\/code>.*?\(state does not change it\).*?black/g) ?? []).length,
     1,
     'HTML marker row',
   );
@@ -285,4 +290,67 @@ test('per-side hover rows keep the independent top colour and three followers', 
   assert.match(md, /border-top-color[^\n]*green[^\n]*red/);
   for (const side of ['right', 'bottom', 'left']) assert.match(md, new RegExp(`border-${side}-color[^\n]*follows`));
   assert.match(md, /outline-color[^\n]*follows/);
+});
+
+test('an independent hover top border preserves the other three resting follower rows', (t) => {
+  const { md } = report(t, (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: { [panel]: entry('section', { color, ...border(color) }) },
+      states: { [panel]: { hover: { [panel]: { 'border-top-color': 'green' } } } },
+    });
+  });
+  assert.match(md, /border-top-color[^\n]*red[^\n]*blue/);
+  assert.doesNotMatch(md, /border-top-color[^\n]*follows/);
+  for (const side of ['right', 'bottom', 'left']) assert.match(md, new RegExp(`border-${side}-color[^\n]*follows`));
+});
+
+test('an unchanged hover rule that draws the border keeps its colour in the sentence', (t) => {
+  const { md } = report(t, (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: { [panel]: entry('section', { color, ...border(color) }) },
+      states: { [panel]: { hover: { [panel]: { 'border-top-style': 'solid', 'border-top-width': '1px' } } } },
+    });
+  });
+  assert.match(md, /border colour.*red.*blue/i);
+  assert.doesNotMatch(md, /border-color[^\n]*follows/);
+});
+
+test('grouping recoloured elements enumerates state owners once per capture', () => {
+  let scans = 0;
+  const paths = Array.from({ length: 30 }, (_, i) => `body > button:nth-child(${i + 1})`);
+  const capture = (color) =>
+    makeMap({
+      elements: Object.fromEntries(paths.map((path) => [path, entry('button', { color, ...border(color) })])),
+      states: new Proxy(Object.fromEntries(paths.map((path) => [path, { hover: { [path]: { opacity: '0.5' } } }])), {
+        ownKeys(states) {
+          scans++;
+          return Reflect.ownKeys(states);
+        },
+      }),
+    });
+  const findings = paths.map((path) => ({
+    kind: 'style',
+    path,
+    props: ['color', ...Object.keys(colors('red'))].map((prop) => ({ prop, before: 'red', after: 'blue' })),
+  }));
+  const sections = buildChangeSections(findings, [capture('red'), capture('blue')], true);
+  assert.equal(sections.length, 1);
+  assert.equal(sections[0].paths.length, paths.length);
+  assert.equal(scans, 2);
+});
+
+test('a pseudo missing from the resting capture keeps its independent CSS row', (t) => {
+  const target = control + '::before';
+  const { md, html } = report(t, (head) => {
+    const color = head ? 'blue' : 'red';
+    return makeMap({
+      elements: { [control]: entry('button', { color: 'black', ...border('black') }) },
+      states: { [control]: { hover: { [target]: { content: '"Label"', color, ...colors(color) } } } },
+    });
+  });
+  assert.match(md, /border-color[^\n]*red[^\n]*blue/);
+  assert.match(html, /border-color<\/code>/);
+  assert.doesNotMatch(md, /border-color[^\n]*follows/);
 });

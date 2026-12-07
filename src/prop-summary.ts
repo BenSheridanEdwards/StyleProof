@@ -160,7 +160,17 @@ export function summarizePropsWithFollowOns(
 ): SummarizedProp[] {
   const map = new Map(props.map((p) => [p.prop, { ...p }]));
   for (const [logical, physical] of Object.entries(LOGICAL_TO_PHYSICAL)) dropEcho(map, logical, physical);
-  for (const family of FOLDS) fold(map, family);
+  const color = map.get('color');
+  for (const family of FOLDS) {
+    if (color && extraFollower) {
+      const followers = family.parts.filter((name) => {
+        const prop = map.get(name);
+        return prop && extraFollower(prop, color);
+      });
+      if (followers.length && followers.length < family.parts.length) continue;
+    }
+    fold(map, family);
+  }
   return nestCurrentColorFollowOns(map, extraFollower);
 }
 

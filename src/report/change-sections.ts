@@ -704,23 +704,48 @@ function drawsBorderSide(style: Record<string, string>, part: string): boolean {
   );
 }
 
+const stateDeltasByMap = new WeakMap<NonNullable<StyleMap['states']>, Map<string, Record<string, string>[]>>();
+
+function stateDeltasByTarget(states: StyleMap['states']) {
+  if (!states) return undefined;
+  const cached = stateDeltasByMap.get(states);
+  if (cached) return cached;
+  const index = new Map<string, Record<string, string>[]>();
+  for (const layers of Object.values(states)) {
+    for (const targets of Object.values(layers)) {
+      for (const [target, delta] of Object.entries(targets)) {
+        const deltas = index.get(target);
+        if (deltas) deltas.push(delta);
+        else index.set(target, [delta]);
+      }
+    }
+  }
+  stateDeltasByMap.set(states, index);
+  return index;
+}
+
 function capturedStyles(maps: [StyleMap, StyleMap], finding: Exclude<Finding, { kind: 'dom' }>) {
   const target = subjectPath(finding);
   const pseudo = pseudoOf(finding);
   const sub = target + (pseudo ?? '');
   return maps.flatMap((map, side) => {
-    const rest = restingStyle(map, maps[1 - side], target, pseudo);
     const entry = map.elements[target];
-    const states = Object.values(map.states ?? {}).flatMap((layers) =>
-      Object.values(layers).flatMap((targets) => {
-        const delta = targets[sub];
-        if (!delta || delta.content === 'none' || Object.values(delta).every((value) => value === '(gone)')) return [];
-        return [{ ...rest, ...delta }];
-      }),
+    if (!entry) return [{}];
+    const absent = pseudo && absentRestingPseudo(map, entry, pseudo);
+    // A pruned pseudo may be absent or have only default values.
+    if (pseudo && !entry.pseudo?.[pseudo] && !absent) return [{}];
+    const rest = restingStyle(map, maps[1 - side], target, pseudo);
+    const states = (stateDeltasByTarget(map.states)?.get(sub) ?? []).flatMap((delta) =>
+      delta.content === 'none' || Object.values(delta).every((value) => value === '(gone)')
+        ? []
+        : [{ ...rest, ...delta }],
     );
-    if (!entry || (pseudo && absentRestingPseudo(map, entry, pseudo))) return states;
-    return [rest, ...states];
+    return absent ? states : [rest, ...states];
   });
+}
+
+function drawsBorder(styles: Record<string, string>[]) {
+  return styles.some((style) => BORDER_SIDES.some((side) => drawsBorderSide(style, `border-${side}`)));
 }
 
 function hasBorderColor(finding: Finding): finding is Exclude<Finding, { kind: 'dom' }> {
@@ -753,7 +778,7 @@ export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding
 function visualPropertySummary(maps: [StyleMap, StyleMap]) {
   return (finding: Exclude<Finding, { kind: 'dom' }>, props = finding.props) => {
     const styles = hasBorderColor(finding) ? capturedStyles(maps, finding) : [];
-    const drawn = styles.some((style) => BORDER_SIDES.some((side) => drawsBorderSide(style, `border-${side}`)));
+    const drawn = drawsBorder(styles);
     const target = subjectPath(finding);
     const pseudo = pseudoOf(finding);
     const follows = (prop: PropChange) =>
@@ -803,7 +828,18 @@ function statedProps(
   const summarize = visualPropertySummary(maps);
   return changes.flatMap(({ props, finding }) => {
     const pseudo = pseudoOf(finding);
-    const draws = (prop: string) => drawsColor(maps, target, pseudo, prop);
+    const styles = hasBorderColor(finding) ? capturedStyles(maps, finding) : [];
+    const drawnBorder = drawsBorder(styles);
+    const independentBorder = props.some(
+      ({ prop }) =>
+        BORDER_COLOR.test(prop) &&
+        styles.some(
+          (style) =>
+            [style[prop], style.color].every((value) => value && !isNonValue(value)) && style[prop] !== style.color,
+        ),
+    );
+    const draws = (prop: string) =>
+      BORDER_COLOR.test(prop) ? drawnBorder || independentBorder : drawsColor(maps, target, pseudo, prop);
     const drawn = props.filter((p) => DRAWN_FOLLOWERS.has(p.prop) && draws(p.prop));
     return [
       ...summarize(
@@ -841,8 +877,7 @@ function resting(maps: [StyleMap, StyleMap], target: string, side: 0 | 1, prop: 
   const value = side === 0 ? prop.before : prop.after;
   if (value !== (side === 0 ? '(state does not change it)' : '(state no longer changes it)')) return value;
   const entry = maps[side].elements[target];
-  if (pseudo && (!entry || absentRestingPseudo(maps[side], entry, pseudo))) return '(gone)';
-  if (pseudo && !entry?.pseudo?.[pseudo]) return value;
+  if (pseudo) return entry?.pseudo?.[pseudo]?.[prop.prop] ?? value;
   return restingStyle(maps[side], maps[1 - side], target, pseudo)[prop.prop] ?? value;
 }
 

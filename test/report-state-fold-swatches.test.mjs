@@ -86,7 +86,7 @@ for (const [name, options] of [
             rect: [20, 20, 100, 20],
             ...(options.pseudo
               ? { style: {}, pseudo: { '::before': style } }
-              : { style: options.added || options.removed ? resting : style }),
+              : { style: options.added || options.removed || (options.hover && options.follows) ? resting : style }),
           },
           ...(options.owners
             ? {
