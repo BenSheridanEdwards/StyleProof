@@ -239,27 +239,52 @@ test('an idle arrow body on later lines cannot clear a mixed column-zero header'
   );
 });
 
-test('residual naming avoids adversarial backtracking before its CPU use exceeds ten milliseconds', () => {
-  const text = '(a='.repeat(682),
-    map = capture(text);
+function residualUnit(text) {
+  const map = capture(text);
   map.scriptReach.scripts[0].files[0].executed = [...text.matchAll(/a/g)].map((token) => [1, token.index, token.index]);
-  const started = process.cpuUsage();
-  const [unit] = classifyScriptReach(
-    [map],
-    [map],
-    [
-      {
-        sourceKey: 'app.ts',
-        side: 'head',
-        range: { start: { line: 1, column: 0 }, end: { line: 1, column: text.length } },
-        text,
-        contentHash: map.scriptReach.scripts[0].files[0].contentHash,
-      },
-    ],
-  ).units;
-  const used = process.cpuUsage(started);
-  assert.ok(used.user + used.system < 10_000, `residual CPU: ${used.user + used.system} microseconds`);
-  assert.match(unit.why, /residual naming skipped/);
+  const backtrackingPatterns = [];
+  const test = RegExp.prototype.test;
+  RegExp.prototype.test = function (input) {
+    if (input === text && this.source.includes('[^]*?')) backtrackingPatterns.push(this.source);
+    return test.call(this, input);
+  };
+  try {
+    const [unit] = classifyScriptReach(
+      [map],
+      [map],
+      [
+        {
+          sourceKey: 'app.ts',
+          side: 'head',
+          range: { start: { line: 1, column: 0 }, end: { line: 1, column: text.length } },
+          text,
+          contentHash: map.scriptReach.scripts[0].files[0].contentHash,
+        },
+      ],
+    ).units;
+    return { unit, backtrackingPatterns };
+  } finally {
+    RegExp.prototype.test = test;
+  }
+}
+
+// Bounded work, not CPU time (#1458): the lazy residual patterns never see a line over the
+// 128-code-unit limit, however long it is, and lines within the limit are still named.
+test('residual naming never runs its backtracking patterns on an adversarial line over 128 code units', () => {
+  for (const repeats of [43, 682, 6_820]) {
+    const { unit, backtrackingPatterns } = residualUnit('(a='.repeat(repeats));
+    assert.deepEqual(backtrackingPatterns, [], `${repeats * 3} code units`);
+    assert.match(unit.why, /residual naming skipped/);
+  }
+});
+
+test('residual naming still runs on the same adversarial shape within the 128-code-unit limit', () => {
+  const text = '(a='.repeat(42) + '(a';
+  assert.equal(text.length, 128);
+  const { unit, backtrackingPatterns } = residualUnit(text);
+  assert.doesNotMatch(unit.why, /residual naming skipped/);
+  assert.match(unit.why, /J2 block-entry/);
+  assert.ok(backtrackingPatterns.length > 0);
 });
 
 test('an anchor for another source on the same original line cannot represent an idle header run', () => {
