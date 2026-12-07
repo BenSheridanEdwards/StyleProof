@@ -86,7 +86,9 @@ function linkChain(top, root, file, realpath) {
     const named = path.join(realpath(path.dirname(at)), path.basename(at));
     names.push(path.relative(top, named).split(path.sep).join('/'));
     if (!isSymlink(named)) break;
-    at = path.resolve(path.dirname(named), fs.readlinkSync(named));
+    // Join without normalising: `alias/..` must climb from where `alias` really points.
+    const target = fs.readlinkSync(named);
+    at = path.isAbsolute(target) ? target : `${path.dirname(named)}${path.sep}${target}`;
   }
   return names;
 }
@@ -208,14 +210,18 @@ if (changedFiles.length === 0) {
   // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
   if (!incomplete) {
     const allNew = untracked.stdout.split('\0').filter(Boolean);
+    // Git lists an untracked nested repository as one folder entry, so its files cannot be judged.
+    const nested = allNew.find((f) => f.endsWith('/'));
+    if (nested) incomplete = `${nested} is an untracked nested repository, so its files could not be listed`;
     const same = unchangedOnDisk(base, deletedPaths(diff.stdout), allNew, toplevel);
     const newFiles = allNew.filter((f) => isRenderInput(f));
     const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
     changedFiles = [...new Set(listed)];
   }
+  // The operating system's realpath: Node's own collapses `link/..` before following `link`.
   const realpath = (p) => {
     try {
-      return fs.realpathSync(p);
+      return fs.realpathSync.native(p);
     } catch {
       return path.resolve(p);
     }

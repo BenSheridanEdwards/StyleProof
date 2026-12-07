@@ -763,6 +763,52 @@ test(
 );
 
 test(
+  'styleproof-affected: a graph symlink through alias/.. skips only the file it reads',
+  { skip: process.platform === 'win32' },
+  () => {
+    withBaseRepo('styleproof-affected-graph-dotdot-', ({ repo, git }) => {
+      // graph.json -> alias/../theme.json, alias -> build/nested: the graph read is build/theme.json.
+      // The repository's own theme.json is app data that Home imports.
+      fs.mkdirSync(path.join(repo, 'build/nested'), { recursive: true });
+      const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+      graph.modules
+        .find((m) => m.source === 'src/pages/Home.tsx')
+        .dependencies.push({ resolved: 'theme.json', dynamic: false });
+      graph.modules.push({ source: 'theme.json', dependencies: [] });
+      fs.writeFileSync(path.join(repo, 'build/theme.json'), JSON.stringify(graph));
+      fs.symlinkSync('build/nested', path.join(repo, 'alias'));
+      fs.symlinkSync('alias/../theme.json', path.join(repo, 'graph.json'));
+      fs.writeFileSync(path.join(repo, 'theme.json'), '{"brand":"blue"}\n');
+      git('add', '-A');
+      git('commit', '-q', '--amend', '-m', 'head');
+      git('commit', '-q', '--allow-empty', '-m', 'head 2');
+      fs.writeFileSync(path.join(repo, 'theme.json'), '{"brand":"purple"}\n');
+      const res = spawnSync(
+        process.execPath,
+        [AFFECTED, '--graph', 'graph.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+        { cwd: repo, encoding: 'utf8' },
+      );
+      assert.equal(res.status, 0, res.stderr);
+      const verdict = JSON.parse(res.stdout);
+      assert.deepEqual(verdict.changed, ['theme.json']);
+      assert.deepEqual(verdict.recapture, ['home']);
+    });
+  },
+);
+
+test('styleproof-affected: an untracked nested repository forces all', () => {
+  withBaseRepo('styleproof-affected-nested-repo-', ({ repo, verdict }) => {
+    const nested = path.join(repo, 'vendor/theme');
+    fs.mkdirSync(nested, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: nested });
+    fs.writeFileSync(path.join(nested, 'reset.css'), 'body { margin: 0 }\n');
+    const res = verdict();
+    assert.equal(res.status, 3, res.stderr);
+    assert.equal(res.reason, 'vendor/theme/ is an untracked nested repository, so its files could not be listed');
+  });
+});
+
+test(
   'styleproof-affected: an index-only removal of a file with a tab in its name changes nothing',
   { skip: process.platform === 'win32' },
   () => {
