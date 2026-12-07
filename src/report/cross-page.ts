@@ -1,15 +1,17 @@
 import type { StyleMap } from '../capture.js';
 import { prettyLabel } from '../change-groups.js';
-import { SURFACE_SUBJECT, buildChangeSections, type ChangeSection } from './change-sections.js';
+import { SURFACE_SUBJECT, buildChangeSections, sectionEvidenceKey, type ChangeSection } from './change-sections.js';
 import { sectionNoun, sectionText, sectionTitle, shortText } from './section-title.js';
 import { presentationMaps, type ChangeGroup, type RenderCtx } from './shared.js';
+import { claimSpacing, siblingSpacingChanges } from './sibling-spacing.js';
 
 /**
  * One change = one section across pages (gap 4). Change groups collapse surfaces whose findings are
  * identical as a whole; a change that is identical on two pages whose other findings differ would
- * otherwise get one section per page. A section changed the same way (same selector, state shape
- * and summarised values) in several groups is shown once, by the group rendered first, and names
- * every element and surface it covers. Sections that differ in any value or property stay apart.
+ * otherwise get one section per page. A section that would render the same on each page (same
+ * selector, Show the CSS rows, sentence values resolved on each page, size change and folded rows)
+ * is shown once, by the group rendered first, and names every element and surface it covers. Any
+ * difference keeps the sections apart.
  */
 
 /** One group's copy of a section: where it was captured and the maps it was read from. */
@@ -103,14 +105,20 @@ export function planCrossPageSections(ctx: RenderCtx, groups: ChangeGroup[]): Cr
     if (!cg.rep.findings.length) continue;
     const maps = presentationMaps(ctx, cg.rep.sd.surface);
     const sections = buildChangeSections(cg.rep.findings, maps, true);
-    const keys = sections.map((s) => s.key);
-    for (const section of sections) {
-      // A key split in one group (owners not shared) and surface-wide state layers stay per page.
-      if (section.paths[0] === SURFACE_SUBJECT || keys.indexOf(section.key) !== keys.lastIndexOf(section.key)) continue;
-      const members = byKey.get(section.key) ?? [];
+    // A section that sibling spacing lines attach to stays per page: those lines are the page's own.
+    const spacing = siblingSpacingChanges(ctx.load(ctx.beforeDir, cg.rep.sd.surface), maps[1]);
+    const keys = sections.map((s) =>
+      claimSpacing(spacing, s.paths, new Set()).length ? null : sectionEvidenceKey(s, maps, cg.rep.folded ?? []),
+    );
+    sections.forEach((section, i) => {
+      const key = keys[i];
+      // Surface-wide state layers, sections whose elements render differently, and a key split in
+      // one group (owners not shared) stay per page.
+      if (section.paths[0] === SURFACE_SUBJECT || key === null || keys.indexOf(key) !== keys.lastIndexOf(key)) return;
+      const members = byKey.get(key) ?? [];
       members.push({ surface: cg.rep.sd.surface, surfaces: cg.surfaces, maps, section });
-      byKey.set(section.key, members);
-    }
+      byKey.set(key, members);
+    });
   }
   const plan: CrossPagePlan = { across: new Map(), shownIn: new Map() };
   for (const members of byKey.values()) {

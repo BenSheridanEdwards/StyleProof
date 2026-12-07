@@ -1257,3 +1257,72 @@ function lineSources(section: ChangeSection, maps: [StyleMap, StyleMap]) {
     driver: sourceDriver(section, maps, source, { firstStates, named }),
   }));
 }
+
+/** One element's size change, when both sides have a box. */
+function sizeChange(maps: [StyleMap, StyleMap], path: string): string {
+  const [a, b] = [maps[0].elements[path]?.rect, maps[1].elements[path]?.rect];
+  return a && b ? `${b[2] - a[2]}x${b[3] - a[3]}` : '';
+}
+
+/** A finding as one rendered row set, without its path: kind, state, pseudo-element and exact props. */
+const foldedRow = (f: Finding): string =>
+  JSON.stringify([
+    f.kind,
+    f.kind === 'state' ? f.state : '',
+    pseudoOf(f) ?? '',
+    f.kind === 'dom' ? f.change : f.props.map((p) => [p.prop, p.before, p.after]),
+  ]);
+
+/**
+ * What one element of a section renders, without its path: its Show the CSS rows (longhand notes
+ * included), its sentence's state clauses with placeholders resolved against this page, its size
+ * change and its folded size/position rows.
+ */
+function elementEvidence(
+  section: ChangeSection,
+  maps: [StyleMap, StyleMap],
+  path: string,
+  own: { findings: Finding[]; folded: Finding[] },
+  summarize: PropertySummary,
+): string {
+  const clauses = lineSources({ ...section, paths: [path] }, maps).map((source) => [
+    source.state,
+    source.own,
+    source.owners.length,
+    source.props.map((p) => [p.prop, p.pseudo ?? '', p.before, p.after, p.painted ?? false]),
+    source.driver ? [sectionNoun(source.driver.subject), source.driver.owners, source.driver.name ?? ''] : null,
+  ]);
+  return JSON.stringify([
+    elementRows(own.findings, summarize).map((row) => row.key),
+    clauses,
+    sizeChange(maps, path),
+    own.folded.map(foldedRow).sort(),
+  ]);
+}
+
+/**
+ * What a section renders on its page, without paths, for merging it with another page's (gap 4):
+ * equal only when every element renders the same CSS rows, sentence values (each page's resting
+ * values resolved on that page), size change and folded rows. `null` when the section's own elements
+ * differ in any of these, so it never merges.
+ */
+export function sectionEvidenceKey(
+  section: ChangeSection,
+  maps: [StyleMap, StyleMap],
+  folded: Finding[],
+): string | null {
+  const summarize = visualPropertySummary(maps);
+  const bySubject = findingsBySubject(section);
+  const evidence = new Set(
+    section.paths.map((path) =>
+      elementEvidence(
+        section,
+        maps,
+        path,
+        { findings: bySubject.get(path) ?? [], folded: folded.filter((f) => subjectPath(f) === path) },
+        summarize,
+      ),
+    ),
+  );
+  return evidence.size === 1 ? JSON.stringify([section.key, [...evidence][0]]) : null;
+}

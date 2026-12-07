@@ -145,3 +145,90 @@ test('the legacy layout keeps one block per page', () => {
     rmTmp(fixture.root);
   }
 });
+
+/**
+ * Two pages with one `button.btn` each and a change of their own (a heading on home, a paragraph on
+ * pricing, unless `pricingOwn` is false), so the pages are two change groups. `button(page, head)`
+ * gives the button's `{ style, rect?, hover? }` on each side.
+ */
+function pagesWithButton(button, { pricingOwn = true } = {}) {
+  const png = solidPng(400, 300);
+  const page = (name, head) => {
+    const b = button(name, head);
+    const own = name === 'home' ? 'h1' : 'p';
+    const elements = {
+      'body > button': { tag: 'button', cls: 'btn', text: 'Save', rect: b.rect ?? [20, 20, 100, 30], style: b.style },
+      ...(name === 'home' || pricingOwn
+        ? { [`body > ${own}`]: { tag: own, rect: [20, 100, 300, 40], style: { 'font-size': head ? '20px' : '16px' } } }
+        : {}),
+    };
+    return makeMap({ elements, states: b.hover ? { 'body > button': { hover: { 'body > button': b.hover } } } : {} });
+  };
+  const fixture = pairFixture({
+    surface: 'home@1280',
+    before: page('home', false),
+    after: page('home', true),
+    beforePng: png,
+    afterPng: png,
+  });
+  writeCapture(fixture.beforeDir, 'pricing@1280', page('pricing', false), png);
+  writeCapture(fixture.afterDir, 'pricing@1280', page('pricing', true), png);
+  return fixture;
+}
+
+const saveSections = (md) => md.split(/^### /m).filter((part) => part.startsWith('Save button\n'));
+
+test('a hover change from a different resting value on each page stays one section per page', () => {
+  // Both buttons reach opacity 0.5 on hover only on head, from resting 1 on home and 0.8 on pricing.
+  const fixture = pagesWithButton((page, head) => ({
+    style: { opacity: page === 'home' ? '1' : '0.8' },
+    ...(head ? { hover: { opacity: '0.5' } } : {}),
+  }));
+  try {
+    const { md } = read(fixture);
+    const sections = saveSections(md);
+    assert.equal(sections.length, 2, md);
+    assert.match(sections[0], /the opacity changes from `1` to `0\.5` when hovered/, sections[0]);
+    assert.match(sections[1], /the opacity changes from `0\.8` to `0\.5` when hovered/, sections[1]);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test('the same padding from four longhands on one page and eight on another stays two sections', () => {
+  const sides = ['top', 'right', 'bottom', 'left'];
+  const logical = ['block-start', 'block-end', 'inline-start', 'inline-end'];
+  const fixture = pagesWithButton((page, head) => ({
+    style: Object.fromEntries(
+      (page === 'home' ? sides : [...sides, ...logical]).map((side) => [`padding-${side}`, head ? '16px' : '8px']),
+    ),
+  }));
+  try {
+    const { md } = read(fixture);
+    const sections = saveSections(md);
+    assert.equal(sections.length, 2, md);
+    assert.match(sections[0], /^\| `padding` \(4 longhands\) \|/m);
+    assert.match(sections[1], /^\| `padding` \(8 longhands\) \|/m);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+test("a later page's folded size row keeps its own section", () => {
+  // The same colour change, but the pricing button also widens (a folded size/position row).
+  const fixture = pagesWithButton((page, head) => ({
+    style: {
+      color: head ? '#ff0000' : '#000000',
+      ...(page === 'pricing' ? { width: head ? '120px' : '100px' } : {}),
+    },
+    ...(page === 'pricing' && head ? { rect: [20, 20, 120, 30] } : {}),
+  }));
+  try {
+    const { md } = read(fixture);
+    const sections = saveSections(md);
+    assert.equal(sections.length, 2, md);
+    assert.match(sections[1], /^\| `width` \| `100px` \| `120px` \|$/m, sections[1]);
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
