@@ -734,6 +734,9 @@ manifest; those need `liveStates` fixtures, per the
 
 ### State recipes: explicit interaction, transient, and network-error variants
 
+A recipe applied from a page event dispatched outside a capture's async context belongs to the capture open when it is applied.
+If the handler defers installation until a later capture is open, that later capture owns the recipe and removes it at teardown.
+
 For states that must be driven as **independent, named captures** (not multi-step
 choreography), StyleProof exports a typed **state recipe** contract and wires it
 through `Surface.stateRecipes` (and the same field on crawl capture options):
@@ -836,8 +839,11 @@ Rules for this slice:
   before, during, and after map extraction. Disappearance fails with state key
   and phase only; the observation selector and rendered copy are never persisted
   or echoed.
-- `route` recipes install one empty-body error response only. No request values,
-  inline payloads, arbitrary headers, or success fixtures enter the recipe. Use a
+- `route` recipes install one empty-body error response only. Unconsumed handlers
+  are removed after capture and breakpoint detection, and before self-check or
+  popup reopens. Recipe cleanup removes only its own handler. Capture and
+  breakpoint detection also clear all handlers on the replay URL glob. No request
+  values, inline payloads, arbitrary headers, or success fixtures enter the recipe. Use a
   consumer-owned `liveStates.setup` fixture for loaded/empty payload states.
 - Expanded keys participate in `assertUniqueExpandedKeys` alongside variants and
   live states (collision messages name origins without selectors/secrets).

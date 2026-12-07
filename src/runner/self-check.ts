@@ -1,3 +1,4 @@
+import { teardownCapture } from './teardown.js';
 import type { Page } from '@playwright/test';
 import { isDeepStrictEqual } from 'node:util';
 import { scriptExecutionProjection } from '../script-reach.js';
@@ -225,6 +226,7 @@ export async function assertDeterministic(
   settings: Settings,
   pending: () => number,
   servedRules?: ServedRuleTracker,
+  captureKey = `${surface.key}@${page.viewportSize()?.width ?? 'unknown'}`,
 ): Promise<void> {
   const scriptReach = settings.captureScriptReach
     ? await trackScriptReach(page, {
@@ -235,6 +237,7 @@ export async function assertDeterministic(
     : undefined;
   let again: StyleMap;
   try {
+    await teardownCapture(captureKey, false, [['route cleanup', () => surface.cleanup?.(page)]]);
     await surface.go(page);
     again = await captureStyleMap(page, {
       scriptReach,

@@ -1,3 +1,5 @@
+import { closeSurfaceRecipeScope, withSurfaceRecipeScope } from '../state-recipes.js';
+import { teardownCapture } from './teardown.js';
 import { test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { trackScriptReach } from '../capture/script-reach.js';
@@ -53,6 +55,7 @@ async function pinInputs(
   page: Page,
   harName: string,
   s: Settings,
+  captureKey: string,
 ): Promise<{ intercepting: boolean; stop: () => Promise<void> }> {
   let stop = async (): Promise<void> => {};
   let intercepting = true;
@@ -76,8 +79,7 @@ async function pinInputs(
 
     return { intercepting, stop };
   } catch (error) {
-    await stop();
-
+    await teardownCapture(captureKey, true, [['HAR finalization', stop]]);
     throw error;
   }
 }
@@ -97,7 +99,7 @@ function autoHarName(key: string, viewport: { width: number; height: number } | 
  * detect live at that viewport, never at a narrower capture width that could hide a new band.
  * Failed data requests reject detection: a fallback state may omit bands even when go() resolves.
  */
-export async function detectSurfaceWidths(
+export const detectSurfaceWidths = withSurfaceRecipeScope(async function (
   page: Page,
   surface: ExpandedSurface,
   s: Settings,
@@ -118,8 +120,9 @@ export async function detectSurfaceWidths(
   const residue = trackDataResidue(page, s.replayUrl, surface.metadata?.surfaceKey ?? surface.key, baseURL);
   let stop = async (): Promise<void> => {};
 
+  let detectionFailed = false;
   try {
-    ({ stop } = await pinInputs(page, autoHarName(surface.key, viewport), s));
+    ({ stop } = await pinInputs(page, autoHarName(surface.key, viewport), s, surface.key));
     await surface.go(page);
     const widths = await detectViewportWidths(page);
     const failures = residue.residue();
@@ -131,13 +134,19 @@ export async function detectSurfaceWidths(
       );
     }
     return widths;
+  } catch (error) {
+    detectionFailed = true;
+    throw error;
   } finally {
-    residue.dispose();
-    await stop();
-    // Drop every route on the replay URL (other URL patterns' routes survive); each width pins its own HAR.
-    await page.unroute(s.replayUrl);
+    await teardownCapture(surface.key, detectionFailed, [
+      ['route cleanup', () => closeSurfaceRecipeScope(page)],
+      ['route cleanup', () => surface.cleanup?.(page)],
+      ['data residue tracking cleanup', () => residue.dispose()],
+      ['HAR finalization', stop],
+      ['replay unroute', () => page.unroute(s.replayUrl)],
+    ]);
   }
-}
+});
 
 /** One heartbeat unit per declared surface×width; an auto-width surface is ONE unit. */
 export function heartbeatUnitCount(surfaces: ReadonlyArray<{ widths?: number[] }>): number {
@@ -163,7 +172,7 @@ function attachDataResidue(map: StyleMap, residue: DataResidueEntry[]): void {
  * The per-surface ceiling enforced HERE names the surface and phase when one hangs; each
  * completed capture logs one heartbeat line. The caller owns the Playwright test timeout.
  */
-export async function captureSurface(
+export const captureSurface = withSurfaceRecipeScope(async function (
   page: Page,
   declared: ExpandedSurface,
   width: number,
@@ -194,8 +203,9 @@ export async function captureSurface(
   let selfCheckMs: number | undefined;
   let stop = async (): Promise<void> => {};
 
+  let captureFailed = false;
   try {
-    const inputs = await pinInputs(page, `${declared.key}@${width}.har`, s);
+    const inputs = await pinInputs(page, `${captureKey}.har`, s, captureKey);
 
     stop = inputs.stop;
 
@@ -244,7 +254,7 @@ export async function captureSurface(
         if (s.selfCheck) {
           phase = 'self-check';
           const selfCheckStartedAtMs = realNow();
-          await assertDeterministic(page, surface, map, s, requests.pending, servedRules);
+          await assertDeterministic(page, surface, map, s, requests.pending, servedRules, captureKey);
           selfCheckMs = realNow() - selfCheckStartedAtMs;
           phase = 'capture';
         }
@@ -266,17 +276,29 @@ export async function captureSurface(
     );
     // Popup discovery runs OUTSIDE the per-surface window; each interaction is bounded by `popups.timeoutMs`.
     await capturePopupSurfaces(page, surface, { width, height }, s);
+  } catch (error) {
+    captureFailed = true;
+    throw error;
   } finally {
-    requests.dispose();
-    residue.dispose();
-    await servedRules?.dispose();
-    // Screenshot and rule-tracking CDP sessions can clear Chromium's print emulation on detach.
-    // Best-effort on cleanup: a closed page must not replace the capture's own error or skip unrouting.
-    await restoreDeclaredMediaState(page, declared.metadata).catch(() => undefined);
-    await stop();
-    await page.unroute(s.replayUrl);
+    await teardownCapture(captureKey, captureFailed, [
+      ['route cleanup', () => declared.cleanup?.(page)],
+      ['request tracking cleanup', () => requests.dispose()],
+      ['route cleanup', () => closeSurfaceRecipeScope(page)],
+      ['data residue tracking cleanup', () => residue.dispose()],
+      ['served rules cleanup', () => servedRules?.dispose()],
+      // Detaching a CDP session can clear Chromium's print emulation.
+      [
+        'media restoration',
+        () =>
+          restoreDeclaredMediaState(page, declared.metadata).catch(() => {
+            warn(`styleproof: media restoration failed for ${captureKey}`);
+          }),
+      ],
+      ['HAR finalization', stop],
+      ['replay unroute', () => page.unroute(s.replayUrl)],
+    ]);
   }
-}
+});
 
 /**
  * Emit a test that records the coverage ledger so the GATE can state its completeness
