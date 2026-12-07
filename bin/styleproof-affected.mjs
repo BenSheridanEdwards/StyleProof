@@ -103,8 +103,10 @@ const usageError = (message) => fail(NAME, message);
 
 // Precedence: flags, then styleproof.affected.json beside the config, then the config's "affected"
 // block, loaded from --root (monorepo-aware). A config that runs code supplies no trusted input.
+// projectConfigOrExit first: it turns a malformed config into a usage error before anything else reads it.
+const projectAffected = projectConfigOrExit(NAME, root).affected;
 const { configDir, configFile } = loadStyleProofConfigWithLocation(root);
-const inputs = loadAffectedInputs(projectConfigOrExit(NAME, root).affected, configDir, configFile);
+const inputs = loadAffectedInputs(projectAffected, configDir, configFile);
 if (inputs.error) usageError(inputs.error);
 const affectedConfig = inputs.affected;
 const graphPath = opts.graph || (affectedConfig.graph && openedPath(affectedConfig.graph, configDir));

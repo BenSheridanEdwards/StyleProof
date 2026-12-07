@@ -740,6 +740,15 @@ test('styleproof-affected: styleproof.affected.json beside a config that runs co
   });
 });
 
+test('styleproof-affected: a malformed styleproof.config.json is a usage error', () => {
+  withBaseRepo('styleproof-affected-bad-config-', ({ repo }) => {
+    fs.writeFileSync(path.join(repo, 'styleproof.config.json'), '{ not json');
+    const res = spawnSync(process.execPath, [AFFECTED, '--base', 'main~1', '--json'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(res.status, 2, res.stderr);
+    assert.match(res.stderr, /styleproof-affected/);
+  });
+});
+
 test('styleproof-affected: flags override what a config that runs code supplies', () => {
   withBaseRepo('styleproof-affected-flags-over-code-', ({ repo, git, verdict }) => {
     fs.writeFileSync(

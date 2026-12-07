@@ -146,17 +146,18 @@ export function loadAffectedInputs(
   const file = path.join(configDir, AFFECTED_FILE);
   let fromFile: AffectedConfig | undefined;
   if (fs.existsSync(file) || isSymlink(file)) {
+    const read = readJsonFile(file, AFFECTED_FILE);
+    if ('error' in read) return { error: `${AFFECTED_FILE} is unusable: ${read.error}` };
     try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-      fromFile = parseConfigRecord({ affected: parsed }, AFFECTED_FILE).affected ?? {};
+      const parsed = parseConfigRecord({ affected: read.value }, AFFECTED_FILE).affected ?? {};
+      // Only the keys it sets: the schema also lists omitted keys, as undefined.
+      fromFile = Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== undefined));
     } catch (error) {
       return { error: `${AFFECTED_FILE} is unusable: ${(error as Error).message}` };
     }
   }
   const affected: AffectedConfig = { ...configAffected };
-  for (const [key, value] of Object.entries(fromFile ?? {})) {
-    if (value !== undefined) Object.assign(affected, { [key]: value });
-  }
+  Object.assign(affected, fromFile);
   const codeKeys = runsCode(configFile)
     ? REMAP_INPUTS.filter((k) => configAffected?.[k] !== undefined && fromFile?.[k] === undefined)
     : [];
@@ -178,14 +179,24 @@ export type SurfacesSource =
 
 export type SurfacesLoad = { surfaces: Record<string, string>; source: SurfacesSource } | { error: string };
 
+/**
+ * Parse a JSON file, or say why it cannot be read. Only a regular file is opened: reading a named
+ * pipe or a device would wait for a writer that never comes.
+ */
+function readJsonFile(file: string, name: string): { value: unknown } | { error: string } {
+  try {
+    if (!fs.statSync(file).isFile()) return { error: `${name} is not a regular file` };
+    return { value: JSON.parse(fs.readFileSync(file, 'utf8')) as unknown };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
 /** Read a JSON surfaces map from `file`, or say why it cannot be used. */
 function readSurfacesFile(file: string, declared: string): { map: Record<string, string> } | { error: string } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    return { error: `affected.surfaces file unreadable (${declared}): ${(error as Error).message}` };
-  }
+  const read = readJsonFile(file, declared);
+  if ('error' in read) return { error: `affected.surfaces file unreadable (${declared}): ${read.error}` };
+  const parsed = read.value;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { error: `affected.surfaces file ${declared} must hold an object of capture key → entry module path` };
   }
@@ -240,7 +251,7 @@ export type RemapTrustInput = {
  * unchanged since the base; no StyleProof config changed.
  */
 export function remapDistrust(input: RemapTrustInput): string | undefined {
-  const { root, top, prefix, records } = input;
+  const { root, prefix, records } = input;
   const touched = records.flatMap((r) => r.paths);
 
   const outside = touched.find((f) => isOutside(rootRelative(prefix, f)));
@@ -248,8 +259,10 @@ export function remapDistrust(input: RemapTrustInput): string | undefined {
 
   const link = records.find((r) => r.modes.includes('120000'));
   if (link) return `${logSafeName(link.paths.at(-1)!)} is a symlink that changed, so it may redirect what a page reads`;
-  const aliased = input.graphNames.find((name) => readThroughLink(root, top, name));
-  if (aliased) return `${logSafeName(aliased)} is read through a symlink, so a change may reach it under another name`;
+  for (const name of input.graphNames) {
+    const alias = aliasOf(root, name);
+    if (alias) return `${logSafeName(name)} ${alias}`;
+  }
 
   if (input.fromCode?.keys.length) {
     const name = logSafeName(input.fromCode.name);
@@ -297,21 +310,16 @@ function plainFileDistrust(input: RemapTrustInput, touched: string[]): string | 
 }
 
 /**
- * Whether a graph name opens a different file than its spelling says: through a symlink, or through
- * `link/..`. A name that cannot be opened counts when a symlink lies on its path (a link whose target
- * is gone). Installed packages that a package manager links in are exempt: they are never tracked,
- * so their changes are never listed. A link from `node_modules` into tracked source still counts.
+ * Why a graph name may reach a file under another name, or undefined. Blunt by decision: an absolute
+ * name (the planner keys names as spelled, and Git lists repository paths), or any symlink on the
+ * name's path, installed packages included.
  */
-function readThroughLink(root: string, top: string, name: string): boolean {
-  if (!name) return false;
-  const abs = path.isAbsolute(name) ? name : `${root}${path.sep}${name}`;
-  const spelled = path.resolve(abs);
-  const real = osRealpath(abs);
-  if (real === undefined) return linkOnPath(abs);
-  if (real === spelled) return false;
-  const installed = (p: string) => posix(path.relative(top, p)).split('/').includes('node_modules');
-  const realFromTop = posix(path.relative(top, real));
-  return !(posix(name).split('/').includes('node_modules') && (isOutside(realFromTop) || installed(real)));
+function aliasOf(root: string, name: string): string | undefined {
+  if (!name) return undefined;
+  if (path.isAbsolute(name)) return 'is an absolute path in the graph, so a change may reach it under another name';
+  return linkOnPath(`${root}${path.sep}${name}`)
+    ? 'is read through a symlink, so a change may reach it under another name'
+    : undefined;
 }
 
 /** Whether any existing component of `abs`, as spelled, is a symlink. */

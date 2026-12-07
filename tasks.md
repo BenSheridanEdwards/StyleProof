@@ -141,8 +141,7 @@ breaks. Ordered by what a user meets first.
   executable config name a surfaces file, which a review showed code could still choose. 10.0.0 behaviour
   change, documented in `docs/REFERENCE.md` and `CHANGELOG.md`. If the fixed-name file is not clean after
   two review rounds, #1495 ships with an executable config always giving `all`, and the file becomes a
-  non-blocking follow-up. If two review rounds still find symlink cases, any symlink reachable from a
-  graph path gives `all`, with no exemptions.
+  non-blocking follow-up. Two review rounds on #1495 found alias cases, so it applies the fallback: any symlink on a graph path, or an absolute graph path, gives `all`, with no exemptions.
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
@@ -177,6 +176,9 @@ breaks. Ordered by what a user meets first.
   ([#1479](https://github.com/BenSheridanEdwards/StyleProof/issues/1479)).
 - [#1490](https://github.com/BenSheridanEdwards/StyleProof/issues/1490): a text-only PR comment keeps each crop's "Also in view" caption without its state (from the
   #1442 review; reproduces on main, not blocking).
+- [#1496](https://github.com/BenSheridanEdwards/StyleProof/issues/1496): the library verdict
+  `tryComputeAffectedVerdict` trusts caller-supplied `affected` inputs when the config file is unknown
+  (from the #1495 review; reproduces on main; `styleproof-ci` is not affected).
 
 ## Waiting
 
