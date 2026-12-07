@@ -177,3 +177,65 @@ test('members that change identically still share one section', (t) => {
   );
   assert.match(lineOf(hovered[0].text), /On both Save buttons, the `border-top-width` changes from `1px` to `3px`/);
 });
+
+// Round 2 of #1453: the same element at two widths is one change only when every value the section
+// states matches, including a resting value the state leaves alone (not only colours).
+const save = 'body > button';
+function viewports(t, widthAt) {
+  const root = mkTmp('styleproof-group-widths-');
+  t.after(() => rmTmp(root));
+  const dirs = ['before', 'after'].map((side) => path.join(root, side));
+  for (const dir of dirs) {
+    for (const width of [390, 1280]) {
+      const button = {
+        tag: 'button',
+        cls: 'save',
+        text: 'Save',
+        rect: [20, 20, 80, 30],
+        style: topBorder(widthAt(width)),
+      };
+      const map = makeMap({
+        elements: { [save]: button },
+        states: dir === dirs[1] ? { [save]: { hover: { [save]: { 'border-top-width': '3px' } } } } : {},
+      });
+      writeCapture(dir, `form@${width}`, map, solidPng(width, 300));
+      fs.writeFileSync(path.join(dir, `form@${width}.hover.png`), solidPng(width, 300));
+    }
+  }
+  const result = generateReport({
+    beforeDir: dirs[0],
+    afterDir: dirs[1],
+    outDir: path.join(root, 'report'),
+    layout: 'visual-first',
+  });
+  const json = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8'));
+  return {
+    md: fs.readFileSync(result.reportMdPath, 'utf8'),
+    // Each surface group's captures, in a fixed order.
+    groups: json.surfaces.map((group) => [...group.surfaces].sort()).sort(),
+  };
+}
+
+/** The section whose crops come from the capture at `width`. */
+const atWidth = (found, width) => found.filter((s) => s.text.includes(`crops/form-${width}-`));
+
+test('a new hover width on a button that rests at 1px narrow and 2px wide names each width (#1453)', (t) => {
+  const { md, groups } = viewports(t, (width) => (width < 1000 ? '1px' : '2px'));
+  assert.deepEqual(groups, [['form@1280'], ['form@390']], 'each width is its own change');
+  const found = sections(md);
+  const [narrow] = atWidth(found, 390);
+  const [wide] = atWidth(found, 1280);
+  assert.equal(found.length, 2, 'one section per starting width');
+  assert.match(lineOf(narrow.text), /changes from `1px` to `3px` when hovered/);
+  assert.match(narrow.text, /^\| `:hover border-top-width` \| `1px` \| `3px` \|$/m);
+  assert.match(lineOf(wide.text), /changes from `2px` to `3px` when hovered/);
+  assert.match(wide.text, /^\| `:hover border-top-width` \| `2px` \| `3px` \|$/m);
+});
+
+test('a new hover width on a button that rests at 1px at both widths stays one change', (t) => {
+  const { md, groups } = viewports(t, () => '1px');
+  assert.deepEqual(groups, [['form@1280', 'form@390']], 'identical at both widths');
+  const found = sections(md);
+  assert.equal(found.length, 1);
+  assert.match(lineOf(found[0].text), /changes from `1px` to `3px` when hovered/);
+});
