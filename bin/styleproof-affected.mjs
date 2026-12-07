@@ -31,7 +31,10 @@ const cli = defineCli({
       help: 'JSON file mapping capture key → surface entry module path (config: affected.surfaces)',
     },
     surface: { value: 'k=path', help: 'one mapping entry inline; merges over the rest.', repeat: true },
-    base: { value: 'ref', help: 'derive changed files from git diff --name-only <ref>...HEAD (config: affected.base)' },
+    base: {
+      value: 'ref',
+      help: 'derive changed files from git diff --name-status <ref>...HEAD (config: affected.base)',
+    },
     changed: {
       value: 'path',
       help: 'a changed file, repo-relative as it appears in the graph; replaces the git derivation.',
@@ -103,7 +106,7 @@ if (changedFiles.length === 0) {
     cwd: root,
     encoding: 'utf8',
   });
-  if (diff.status !== 0) usageError(`git diff --name-only ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
+  if (diff.status !== 0) usageError(`git diff --name-status ${baseRef}...HEAD failed\n${(diff.stderr || '').trim()}`);
   changedFiles = changedPathsFromNameStatus(diff.stdout);
   // git prints repo-root-relative paths; the graph is --root-relative. Strip the --root
   // prefix (realpath both sides: macOS temp dirs are symlinked); a file outside --root stays unbounded.

@@ -47,7 +47,7 @@ const isConfig = (f: string) =>
 const isStyleSheet = (f: string) => /\.(?:css|scss|sass|less|styl|stylus|pcss|postcss|sss)$/i.test(f);
 // Any `.module.<ext>` that is not code or JSON is a stylesheet module under some loader
 // (CSS, Sass, Less, Stylus, PostCSS, custom); letter case does not change what it is.
-export const isCssModule = (f: string) => /\.module\.[^./]+$/i.test(f) && !/\.module\.(?:[cm]?[jt]sx?|json)$/i.test(f);
+export const isCssModule = (f: string) => /\.module\.[^/]+$/i.test(f) && !/\.(?:[cm]?[jt]sx?|json)$/i.test(f);
 const isCode = (f: string) => /\.[cm]?[jt]sx?$/.test(f);
 // Conventional wrappers can render around pages without an import from a page: Next
 // (`layout`, `template`, `_app`, `_document`), SPA `App` and its `main` mount, Remix /
@@ -90,7 +90,7 @@ export function classifyStyleChange(file: string, readFile: (p: string) => strin
 /** Explain why a changed file with an unbounded classification requires a full re-capture. */
 export function describeUnboundedStyleChange(file: string): string {
   return isCssModule(file)
-    ? `${file} is a CSS Module (its rules can reach elements outside its importers)`
+    ? `${file} is treated as a CSS Module (a .module.* file that is not JavaScript, TypeScript or JSON; its rules can reach elements outside its importers)`
     : `${file} could not be proven local (global/config/unreadable)`;
 }
 
@@ -182,10 +182,10 @@ function buildReverseGraph(
 export function affectedSurfaces(input: AffectedSurfacesInput): AffectedSurfaces {
   // Every path goes through one spelling; `readFile` is keyed on the caller's
   // ORIGINAL spellings, so resolve a canonical path back before reading.
-  const files = [...input.files];
-  // Read a one-shot iterable once: it feeds both the path lookup and the change list,
-  // and may be the very iterator passed as `files`.
-  const changedFiles = input.changedFiles === input.files ? files : [...input.changedFiles];
+  // Read the change list first and once: it may be a one-shot iterable, the very iterator
+  // passed as `files`, or a lazy view of it. A changed CSS Module then always reaches step 1.
+  const changedFiles = [...input.changedFiles];
+  const files = input.files === input.changedFiles ? changedFiles : [...input.files];
   const canonFiles = files.map((f) => canonicalPath(f));
   const originalByCanon = new Map<string, string>();
   for (const orig of [...files, ...changedFiles]) {

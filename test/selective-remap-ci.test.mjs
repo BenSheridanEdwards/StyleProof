@@ -68,7 +68,7 @@ test('CI capture plan re-captures all surfaces for a local-only CSS Module edit'
       }),
     );
     assert.match(log, /re-capture all 2/);
-    assert.match(log, /Card\.module\.css is a CSS Module/);
+    assert.match(log, /Card\.module\.css is treated as a CSS Module/);
   } finally {
     rmTmp(root);
   }

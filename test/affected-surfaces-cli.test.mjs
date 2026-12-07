@@ -67,7 +67,7 @@ test('styleproof-affected: --changed re-captures all surfaces for a local-only C
     assert.equal(verdict.verdict, 'all');
     assert.deepEqual(verdict.recapture, ['dashboard', 'home', 'pricing']);
     assert.deepEqual(verdict.reuse, []);
-    assert.match(verdict.reason, /Chart\.module\.css is a CSS Module/);
+    assert.match(verdict.reason, /Chart\.module\.css is treated as a CSS Module/);
     assert.match(res.stderr, /↻ dashboard \(re-capture/);
     assert.match(res.stderr, /↻ home \(re-capture/);
   });
@@ -346,7 +346,7 @@ test('styleproof-affected: --base keeps a code-only rename selective and names t
       repo,
     );
     assert.equal(mixed.status, 3, mixed.stderr);
-    assert.match(JSON.parse(mixed.stdout).reason, /Hero\.module\.css is a CSS Module/);
+    assert.match(JSON.parse(mixed.stdout).reason, /Hero\.module\.css is treated as a CSS Module/);
   } finally {
     rmTmp(repo);
   }

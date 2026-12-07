@@ -1662,7 +1662,7 @@ On a large app, capturing every surface on every PR is the slow part. `affectedS
 
 It is **opt-in and never the default gate** — without opt-in the gate still captures every surface and lets the map be the oracle. Soft-pass HOLD: selective remap never soft-greens; compare stays fail-closed on real diffs. The engine is built to be wrong only in the safe direction: when it cannot _prove_ a surface is unaffected, it returns the sentinel `'all'` (re-capture everything). A global stylesheet or token, a vanilla (unscoped) stylesheet, a `createGlobalStyle`, a design-system config, a changed `.vue`/`.svelte`/`.astro` single-file component (its `<style>` can be global), an unbounded `import(x)`, a file it can't place, or a change that reaches a conventional wrapper before a declared surface — all resolve to `'all'`.
 
-Any changed CSS Module (any `.module.*` stylesheet in any letter case: `.module.css`, `.module.scss`, `.module.sass`, `.module.less`, `.module.styl`, `.module.stylus`, `.module.pcss`, `.module.postcss`, `.module.sss`, or a custom loader suffix) re-captures every surface because its rules can style elements outside the files that import it. A stylesheet renamed away counts as changed under its old path too. The cost is time, not accuracy: on a project styled mostly with CSS Modules, most pull requests touch one, so selective remap saves little there; it still saves the full capture for changes to code and colocated CSS-in-JS.
+Any changed CSS Module (any `.module.*` stylesheet in any letter case: `.module.css`, `.module.scss`, `.module.sass`, `.module.less`, `.module.styl`, `.module.stylus`, `.module.pcss`, `.module.postcss`, `.module.sss`, or a custom loader suffix) re-captures every surface because its rules can style elements outside the files that import it. A stylesheet renamed away counts as changed under its old path too. The filename decides: any `.module.` file whose final extension is not JavaScript, TypeScript or JSON (so also `Card.module.css.liquid`, or a `.module.coffee` file) is treated as a CSS Module. The cost is time, not accuracy: on a project styled mostly with CSS Modules, most pull requests touch one, so selective remap saves little there; it still saves the full capture for changes to code and colocated CSS-in-JS.
 
 Wrapper detection matches the files frameworks wrap every page in by convention: `layout`, `template`, `_app`, `_document`, `App`, `main`, `root`, `gatsby-browser` and `gatsby-ssr` with JavaScript/TypeScript extensions (including JSX/TSX); SvelteKit `+layout` files (`.svelte`, `.js`, `.ts`, including `+layout@` resets and `.server` loads); and Vue/Nuxt `App.vue`, `app.vue` and `layouts/*.vue`. It stops at declared surface entries: in `main.tsx → App.tsx → routes.tsx → pages`, a page-only change still selects just that page. A separate dependency imported directly by `App` or a layout forces a full re-capture, even if tests also import the wrapper. Test, spec, story, script, and undeclared-route importers do not by themselves force a full re-capture; a resolved dependency with no declared consumer selects no surfaces. The existing fallback for a changed file with no resolved source importer or declared entry remains. Custom wrappers with other names must be represented by graph edges from each surface they wrap (or selective remap must stay off); arbitrary filenames cannot reveal framework-injected rendering.
 
@@ -1683,7 +1683,7 @@ const graph = cruise.modules.flatMap((m) =>
 );
 
 const result = affectedSurfaces({
-  changedFiles: ['src/components/PriceTable.tsx'], // e.g. `git diff --name-only --no-renames origin/main` (keeps a renamed-away stylesheet's old path)
+  changedFiles: ['src/components/PriceTable.tsx'], // changed paths; see the rename note below
   surfaces: { home: 'src/pages/Home.tsx', pricing: 'src/pages/Pricing.tsx' },
   graph,
   files: cruise.modules.map((m) => m.source),
@@ -1692,6 +1692,8 @@ const result = affectedSurfaces({
 // → Set { 'pricing' }  (capture only these; reuse the base map for the rest)
 // → 'all'              (some change couldn't be bounded — capture everything)
 ```
+
+Renames: pass a renamed file's destination path, and also its old path when the old path was a stylesheet, because a stylesheet renamed away still changed the pages it styled. Passing the old path of a renamed code file makes the verdict `'all'` (the old file can no longer be read). This is what `styleproof-affected` and the CI planner do with `git diff --name-status -z`.
 
 <!-- prettier-ignore -->
 A computed `import(`../dir/${x}`)` is treated as a bundler **context module** (every file under that dir is a possible target, whatever its kind, and a prefix that stops inside a filename such as `../dir/card-${x}` covers `../dir/`, so precision there is directory-level, never a miss; a prefix whose last segment is `.` or `..`, such as `../dir/..${x}`, can leave that dir and resolves to `'all'`; context recovery may only widen a change already placed by a resolved source import or declared surface entry; a code file, stylesheet or asset placed only by a computed import resolves to `'all'`, including when its only graph importer is an ignored `node_modules` file; CSS `url()`/`@font-face` asset dependencies remain unmodelled). One **residual** stays `'scope'` by design: the CSS-in-JS global list (`createGlobalStyle`, `injectGlobal`, `globalStyle`, …) must match the libraries you use — an allowlist can't fail closed on an _unknown_ member, so an unrecognized global API in a `.tsx` can make a scoped verdict unsound. Treat an unsupported styling system as a reason to skip selective remap. Because a PR-time miss would be silent, always let `main` (or a scheduled run) capture **all** surfaces as the trust-but-verify net.
@@ -2208,7 +2210,7 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 | `--graph <json>`     | config `affected.graph`    | dependency-cruiser JSON for the source tree.                                            |
 | `--surfaces <json>`  | config `affected.surfaces` | File mapping capture key to surface entry module.                                       |
 | `--surface <k=path>` | none                       | One mapping entry inline; merges over the rest. Repeatable.                             |
-| `--base <ref>`       | config `affected.base`     | Derive changed files from `git diff --name-only <ref>...HEAD`.                          |
+| `--base <ref>`       | config `affected.base`     | Derive changed files from `git diff --name-status <ref>...HEAD`.                        |
 | `--changed <path>`   | none                       | A changed file, repo-relative as in the graph; replaces the git derivation. Repeatable. |
 | `--root <dir>`       | current directory          | Package the verdict is about; inputs resolve against it.                                |
 | `--json`             | off                        | Print the machine verdict to stdout.                                                    |

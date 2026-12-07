@@ -334,7 +334,7 @@ export function tryComputeAffectedVerdict(options: {
     return {
       surfaces,
       verdict: null,
-      reason: `git diff --name-only ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
+      reason: `git diff --name-status ${options.baseSha.slice(0, 12)} ${options.headSha.slice(0, 12)} failed`,
     };
   }
   let changedFiles = changedPathsFromNameStatus(diff.stdout);

@@ -185,7 +185,7 @@ for (const extension of ['pcss', 'postcss', 'sss', 'stylus']) {
     assert.equal(verdict, 'all');
   });
 }
-for (const extension of ['CSS', 'Module.Scss', 'vanilla']) {
+for (const extension of ['CSS', 'Module.Scss', 'vanilla', 'css.liquid']) {
   test(`a resolved .module.${extension} change re-captures every surface (any case, any loader suffix)`, () => {
     const base = fixture();
     const target = extension === 'Module.Scss' ? 'PriceTable.Module.Scss' : `PriceTable.module.${extension}`;
@@ -205,6 +205,18 @@ test('one iterator passed as both files and changedFiles still re-captures every
   const base = fixture();
   const shared = base.files.values();
   assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles: shared }), 'all');
+});
+test('a lazy view of files passed as changedFiles still re-captures every surface', () => {
+  const base = fixture();
+  const shared = base.files.values();
+  const changedFiles = shared.filter((p) => p === 'src/components/PriceTable.module.css');
+  assert.equal(affectedSurfaces({ ...base, files: shared, changedFiles }), 'all');
+});
+test('a .module.ts code file stays selective (it is not a CSS Module)', () => {
+  assert.equal(
+    classifyStyleChange('src/components/Card.module.ts', () => 'export const x = 1;'),
+    'scope',
+  );
 });
 test('a one-shot changedFiles iterable is read once and still re-captures every surface', () => {
   assert.equal(run(['src/components/PriceTable.module.css'].values()), 'all');
