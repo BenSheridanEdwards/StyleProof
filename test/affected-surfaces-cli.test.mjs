@@ -1097,6 +1097,48 @@ test('styleproof-affected: an unlisted file is not blamed when the planner gives
   });
 });
 
+test('styleproof-affected: a committed page input removed only from the index is still a change', () => {
+  withBaseRepo('styleproof-affected-committed-uncached-', ({ repo, git, verdict }) => {
+    // Home fetches public/theme.json; the head commit adds it, then it is removed from the index only.
+    const graph = JSON.parse(fs.readFileSync(path.join(repo, 'graph.depcruise.json'), 'utf8'));
+    graph.modules
+      .find((m) => m.source === 'src/pages/Home.tsx')
+      .dependencies.push({ resolved: 'public/theme.json', dynamic: false });
+    graph.modules.push({ source: 'public/theme.json', dependencies: [] });
+    fs.writeFileSync(path.join(repo, 'graph.depcruise.json'), JSON.stringify(graph));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    fs.mkdirSync(path.join(repo, 'public'));
+    fs.writeFileSync(path.join(repo, 'public/theme.json'), '{"brand":"purple"}\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'add theme');
+    git('rm', '-q', '--cached', 'public/theme.json');
+    const res = verdict();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(res.changed, ['public/theme.json']);
+    assert.deepEqual(res.recapture, ['home']);
+  });
+});
+
+test('styleproof-affected: a rename source copied back unchanged after a move onto --graph is no change', () => {
+  withBaseRepo('styleproof-affected-rename-graph-copied-back-', ({ repo, git }) => {
+    // seed.json holds a valid graph; it is moved onto dc.json (staged) and copied back byte for byte.
+    fs.copyFileSync(path.join(repo, 'graph.depcruise.json'), path.join(repo, 'seed.json'));
+    git('add', '-A');
+    git('commit', '-q', '--amend', '-m', 'head');
+    git('commit', '-q', '--allow-empty', '-m', 'head 2');
+    git('mv', 'seed.json', 'dc.json');
+    fs.copyFileSync(path.join(repo, 'dc.json'), path.join(repo, 'seed.json'));
+    const res = spawnSync(
+      process.execPath,
+      [AFFECTED, '--graph', 'dc.json', '--surfaces', 'surfaces.json', '--base', 'main~1', '--json'],
+      { cwd: repo, encoding: 'utf8' },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(JSON.parse(res.stdout).changed, []);
+  });
+});
+
 test('styleproof-affected: an edit inside a submodule is seen whatever its ignore setting', () => {
   withBaseRepo('styleproof-affected-submodule-', ({ repo, git, verdict }) => {
     const sub = mkTmp('styleproof-affected-submodule-src-');

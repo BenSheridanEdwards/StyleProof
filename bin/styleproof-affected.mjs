@@ -227,6 +227,7 @@ if (changedFiles.length === 0) {
   // Parse only after both listings succeeded: a Git that fails to start leaves stdout undefined.
   let deleted;
   let renamedFrom = new Map();
+  let same = new Set();
   if (!incomplete) {
     const allNew = untracked.stdout.split('\0').filter(Boolean);
     // Git lists an untracked nested repository as one folder entry, so its files cannot be judged.
@@ -237,8 +238,16 @@ if (changedFiles.length === 0) {
     // A path gone from the index (deleted, or a rename's source) that is back on disk was in the
     // base, so a page may still read it: it counts whatever its kind, unless its bytes are the base's.
     const removed = new Set([...deleted, ...renamedFrom.values()]);
-    const same = unchangedOnDisk(base, removed, allNew, toplevel);
-    const newFiles = allNew.filter((f) => isRenderInput(f) || removed.has(f));
+    same = unchangedOnDisk(base, removed, allNew, toplevel);
+    // A file committed since the base but then removed from the index only (`git rm --cached`) has no
+    // record in the diff, as it is in neither the base nor the index; it is in HEAD, so it counts too.
+    const others = allNew.filter((f) => !isRenderInput(f) && !removed.has(f));
+    const headFiles = others.length
+      ? gitList(['ls-tree', '-r', '-z', '--name-only', '--full-tree', 'HEAD'], toplevel)
+      : undefined;
+    if (headFiles && headFiles.status !== 0) incomplete ??= 'the committed files could not be listed';
+    const inHead = new Set(headFiles?.status === 0 ? headFiles.stdout.split('\0') : []);
+    const newFiles = allNew.filter((f) => isRenderInput(f) || removed.has(f) || inHead.has(f));
     const listed = [...changedPathsFromNameStatus(diff.stdout), ...newFiles].filter((f) => !same.has(f));
     changedFiles = [...new Set(listed)];
   }
@@ -265,9 +274,9 @@ if (changedFiles.length === 0) {
     changedFiles = changedFiles.filter((f) => f !== graphFile);
   }
   // A file renamed onto the graph path was removed from where the app read it, whether or not the
-  // graph is skipped: keep its old path.
+  // graph is skipped: keep its old path, unless it is back on disk with the base's bytes.
   const source = renamedFrom.get(graphFile);
-  if (source) changedFiles = [...new Set([...changedFiles, source])];
+  if (source && !same.has(source)) changedFiles = [...new Set([...changedFiles, source])];
   // A changed surfaces map may point a key at a different page, whatever imports the map. Git may
   // list the map by any name it is read through, so check each symlink on the way too. A map from
   // the config file's `affected.surfaces` lives in that file.
