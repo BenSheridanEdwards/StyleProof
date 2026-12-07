@@ -298,6 +298,19 @@ test('the summary still drops every line that opens with an image, reference-sty
   assert.match(result.stdout, /Text !\[inline\]\(https:\/\/example\.test\/x\.png\) stays/);
 });
 
+test('the summary keeps captions main kept and leaves fenced examples as written', () => {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
+  const report = path.join(dir, 'report.md');
+  const fenced = '~~~md\nExample: ![sample](crops/example.png)\n| Before | After |\n| --- | --- |\n| | |\n~~~';
+  fs.writeFileSync(report, `<img src="crops/a.png">![badge](badge.png) Caption stays\n\n${fenced}\n`);
+  const result = spawnSync('node', [path.join(here, '../scripts/action-job-summary.mjs'), report], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^!\[badge\]\(badge\.png\) Caption stays$/m);
+  assert.ok(result.stdout.includes(fenced), result.stdout);
+});
+
 test('the summary step fails safe when report.md is missing (#700)', () => {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-summary-'));
   const summaryFile = path.join(dir, 'github-step-summary');
