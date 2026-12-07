@@ -110,7 +110,6 @@ breaks. Ordered by what a user meets first.
   blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
-- The job summary step must not fail the run when its rewrite fails ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489), from the #1456 review): [pull request #1493](https://github.com/BenSheridanEdwards/StyleProof/pull/1493), in review.
 - #1423 blockers: branch `fix/report-json-keeps-no-crop-reason`, local only (not on GitHub yet; keeps why a hidden
   element has no crop in report.json, and each section's page when no Where map is shown).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
@@ -121,15 +120,21 @@ breaks. Ordered by what a user meets first.
   rebased on the one before and reviewed again at the rebased head.
 - Blocking 10.0.0 (label `blocks-10.0.0`):
   [#1446](https://github.com/BenSheridanEdwards/StyleProof/issues/1446) (`styleproof-affected --base` lists
-  committed changes but reads working-tree contents; [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484)) and [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487) (an untracked surfaces map,
-  such as one generated in CI, can point a reused key at a different page) [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492) (a surfaces
+  committed changes but reads working-tree contents; [pull request #1484](https://github.com/BenSheridanEdwards/StyleProof/pull/1484)), [#1487](https://github.com/BenSheridanEdwards/StyleProof/issues/1487) (an untracked surfaces map,
+  such as one generated in CI, can point a reused key at a different page), [#1492](https://github.com/BenSheridanEdwards/StyleProof/issues/1492) (a surfaces
   map an executable config imports from another file can change unseen) and [#1485](https://github.com/BenSheridanEdwards/StyleProof/issues/1485)
   (a capture root outside Git's reported worktree skips path rebasing). Each can make selective remap
   reuse a stale map. Decision (Chief of Staff, 7 Dec, as for #1430: over-capture is the only acceptable
   cost): #1484 changes shape to one strict rule. Selective remap runs only when everything it reads is
   tracked, inside the capture root, not reached through a symlink and not produced by an executable
   config; anything else captures every surface and says why in one line. The remaining remap blockers
-  close against that rule where it covers them.
+  close against that rule where it covers them. Next, a follow-up pull request applies the rule to the
+  library entry point `styleproof-ci` uses, closing #1485, #1491 and #1492. Decision (Chief of Staff, 7 Dec):
+  `affected.surfaces` may also be a path to a JSON file, resolved from the config's folder as
+  `affected.graph` is. Selective remap in CI runs only when that file is tracked, unchanged, inside the
+  root and not a symlink, and the config file is unchanged; an inline map in a config that runs code
+  (`.ts`, `.mjs`, `.js`) gives `all` with a reason that names the fix. Documented in REFERENCE.md and the
+  changelog as a 10.0.0 behaviour change.
   Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
   one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
@@ -171,6 +176,10 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1493](https://github.com/BenSheridanEdwards/StyleProof/pull/1493): the
+  Action's job summary step falls back instead of failing the run when its rewrite fails
+  ([#1489](https://github.com/BenSheridanEdwards/StyleProof/issues/1489); main 394297f1f).
 
 - 2026-12-07: merged [pull request #1486](https://github.com/BenSheridanEdwards/StyleProof/pull/1486): a changed
   file outside the capture root is never read as the package's file of the same name
