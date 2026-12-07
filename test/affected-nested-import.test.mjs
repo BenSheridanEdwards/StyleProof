@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, rmTmp } from './helpers.mjs';
 
@@ -35,14 +35,9 @@ test('styleproof-affected: nested computed imports include modules and scoped de
         })),
       }),
     );
-    const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
-    git('init', '-q');
-    git('add', '.');
-    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'base');
-    fs.appendFileSync(path.join(dir, 'components/nested/Card.module.css'), '.card { color: blue }');
-    for (const [changed, recapture, reuse] of [
+    for (const [changed, recapture, reuse, exitCode = 0] of [
       ['components/nested/Card.tsx', ['dynamic', 'static'], []],
-      ['components/nested/Card.module.css', ['dynamic', 'static'], []],
+      ['components/nested/Card.module.css', ['dynamic', 'static'], [], 3],
       ['components-extra/Other.tsx', ['static'], ['dynamic']],
     ]) {
       const res = spawnSync(
@@ -55,15 +50,13 @@ test('styleproof-affected: nested computed imports include modules and scoped de
           'dynamic=pages/Dynamic.tsx',
           '--surface',
           'static=pages/Static.tsx',
-          '--base',
-          'HEAD',
           '--changed',
           changed,
           '--json',
         ],
         { cwd: dir, encoding: 'utf8' },
       );
-      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.status, exitCode, res.stderr);
       const verdict = JSON.parse(res.stdout);
       assert.deepEqual(verdict.recapture, recapture, changed);
       assert.deepEqual(verdict.reuse, reuse, changed);

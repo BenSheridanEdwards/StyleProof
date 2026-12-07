@@ -1,5 +1,3 @@
-import { moduleIsLocal } from './css-module-scope.js';
-
 /**
  * Selective remap: given the files a change touched, which declared surfaces
  * could have rendered differently? An OPT-IN speed-up, never the default gate.
@@ -42,11 +40,12 @@ export type AffectedSurfaces = Set<string> | 'all';
 // CSS-in-JS global APIs. Soundness depends on this list being complete for the
 // libraries in use: an unlisted global API in a .tsx would be misread as scoped.
 const CSSJS_GLOBAL = /\b(createGlobalStyle|injectGlobal|globalStyle|globalCss|createGlobalTheme)\b/;
+
 const isConfig = (f: string) =>
   /(?:^|\/)(?:tailwind|postcss|theme|tokens?|panda|uno)\.config\.[cm]?[jt]s$/.test(f) ||
   /(?:^|\/)theme\.[cm]?[jt]s$/.test(f);
 const isStyleSheet = (f: string) => /\.(css|scss|sass|less|styl)$/.test(f);
-export const isCssModule = (f: string) => /\.module\.(css|scss|sass|less|styl)$/.test(f);
+const isCssModule = (f: string) => /\.module\.(css|scss|sass|less|styl)$/.test(f);
 const isCode = (f: string) => /\.[cm]?[jt]sx?$/.test(f);
 // Conventional wrappers can render around pages without an import from a page: Next
 // (`layout`, `template`, `_app`, `_document`), SPA `App` and its `main` mount, Remix /
@@ -63,17 +62,16 @@ const isWrapper = (f: string) => WRAPPERS.some((wrapper) => wrapper.test(f));
 const isSfc = (f: string) => /\.(vue|svelte|astro)$/.test(f);
 
 /** Per file kind: does this source's style scope stay bounded to its importers? No test → never. */
-const SCOPED_WHEN: [matches: (file: string) => boolean, scoped?: (src: string, file: string) => boolean][] = [
+const SCOPED_WHEN: [matches: (file: string) => boolean, scoped?: (src: string) => boolean][] = [
   [isConfig], // design-system config cascades to every surface
   [isCode, (src) => !CSSJS_GLOBAL.test(src)], // .tsx: global CSS-in-JS or colocated scope
-  [isCssModule, moduleIsLocal],
-  [isStyleSheet], // vanilla stylesheet: global class namespace
+  [isStyleSheet], // CSS Modules and vanilla stylesheets can style elements outside their importers
 ];
 
 /**
- * `'scope'` (follow the import graph) only for provably-scoped changes — a CSS
- * Module without escapes, or colocated CSS-in-JS with no global API; everything
- * else, including anything unreadable or unrecognized, is `'all'`.
+ * `'scope'` (follow the import graph) only for provably-scoped changes — code
+ * with no global CSS-in-JS API. Everything else, including unreadable or
+ * unrecognized files, is `'all'`.
  */
 export function classifyStyleChange(file: string, readFile: (p: string) => string): 'scope' | 'all' {
   const scoped = SCOPED_WHEN.find(([matches]) => matches(file))?.[1];
@@ -84,7 +82,14 @@ export function classifyStyleChange(file: string, readFile: (p: string) => strin
   } catch {
     return 'all';
   }
-  return src != null && scoped(src, file) ? 'scope' : 'all';
+  return src != null && scoped(src) ? 'scope' : 'all';
+}
+
+/** Explain why a changed file with an unbounded classification requires a full re-capture. */
+export function describeUnboundedStyleChange(file: string): string {
+  return isCssModule(file)
+    ? `${file} is a CSS Module (its rules can reach elements outside its importers)`
+    : `${file} could not be proven local (global/config/unreadable)`;
 }
 
 // `import(` with a non-string-literal argument, capturing the argument text.

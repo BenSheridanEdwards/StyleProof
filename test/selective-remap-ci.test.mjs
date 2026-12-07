@@ -22,77 +22,57 @@ import { STATE_LAYER_NAMES } from '../dist/capture/forced-states.js';
 
 const ALL = ['dashboard', 'home', 'pricing'];
 
-const localCard = '.card { color: blue }';
-const commentedUrl = `background: url("a" /* user's logo */)`;
-const localGroups =
-  '@media (min-width: 800px) { @supports (display: grid) { @container (width > 20px) { .card { color: red } } } }';
-
-for (const [name, base, head, recaptureCount, extension = 'css'] of [
-  ['first nested selector', localCard, '.card { h1:not(&) { color: red } }', 2],
-  ['root Less mixin', localCard, '.type() { h1 { color: red } } .type();', 2, 'less'],
-  ['quotes in URL comments', localCard, `.card { ${commentedUrl} } h1 { color: red } .title { ${commentedUrl} }`, 2],
-  ['removed global selector', localCard + ' h1 { color: red }', localCard, 2],
-  ['added local module', null, localCard, 1],
-  ['regression guard: local edit', localCard, '.card { color: red }', 1],
-  ['regression guard: gained global selector', localCard, localCard + ' h1 { color: red }', 2],
-  ['base symlink', 'symlink', localCard, 2],
-  ['reordered layers', '@layer a { .card {} } @layer b { .card {} }', '@layer b { .card {} } @layer a { .card {} }', 2],
-  ['local conditional groups', localCard, localGroups, 1],
-]) {
-  test(`CI capture plan for CSS Modules: ${name}`, () => {
-    const root = mkTmp();
-    const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-    const file = `Card.module.${extension}`;
-    const surfaces = { Home: 'Home.tsx', About: 'About.tsx' };
-    const write = (name, content) => fs.writeFileSync(path.join(root, name), content);
-    const commit = () => {
-      git('add', '.');
-      git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
-      return git('rev-parse', 'HEAD');
-    };
-    try {
-      git('init', '-q');
-      write('Home.tsx', '');
-      write('About.tsx', '');
-      write(
-        'graph.json',
-        JSON.stringify({
-          modules: [
-            { source: 'Home.tsx', dependencies: [{ resolved: file }] },
-            { source: 'About.tsx' },
-            { source: file },
-          ],
-        }),
-      );
-      if (base === 'symlink') {
-        write('shared.css', 'h1 { color: red }');
-        fs.symlinkSync('shared.css', path.join(root, file));
-      } else if (base !== null) write(file, base);
-      const baseSha = commit();
-      if (base === 'symlink') fs.unlinkSync(path.join(root, file));
-      write(file, head);
-      const headSha = commit();
-      const { verdict } = tryComputeAffectedVerdict({
-        root,
-        baseSha,
-        headSha,
-        configDir: root,
-        affected: { graph: 'graph.json', surfaces },
-      });
-      const log = formatSelectiveRemapPlan(
-        decideSelectiveRemap({
-          verdict,
-          optIn: true,
-          basePresent: true,
-          allSurfaces: Object.keys(surfaces),
-        }),
-      );
-      assert.match(log, recaptureCount === 2 ? /re-capture all 2/ : /re-capture 1.*reuse 1/);
-    } finally {
-      rmTmp(root);
-    }
-  });
-}
+test('CI capture plan re-captures all surfaces for a local-only CSS Module edit', () => {
+  const root = mkTmp();
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const file = 'Card.module.css';
+  const surfaces = { Home: 'Home.tsx', About: 'About.tsx' };
+  const write = (name, content) => fs.writeFileSync(path.join(root, name), content);
+  const commit = () => {
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'test snapshot');
+    return git('rev-parse', 'HEAD');
+  };
+  try {
+    git('init', '-q');
+    write('Home.tsx', '');
+    write('About.tsx', '');
+    write(
+      'graph.json',
+      JSON.stringify({
+        modules: [
+          { source: 'Home.tsx', dependencies: [{ resolved: file }] },
+          { source: 'About.tsx' },
+          { source: file },
+        ],
+      }),
+    );
+    write(file, '.card { color: blue }');
+    const baseSha = commit();
+    write(file, '.card { color: red }');
+    const headSha = commit();
+    const { verdict, reason } = tryComputeAffectedVerdict({
+      root,
+      baseSha,
+      headSha,
+      configDir: root,
+      affected: { graph: 'graph.json', surfaces },
+    });
+    const log = formatSelectiveRemapPlan(
+      decideSelectiveRemap({
+        verdict,
+        verdictReason: reason,
+        optIn: true,
+        basePresent: true,
+        allSurfaces: Object.keys(surfaces),
+      }),
+    );
+    assert.match(log, /re-capture all 2/);
+    assert.match(log, /Card\.module\.css is a CSS Module/);
+  } finally {
+    rmTmp(root);
+  }
+});
 
 // ── resolveSelectiveRemapOptIn ───────────────────────────────────────────────
 

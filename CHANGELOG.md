@@ -15,6 +15,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Selective remap reuses maps for non-importing surfaces only when changed CSS Modules are provably scoped in both base and head, including selectors nested in conditional rules (#1413).
 
 - Selective remap re-captures every surface when a changed CSS Module might style elements outside its importers in base or head. It fails closed on anything it cannot prove local, including Less, indented Sass, `@layer`, symlinks, and unreadable revisions (#1413).
+- Selective remap now re-captures every surface when a CSS Module changes, because its rules can style elements outside the files that import it (#1413).
 - styleproof-ci's outside-CI refusal now prints a real line break instead of a literal `\n` (#1411).
 - `styleproof-map` can start the pre-map variant crawl on Windows when Node refuses a direct `.cmd` spawn (EINVAL); it falls back to the bundled bin (#1414).
 - An unreadable source map in a server V8 coverage file no longer discards later scripts in that file (#1415).

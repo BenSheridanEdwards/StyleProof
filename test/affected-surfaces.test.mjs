@@ -16,49 +16,12 @@ test('classify: vanilla stylesheet that only LOOKS local is still global (unscop
   // A `.btn` rule in a plain .css applies document-wide — the import graph can't bound it.
   assert.equal(classifyStyleChange('legacy.css', read('.btn{padding:8px}\n.card{border:1px}')), 'all');
 });
-test('classify: CSS Module with only class selectors is scoped', () => {
-  assert.equal(classifyStyleChange('Button.module.css', read('.btn{padding:8px}')), 'scope');
-});
-test('classify: CSS Module with :global escapes its scope', () => {
-  assert.equal(classifyStyleChange('Themed.module.css', read(':global(.brand){color:red}\n.btn{padding:8px}')), 'all');
-});
-test('classify: CSS Module containing :root is global despite the .module extension', () => {
-  assert.equal(classifyStyleChange('Tokens.module.css', read(':root{--brand:#00f}\n.btn{padding:8px}')), 'all');
-});
-test('classify: nested and selector-list global elements escape a CSS Module', () => {
-  assert.equal(
-    classifyStyleChange('Theme.module.css', read('@media (min-width: 900px) { body.dark, .local { color: red } }')),
-    'all',
-  );
-  assert.equal(classifyStyleChange('Theme.module.css', read('.local, :where(BODY) { color: red }')), 'all');
-});
-test('classify: a comment or `;` statement before a global rule cannot hide it in a CSS Module', () => {
-  for (const [file, src] of [
-    ['Card.module.css', '.card{}\n/* tokens */\n:root{--b:red}'],
-    ['Card.module.css', '/* reset */\n*{box-sizing:border-box}'],
-    ['Card.module.css', '@charset "utf-8";\n:root{}'],
-    ['Card.module.css', '@layer components;\nhtml{}'],
-    ['Card.module.scss', '.card{}\n// tokens\n:root{}'],
-    ['Card.module.css', '/* reset */ body/* note */ { color:red }'],
-    ['Card.module.css', 'html/**/.dark{}'],
-    ['Card.module.css', '*/* x */{}'],
-    ['Card.module.scss', '.card{}\nbody// note\n{}'],
-  ]) {
-    assert.equal(classifyStyleChange(file, read(src)), 'all', src);
-  }
-  // Guard against over-widening: comments around class-only rules stay scoped.
-  assert.equal(
-    classifyStyleChange('Card.module.scss', read('/**\n * Card\n */\n.card{}\n// title\n.title{}')),
-    'scope',
-  );
-  assert.equal(
-    classifyStyleChange('Card.module.css', read('.card{}\n/* a, b; */\n.title{ color: red; /* x, */ }')),
-    'scope',
-  );
-});
-test('classify: CSS Module using `composes … from` pulls in outside scope', () => {
-  assert.equal(classifyStyleChange('Btn.module.css', read('.btn{composes: base from "./shared.css"}')), 'all');
-});
+for (const extension of ['css', 'scss', 'sass', 'less', 'styl']) {
+  test(`classify: a local-only .module.${extension} re-captures every surface`, () => {
+    const css = extension === 'sass' || extension === 'styl' ? '.card\n  color: red' : '.card { color: red }';
+    assert.equal(classifyStyleChange(`Card.module.${extension}`, read(css)), 'all');
+  });
+}
 test('classify: colocated CSS-in-JS component is scoped', () => {
   assert.equal(
     classifyStyleChange('Button.tsx', read("import styled from 'styled-components';\nexport const B=styled.button``;")),
@@ -109,39 +72,6 @@ test('classify: a design-system config cascades everywhere', () => {
 });
 test('classify: a Sass partial (non-module) is global', () => {
   assert.equal(classifyStyleChange('_tokens.scss', read('$brand:#00f;')), 'all');
-});
-test('classify: a scoped Sass module is local', () => {
-  assert.equal(classifyStyleChange('Button.module.scss', read('.btn{padding:8px}')), 'scope');
-});
-test('classify: a Sass module with @use pulls in a partial → global (fail closed)', () => {
-  // @use/@forward loads another partial (and any global rules it carries) that
-  // dependency-cruiser's JS import graph can't bound. Sound over-approximation → all.
-  assert.equal(classifyStyleChange('Button.module.scss', read("@use './globals';\n.btn{padding:8px}")), 'all');
-});
-test('classify: a Sass module with @forward re-exports another partial → global', () => {
-  assert.equal(classifyStyleChange('Button.module.sass', read("@forward 'tokens'\n.btn\n  padding: 8px")), 'all');
-});
-test('classify: a Sass module with @import "partial" pulls in a partial → global (fail closed)', () => {
-  // Legacy Sass `@import "vars"` merges the partial's members (possibly global
-  // rules) into this module exactly like `@use` — the JS import graph can't bound
-  // it. The old classifier omitted `@import` and wrongly returned 'scope'.
-  assert.equal(classifyStyleChange('Card.module.scss', read('@import "vars";\n.card{border:1px}')), 'all');
-});
-test('classify: a Sass module with a plain-CSS @import url(...) also escapes → global', () => {
-  // A CSS `@import url(x.css)` composes an external sheet whose selectors are NOT
-  // hashed into this module's per-file scope, so it escapes the module too → 'all'.
-  // Uniform rule: ANY @import in a CSS-module Sass file fails closed.
-  assert.equal(classifyStyleChange('Card.module.scss', read('@import url("theme.css");\n.card{border:1px}')), 'all');
-});
-test('classify: a plain .module.css with a CSS @import escapes its module scope → global', () => {
-  // Same reasoning applies to a non-Sass CSS module: an @import-ed sheet is not
-  // hashed, so it escapes. Only ever widens toward 'all'.
-  assert.equal(classifyStyleChange('Card.module.css', read('@import "reset.css";\n.card{border:1px}')), 'all');
-});
-test('classify: a plain .module.scss WITHOUT any load stays scoped', () => {
-  // Guard against over-widening: a module with only class selectors and no load
-  // directive is still provably scoped.
-  assert.equal(classifyStyleChange('Card.module.scss', read('.card{border:1px}\n.title{font-weight:600}')), 'scope');
 });
 test('classify: an unreadable file fails closed to global', () => {
   assert.equal(
@@ -237,16 +167,8 @@ test('a string-literal lazy component → its lazy importer (edge kept by the gr
 test('a component reachable ONLY via a computed import fails closed without a resolved importer', () => {
   assert.equal(run(['src/components/Widget.tsx']), 'all');
 });
-test('a scoped CSS-module change follows its component, staying selective', () => {
-  assert.deepEqual(sorted(run(['src/components/PriceTable.module.css'])), ['dashboard', 'pricing']);
-});
-test('a nested global selector in a CSS Module forces every surface to re-capture', () => {
-  const f = fixture();
-  f.readFile = (p) =>
-    p === 'src/components/PriceTable.module.css'
-      ? '@media (min-width: 900px) { body { color: red } .tbl { border: 1px } }'
-      : fixture().readFile(p);
-  assert.equal(affectedSurfaces({ ...f, changedFiles: ['src/components/PriceTable.module.css'] }), 'all');
+test('a local-only CSS Module re-captures every surface through affectedSurfaces', () => {
+  assert.equal(run(['src/components/PriceTable.module.css']), 'all');
 });
 test('a vanilla component stylesheet forces a full re-capture', () => {
   assert.equal(run(['src/components/Header.css']), 'all');
@@ -531,11 +453,6 @@ test('affectedSurfaces roots a computed import() at the last / of its prefix, fo
     ['dashboard', 'pricing'],
     'the same prefix with an extension suffix',
   );
-  assert.deepEqual(
-    sorted(run('const T = await import(`../themes/${t}.module.css`);', 'src/themes/dark.module.css')),
-    ['dashboard', 'pricing'],
-    'a stylesheet target',
-  );
 });
 
 test('an asset placed only by a computed import() fails closed; one with a static importer also gets the context importer', () => {
@@ -643,15 +560,15 @@ test('context recovery widens a resolved dependency even when its static importe
   const sources = {
     'src/pages/Home.tsx': 'const Theme = import(`../themes/card-${name}`);',
     'src/pages/Settings.tsx': 'export default function Settings(){return null}',
-    'src/themes/card-dark.module.css': '.card { color: red; }',
-    'src/themes/Orphan.tsx': 'import "./card-dark.module.css";',
+    'src/themes/card-dark.tsx': 'export const color = "red";',
+    'src/themes/Orphan.tsx': 'import "./card-dark.tsx";',
   };
   assert.deepEqual(
     sorted(
       affectedSurfaces({
-        changedFiles: ['src/themes/card-dark.module.css'],
+        changedFiles: ['src/themes/card-dark.tsx'],
         surfaces: { home: 'src/pages/Home.tsx', settings: 'src/pages/Settings.tsx' },
-        graph: [{ from: 'src/themes/Orphan.tsx', to: 'src/themes/card-dark.module.css' }],
+        graph: [{ from: 'src/themes/Orphan.tsx', to: 'src/themes/card-dark.tsx' }],
         files: Object.keys(sources),
         readFile: (p) => sources[p],
       }),
@@ -660,109 +577,3 @@ test('context recovery widens a resolved dependency even when its static importe
     'the resolved graph selects no surface; context recovery adds the home surface',
   );
 });
-
-test('CSS Module element rules require recapturing non-importing surfaces', () => {
-  const css = '.card { padding: 4px }\nh1 { font-size: 80px }\nbutton, a:hover { color: red }';
-  assert.equal(classifyStyleChange('Card.module.css', read(css)), 'all');
-  assert.equal(
-    affectedSurfaces({
-      changedFiles: ['Card.module.css'],
-      surfaces: { Home: 'Home.tsx', About: 'About.tsx' },
-      graph: [{ from: 'Home.tsx', to: 'Card.module.css' }],
-      files: ['Home.tsx', 'About.tsx', 'Card.module.css'],
-      readFile: (file) => (file === 'Card.module.css' ? css : ''),
-    }),
-    'all',
-  );
-});
-
-test('CSS Module selector starts fail closed except local classes and ids', () => {
-  for (const selector of [
-    'h1',
-    'button',
-    'a:hover',
-    'ul li',
-    '[hidden]',
-    '.card, button',
-    'html',
-    'body',
-    '*',
-    ':root',
-  ]) {
-    assert.equal(classifyStyleChange('Card.module.css', read(`${selector} { color: red }`)), 'all', selector);
-  }
-  assert.equal(classifyStyleChange('Card.module.css', read('.card, #title { color: red }')), 'scope');
-});
-
-for (const [name, value, localVerdict = 'scope'] of [
-  ['quoted HTTPS URL', 'url("https://assets.example.test/a.png")'],
-  ['unquoted HTTPS URL', 'url(https://assets.example.test/a.png)', 'all'],
-  ['protocol-relative URL', 'url(//assets.example.test/a.png)', 'all'],
-  ['URL containing comment markers', 'url("https://assets.example.test/a/*marker*/b.png")'],
-]) {
-  test('CSS Module URL preserves a later global selector: ' + name, () => {
-    const css = '.card { background: ' + value + '; } h1 { font-size: 80px }';
-    assert.equal(classifyStyleChange('Card.module.css', read(css)), 'all');
-    assert.equal(
-      affectedSurfaces({
-        changedFiles: ['Card.module.css'],
-        surfaces: { Home: 'Home.tsx', About: 'About.tsx' },
-        graph: [{ from: 'Home.tsx', to: 'Card.module.css' }],
-        files: ['Home.tsx', 'About.tsx', 'Card.module.css'],
-        readFile: (file) => (file === 'Card.module.css' ? css : ''),
-      }),
-      'all',
-    );
-    assert.equal(classifyStyleChange('Card.module.css', read('.card { background: ' + value + '; }')), localVerdict);
-  });
-}
-test('CSS Module strings cannot hide a later global selector or invent a rule header', () => {
-  assert.equal(
-    classifyStyleChange(
-      'Card.module.css',
-      read('.card::after { content: "https://assets.example.test"; } h1 { color: red }'),
-    ),
-    'all',
-  );
-  assert.equal(classifyStyleChange('Card.module.css', read('.card::after { content: "h1 { color: red }"; }')), 'scope');
-});
-test('ambiguous slash values and unparsed preprocessor syntax fail closed', () => {
-  for (const css of [
-    '.card { --endpoint: https://assets.example.test; } h1 { color: red }',
-    '.card { --endpoint: //assets.example.test; } h1 { color: red }',
-    '.card { background: u\\72l(//assets.example.test/a.png); } h1 { color: red }',
-    '@include shared; .card { color: red }',
-  ])
-    assert.equal(classifyStyleChange('Card.module.css', read(css)), 'all', css);
-  for (const extension of ['sass', 'styl'])
-    assert.equal(
-      classifyStyleChange('Card.module.' + extension, read('.card\n  color: red\nh1\n  color: blue')),
-      'all',
-    );
-});
-test('preprocessor line comments and quoted braces preserve ordinary local scope', () => {
-  assert.equal(classifyStyleChange('Card.module.scss', read('// "} fake { "\n.card { color: red }')), 'scope');
-  assert.equal(
-    classifyStyleChange('Card.module.scss', read('.card { color: red; } // "} fake {"\nh1 { color: blue }')),
-    'all',
-  );
-});
-
-test('malformed quoted CSS cannot conceal global rules after newline recovery', () => {
-  assert.equal(
-    classifyStyleChange('Card.module.css', read('.card { content: "broken\n; } h1 { color: red } /* recovery */ "')),
-    'all',
-  );
-});
-
-for (const [extension, css, verdict, name] of [
-  ['scss', '.card { color: red }\n// note\fh1 { color: red }', 'all', 'form feed ends a Sass comment'],
-  ['less', '.card { color: ~"red } h1 { color: blue"; }', 'all', 'Less raw CSS'],
-  ['scss', '.card { &:hover { color: red } }', 'scope', 'Sass nesting'],
-  ['css', '.card { &:hover { color: red } }', 'scope', 'native nesting'],
-  ['css', '.card:is(:hover, :focus) { color: red }', 'scope', 'functional selector commas'],
-  ['css', '@media (min-width: 40rem) { .card { padding: 0 } }', 'scope', 'regression guard: media group'],
-  ['css', '.card { background: url("a.png"); content: "}" }', 'scope', 'regression guard: declaration literals'],
-]) {
-  test(name, () => assert.equal(classifyStyleChange('Card.module.' + extension, read(css)), verdict));
-}

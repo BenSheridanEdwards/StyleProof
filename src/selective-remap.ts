@@ -12,8 +12,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { captureKeyFromMapFile, loadStyleMap } from './capture/map-io.js';
 import { STATE_LAYER_NAMES } from './capture/forced-states.js';
-import { affectedSurfaces, classifyStyleChange, type AffectedSurfaces } from './affected-surfaces.js';
-import { checkModuleRevisions } from './css-module-revisions.js';
+import {
+  affectedSurfaces,
+  classifyStyleChange,
+  describeUnboundedStyleChange,
+  type AffectedSurfaces,
+} from './affected-surfaces.js';
 import { resolveStyleProofConfigPath } from './config.js';
 import { isMapFile } from './map-store.js';
 import type { AffectedConfig } from './config/schema.js';
@@ -321,7 +325,7 @@ export function tryComputeAffectedVerdict(options: {
   );
   const files = cruise.modules.map((m) => m.source);
 
-  const diff = spawnSync('git', ['diff', '--name-only', '--no-renames', options.baseSha, options.headSha], {
+  const diff = spawnSync('git', ['diff', '--name-only', options.baseSha, options.headSha], {
     cwd: options.root,
     encoding: 'utf8',
   });
@@ -348,33 +352,21 @@ export function tryComputeAffectedVerdict(options: {
       };
       const prefix = path.relative(real(toplevel.stdout.trim()), real(options.root)).split(path.sep).join('/');
       if (prefix && !prefix.startsWith('..')) {
-        changedFiles = changedFiles.map((f) => path.posix.relative(prefix, f));
+        changedFiles = changedFiles.map((f) => (f.startsWith(`${prefix}/`) ? f.slice(prefix.length + 1) : f));
       }
     }
   } catch {
     // keep repo-root-relative paths
   }
 
+  const readFile = (p: string) => fs.readFileSync(path.resolve(options.root, p), 'utf8');
   try {
-    const { sources, reason } = checkModuleRevisions(changedFiles, options.root, options.baseSha, options.headSha);
-    if (reason) return { surfaces, verdict: 'all', reason };
-    const readFile = (p: string) => sources.get(p) ?? fs.readFileSync(path.resolve(options.root, p), 'utf8');
-    return {
-      surfaces,
-      ...computeCaptureVerdict({ changedFiles, surfaces, graph, files, readFile }),
-    };
+    const verdict = affectedSurfaces({ changedFiles, surfaces, graph, files, readFile });
+    const culprit =
+      verdict === 'all' ? changedFiles.find((f) => classifyStyleChange(f, readFile) === 'all') : undefined;
+    const reason = culprit ? describeUnboundedStyleChange(culprit) : '';
+    return { surfaces, verdict, reason };
   } catch (error) {
     return { surfaces, verdict: null, reason: `affectedSurfaces failed: ${(error as Error).message}` };
   }
-}
-
-function computeCaptureVerdict(
-  input: Parameters<typeof affectedSurfaces>[0],
-): Pick<AffectedVerdictAttempt, 'verdict' | 'reason'> {
-  const verdict = affectedSurfaces(input);
-  const culprit =
-    verdict === 'all'
-      ? [...input.changedFiles].find((file) => classifyStyleChange(file, input.readFile) === 'all')
-      : undefined;
-  return { verdict, reason: culprit ? `${culprit} could not be proven local (global/config/unreadable)` : '' };
 }
