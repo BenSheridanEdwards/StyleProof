@@ -124,6 +124,7 @@ async function openWithCopy(resetCopy, openedCopy) {
     snapshot: (target, args) => target.evaluate(popupDomSnapshot, args),
     POPUP_TRIGGER_ATTR: 'data-trigger',
     realNow: () => 0,
+    teardownCapture: async () => {},
   });
 
   return open(
