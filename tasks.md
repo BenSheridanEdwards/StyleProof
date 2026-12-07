@@ -39,13 +39,19 @@ breaks. Ordered by what a user meets first.
    "Show the CSS" toggles; the HTML label reads "Beforewhile hovered"; "Also in view" gives the two
    different nav links (Home, Pricing) the same indistinguishable label `a.nav-link (Nav links)`;
    "1 of 2 Get started buttons" when the page has one.
+   Also: the "Choose buttons" section lists the identical padding and background-colour rows twice under
+   one "Show the CSS"; a fix for the duplicate tables and toggles must cover this case too.
 7. **The PR comment drops some sections** ("The PR comment carries every change section", ADR 0011).
    Sections for an added or removed element and for a removed page are left out of the comment even
    far below its character budget; the comment parser keeps only marked change sections and new
    surfaces (`src/report-comment.ts`). `docs/report-delivery-contract.md` still says the comment carries
    no crops or per-element tables, which matches neither ADR 0011 nor the visual-first comment; it
    needs to say which contract applies to each layout and storage mode. The Action's job summary also
-   keeps `<img src="crops/…">` tags that cannot resolve on the run page.
+   keeps `<img src="crops/…">` tags that cannot resolve on the run page. Acceptance cases: when
+   `report.md` hits its own byte budget first and collapses sections, the comment must still close with
+   an omission notice and a count, never a bare headline; and the report must name a recovery path for
+   capped reports, because the Action does not publish the diff output: rerun
+   `styleproof compare <beforeDir> <afterDir> --json <file>` on the original captures.
 8. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
    README sample need regenerating after gap 2.
 9. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
@@ -81,37 +87,49 @@ breaks. Ordered by what a user meets first.
   [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
   `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
   crop size after 10.0.0. Already filed: the large-page render slowdown (#1329), artifact storage (#1418).
-- Triage the other open pull requests: #1429, #1430, #1431, #1432, #1433, #1434.
+- Open pull requests from earlier work, triaged 6 Dec: #1429, #1433 and #1434 wait until after 10.0.0 (each
+  needs only a rebase); #1431 (config-file trust, draft) gets a rebase and review after the report work.
 - [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the release commit.
 - [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording, after 10.0.0.
 - [Issue #1319](https://github.com/BenSheridanEdwards/StyleProof/issues/1319): GitHub ignores `.gitattributes` `merge=union` for `CHANGELOG.md`.
 
 ## In progress
 
-- Record the 6 Dec audit and the north star's three open report decisions
-  ([ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md));
-  [pull request #1435](https://github.com/BenSheridanEdwards/StyleProof/pull/1435); no T3 thread.
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; the HTML drops
   structure and content images; report.json loses why a hidden element has no crop) plus CLI, test and
   doc fixes on the branch. Then the crop check.
-- Gap 3: [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438).
-- Gap 5: branch `fix/report-undrawn-border-follows-color`.
-- Gap 6, the indistinguishable "Also in view" names and "1 of 2" count: branch
-  `fix/report-section-names-and-counts`.
+- Gap 5: [pull request #1439](https://github.com/BenSheridanEdwards/StyleProof/pull/1439) (its review fixes
+  also drop the duplicate hover table from gap 6).
+- Gap 6, the indistinguishable "Also in view" names and "1 of 2" count:
+  [pull request #1442](https://github.com/BenSheridanEdwards/StyleProof/pull/1442).
 - Gap 7 and the job summary images: branch `fix/report-comment-every-section`.
-- #1423 blockers: branches `fix/report-grouped-crop-frames-a-member`, `fix/report-html-embeds-structure-images`
-  and `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
-- Gap 9, the self-check failure: branch `fix/capture-reach-self-check`. Turning `captureReach` on in
-  setup follows once it merges.
-- Gap 10: branch `feat/setup-product-state-example` (the generated specs show a commented `productState`
-  example; crawl specs already accept the option).
+- #1423 blockers: [pull request #1440](https://github.com/BenSheridanEdwards/StyleProof/pull/1440) (grouped
+  crop), [pull request #1441](https://github.com/BenSheridanEdwards/StyleProof/pull/1441) (HTML images) and
+  branch `fix/report-json-keeps-no-crop-reason` (also keeps each section's page when no Where map is shown).
+- Gap 9, the self-check failure: [pull request #1443](https://github.com/BenSheridanEdwards/StyleProof/pull/1443).
+  Turning `captureReach` on in setup follows once it merges.
+- Review fixes for [pull request #1430](https://github.com/BenSheridanEdwards/StyleProof/pull/1430) (CSS Module
+  global selectors; its scanner is replaced by a strict parser that fails closed) and
+  [pull request #1432](https://github.com/BenSheridanEdwards/StyleProof/pull/1432) (route mock cleanup).
+- Gap 10: [pull request #1444](https://github.com/BenSheridanEdwards/StyleProof/pull/1444) (the generated
+  specs show a commented `productState` example; crawl specs already accept the option).
+- Gap 6, the rest (one "Show the CSS" per section, each row once, `color` followers collapsed): branch
+  `fix/report-one-css-fold`, built on #1439, #1440 and #1442. Gap 4 follows on top of it.
+- Merge order for the report pull requests that touch the same renderer code: #1439, then #1440, then #1442,
+  then `fix/report-json-keeps-no-crop-reason`; each is rebased after the one before it merges.
 
 ## Waiting
 
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- 2026-12-07: merged [pull request #1438](https://github.com/BenSheridanEdwards/StyleProof/pull/1438): the
+  visual-first summary gives one change count (gap 3; main e72d8f3ca).
+
+- 2026-12-06: merged [pull request #1435](https://github.com/BenSheridanEdwards/StyleProof/pull/1435): this
+  audit record and [ADR 0011](.agents/decisions/0011-north-star-open-report-decisions.md) (main c1306d13b).
 
 - 2026-12-06: merged [pull request #1437](https://github.com/BenSheridanEdwards/StyleProof/pull/1437):
   visual-first HTML captions read "Before while hovered" instead of "Beforewhile hovered" (gap 6, caption
