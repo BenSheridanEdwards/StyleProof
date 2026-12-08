@@ -109,6 +109,7 @@ import {
   stateCoverageLines,
   writeReportArtifacts,
   buildReportJson,
+  type ChromeBanner,
   type ReportArtifacts,
   type SectionState,
 } from './report/sections.js';
@@ -485,7 +486,7 @@ function renderReportBody(
     ctx,
     out,
     view.chrome,
-    countChangedSurfaceScope(view.chrome.chrome, surfaceKeyOf).bases,
+    (chrome) => countChangedSurfaceScope(chrome, surfaceKeyOf).bases,
     countCapturedSurfaceBases(captureKeysIn(ctx.afterDir), surfaceKeyOf),
   );
   md.detail(
@@ -769,6 +770,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const fallbacks = finishMarkdown(ctx, md, {
     fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
     pages: changed.pages,
+    banner: changed.banner,
     gapIndex,
     captured: ctx.sections ? capturedComment(ctx, reach) : undefined,
     evidence: evidenceSection(
@@ -836,6 +838,7 @@ function finishMarkdown(
   a: {
     fold: boolean;
     pages: Parameters<typeof foldAcrossPages>[1];
+    banner: ChromeBanner | undefined;
     gapIndex: number;
     captured: string | undefined;
     evidence: string[];
@@ -864,7 +867,8 @@ function finishMarkdown(
   // reader sees, the headline, the missing-crop line and the downscaled note, the sections left.
   const foldInto = (target: ReportMarkdown, map: (block: ReportBlock) => ReportBlock, differentElements: boolean) => {
     const pages = a.pages.map((page) => ({ ...page, block: map(page.block) }));
-    const fold = foldPagesInto(ctx, target, pages, a.headline, differentElements);
+    const banner = a.banner && { ...a.banner, block: map(a.banner.block) };
+    const fold = foldPagesInto(ctx, target, pages, a.headline, { differentElements, banner });
     const downscaled = a.downscaled.block && map(a.downscaled.block);
     if (fold.downscaled && downscaled) downscaled.full = a.downscaled.lines(ctx.crops.downscaled - fold.downscaled);
     // A folded section is one missing-crop entry naming every page it is on.
@@ -907,9 +911,9 @@ function foldPagesInto(
   md: ReportMarkdown,
   pages: Parameters<typeof foldAcrossPages>[1],
   headline: { opening: string[]; folded: (fold: FoldResult) => string[] },
-  differentElements: boolean,
+  options: Parameters<typeof foldAcrossPages>[2],
 ): FoldResult {
-  const fold = foldAcrossPages(ctx, pages, { differentElements });
+  const fold = foldAcrossPages(ctx, pages, options);
   if (!fold.sections) return fold;
   const next = headline.folded(fold);
   if (next.length !== headline.opening.length) throw new Error('folded report opening changed shape');

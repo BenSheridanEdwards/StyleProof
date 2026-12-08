@@ -17,7 +17,13 @@ import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
 import { renderChangeGroup } from './regions.js';
-import { formatSurfaceWithContext, type ChangeGroup, type PreparedSurface, type RenderCtx } from './shared.js';
+import {
+  formatSurfaceWithContext,
+  presentationMaps,
+  type ChangeGroup,
+  type PreparedSurface,
+  type RenderCtx,
+} from './shared.js';
 
 /** Section loops, the report.md byte budget, and the report.json writer. */
 
@@ -357,38 +363,75 @@ export function renderOneSidedSections(
   return { greenfieldNewSurfaces };
 }
 
+/** A page's change block, in render order, for folding across pages. */
+export type FoldPage = {
+  block: ReportBlock;
+  surface: string;
+  /** A shared-chrome group's block: every page the group is on, by its label, the shown one first. */
+  chrome?: { surfaces: string[]; labels: string[] };
+};
+
+/**
+ * The shared-chrome banner, for a fold that changes which pages the chrome block covers: the block
+ * whose first `size` lines it is, and the banner for chrome groups on these pages.
+ */
+export type ChromeBanner = { block: ReportBlock; size: number; lines: (groups: string[][]) => string[] };
+
+/** The chrome banner for chrome groups on these pages. */
+function chromeBannerFor(
+  chrome: ChangeGroup[],
+  chromeSurfaceBases: (groups: Array<{ surfaces: string[] }>) => number,
+  totalSurfaceBases: number,
+): (groups: Array<{ surfaces: string[] }>) => string[] {
+  const landmark = chrome.every((group) => group.findings.every((finding) => isChromeLandmarkPath(finding.path)));
+  return (groups) => chromeCalloutLines(groups.length, chromeSurfaceBases(groups), totalSurfaceBases, landmark);
+}
+
 export function renderChangedSections(
   ctx: RenderCtx,
   out: SectionState,
   groups: { chrome: ChangeGroup[]; rest: ChangeGroup[] },
-  chromeSurfaceBases: number,
+  chromeSurfaceBases: (groups: Array<{ surfaces: string[] }>) => number,
   totalSurfaceBases: number,
-): { totalFindings: number; pages: Array<{ block: ReportBlock; surface: string }> } {
+): { totalFindings: number; pages: FoldPage[]; banner?: ChromeBanner } {
   const ordered = [...groups.chrome, ...groups.rest];
-  // Each page's change block outside the shared-chrome tier, in render order, for folding across pages.
-  const pages: Array<{ block: ReportBlock; surface: string }> = [];
+  // Each page's change block in render order, the shared-chrome tier first, for folding across pages.
+  const pages: FoldPage[] = [];
   if (ordered.length > 0) out.md.append(['', '## Changes']);
+  const bannerFor = chromeBannerFor(groups.chrome, chromeSurfaceBases, totalSurfaceBases);
   // The chrome banner rides on the first promoted group only.
-  let banner =
-    groups.chrome.length > 0
-      ? chromeCalloutLines(
-          groups.chrome.length,
-          chromeSurfaceBases,
-          totalSurfaceBases,
-          groups.chrome.every((group) => group.findings.every((finding) => isChromeLandmarkPath(finding.path))),
-        )
-      : [];
+  const banner = groups.chrome.length > 0 ? bannerFor(groups.chrome) : [];
+  let chromeBanner: ChromeBanner | undefined;
   let totalFindings = 0;
   for (const group of ordered) {
     const rendered = renderChangeGroup(ctx, group, out.seq);
     out.json.push(rendered.json);
     totalFindings += rendered.findingCount;
-    const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
-    if (groups.chrome.includes(group)) banner = [];
-    const block = out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));
-    if (block && !groups.chrome.includes(group)) pages.push({ block, surface: group.rep.sd.surface });
+    const first = group === groups.chrome[0];
+    const block = out.md.detail(
+      first ? [...banner, ...rendered.md] : rendered.md,
+      compactChangeSummary(ctx, group, rendered.json),
+    );
+    if (!block) continue;
+    if (first)
+      chromeBanner = { block, size: banner.length, lines: (s) => bannerFor(s.map((surfaces) => ({ surfaces }))) };
+    const chrome = groups.chrome.includes(group) ? { chrome: chromePages(ctx, group) } : {};
+    pages.push({ block, surface: group.rep.sd.surface, ...chrome });
   }
-  return { totalFindings, pages };
+  return { totalFindings, pages, ...(chromeBanner ? { banner: chromeBanner } : {}) };
+}
+
+/** A shared-chrome group's pages, the shown one first, each labelled as its sections label it. */
+function chromePages(ctx: RenderCtx, group: ChangeGroup): { surfaces: string[]; labels: string[] } {
+  const rep = group.rep.sd.surface;
+  const surfaces = [rep, ...group.surfaces.filter((surface) => surface !== rep)];
+  return {
+    surfaces,
+    labels: surfaces.map((surface) => {
+      const [before, after] = presentationMaps(ctx, surface);
+      return formatSurfaceWithContext(surface, before, after);
+    }),
+  };
 }
 
 const inRange = (v: unknown, lo: number, hi: number): v is number =>
