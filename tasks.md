@@ -102,6 +102,10 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [Issue #1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532) and gap 8: branch
+  `fix/report-default-layout-docs`. CLI help and `ReportOptions` comments describe the visual-first
+  default; the two legacy-vs-legacy tests are legacy checks; the partial-baseline facts are asserted on
+  the default layout. Then the demo and README report are regenerated on the default layout.
 - [Issue #1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (blocks 10.0.0): a grouped
   visual-first section states one starting value when members start from different ones. Branch
   `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own

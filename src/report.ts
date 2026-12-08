@@ -149,14 +149,17 @@ export type ReportOptions = {
   minHeight?: number;
   /** Crops taller than this are clamped (default 1600px). */
   maxHeight?: number;
-  /** Changed-element footprint (px) at or below which a magnified zoom crop is added (default 64; 0 disables). */
+  /** Legacy layout only: changed-element footprint (px) at or below which a magnified zoom crop is added
+   *  (default 64; 0 disables). Visual-first ignores it. */
   zoomBelow?: number;
-  /** Max crop regions per surface before collapsing into one union crop (default 8). */
+  /** Max crop regions per surface (default 8). Visual-first keeps the extra sections and marks their crops
+   *  `cropOmitted: 'max-crops'`; legacy collapses them into one union crop. */
   maxCrops?: number;
   /** Whole-report crop ceilings (default 60 files / 900_000 bytes). Zero disables crops. */
   maxCropFiles?: number;
   maxCropBytes?: number;
-  /** Row count at which a crop's property tables fold under `<details>` (default 0 = always; Infinity = never). */
+  /** Legacy layout only: row count at which a crop's property tables fold under `<details>`
+   *  (default 0 = always; Infinity = never). Visual-first ignores it. */
   foldDetailsAt?: number;
   /** Include size/position-derived longhands. Off by default: on a reflow they would anchor crops to the whole page. */
   includeLayoutNoise?: boolean;
