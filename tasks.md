@@ -35,7 +35,7 @@ breaks. Ordered by what a user meets first.
    changes each get two sections, and the primary-button change is split into "Get started button" and
    "Choose buttons". The headline counts the sections (9), not the changes.
    Status: closed by #1519 for the same elements (main fc83df69c) and #1537 for different elements
-   (main 0b14f698d); #1545 (#1543) extends the fold to the chrome tier.
+   (main 0b14f698d), and across the chrome tier by #1545 (#1543; main 3fc1c73ab).
 5. **Phantom border-colour finding** ("Actionable", "`currentColor` followers"). A link with no border
    reports `border-color` as its own change and the sentence says "changes border colour"; it only
    follows `color`.
@@ -113,11 +113,6 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [Pull request #1545](https://github.com/BenSheridanEdwards/StyleProof/pull/1545) (blocks 10.0.0):
-  folds the same change across the chrome tier and pages' own sections
-  ([#1543](https://github.com/BenSheridanEdwards/StyleProof/issues/1543)); merges before the release. Follow-up from its
-  review, not blocking: [#1546](https://github.com/BenSheridanEdwards/StyleProof/issues/1546) (the Global chrome
-  banner counts change groups, not the chrome sections it shows).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
@@ -175,6 +170,15 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1545](https://github.com/BenSheridanEdwards/StyleProof/pull/1545):
+  the same change folds across the 🧱 Global chrome tier and a page's own sections, so a page that shares the
+  header with others but has its own changes no longer repeats the header sections
+  ([#1543](https://github.com/BenSheridanEdwards/StyleProof/issues/1543), the last open 10.0.0 blocker; main
+  3fc1c73ab). Follow-ups from its review, not blocking:
+  [#1549](https://github.com/BenSheridanEdwards/StyleProof/issues/1549) (one member whose title cannot be combined
+  stops a whole different-elements fold; it comes from #1537's fold) and
+  [#1546](https://github.com/BenSheridanEdwards/StyleProof/issues/1546) (the Global chrome banner counts change
+  groups, not the chrome sections it shows).
 - 2026-12-08: merged [pull request #1542](https://github.com/BenSheridanEdwards/StyleProof/pull/1542):
   a grouped visual-first member too tall for one crop is framed by what it paints outside its box (an
   outline or a box-shadow, as a ring or strips), and a member another change partly covers counts by its own
@@ -196,10 +200,8 @@ breaks. Ordered by what a user meets first.
 - 2026-12-08: merged [pull request #1537](https://github.com/BenSheridanEdwards/StyleProof/pull/1537):
   the same change on different elements on several pages shows once, named for every kind of element, with
   every page's crops (gap 4; [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512); main 0b14f698d).
-  Follow-ups, not blocking: [#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544) (a folded section
-  puts the Where maps apart from their pairs, with no page label) and
-  [#1549](https://github.com/BenSheridanEdwards/StyleProof/issues/1549) (one member whose title cannot be combined
-  stops a whole different-elements fold).
+  Follow-up, not blocking: [#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544) (a folded section
+  puts the Where maps apart from their pairs, with no page label).
 - 2026-12-08: merged [pull request #1527](https://github.com/BenSheridanEdwards/StyleProof/pull/1527):
   a grouped crop cut around its context moves to hold every member on both sides (#1455; main a7bcf9c63).
   Follow-ups, not blocking: [#1534](https://github.com/BenSheridanEdwards/StyleProof/issues/1534) (screenshots of
