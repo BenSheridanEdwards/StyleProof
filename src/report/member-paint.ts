@@ -128,17 +128,38 @@ function shadowBox(border: Box, shadow: string, turn: { turned: boolean; stretch
  * paints nothing gives no painted box, so it is neither counted nor masked; one that paints on
  * only one side gives a box on that side, which counts there (#1466).
  */
-function outlineReach(value: (prop: string) => string | undefined): number {
+function outlineReach(value: (prop: string) => string | undefined): { reach: number; offset: number } {
   const style = value('outline-style') ?? 'none';
   const width = Number.parseFloat(value('outline-width') ?? '') || 0;
-  if (style === 'none' || style === 'hidden' || width <= 0 || invisible(value('outline-color') ?? '')) return 0;
-  return width + (Number.parseFloat(value('outline-offset') ?? '') || 0);
+  const offset = Number.parseFloat(value('outline-offset') ?? '') || 0;
+  if (style === 'none' || style === 'hidden' || width <= 0 || invisible(value('outline-color') ?? '')) {
+    return { reach: 0, offset };
+  }
+  return { reach: width + offset, offset };
+}
+
+/**
+ * `outer` less `hole`, as the strips left around it (top, bottom, left, right): what a ring paints.
+ * A painted box is only what paints, so as a mask it never covers the gap inside a ring.
+ */
+function minus(outer: Box, hole: Box | null): Box[] {
+  const cut = hole && clip(hole, outer);
+  if (!cut) return [outer];
+  const [right, bottom] = [cut.x + cut.w, cut.y + cut.h];
+  return [
+    { x: outer.x, y: outer.y, w: outer.w, h: cut.y - outer.y },
+    { x: outer.x, y: bottom, w: outer.w, h: outer.y + outer.h - bottom },
+    { x: outer.x, y: cut.y, w: cut.x - outer.x, h: cut.h },
+    { x: right, y: cut.y, w: outer.x + outer.w - right, h: cut.h },
+  ].filter((strip) => strip.w > 0 && strip.h > 0);
 }
 
 /**
  * The boxes an element paints outside its border box, from its captured styles: its outline
- * (`outline-width` + `outline-offset` out) and each outer `box-shadow`, each its own box (#1466).
- * A shadow offset away from the element leaves the gap between them unpainted. The border box is
+ * (`outline-width` + `outline-offset` out) and each outer `box-shadow`, each kept apart (#1466),
+ * and each only where it paints: an outline's ring as strips around the gap inside it, a shadow
+ * less the element's own box. A shadow offset away from the element leaves the gap between them
+ * unpainted. As a mask, a painted box is never larger than what paints. The border box is
  * already transformed, so under a transform that stretches lengths, as `scale(2)` does, the outline
  * reaches as far out as that stretch takes it.
  */
@@ -148,11 +169,15 @@ export function paintedBoxes(map: StyleMap, path: string, border: Box): Box[] {
   const value = (prop: string) => entry.style[prop] ?? map.defaults[entry.tag]?.[prop];
   const outline = outlineReach(value);
   const shadow = value('box-shadow');
-  const paints = outline > 0 || (shadow && shadow !== 'none');
+  const paints = outline.reach > 0 || (shadow && shadow !== 'none');
   const turn = paints ? turnOf(map, path) : { turned: false, stretch: 1 };
+  // An outer shadow is not drawn under its own element: it paints its box less the border box.
   const shadows = shadow && shadow !== 'none' ? topLevelParts(shadow).map((part) => shadowBox(border, part, turn)) : [];
-  const ring = outline > 0 ? grown(border, Math.ceil(turn.stretch * outline)) : null;
-  return [ring].concat(shadows).filter((box) => box !== null);
+  const shades = shadows.flatMap((box) => (box ? minus(box, border) : []));
+  // An outline paints a ring: from `outline-offset` out to its width past that, never the gap inside.
+  const outer = outline.reach > 0 ? grown(border, Math.ceil(turn.stretch * outline.reach)) : null;
+  const ring = outer ? minus(outer, grown(border, Math.floor(turn.stretch * outline.offset))) : [];
+  return ring.concat(shades);
 }
 
 /** The part of `box` inside `frame`, or null when they do not meet. */

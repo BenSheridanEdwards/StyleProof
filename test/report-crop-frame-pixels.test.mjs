@@ -752,3 +752,70 @@ test("a badge's outline 0px wide paints nothing, however far its offset reaches"
   assert.deepEqual(report.size, { w: WIDTH, h: 180 });
   assert.deepEqual(report.rings(), [RING, RING]);
 });
+
+test("a badge's outline ring masks only the ring, not the gap inside it where the member's ring shows", (t) => {
+  // The badge's 2px outline, 8px out, paints a ring from x=36 to 72 around a gap from x=38 to 70;
+  // the member's changed ring, x=40 to 68, lies in that gap, so it is the member's own to show.
+  const report = badgeOutlineReport(t, {
+    ring: ['rgb(30, 0, 0)', 'rgb(150, 0, 0)'],
+    badge: ['rgb(0, 200, 0)', 'rgb(0, 200, 0)'],
+    badgeOutline: [2, 8],
+  });
+  assert.deepEqual(report.size, { w: WIDTH, h: 180 });
+  assert.deepEqual(report.rings(), [RING, RING]);
+});
+
+/**
+ * #1455's moved pair over the per-file cap, for two unmoved 200 × 4 dividers on noise, at y=100 and
+ * y=1,696 in a section to y=1,720, whose only change is `color`: with no text, it paints nothing.
+ * Each casts an unchanged sharp shadow 40px right, at x=200 to 240, and a separately changed 20 × 4
+ * badge is drawn over part of that shadow, at x=210. The dividers show no change of their own.
+ */
+function badgeOnShadowPairReport(t) {
+  const badges = [`body > i:nth-child(3)`, `${SECTION} > i:nth-child(2)`];
+  const sides = [30, 150].map((red) => {
+    const png = noisePng(2400);
+    const elements = { [SECTION]: { tag: 'section', rect: [0, 1600, WIDTH, 120] } };
+    for (const [index, y] of [100, 1696].entries()) {
+      elements[SHADOWED[index]] = {
+        tag: 'hr',
+        rect: [0, y, 200, 4],
+        style: { color: `rgb(${red}, 0, 0)`, 'box-shadow': 'rgb(0, 0, 0) 40px 0px 0px 0px' },
+      };
+      elements[badges[index]] = { tag: 'i', rect: [210, y, 20, 4], style: { 'background-color': `rgb(0, 0, ${red})` } };
+      fill(png, [0, y, 200, 4], [90, 90, 90]);
+      fill(png, [200, y, 40, 4], [0, 0, 0]);
+      fill(png, [210, y, 20, 4], [0, 0, red]);
+    }
+    return { map: makeMap({ elements }), png };
+  });
+  const fixture = memoryReportFixture(
+    t,
+    'rules@320',
+    sides.map((side) => side.map),
+    sides.map((side) => PNG.sync.write(side.png)),
+  );
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  const group = regions.find((region) => region.paths.includes(SHADOWED[0]));
+  const [before, after] = ['before', 'after'].map((side) =>
+    PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side]))),
+  );
+  // Written rows on which Before and After differ.
+  const changedRows = [];
+  for (let row = 0; row < before.height && before.height === after.height; row++) {
+    const at = row * before.width * 4;
+    const bytes = before.width * 4;
+    if (!before.data.subarray(at, at + bytes).equals(after.data.subarray(at, at + bytes))) changedRows.push(row);
+  }
+  return { size: group.size, changedRows };
+}
+
+test("a downscaled moved pair is not kept on a badge's change drawn over a divider's shadow", (t) => {
+  // The dividers change nothing visible, so main drops the moved pair, frames no divider and writes
+  // its own crop from y=110, halved to 80 × 400: only the second badge, on rows 396 and 397, differs.
+  // Kept, the moved pair from y=100 would differ on rows 0 and 399, from the badges alone.
+  const report = badgeOnShadowPairReport(t);
+  assert.deepEqual(report.size, { w: 80, h: 400 });
+  assert.deepEqual(report.changedRows, [396, 397]);
+});

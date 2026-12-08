@@ -696,16 +696,16 @@ function writtenShowsMembers(
   frame: { box: Box; maps: [StyleMap, StyleMap] },
   pngs: [PNG, PNG],
   paths: string[],
-  [rels, painted]: [[string, string], boolean],
+  [rels, painted, others]: [[string, string], boolean, string[]],
 ): boolean {
   const written = rels.map((rel) => readPng(path.join(ctx.outDir, rel)));
   const cuts = cutWindows(ctx, frame.box, pngs);
-  // A member on one side, scaled into that side's written image: its box and what it paints (#1466).
-  const at = (side: 0 | 1, p: string): MemberAt | null => {
+  // An element on one side, scaled into that side's written image: its box and what it paints (#1466).
+  const at = (side: 0 | 1, p: string): MemberAt | undefined => {
     const [entry, png, cut] = [frame.maps[side].elements[p], written[side], cuts[side]];
     const rect = screenshotRectOf(entry);
     const box = rect && rectToBox(rect);
-    if (!png || !visible(box)) return null;
+    if (!png || !visible(box)) return;
     // Project the box into the written image with the writer's halving factor per axis.
     const f = halvingFactor(cut.w, png.width);
     const project = (b: Box) => {
@@ -715,7 +715,7 @@ function writtenShowsMembers(
     };
     const border = project(box);
     const paints = painted ? paintedBoxes(frame.maps[side], p, box).map(project) : [];
-    return border && { border, painted: paints.filter((b) => b !== null) };
+    return border ? { border, painted: paints.filter((b) => b !== null) } : undefined;
   };
   const [before, after] = written;
   if (!before || !after) return false;
@@ -724,7 +724,12 @@ function writtenShowsMembers(
     cuts[0].y === cuts[1].y &&
     before.width === after.width &&
     before.height === after.height;
-  return paths.some((p) => pairShowsMember(at(0, p), at(1, p), before, after, oneOrigin));
+  // Main's check compares boxes alone with nothing masked. What members paint counts only with what
+  // other changes paint masked, as the frame picker masks it, so only a member's own pixels keep a pair.
+  return paths.some((p) => {
+    const cover: [Box[], Box[]] = painted ? coverOf(at, p, others) : [[], []];
+    return pairShowsMember(at(0, p) ?? null, at(1, p) ?? null, before, after, oneOrigin, cover);
+  });
 }
 
 /** The whole of a written image. */
@@ -747,11 +752,13 @@ export function pairShowsMember(
   before: PNG,
   after: PNG,
   oneOrigin: boolean,
+  cover: [Box[], Box[]] = [[], []],
 ): boolean {
   const [l, r] = [asMember(left), asMember(right)];
-  const atSamePlace = (at: MemberAt) => differsIn(paintsOf(at), [], [0, 0], [], [before, after]);
+  const both = cover[0].concat(cover[1]);
+  const atSamePlace = (at: MemberAt) => differsIn(paintsOf(at), [], [0, 0], both, [before, after]);
   if (oneOrigin) return [l, r].some((at) => at !== null && atSamePlace(at));
-  if (l && r) return changedBetween([l, r], [[], []], [whole(before), whole(after)], [before, after]);
+  if (l && r) return changedBetween([l, r], cover, [whole(before), whole(after)], [before, after]);
   const only = l ?? r;
   return Boolean(only && atSamePlace(only));
 }
@@ -767,12 +774,12 @@ function keepsMovedPair(
   budget: CropBudget,
   frame: { box: Box; maps: [StyleMap, StyleMap] },
   images: CropImages,
-  [pngs, paths, framesNone]: [[PNG, PNG], string[], () => boolean],
+  [pngs, paths, framesNone, others]: [[PNG, PNG], string[], () => boolean, string[]],
 ): boolean {
   if (!images.before || !images.after) return false;
   if (ctx.crops.downscaled === budget.downscaled) return true;
   const shows = (painted: boolean) =>
-    writtenShowsMembers(ctx, frame, pngs, paths, [[images.before!, images.after!], painted]);
+    writtenShowsMembers(ctx, frame, pngs, paths, [[images.before!, images.after!], painted, others]);
   return shows(false) || (framesNone() && shows(true));
 }
 
@@ -1052,7 +1059,7 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
   if (
     !frame ||
     !('whole' in frame) ||
-    keepsMovedPair(ctx, budget, frame, pair.images, [pngs, input.section.paths, framesNone])
+    keepsMovedPair(ctx, budget, frame, pair.images, [pngs, input.section.paths, framesNone, input.otherChanges ?? []])
   )
     return pair;
   // The moved pair did not fit the crop budget, or downscaling erased its change: take it back and
