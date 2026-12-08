@@ -22,7 +22,7 @@ import {
 export type { BaselineFailureReceipt } from './map-store.js';
 import { styleValuesEqual } from './canonicalize.js';
 import { GENERATED_PSEUDOS, INHERITED_PROPERTIES, CURRENTCOLOR_PROPERTIES } from './pseudo-references.js';
-import { addCounts, countFindings } from './findings-clean.js';
+import { addCounts, countFindings, ownBoxProps } from './findings-clean.js';
 import { correspondBeforeMap, correspondContentShiftedPaths, presentationBeforeMap } from './path-correspondence.js';
 import { pixelDiffSurface, type PixelOptions, type PixelSurfaceResult } from './pixel-diff.js';
 import {
@@ -58,6 +58,11 @@ export type Finding =
       props: PropChange[];
       /** Own-text length changed, or could not be compared (a legacy map omitted the signal). */
       contentLengthSignal?: 'changed' | 'unknown';
+      /**
+       * Size/position longhands whose CSS Typed OM computed value changed: the element's own
+       * CSS moved its box, not a reflow. Absent when none did or a side has no Typed OM values.
+       */
+      ownBoxProps?: string[];
     }
   | {
       kind: 'state';
@@ -316,6 +321,16 @@ function contentLengthSignal(ea: Element, eb: Element) {
   return ea.ownTextLength !== eb.ownTextLength ? ('changed' as const) : undefined;
 }
 
+/** The base layer's own-text and own-box signals; a pseudo layer carries neither. */
+function baseLayerSignals(props: PropChange[], ea: Element, eb: Element) {
+  const signal = contentLengthSignal(ea, eb);
+  const ownBox = ownBoxProps(props, ea.computedValueStyle, eb.computedValueStyle);
+  return {
+    ...(signal ? { contentLengthSignal: signal } : {}),
+    ...(ownBox.length ? { ownBoxProps: ownBox } : {}),
+  };
+}
+
 /** Structural inventory for an element present on one side only (added: its full style snapshot). */
 function oneSidedFindings(p: string, ea: Element | undefined, eb: Element | undefined, b: StyleMap): Finding[] {
   const present = (ea ?? eb)!;
@@ -368,14 +383,13 @@ function pairedFindings(p: string, a: StyleMap, b: StyleMap, ea: Element, eb: El
       pseudo === '::placeholder' ? dropPlaceholderEchoProps(restingProps, hostSizeDeltas) : restingProps,
     );
     if (!props.length) continue;
-    const signal = pseudo === null ? contentLengthSignal(ea, eb) : undefined;
     findings.push({
       kind: 'style',
       path: p,
       cls: ea.cls,
       pseudo,
       props,
-      ...(signal ? { contentLengthSignal: signal } : {}),
+      ...(pseudo === null ? baseLayerSignals(props, ea, eb) : {}),
     });
   }
   return findings;

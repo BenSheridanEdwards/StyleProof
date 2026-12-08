@@ -1,0 +1,308 @@
+{
+  "gateMode": "certify",
+  "counts": {
+    "dom": 0,
+    "style": 5,
+    "state": 0
+  },
+  "rawCounts": {
+    "dom": 0,
+    "style": 9,
+    "state": 0
+  },
+  "reviewableCounts": {
+    "dom": 0,
+    "style": 5,
+    "state": 0
+  },
+  "comparison": {
+    "rawCounts": {
+      "dom": 0,
+      "style": 9,
+      "state": 0
+    },
+    "reviewableCounts": {
+      "dom": 0,
+      "style": 5,
+      "state": 0
+    },
+    "newSurfaces": 0,
+    "removedSurfaces": 0,
+    "rawChangedSurfaces": 2,
+    "reviewableChangedSurfaces": 2,
+    "hasReviewableEvidence": true,
+    "rawOnlyNoReviewable": false,
+    "contentGeometryUncertain": false,
+    "liveTextFreezeViolated": false,
+    "incomparableSurfaces": 0,
+    "unprovenSurfaces": 2,
+    "requiredUnprovenSurfaces": 0,
+    "globalRequiredUnprovenSurfaces": 0,
+    "status": "unproven",
+    "requireStateIdentity": false,
+    "blocksCertification": false,
+    "counts": {
+      "comparable": 0,
+      "incomparable": 0,
+      "unproven": 2,
+      "notRequired": 0,
+      "requiredUnproven": 0,
+      "globalRequiredUnproven": 0
+    }
+  },
+  "comparability": [
+    {
+      "surface": "index@768",
+      "status": "unproven",
+      "required": false,
+      "reason": "state-identity-missing"
+    },
+    {
+      "surface": "legacy@768",
+      "status": "unproven",
+      "required": false,
+      "reason": "state-identity-missing"
+    }
+  ],
+  "reportConsistency": {
+    "ok": true,
+    "reason": "aligned"
+  },
+  "baselineFailures": [],
+  "partialBaseline": false,
+  "content": {
+    "evaluated": false,
+    "changes": 0,
+    "advisory": true
+  },
+  "surfaces": [
+    {
+      "surfaces": [
+        "index@768"
+      ],
+      "representative": "index@768",
+      "regions": [
+        {
+          "paths": [
+            "body > main > p:nth-child(2)"
+          ],
+          "before": {
+            "x": 8,
+            "y": 76,
+            "w": 752,
+            "h": 42
+          },
+          "after": {
+            "x": 8,
+            "y": 76,
+            "w": 752,
+            "h": 60
+          },
+          "images": {
+            "before": "crops/index-768-1-before.png",
+            "after": "crops/index-768-1-after.png"
+          },
+          "size": {
+            "w": 752,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/index-768-1-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  20,
+                  88,
+                  728,
+                  36
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "paths": [
+            "body > button:nth-child(2)"
+          ],
+          "before": {
+            "x": 8,
+            "y": 134,
+            "w": 96,
+            "h": 64
+          },
+          "after": {
+            "x": 8,
+            "y": 152,
+            "w": 104,
+            "h": 64
+          },
+          "images": {
+            "before": "crops/index-768-2-before.png",
+            "after": "crops/index-768-2-after.png"
+          },
+          "size": {
+            "w": 320,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/index-768-2-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  20,
+                  164,
+                  80,
+                  40
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "kind": "style",
+          "path": "body > button:nth-child(2)",
+          "cls": "btn",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "padding-left",
+              "before": "16px",
+              "after": "20px"
+            },
+            {
+              "prop": "padding-right",
+              "before": "16px",
+              "after": "20px"
+            },
+            {
+              "prop": "background-color",
+              "before": "rgb(37, 99, 235)",
+              "after": "rgb(124, 58, 237)"
+            }
+          ]
+        },
+        {
+          "kind": "style",
+          "path": "body > main > p:nth-child(2)",
+          "cls": "copy",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "color",
+              "before": "rgb(17, 24, 39)",
+              "after": "rgb(220, 38, 38)"
+            }
+          ],
+          "contentLengthSignal": "changed"
+        }
+      ],
+      "classification": "changed"
+    },
+    {
+      "surfaces": [
+        "legacy@768"
+      ],
+      "representative": "legacy@768",
+      "regions": [
+        {
+          "paths": [
+            "body > button:nth-child(2)"
+          ],
+          "before": {
+            "x": 8,
+            "y": 134,
+            "w": 96,
+            "h": 64
+          },
+          "after": {
+            "x": 8,
+            "y": 134,
+            "w": 96,
+            "h": 64
+          },
+          "images": {
+            "before": "crops/legacy-768-3-before.png",
+            "after": "crops/legacy-768-3-after.png"
+          },
+          "size": {
+            "w": 320,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/legacy-768-3-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  20,
+                  146,
+                  72,
+                  40
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "kind": "style",
+          "path": "body > button:nth-child(2)",
+          "cls": "btn",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "background-color",
+              "before": "rgb(37, 99, 235)",
+              "after": "rgb(124, 58, 237)"
+            }
+          ]
+        }
+      ],
+      "classification": "changed"
+    }
+  ],
+  "confidence": {
+    "counts": {
+      "inaccessible": 0,
+      "unproven-determinism": 0,
+      "excluded-with-reason": 0,
+      "unknown": 0,
+      "captured": 0
+    },
+    "completeness": "unknown"
+  },
+  "digest": [
+    {
+      "surface": "index@768",
+      "status": "changed",
+      "elements": [
+        {
+          "name": "button.btn",
+          "phrase": "background blue (`#2563eb`) → purple (`#7c3aed`), +2 more"
+        },
+        {
+          "name": "p.copy",
+          "phrase": "text black (`#111827`) → red (`#dc2626`)"
+        }
+      ],
+      "more": 0
+    },
+    {
+      "surface": "legacy@768",
+      "status": "changed",
+      "elements": [
+        {
+          "name": "button.btn",
+          "phrase": "background blue (`#2563eb`) → purple (`#7c3aed`)"
+        }
+      ],
+      "more": 0,
+      "foldedRows": 4
+    }
+  ]
+}

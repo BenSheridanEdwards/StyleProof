@@ -1,6 +1,7 @@
 import { summarizeComparability, type ProductStateComparabilityStatus } from './comparability-status.js';
 import { type DiffCounts, type Finding, type PropChange } from './diff.js';
 import { trackCount } from './describe.js';
+import { styleValuesEqual } from './canonicalize.js';
 import { isNonValue, summarizeProps } from './prop-summary.js';
 import { emptyLiveTextAudit, isLiveTextGeometryPath, liveTextPathsOn, type LiveTextAudit } from './live-text.js';
 
@@ -94,22 +95,55 @@ function isAutoMarginEchoEvidence(f: Finding, p: PropChange): boolean {
   return f.kind === 'state' && f.autoMarginEchoDropped === true && STATE_STRIP.has(p.prop);
 }
 
-/** Derived/box longhands among a surface's RAW summarised props — what the CLI folds behind `(+N derived longhands)`. */
+/**
+ * The size/position longhands among `props` that the element's own CSS changed. Each side's
+ * computed value is its CSS Typed OM value, or the used value when the capture recorded none
+ * (it records only values that differ). A reflow moves the used pixels of an `auto`, `%` or
+ * `50% 50%` box but never its computed value; an authored `240px` → `260px` changes both.
+ * A side without Typed OM values (a legacy capture) proves nothing, so nothing is returned.
+ */
+export function ownBoxProps(
+  props: PropChange[],
+  computedBefore: Record<string, string> | undefined,
+  computedAfter: Record<string, string> | undefined,
+): string[] {
+  if (!computedBefore || !computedAfter) return [];
+  return props
+    .filter(
+      (p) =>
+        DERIVED_PROPS.has(p.prop) &&
+        !styleValuesEqual(computedBefore[p.prop] ?? p.before, computedAfter[p.prop] ?? p.after),
+    )
+    .map((p) => p.prop);
+}
+
+/**
+ * The one test of "own change vs knock-on" (#1569): true for a size/position row that only
+ * follows from another change. The report folds these rows and the CLI counts them as
+ * `(+N derived longhands)`; a row the element's own CSS changed ({@link ownBoxProps}) is
+ * reviewed like any other property.
+ */
+export function isKnockOnGeometry(f: Finding, p: PropChange): boolean {
+  if (f.kind === 'dom') return false;
+  if (f.kind === 'state') return STATE_STRIP.has(p.prop) && !isAutoMarginEchoEvidence(f, p);
+  return DERIVED_PROPS.has(p.prop) && !f.ownBoxProps?.includes(p.prop);
+}
+
+/** Knock-on size/position rows among a surface's RAW summarised props — what the CLI folds behind `(+N derived longhands)`. */
 export function derivedLonghandCount(findings: Finding[]): number {
   let n = 0;
   for (const f of findings) {
     if (f.kind === 'dom') continue;
-    const strip = f.kind === 'state' ? STATE_STRIP : DERIVED_PROPS;
-    for (const p of summarizeProps(f.props)) if (strip.has(p.prop) && !isAutoMarginEchoEvidence(f, p)) n++;
+    for (const p of summarizeProps(f.props)) if (isKnockOnGeometry(f, p)) n++;
   }
   return n;
 }
 
 /**
  * Strip the noise the visual report shouldn't carry: base/pseudo styles drop
- * derived longhands; forced states also drop grid-track props, deltas the BASE
- * already changed (an echo, not a dropped variant) and non-value↔non-value rows;
- * a finding left with no props is removed entirely.
+ * knock-on size/position longhands ({@link isKnockOnGeometry}); forced states also
+ * drop grid-track props, deltas the BASE already changed (an echo, not a dropped
+ * variant) and non-value↔non-value rows; a finding left with no props is removed entirely.
  */
 export function cleanFindings(findings: Finding[]): Finding[] {
   // Each element's own resting-style changes, by prop. A state row on an element that changed
@@ -136,17 +170,14 @@ export function cleanFindings(findings: Finding[]): Finding[] {
   };
   const out: Finding[] = [];
   for (const group of groupByPath(findings)) {
-    const keep: Record<Finding['kind'], (p: PropChange) => boolean> = {
-      dom: () => true,
-      style: (p) => !DERIVED_PROPS.has(p.prop),
-      state: (p) => !STATE_STRIP.has(p.prop) && !(isNonValue(p.before) && isNonValue(p.after)),
-    };
     for (const f of group) {
       if (f.kind === 'dom') {
         out.push(f);
         continue;
       }
-      const props = f.props.filter((p) => isAutoMarginEchoEvidence(f, p) || (keep[f.kind](p) && !echoes(f, p)));
+      const keep = (p: PropChange): boolean =>
+        !isKnockOnGeometry(f, p) && !(f.kind === 'state' && isNonValue(p.before) && isNonValue(p.after));
+      const props = f.props.filter((p) => isAutoMarginEchoEvidence(f, p) || (keep(p) && !echoes(f, p)));
       if (props.length) out.push({ ...f, props });
     }
   }
@@ -188,10 +219,10 @@ export function cleanFindingsForDisplay(findings: Finding[]): Finding[] {
   return [...findings.filter((f): f is StyleFinding => f.kind === 'style' && f.props.length > 0), ...cleaned];
 }
 
-/** True when every shown prop is a size/position longhand — the "geometry only" shape that usually means content drift. */
+/** True when every shown prop is a knock-on size/position longhand — the "geometry only" shape that usually means content drift. */
 export function isGeometryOnlyGroup(findings: Finding[]): boolean {
   const styleFindings = findings.filter(isStyle);
-  return styleFindings.length > 0 && styleFindings.every((f) => f.props.every((p) => DERIVED_PROPS.has(p.prop)));
+  return styleFindings.length > 0 && styleFindings.every((f) => f.props.every((p) => isKnockOnGeometry(f, p)));
 }
 
 // ── comparison truth (diff / report / trust coherence) ───────────────────────
