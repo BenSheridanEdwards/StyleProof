@@ -414,6 +414,7 @@ function contentNoteLines(input: HeadlineInput, visualFirst = false, structureSa
 
 import { sizeLimitName } from './crop-budget.js';
 import { andList } from './change-line.js';
+import { recoveryPath, type RecoveryDirs } from './recovery.js';
 /** One change missing crops, where; `also`: the other pages a section folded across pages is on. */
 type CropGap = { reason: 'budget' | 'size' | 'max-crops'; where: string; also?: string[] };
 const where = (key: string): string => (key === 'Global chrome' ? key : `\`${formatSurfaceList([key])}\``);
@@ -438,6 +439,7 @@ function countsByPlace(gaps: CropGap[]): string {
 export function cropGapLines(
   gaps: CropGap[],
   limits: { maxCrops: number; maxFiles: number; maxBytes: number },
+  dirs?: RecoveryDirs,
 ): string[] {
   if (gaps.length === 0) return [];
   const of = (reason: CropGap['reason']) => gaps.filter((gap) => gap.reason === reason);
@@ -461,7 +463,8 @@ export function cropGapLines(
     '',
     `✂️ **${n === 1 ? '1 change is' : `${n} changes are`} missing crops**${hits.length > 1 ? ':' : ','} ${parts.join('; ')}. ` +
       `${n === 1 ? 'It is' : 'Each is'} still listed and counted` +
-      (options.length ? `; ${options.join(', or ')} to show the crops.` : '.'),
+      (options.length ? `; ${options.join(', or ')} to show the crops.` : '.') +
+      ` For full findings, ${recoveryPath(dirs)}.`,
   ];
 }
 

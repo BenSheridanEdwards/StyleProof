@@ -1,4 +1,5 @@
 import { literalLines } from './inline-markup.js';
+import { recoveryPath, type RecoveryDirs } from './recovery.js';
 import type { SectionSubject } from './section-title.js';
 
 export type PairState = string;
@@ -280,7 +281,7 @@ export function decodeCapturedMeta(line: string): CapturedMeta | null {
   }
 }
 
-/** The closing count for summaries that no longer fit (#953). */
-export function moreSectionsLine(n: number): string {
-  return `_…and ${n} more section(s) not listed here — use the original diff input for full data._`;
+/** The closing count for summaries that no longer fit (#953), with the recovery path (#1564). */
+export function moreSectionsLine(n: number, dirs?: RecoveryDirs): string {
+  return `_…and ${n} more section(s) not listed here — for full data, ${recoveryPath(dirs)}._`;
 }

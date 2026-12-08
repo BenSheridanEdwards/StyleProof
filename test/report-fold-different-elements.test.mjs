@@ -367,6 +367,7 @@ test('past a budget the identical fold fits but both folds do not, report.md and
           maxBytes: ROOMY.maxArtifactBytes,
           htmlMaxBytes: limit,
           receiptBytes: Buffer.byteLength(text) + Buffer.byteLength(v.json) + 256,
+          recovery: { beforeDir: fixture.beforeDir, afterDir: fixture.afterDir },
         });
       } catch {
         return { cut: true };

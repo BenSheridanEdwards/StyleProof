@@ -7,6 +7,11 @@ import { generateStructuralStyleMapReportForTesting, generateStyleMapReport } fr
 import { reportCommentSummary, COMMENT_SUMMARY_MAX_CHARS } from '../dist/report-comment.js';
 import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 
+/** The recovery path the size-limit note ends with (#1564); the comment never knows the directories. */
+const RECOVERY = 'rerun `styleproof compare <beforeDir> <afterDir> --json <file>` on the original captures';
+const RECOVERY_NOTE = ` For every finding, ${RECOVERY}.`;
+const RECOVERY_RE = RECOVERY_NOTE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // QA1-01: the PR comment carries the approved per-change content (github-comment.md), not
 // only the summary: each section's name, line and CSS; images only behind a verified URL.
 const card = (i) => `body > main:nth-child(1) > article:nth-child(${i})`;
@@ -86,7 +91,10 @@ test('the comment stays inside its size budget and counts what it leaves out', (
   // QA18-05: the note says why and what to do, and its count agrees with the full report.
   assert.match(
     capped,
-    /^_This comment reached GitHub's size limit\. \d+ more changes? (?:is|are) listed in the full report: open it from the link at the end of this comment\._$/m,
+    new RegExp(
+      `^_This comment reached GitHub's size limit\\. \\d+ more changes? (?:is|are) listed in the full report: open it from the link at the end of this comment\\.${RECOVERY_RE}_$`,
+      'm',
+    ),
   );
   const left = Number(capped.match(/(\d+) more changes?/)[1]);
   assert.equal(
@@ -132,7 +140,9 @@ test('the opening block is capped too, even with no change section (RV2-02)', ()
   assert.match(summary, /^## 🗺️ StyleProof report/);
   assert.match(
     summary,
-    /This comment reached GitHub's size limit\. The rest is in the full report: open it from the link at the end of this comment\._$/,
+    new RegExp(
+      `This comment reached GitHub's size limit\\. The rest is in the full report: open it from the link at the end of this comment\\.${RECOVERY_RE}_$`,
+    ),
   );
   assert.doesNotMatch(summary, /Evidence/);
 });
@@ -301,7 +311,10 @@ test('new-surface sections are in the comment and in the left-out count', () => 
   const capped = reportCommentSummary(many, { imageBase: BASE, maxChars: 2500 });
   assert.match(
     capped,
-    /^_This comment reached GitHub's size limit\. \d+ more changes? (?:is|are) listed in the full report: open it from the link at the end of this comment\._$/m,
+    new RegExp(
+      `^_This comment reached GitHub's size limit\\. \\d+ more changes? (?:is|are) listed in the full report: open it from the link at the end of this comment\\.${RECOVERY_RE}_$`,
+      'm',
+    ),
   );
   const left = Number(capped.match(/(\d+) more changes?/)[1]);
   const total = many.split('\n').filter((l) => l.startsWith('### ')).length;
@@ -645,8 +658,13 @@ test('migration comments carry and count element inventory rows', (t) => {
   const markdown = mixedReport(t, { migration: true });
   const comment = reportCommentSummary(markdown);
   assert.match(comment, /New\/removed elements[\s\S]*shop@1280` · 1 added/);
-  const capped = reportCommentSummary(markdown, { maxChars: comment.indexOf('New/removed elements') + 150 });
-  assert.match(capped, /1 more change is listed/);
+  // The closing line, now with the recovery path (#1564), is longer than the inventory block, so a
+  // cut also drops the change before it: the count covers both, the inventory row included.
+  const capped = reportCommentSummary(markdown, { maxChars: comment.length - 1 });
+  assert.doesNotMatch(capped, /New\/removed elements/);
+  const headings = (text) => text.split('\n').filter((l) => l.startsWith('### ')).length;
+  const left = Number(capped.match(/(\d+) more changes? (?:is|are) listed/)[1]);
+  assert.equal(left, headings(comment) - headings(capped));
 });
 
 test('comments carry standalone folded geometry', (t) => {
@@ -659,7 +677,9 @@ test('comments carry standalone folded geometry', (t) => {
   assert.match(markdown, /size\/position rows folded[\s\S]*100px/);
   const comment = reportCommentSummary(markdown);
   assert.match(comment, /size\/position rows folded[\s\S]*100px/);
-  const capped = reportCommentSummary(markdown, { maxChars: comment.indexOf('size/position rows folded') + 150 });
+  const capped = reportCommentSummary(markdown, {
+    maxChars: comment.indexOf('size/position rows folded') + 150 + RECOVERY_NOTE.length,
+  });
   assert.match(capped, /5 more changes are listed/);
 });
 
@@ -702,17 +722,19 @@ test('when both budgets cut sections the comment names both counts', () => {
   const markdown = reportShell(
     '- First retained change' + marker,
     ...Array.from({ length: 3 }, (_, i) => `- Retained change ${i}: ${'x'.repeat(350)}${marker}`),
-    '_…and 83 more section(s) not listed here — use the original diff input for full data._' + marker,
+    `_…and 83 more section(s) not listed here — for full data, ${RECOVERY}._` + marker,
   );
-  const comment = reportCommentSummary(markdown, { maxChars: 380 });
+  // 380 characters held these closing lines before each named the recovery path (#1564).
+  const maxChars = 380 + 2 * RECOVERY_NOTE.length;
+  const comment = reportCommentSummary(markdown, { maxChars });
   assert.match(comment, /3 more changes are listed in the full report/);
-  assert.match(comment, /83 more section\(s\).*original diff input/);
-  assert.ok(comment.length <= 380);
+  assert.ok(comment.includes(`83 more section(s) not listed here — for full data, ${RECOVERY}._`), comment);
+  assert.ok(comment.length <= maxChars);
 });
 
 test('the report omission line carries only its count into the comment', () => {
   const marker = '<!-- styleproof-section compact -->';
-  const omission = '_…and 83 more section(s) not listed here — use the original diff input for full data._';
+  const omission = `_…and 83 more section(s) not listed here — for full data, ${RECOVERY}._`;
   const markdown = reportShell(
     '- First retained change' + marker,
     `${omission} ![x](https://attacker.test/x.png) <img src="https://attacker.test/y.png">${marker}`,
@@ -774,7 +796,7 @@ test('compact comments keep the retained summaries and report omission count', (
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'red' } } } },
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'blue' } } } },
   ]);
-  const markdown = mixedReport(t, { maxReportBytes: 850 }, undefined, extra);
+  const markdown = mixedReport(t, { maxReportBytes: 950, nameRecoveryDirs: false }, undefined, extra);
   // Read each line up to its first HTML comment, where the section markers sit.
   const retained = markdown
     .split('\n')
@@ -883,7 +905,7 @@ test('the crops notice fits beside every section that fits, and never costs one'
   const markdown = reportShell(cropSection, changeBlock('x'.repeat(2_000)));
   const full = reportCommentSummary(markdown, { maxChars: 1_000_000 });
   // A budget that cuts the long section but leaves room for the notice and the closing line keeps both.
-  const roomy = reportCommentSummary(markdown, { maxChars: full.indexOf('x'.repeat(10)) + 200 });
+  const roomy = reportCommentSummary(markdown, { maxChars: full.indexOf('x'.repeat(10)) + 200 + RECOVERY_NOTE.length });
   assert.equal(notices(roomy), 1);
   assert.match(roomy, /The title changes colour\.[\s\S]*1 more change is listed/);
   // With room for that section and the closing line but not the notice, the section stays.

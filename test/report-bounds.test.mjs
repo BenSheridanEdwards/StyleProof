@@ -79,7 +79,7 @@ test('report.md stays under its byte budget (GitHub-renderable); report.json kee
   }
 
   const budget = 4_000;
-  const res = generateStyleMapReport({ beforeDir, afterDir, outDir, maxReportBytes: budget });
+  const res = generateStyleMapReport({ beforeDir, afterDir, outDir, maxReportBytes: budget, nameRecoveryDirs: false });
   const md = fs.readFileSync(res.reportMdPath, 'utf8');
   const json = JSON.parse(fs.readFileSync(res.reportJsonPath, 'utf8'));
 
@@ -1654,7 +1654,10 @@ test('HTML inlines images offline and prioritizes new surfaces within its byte c
     const html = renderReportHtml(md, { outDir: root, maxBytes: 500_000 });
     assert.ok(Buffer.byteLength(html) <= 500_000);
     assert.match(html, /1 image omitted/);
-    assert.match(html, /use the original diff input for full findings/);
+    assert.match(
+      html,
+      /for full findings, rerun <code>styleproof compare &lt;beforeDir&gt; &lt;afterDir&gt; --json &lt;file&gt;<\/code> on the original captures\./,
+    );
     assert.doesNotMatch(html, /src="(?!data:)/);
     assert.match(html, /src="data:image\/png;base64,AQEB/);
     const full = renderReportHtml(md, { outDir: root, maxBytes: 1_000_000 });

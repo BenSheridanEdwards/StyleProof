@@ -13,6 +13,7 @@ import { readPng } from './png.js';
 import { codeValue } from '../code-span.js';
 import { createCropBudget, type CropBudget } from './crop-budget.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
+import type { RecoveryDirs } from './recovery.js';
 
 /** Loads a surface's style map from a capture dir, cached for the run. */
 export type MapLoader = (dir: string, surface: string) => StyleMap;
@@ -44,6 +45,8 @@ export type RenderCtx = {
   layout: ReportLayout;
   beforeDir: string;
   afterDir: string;
+  /** The compared map directories capped notices name; absent when they are temporary restores (#1564). */
+  recovery?: RecoveryDirs;
   outDir: string;
   img: (rel: string) => string;
   load: MapLoader;

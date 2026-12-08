@@ -683,7 +683,8 @@ test('content evidence obeys the existing report budget without dropping generat
       afterDir: dirs.afterDir,
       outDir: path.join(dirs.root, outDir),
       includeContent: true,
-      maxReportBytes: 900,
+      maxReportBytes: 1050,
+      nameRecoveryDirs: false,
       zoomBelow: 0,
     });
     return {
@@ -976,7 +977,7 @@ for (const { name, change = 'text change', options, omitted, capped } of [
   { name: '1,800-byte HTML budget', options: { htmlMaxBytes: 1800 }, omitted: true },
   { name: 'relative image base URL', options: { imageBaseUrl: './assets' } },
   { name: 'relative image base URL with spaces', options: { imageBaseUrl: './Review images' } },
-  { name: 'capped Markdown', options: { maxReportBytes: 1800 }, capped: true },
+  { name: 'capped Markdown', options: { maxReportBytes: 1800, nameRecoveryDirs: false }, capped: true },
 ]) {
   test(`visual-first artifact shows crop evidence with ${name}`, (t) => {
     const body = { tag: 'body', rect: [0, 0, 500, 240] };
@@ -1162,7 +1163,8 @@ test('a capped report does not call a reviewable element addition advisory', (t)
     outDir: path.join(dirs.root, 'out'),
     includeContent: true,
     layout: 'visual-first',
-    maxReportBytes: 900,
+    maxReportBytes: 1050,
+    nameRecoveryDirs: false,
     zoomBelow: 0,
   });
   const md = fs.readFileSync(result.reportMdPath, 'utf8');

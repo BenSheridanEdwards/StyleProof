@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { andList, STATE_WORDS } from './change-line.js';
+import { recoveryPath, type RecoveryDirs } from './recovery.js';
 const RING_PAD = 8;
 const counted = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 import {
@@ -630,9 +631,9 @@ const THEME_SCRIPT = `<script>
 /** Whether a render had to cut anything to fit its byte budget (gap 4: an output cut to a budget is not folded). */
 type Cut = { cut: boolean };
 
-function embedVisual(page: string, outDir: string, maxBytes: number, cut: Cut): string {
+function embedVisual(page: string, outDir: string, maxBytes: number, cut: Cut, recovery?: RecoveryDirs): string {
   const banner = (count: number) =>
-    `<p role="alert">${count} images omitted; use the original diff input for full findings.</p>`;
+    `<p role="alert">${count} images omitted; for full findings, ${recoveryPath(recovery, 'html')}.</p>`;
   let remaining = maxBytes - Buffer.byteLength(page + banner(9999));
   let omitted = 0;
   const read = (src: string) => {
@@ -713,7 +714,8 @@ ${body}
 `;
 }
 
-type HtmlOptions = { outDir: string; maxBytes?: number; layout?: 'visual-first' };
+/** `recovery`: the compared map directories, named when images are omitted (#1564). */
+type HtmlOptions = { outDir: string; maxBytes?: number; layout?: 'visual-first'; recovery?: RecoveryDirs };
 
 export function renderReportHtml(markdown: string, options?: HtmlOptions): string {
   return renderReportHtmlChecked(markdown, options).html;
@@ -780,7 +782,8 @@ ${body}
     /<!-- styleproof-(?:section |captured )/.test(markdown) ||
     lines.some((_line, index) => visualImageBlock(lines, index) !== null);
   if (visual) page = pageHtml(renderPage(lines));
-  if (visual && options) return embedVisual(compactVisual(page, lines, maxBytes, cut), options.outDir, maxBytes, cut);
+  if (visual && options)
+    return embedVisual(compactVisual(page, lines, maxBytes, cut), options.outDir, maxBytes, cut, options.recovery);
   if (!options) return page;
   const images = [...page.matchAll(/<img src="([^"]*)" alt="([^"]*)" loading="lazy">/g)];
   const captions = images.map((image) => `<span>${image[2]} (image omitted)</span>`);
@@ -788,7 +791,7 @@ ${body}
     page = page.replace(image[0], `<!-- image-${i} -->`);
   });
   const banner = (count: number) =>
-    `<p role="alert">${count} image${count === 1 ? '' : 's'} omitted; use the original diff input for full findings.</p>`;
+    `<p role="alert">${count} image${count === 1 ? '' : 's'} omitted; for full findings, ${recoveryPath(options.recovery, 'html')}.</p>`;
   let remaining = maxBytes - Buffer.byteLength(page + banner(images.length) + captions.join(''));
   const rendered = [...captions];
   let omitted = images.length;
@@ -821,7 +824,13 @@ ${body}
   return page;
 }
 
-type ArtifactHtmlOptions = { outDir: string; maxBytes: number; receiptBytes: number; htmlMaxBytes?: number };
+type ArtifactHtmlOptions = {
+  outDir: string;
+  maxBytes: number;
+  receiptBytes: number;
+  htmlMaxBytes?: number;
+  recovery?: RecoveryDirs;
+};
 
 /** Preserve receipts when their remaining budget cannot hold the HTML text. */
 export function renderArtifactHtml(markdown: string, options: ArtifactHtmlOptions): string {
@@ -841,6 +850,7 @@ export function renderArtifactHtmlChecked(
       return renderReportHtmlChecked(markdown, {
         outDir: options.outDir,
         maxBytes: Math.min(htmlMaxBytes, remaining),
+        recovery: options.recovery,
       });
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'HTML byte budget cannot fit report text') throw error;
@@ -849,7 +859,7 @@ export function renderArtifactHtmlChecked(
 
   const { html } = renderReportHtmlChecked(
     `${markdown}\n\n_Combined artifact byte budget exceeded to preserve report receipts._`,
-    { outDir: options.outDir, maxBytes: htmlMaxBytes },
+    { outDir: options.outDir, maxBytes: htmlMaxBytes, recovery: options.recovery },
   );
   return { html, cut: true };
 }

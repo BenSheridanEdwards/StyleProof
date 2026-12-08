@@ -19,6 +19,7 @@ import {
   TEXT_SECTION_START,
   WHERE_LINE,
 } from './report/section-meta.js';
+import { recoveryPath } from './report/recovery.js';
 
 /**
  * The PR comment's report content: report.md's summary plus every change section (name,
@@ -90,7 +91,7 @@ function parse(lines: string[]): { top: string[]; sections: Section[] } {
     if (isCompactSection(lines[i])) {
       const title = lines[i].slice(0, -COMPACT_SECTION_MARKER.length);
       // The closing count is rebuilt from its number, so nothing else on the line reaches the comment.
-      const more = /^_…and (\d+) more section\(s\).*original diff input/.exec(title);
+      const more = /^_…and (\d+) more section\(s\) not listed here — for full data, rerun `/.exec(title);
       sections.push({
         title,
         body: [],
@@ -382,13 +383,12 @@ function cutToBudget(
 
 /**
  * The note where the comment stops at GitHub's size limit: it says why, how many changes it left
- * out, and what to do (QA18-05). The approval box may sit
+ * out, and what to do (QA18-05), with the recovery path (#1564). The approval box may sit
  * between it and the link, so it says where the link is rather than ending on a colon.
  */
 const moreLine = (left: number): string =>
-  left
-    ? `\n\n_This comment reached GitHub's size limit. ${left} more ${left === 1 ? 'change is' : 'changes are'} listed in the full report: open it from the link at the end of this comment._`
-    : "\n\n_This comment reached GitHub's size limit. The rest is in the full report: open it from the link at the end of this comment._";
+  `\n\n_This comment reached GitHub's size limit. ${left ? `${left} more ${left === 1 ? 'change is' : 'changes are'} listed` : 'The rest is'} in the full report: ` +
+  `open it from the link at the end of this comment. For every finding, ${recoveryPath()}._`;
 
 type CommentOptions = {
   imageBase?: string;

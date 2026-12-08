@@ -271,6 +271,7 @@ test('a capped report keeps a text edit advisory when the reviewable addition is
     includeContent: true,
     layout: 'visual-first',
     maxReportBytes: 1200,
+    nameRecoveryDirs: false,
     zoomBelow: 0,
   });
   const md = fs.readFileSync(result.reportMdPath, 'utf8');
