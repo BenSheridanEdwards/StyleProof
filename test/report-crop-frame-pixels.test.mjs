@@ -209,3 +209,65 @@ test("a changed sibling's offset shadow does not cover a card in the gap beside 
   assert.deepEqual(report.pixels(0), [100 * 40, 100 * 40]);
   assert.match(report.markdown, /Showing one changed card/);
 });
+
+/**
+ * #1455's moved pair for two transparent, unmoved cards whose only change is the outline colour: the
+ * first at y=100, the second at y=1,656 in a section from y=1,600 to 1,720. The section widens the
+ * context, so main's crop starts at y=110, cuts the first card, and moves to y=100 to hold both.
+ * `maxCropBytes` sets the crop budget.
+ */
+const SECTION = 'body > section:nth-child(2)';
+const sectionCard = `${SECTION} > article:nth-child(1)`;
+function movedPairReport(t, maxCropBytes) {
+  const sides = [30, 150].map((red) => {
+    const png = PNG.sync.read(solidPng(WIDTH, 2400));
+    const elements = { [SECTION]: { tag: 'section', rect: [0, 1600, WIDTH, 120] } };
+    for (const [index, [where, box]] of [
+      [card(0), [24, 100, 100, 40]],
+      [sectionCard, [24, 1656, 100, 40]],
+    ].entries()) {
+      elements[where] = { tag: 'article', cls: 'card', rect: box, style: STYLES.outline(red) };
+      fill(png, grow(box, 6), [red, index, 0], within(grow(box, 2)));
+    }
+    return { map: makeMap({ elements }), png, red };
+  });
+  const fixture = memoryReportFixture(
+    t,
+    'cards@320',
+    sides.map((side) => side.map),
+    sides.map((side) => PNG.sync.write(side.png)),
+  );
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first', maxCropBytes });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  const group = regions.find((region) => region.paths.includes(card(0)));
+  const ring = (side, at, index) => {
+    const { data } = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
+    return data.filter((value, i) => i % 4 === 0 && value === sides[at].red && data[i + 1] === index).length;
+  };
+  return {
+    paths: group.paths,
+    size: group.size,
+    rings: (index) => ['before', 'after'].map((side, at) => ring(side, at, index)),
+    markdown: fs.readFileSync(result.reportMdPath, 'utf8'),
+  };
+}
+
+test('a moved pair over the crop budget falls back to an outlined card, framed by its outline', (t) => {
+  // 6,000 bytes cannot hold the moved 320 × 1,600 pair, so the section falls back to one member. The
+  // cards are transparent and unmoved, so only their outlines change: the member picked must count
+  // them, and the pair shows the first card's ring whole.
+  const report = movedPairReport(t, 6000);
+  assert.deepEqual(report.paths.toSorted(), [card(0), sectionCard]);
+  assert.deepEqual(report.size, { w: WIDTH, h: 180 });
+  assert.deepEqual(report.rings(0), [OUTLINE_RING, OUTLINE_RING]);
+  assert.match(report.markdown, /Showing one changed card/);
+});
+
+test('the same moved pair within the crop budget is kept and shows both outlined cards', (t) => {
+  // The control for the test above: with room for it, the moved pair is kept. It holds both cards'
+  // boxes, y=100 to 1,700; each card's outline shows, though the crop's edges cut the rings' outer rows.
+  const report = movedPairReport(t, 40_000);
+  assert.deepEqual(report.size, { w: WIDTH, h: 1600 });
+  for (const count of [...report.rings(0), ...report.rings(1)]) assert.ok(count > 0, String(count));
+  assert.doesNotMatch(report.markdown, /Showing one changed/);
+});
