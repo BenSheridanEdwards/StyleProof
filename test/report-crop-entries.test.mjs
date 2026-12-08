@@ -67,6 +67,10 @@ test('a crops folder linked to a folder outside the output folder is replaced, n
     generateStyleMapReport({ beforeDir: path.join(root, 'before'), afterDir: path.join(root, 'after'), outDir });
   report();
   const crops = fs.readdirSync(path.join(outDir, 'crops')).sort();
+  assert.ok(
+    crops.some((name) => name.endsWith('.png')),
+    'the first report writes crops',
+  );
   // A folder elsewhere holding files with the crops' names, linked in as crops/.
   const elsewhere = path.join(root, 'elsewhere');
   fs.mkdirSync(elsewhere);
