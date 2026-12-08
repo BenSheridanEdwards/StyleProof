@@ -592,11 +592,11 @@ test('a fold without a chrome group names every width of a page whose widths cha
   }
 });
 
-test('a class folds into whichever copy the fold rule allows, so an extra entry on the chrome copy does not split it', () => {
+test('an extra "Also in view" entry on the chrome copy does not split the same change', () => {
   // About, home and pricing change a Save button the same way. About and home also change a Badge
   // that their Save crop shows ("Also in view"), so they are the chrome group; pricing's crop shows
-  // only Save. Pricing's copy can keep the chrome copy (whose extra entry names the Badge section,
-  // still shown), not the other way round: one Save section names all three pages.
+  // only Save. The entry only one copy has names the Badge section, which stays shown, so the copies
+  // fold, whichever is kept: the chrome copy, first, so the Save section stays in the chrome tier.
   const dirs = tmpDirs();
   const SAVE = 'body > form > button:nth-child(1)';
   writePages(dirs.root, ['about', 'home', 'pricing'], (page, head) => ({
@@ -618,17 +618,17 @@ test('a class folds into whichever copy the fold rule allows, so an extra entry 
       section(unfolded.md, 'Save button').some((line) => line.startsWith('Also in view: ')),
       unfolded.md,
     );
-    // The Save section is pricing's copy, in the change list; the chrome tier keeps the Badge.
+    // One Save section, the chrome copy, in the chrome tier, which now covers all three pages.
     assert.deepEqual(headings(folded.md).slice(1), [
       '## Changes',
-      chromeBanner('2 of 3'),
-      '### Badge',
+      chromeBanner('all 3'),
       '### Save button',
+      '### Badge',
     ]);
     const lines = section(folded.md, 'Save button');
     assert.ok(lines.includes('_On about @ 1280, home @ 1280 and pricing @ 1280_'), lines.join('\n'));
     assert.ok(
-      lines.some((line) => line.includes('crops/pricing-1280-')),
+      lines.some((line) => line.includes('crops/about-1280-')),
       lines.join('\n'),
     );
     assert.match(
@@ -636,6 +636,68 @@ test('a class folds into whichever copy the fold rule allows, so an extra entry 
       /^\*\*2 changes to review\*\* on `about`, `home` and `pricing` at 1280px wide: 2 elements\.$/m,
     );
     assert.equal(folded.unfoldedMd, unfolded.md);
+  } finally {
+    rmTmp(dirs.root);
+  }
+});
+
+/**
+ * About and home share a Save button (chrome); news has a Choose button with the same change; pricing
+ * has the same Save button and a changed Badge (so it is not in their chrome group), beside the
+ * button so its crop shows it when `inView`, else far from it. Without the chrome tier, news's
+ * Choose and pricing's Save fold as different elements.
+ */
+function saveAndChoose(inView) {
+  const dirs = tmpDirs();
+  writePages(dirs.root, ['about', 'home', 'news', 'pricing'], (page, head) => {
+    if (page === 'news') return { [CHOOSE_BUTTON]: pageButton('Choose', [220, 500], head) };
+    return {
+      [SHARED_BUTTON]: pageButton('Save', [20, 500], head),
+      ...(page === 'pricing'
+        ? {
+            'body > main > span:nth-child(2)': {
+              ...pageLink('badge', 'New', inView ? [160, 510] : [300, 40], head, RED),
+              tag: 'span',
+            },
+          }
+        : {}),
+    };
+  });
+  return dirs;
+}
+
+test('whether identical copies fold does not depend on which is kept: a group member with an extra entry', () => {
+  // Pricing's Save copy, a group member, lists the Badge "Also in view"; the chrome copy does not.
+  // The Badge section stays shown, so the chrome copy joins pricing's: one section, four pages.
+  const dirs = saveAndChoose(true);
+  try {
+    const { folded, unfolded } = both(dirs);
+    assert.deepEqual(headings(unfolded.md).slice(1), [
+      '## Changes',
+      chromeBanner('2 of 4'),
+      '### Save button',
+      '### Choose button',
+      '### Save button',
+      '### Badge',
+    ]);
+    assert.deepEqual(headings(folded.md).slice(1), ['## Changes', '### Choose and Save buttons', '### Badge']);
+    const lines = section(folded.md, 'Choose and Save buttons');
+    assert.ok(lines.includes('_On about @ 1280, home @ 1280, news @ 1280 and pricing @ 1280_'), lines.join('\n'));
+    assert.ok(lines.includes('Also in view: `span.badge` (Badge)'), lines.join('\n'));
+    assert.match(folded.md, /^\*\*2 changes to review\*\*/m);
+    assert.equal(folded.unfoldedMd, unfolded.md);
+  } finally {
+    rmTmp(dirs.root);
+  }
+});
+
+test('a fold of different elements names every page of the fold in render order', () => {
+  const dirs = saveAndChoose(false);
+  try {
+    const { folded } = both(dirs);
+    assert.deepEqual(headings(folded.md).slice(1), ['## Changes', '### Choose and Save buttons', '### Badge']);
+    const lines = section(folded.md, 'Choose and Save buttons');
+    assert.ok(lines.includes('_On about @ 1280, home @ 1280, news @ 1280 and pricing @ 1280_'), lines.join('\n'));
   } finally {
     rmTmp(dirs.root);
   }

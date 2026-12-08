@@ -60,6 +60,8 @@ type Copy = {
   alsoInView: Map<number, string[]>;
   /** Where a kept copy's "On" line goes: its own "On" line (replaced) or its last Where map (after). */
   onLine?: { at: number; replace: boolean };
+  /** Its position in render order among every copy. */
+  order: number;
 };
 
 export type FoldResult = {
@@ -140,7 +142,7 @@ function copyAt(ctx: RenderCtx, page: FoldPage, heading: number, byId: Map<strin
   const { shape, alsoInView } = shapeOf(ctx, lines.slice(heading, end + 1), info, meta);
   const start = lines[heading - 1] === '' ? heading - 1 : heading;
   const onLine = onLineSlot(lines, heading, end, info.page);
-  return { page, start, heading, end, info, meta, shape, alsoInView, ...(onLine ? { onLine } : {}) };
+  return { page, start, heading, end, info, meta, shape, alsoInView, ...(onLine ? { onLine } : {}), order: 0 };
 }
 
 /** Every change section copy, in render order, read from the final rendered blocks. */
@@ -148,13 +150,21 @@ function copiesIn(ctx: RenderCtx, pages: FoldPage[]): Copy[] {
   const byId = new Map(
     [...(ctx.sections?.copies ?? [])].map(([index, info]) => [ctx.sections!.metas[index].id, info] as const),
   );
-  return pages.flatMap((page) =>
+  const copies = pages.flatMap((page) =>
     page.block.full.flatMap((line, i) => {
       const copy = line.startsWith('### ') ? copyAt(ctx, page, i, byId) : undefined;
       return copy ? [copy] : [];
     }),
   );
+  copies.forEach((copy, i) => (copy.order = i));
+  return copies;
 }
+
+/** Copies in render order. */
+const byOrder = (a: Copy, b: Copy): number => a.order - b.order;
+
+/** Every page of the copies, in render order: each copy's group's pages in the group's order. */
+const pagesInOrder = (copies: Copy[]): string[] => copies.slice().sort(byOrder).flatMap(pagesOf);
 
 /**
  * The "Also in view" entries only the later copy has, compared as multisets per pair (an entry the
@@ -162,17 +172,27 @@ function copiesIn(ctx: RenderCtx, pages: FoldPage[]): Copy[] {
  * one lacks (a missing entry keeps the copies apart).
  */
 function extraEntries(kept: Copy, later: Copy): string[] | null {
-  const extra: string[] = [];
+  const { extras, keptExtras } = entriesApart(kept, later);
+  return keptExtras.length ? null : extras;
+}
+
+/**
+ * The "Also in view" entries only one of two copies has, compared as multisets per pair, either way
+ * round: `extras` only the later copy has, `keptExtras` only the kept copy has (#1543).
+ */
+function entriesApart(kept: Copy, later: Copy): { extras: string[]; keptExtras: string[] } {
+  const extras: string[] = [];
+  const keptExtras: string[] = [];
   for (const at of new Set([...kept.alsoInView.keys(), ...later.alsoInView.keys()])) {
     const left = (later.alsoInView.get(at) ?? []).slice();
     for (const entry of kept.alsoInView.get(at) ?? []) {
       const i = left.indexOf(entry);
-      if (i < 0) return null;
-      left.splice(i, 1);
+      if (i < 0) keptExtras.push(entry);
+      else left.splice(i, 1);
     }
-    for (const entry of left) extra.push(entry);
+    for (const entry of left) extras.push(entry);
   }
-  return extra;
+  return { extras, keptExtras };
 }
 
 /** The section an "Also in view" entry names: its title in parentheses, last. */
@@ -233,7 +253,11 @@ const same = (k: Copy, copy: Copy): boolean =>
   k.info.findings === copy.info.findings &&
   reasons(k) === reasons(copy);
 
-type Folds = Map<Copy, { kept: Copy; extras: string[] }>;
+/**
+ * Each later copy's fold: the copy it folds into, its "Also in view" entries the kept copy lacks,
+ * and (chrome-tier joins only, which compare both ways) the kept copy's entries it lacks.
+ */
+type Folds = Map<Copy, { kept: Copy; extras: string[]; keptExtras?: string[] }>;
 
 /** Each later copy that renders as an earlier kept copy does, with its extra "Also in view" entries. */
 function candidateFolds(copies: Copy[]): Folds {
@@ -587,7 +611,7 @@ function foldedSection({ units, title, who }: Group, names: Map<ReportBlock, Map
     kept.copy.info.change!.sentence.replace(/\0/g, (_, at: number) => (at === 0 ? capitalise(who) : who)),
     ...units.flatMap((unit) => unit.parts.place),
     '',
-    `_On ${andList(units.flatMap((unit) => unit.pages))}_`,
+    `_On ${andList(pagesInOrder(units.flatMap(copiesOf)))}_`,
     ...units.flatMap((unit) => of(unit, unit.parts.pairs)),
     ...of(host, host.parts.tail),
   ];
@@ -713,14 +737,12 @@ function unitsOf(copies: Copy[], folds: Folds): Unit[] {
  * Each section left with every copy folded into it, a chrome copy that joined it included, and its
  * pages in render order. A section no chrome copy joined is as it was.
  */
-function joinCopies(units: Unit[], byKept: Map<Copy, Copy[]>, copies: Copy[]): void {
-  const order = new Map(copies.map((copy, i) => [copy, i]));
-  const byOrder = (a: Copy, b: Copy) => order.get(a)! - order.get(b)!;
+function joinCopies(units: Unit[], byKept: Map<Copy, Copy[]>): void {
   for (const unit of units) {
     const others = byKept.get(unit.copy) ?? [];
     if (others.length === unit.folded.length) continue;
     unit.folded = others.slice().sort(byOrder);
-    unit.pages = [unit.copy, ...unit.folded].sort(byOrder).flatMap(pagesOf);
+    unit.pages = pagesInOrder([unit.copy, ...unit.folded]);
   }
 }
 
@@ -760,17 +782,16 @@ function withChromeCopies(copies: Copy[], own: Folds, groups: Group[], titles: T
     const dropped = [...found].filter(([head]) => !joins.has(head));
     for (const [head, host] of dropped) barred.set(head, new Set([...(barred.get(head) ?? []), host]));
     if (dropped.length) continue;
-    return applyJoins(copies, own, joins, into, titles);
+    return applyJoins(own, joins, into, titles);
   }
 }
 
 /** `own` with each join, its copies in render order; a section that joined a group takes its title. */
-function applyJoins(copies: Copy[], own: Folds, joins: Map<Copy, Folds>, into: Map<Copy, Group>, titles: Titles) {
-  const order = new Map(copies.map((copy, i) => [copy, i]));
+function applyJoins(own: Folds, joins: Map<Copy, Folds>, into: Map<Copy, Group>, titles: Titles) {
   const folds: Folds = new Map(own);
   // Re-added in render order, so each kept section's "On" line names its pages in order.
   const members = [...joins.values()].flatMap((join) => [...join]);
-  for (const [member, fold] of members.sort(([a], [b]) => order.get(a)! - order.get(b)!)) {
+  for (const [member, fold] of members.sort(([a], [b]) => byOrder(a, b))) {
     folds.delete(member);
     folds.set(member, fold);
   }
@@ -853,10 +874,11 @@ const blocksOf = (group: Group): Set<ReportBlock> =>
   new Set(group.units.flatMap((unit) => copiesOf(unit).map((copy) => copy.page.block)));
 
 /**
- * A section's copies folded into `kept` when each renders as `kept` does and the fold rule allows
- * it: each copy shows every state pair and "Also in view" entry `kept` shows (extra entries are
- * checked later, settleJoins). Into a group's member, also when the group stays on different pages
- * (`used`, its pages' blocks so far) and the section's title can become the group's.
+ * A section's copies folded into `kept` when each renders as `kept` does, apart from page labels,
+ * crop images and "Also in view" entries. Which copy is kept does not decide it: the entries only
+ * one of them has are kept with the fold, and settleJoins drops it unless every section they name
+ * stays shown. Into a group's member, also when the group stays on different pages (`used`, its
+ * pages' blocks so far) and the section's title can become the group's.
  */
 function joinOf(
   cluster: Copy[],
@@ -864,14 +886,13 @@ function joinOf(
   into?: { group: Group; used: Set<ReportBlock>; titles: Titles },
 ): Folds | undefined {
   if (!cluster.every((member) => same(kept, member))) return undefined;
-  const extras = cluster.map((member) => extraEntries(kept, member));
-  if (extras.some((entry) => entry === null)) return undefined;
+  const extras = cluster.map((member) => entriesApart(kept, member));
   if (into) {
     if (cluster.some((copy) => into.used.has(copy.page.block))) return undefined;
     if (!into.titles.clear(cluster, titleOf(cluster[0]), into.group.title)) return undefined;
     for (const copy of cluster) into.used.add(copy.page.block);
   }
-  return new Map(cluster.map((member, i) => [member, { kept, extras: extras[i]! }]));
+  return new Map(cluster.map((member, i) => [member, { kept, ...extras[i] }]));
 }
 
 const titleOf = (copy: Copy): string => copy.page.block.full[copy.heading].slice(4);
@@ -890,7 +911,10 @@ function settleJoins(joins: Map<Copy, Folds>, folds: Folds, copies: Copy[]): voi
       [...folds].filter(([later, { extras }]) => !holds(later, extras, folded)).map(([l]) => l.page),
     );
     for (const [head, join] of joins) {
-      const ok = [...join].every(([member, { extras }]) => holds(member, extras, folded) && !broken.has(member.page));
+      const ok = [...join].every(
+        ([member, { kept, extras, keptExtras = [] }]) =>
+          holds(member, extras, folded) && holds(kept, keptExtras, folded) && !broken.has(member.page),
+      );
       if (ok) continue;
       joins.delete(head);
       changed = true;
@@ -919,14 +943,12 @@ export function foldAcrossPages(
   const ownGroups = differentElements ? differentElementGroups(ownUnits, titles) : [];
   const folds = withChromeCopies(copies, ownFolds, ownGroups, titles);
   const byKept = keptBy(folds);
-  joinCopies(ownUnits, byKept, copies);
-  const order = new Map(copies.map((copy, i) => [copy, i]));
-  const byOrder = (x: Copy, y: Copy) => order.get(x)! - order.get(y)!;
+  joinCopies(ownUnits, byKept);
   const edits: Edits = new Map();
   let duplicateElements = 0;
   for (const [into, later] of byKept) {
     // Every page in render order: a page's section can keep chrome copies folded into it (#1543).
-    const on = `_On ${andList([into, ...later].sort(byOrder).flatMap(pagesOf))}_`;
+    const on = `_On ${andList(pagesInOrder([into, ...later]))}_`;
     const { at, replace } = into.onLine!;
     editsOf(edits, into.page.block).lines.set(at, replace ? [on] : [into.page.block.full[at], '', on]);
     duplicateElements += duplicates(ctx, into, later);
