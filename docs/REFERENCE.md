@@ -1465,16 +1465,29 @@ the pages' own sections alone, exactly as they do when no chrome group forms;
 every section folded there stays folded with the same sections. Then sections
 that render the same (the same elements, change and evidence), each with the
 copies already folded into it, fold together once, whatever order they are
-found in: into the one a group of different elements holds, if any, else into
-the first chrome section. A section joins only when the kept one shows every
-state pair and "Also in view" entry it does, and, into a group, when the group
-stays on different pages and every title stays clear. A join that would hide a
-section an "Also in view" entry of any fold names is dropped, and the rest fold
-again until none is. A section that joins a group's member leaves the chrome
-tier; the group keeps its title and sections, and its "On" line adds the
-joined pages in render order. Last, a chrome section joins a group of different
-elements only when the group stays valid with it (no element path or page in
-two of its sections, every title clear); otherwise the group folds without it.
+found in, when one of them is a chrome section. They fold into the section a
+group of different elements holds, if any, so the group stays as it is.
+Otherwise each section is tried as the one kept, chrome sections first, then
+the pages' own, each in render order, and the one most sections can join is
+kept (the first on a tie). A section joins the kept one by the rule above: it
+lists every "Also in view" entry the kept one lists, and an entry only it has
+is allowed when every section that entry names stays visible in the folded
+report. Into a group, the group must also stay on different pages with every
+title clear. A join that would hide a section an "Also in view" entry of any
+fold names is dropped, and the rest fold again until none is.
+
+Where the kept section is a chrome section, the folded section stays in the
+chrome tier: its elements changed on every page that renders them. Where it is
+a page's own section, the folded section stays in the change list, where that
+page's section was, and the chrome copies that joined it leave the chrome tier.
+Its crops and "Also in view" entries are that page's, so they stay beside the
+sections they name; nothing is added under the chrome banner, which is redrawn
+for what the chrome tier still shows. The same holds when a chrome section
+joins a group's member: the group keeps its title and sections, and its "On"
+line adds the joined pages. Every "On" line lists its pages in render order.
+Last, a chrome section joins a group of different elements only when the group
+stays valid with it (no element path or page in two of its sections, every
+title clear); otherwise the group folds without it.
 
 Each output with a budget keeps the most folded version its budget cuts nothing
 from: both folds, then identical sections only, then the unfolded one, the same
