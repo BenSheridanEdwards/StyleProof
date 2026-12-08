@@ -92,6 +92,12 @@ export const isSectionMetaLine = (line: string): boolean => line.startsWith(PREF
 export const WHERE_LINE = /^(<img [^<>]*>)<br><sub>([^<>]*)<\/sub>$/;
 export const PAIR_ROW = /^\| (?:Before \| After|--- \| ---|<img [^|]*\| <img [^|]*) \|$/;
 export const STATE_LABEL = /^\*\*While [^*]+\*\*$/;
+/**
+ * In a section folded across pages, the label heading each image group: the page and width its
+ * Where maps and crop pairs show (#1544). A section from one page has none.
+ */
+export const shownLine = (page: string): string => `_Shown on ${page}_`;
+export const SHOWN_LINE = /^_Shown on (.+)_$/;
 /** The report's before/after image row: each of its two cells is one `<img>` tag and nothing else. */
 export const isImagePairRow = (line: string): boolean =>
   line.startsWith('| <img ') &&

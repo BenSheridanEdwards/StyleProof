@@ -8,6 +8,7 @@ import {
   decodeSectionMeta,
   PAIR_ROW,
   SECTION_END,
+  SHOWN_LINE,
   TEXT_SECTION_START,
   STATE_LABEL,
   WHERE_LINE,
@@ -331,7 +332,7 @@ function sectionParts(body: string[]) {
     }
     const where = text.match(WHERE_LINE);
     if (where) {
-      wheres.push({ alt: where[1].match(/ alt="([^"]*)"/)?.[1] ?? '', caption: where[2] });
+      wheres.push(whereOf(where));
       return;
     }
     const pageLine = text.match(PAGE_LINE);
@@ -357,21 +358,75 @@ function cssTableHtml(html: string): string {
     )
     .replace(/<tr>(<td><code>[^<]*<\/code> \(follows <code>color<\/code>\))/g, '<tr class="follower">$1');
 }
-function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
-  const captions = body.flatMap((line, i) => {
+/** Each crop pair row's "Also in view" caption, or '' when it has none. */
+const pairCaptions = (lines: string[]): string[] =>
+  lines.flatMap((line, i) => {
     if (!line.startsWith('| <img ') || !PAIR_ROW.test(line)) return [];
-    const next = body.slice(i + 1).find((text) => text.trim());
+    const next = lines.slice(i + 1).find((text) => text.trim());
     return [next?.startsWith('Also in view: ') ? next : ''];
   });
-  const parts = sectionParts(body.filter((line) => !line || !captions.includes(line)));
-  const figures = meta.where.map((_w, i) =>
-    whereFigure(
-      meta,
-      i,
-      decodeAttribute(parts.wheres[i]?.alt ?? 'Where on the page'),
-      decodeAttribute(parts.wheres[i]?.caption ?? ''),
-    ),
-  );
+const withoutCaptions = (lines: string[], captions: string[]) =>
+  lines.filter((line) => !line || !captions.includes(line));
+const whereFigureAt = (meta: SectionMeta, i: number, where?: { alt: string; caption: string }) =>
+  whereFigure(meta, i, decodeAttribute(where?.alt ?? 'Where on the page'), decodeAttribute(where?.caption ?? ''));
+const whereOf = (match: RegExpMatchArray) => ({ alt: match[1].match(/ alt="([^"]*)"/)?.[1] ?? '', caption: match[2] });
+
+type ImageGroup = { page: string; from: number; to: number };
+
+/**
+ * In a section folded across pages (#1544), each image group: from its "Shown on" line, naming the
+ * page its images show, to the next one or the CSS. None in a section from one page.
+ */
+function imageGroups(body: string[]): ImageGroup[] {
+  const css = body.findIndex((text, i) => text === '<details>' && body[i + 1] === '<summary>Show the CSS</summary>');
+  const end = css < 0 ? body.length : css;
+  const starts = body.flatMap((text, i) => (i < end && SHOWN_LINE.test(text) ? [i] : []));
+  return starts.map((from, k) => ({ page: body[from].match(SHOWN_LINE)![1], from, to: starts[k + 1] ?? end }));
+}
+
+/**
+ * Each image group as the page shows it: its page label beside its Where maps, then its notes and
+ * crop pairs with their captions. The section's maps and pairs are taken in order, as report.md
+ * lists them; any the groups do not list follow the last group, so none is dropped.
+ */
+function groupedEvidence(meta: SectionMeta, body: string[], groups: ImageGroup[]): string {
+  let where = 0;
+  let pair = 0;
+  const html = groups.map(({ page, from, to }, g) => {
+    const lines = body.slice(from + 1, to);
+    const captions = pairCaptions(lines);
+    const figures: string[] = [];
+    const notes: string[] = [];
+    for (const text of withoutCaptions(lines, captions)) {
+      const map = text.match(WHERE_LINE);
+      if (map) figures.push(where < meta.where.length ? whereFigureAt(meta, where++, whereOf(map)) : '');
+      else if (!PAIR_ROW.test(text) && !STATE_LABEL.test(text)) notes.push(text);
+    }
+    if (g === groups.length - 1) while (where < meta.where.length) figures.push(whereFigureAt(meta, where++));
+    const pairs = captions.map((caption) =>
+      pair < meta.pairs.length ? pairBlock(meta.pairs[pair++]) + renderBlocks([caption]).join('') : '',
+    );
+    return [
+      `<div class="head"><div><h3 class="page">Shown on ${inline(page)}</h3></div>${figures.join('')}</div>`,
+      renderBlocks(notes).join('\n'),
+      pairs.join(''),
+    ].join('\n');
+  });
+  return [
+    ...html,
+    meta.pairs
+      .slice(pair)
+      .map((p) => pairBlock(p))
+      .join(''),
+  ].join('\n');
+}
+
+function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
+  const groups = imageGroups(body);
+  const head = groups.length ? body.filter((_, i) => !groups.some((g) => g.from <= i && i < g.to)) : body;
+  const captions = pairCaptions(head);
+  const parts = sectionParts(withoutCaptions(head, captions));
+  const figures = groups.length ? [] : meta.where.map((_w, i) => whereFigureAt(meta, i, parts.wheres[i]));
   // Beside a Where map, an "On" line is written only for a section folded across pages (gap 4).
   const page = parts.page ? `<p class="page">On ${inline(parts.page)}</p>` : '';
   const [selector, ...cssRest] = (() => {
@@ -393,7 +448,9 @@ function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
     `<section class="change" id="${attr(meta.id)}">`,
     `<div class="head"><div><h2>${inline(title)}</h2><p class="line">${inline(parts.line)}</p>${page}</div>${figures.join('')}</div>`,
     renderBlocks(parts.notes).join('\n'),
-    meta.pairs.map((pair, i) => pairBlock(pair) + renderBlocks([captions[i] ?? '']).join('')).join(''),
+    groups.length
+      ? groupedEvidence(meta, body, groups)
+      : meta.pairs.map((pair, i) => pairBlock(pair) + renderBlocks([captions[i] ?? '']).join('')).join(''),
     css,
     pages,
     '</section>',

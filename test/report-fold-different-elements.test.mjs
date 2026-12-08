@@ -10,6 +10,7 @@ import { reportCommentSummary } from '../dist/report-comment.js';
 import { decodeSectionMeta } from '../dist/report/section-meta.js';
 import { makeMap, mkTmp, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
 import { FOLD_ELEMENTS_CAPTURES, folderManifest } from './fold-elements-reference-fixture.mjs';
+import { mainLayout, mainLayoutManifest } from './fold-main-layout.mjs';
 
 /**
  * #1512: the same change on different elements on two pages is one section, named for every kind
@@ -626,15 +627,17 @@ function referenceRun(name) {
   const outDir = path.join(root, 'out');
   report({ ...FOLD_ELEMENTS_CAPTURES[name](root), outDir, layout: 'visual-first' });
   const read = (file) => fs.readFileSync(path.join(outDir, file), 'utf8');
-  return { root, outDir, files: folderManifest(outDir), read };
+  return { root, outDir, files: folderManifest(outDir), asMain: mainLayoutManifest(outDir), read };
 }
 
 test('report.identical-folded.md is byte for byte the report.md main writes for the same capture', () => {
-  const { root, files, read } = referenceRun('both-folds');
+  const { root, files, asMain, read } = referenceRun('both-folds');
   try {
     const main = JSON.parse(mainReference('both-folds', 'files.json'));
-    assert.equal(read('report.identical-folded.md'), mainReference('both-folds', 'report.md'));
-    assert.equal(files['report.identical-folded.md'], main['report.md']);
+    // Main's report.md, apart from the folded section's page labels and the order they bring (#1544).
+    assert.equal(mainLayout(read('report.identical-folded.md')), mainReference('both-folds', 'report.md'));
+    assert.notEqual(read('report.identical-folded.md'), mainReference('both-folds', 'report.md'), 'it is labelled');
+    assert.equal(asMain['report.identical-folded.md'], main['report.md']);
     // report.md folds both ways; every other file is main's, byte for byte, and the twin is new.
     assert.deepEqual(headings(read('report.md')), ['### Get started and Choose buttons', '### Save button']);
     assert.deepEqual(Object.keys(files).sort(), [...Object.keys(main), 'report.identical-folded.md'].sort());
@@ -646,10 +649,11 @@ test('report.identical-folded.md is byte for byte the report.md main writes for 
 });
 
 test("with no different-elements fold, the output folder's files and bytes are main's", () => {
-  const { root, files, read } = referenceRun('no-different-fold');
+  const { root, asMain, read } = referenceRun('no-different-fold');
   try {
     assert.match(read('report.md'), /^_On home @ 1280 and pricing @ 1280_$/m, 'the identical fold is made');
-    assert.deepEqual(files, JSON.parse(mainReference('no-different-fold', 'files.json')));
+    // Every output is main's, apart from the folded section's page label and the order it brings (#1544).
+    assert.deepEqual(asMain, JSON.parse(mainReference('no-different-fold', 'files.json')));
   } finally {
     rmTmp(root);
   }
