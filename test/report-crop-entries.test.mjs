@@ -52,3 +52,30 @@ for (const layout of ['visual-first', 'legacy']) {
     }
   });
 }
+
+test('a crops folder linked to a folder outside the output folder is replaced, never written into', (t) => {
+  const root = mkTmp('styleproof-crop-folder-');
+  t.after(() => rmTmp(root));
+  for (const side of ['before', 'after']) {
+    const elements = {
+      'body > button': { tag: 'button', rect: [20, 20, 200, 60], style: { color: side === 'before' ? 'red' : 'blue' } },
+    };
+    writeCapture(path.join(root, side), 'home@1280', makeMap({ elements }), solidPng(1280, 400));
+  }
+  const outDir = path.join(root, 'out');
+  const report = () =>
+    generateStyleMapReport({ beforeDir: path.join(root, 'before'), afterDir: path.join(root, 'after'), outDir });
+  report();
+  const crops = fs.readdirSync(path.join(outDir, 'crops')).sort();
+  // A folder elsewhere holding files with the crops' names, linked in as crops/.
+  const elsewhere = path.join(root, 'elsewhere');
+  fs.mkdirSync(elsewhere);
+  for (const name of crops) fs.writeFileSync(path.join(elsewhere, name), `keep ${name}\n`);
+  fs.rmSync(path.join(outDir, 'crops'), { recursive: true });
+  fs.symlinkSync(elsewhere, path.join(outDir, 'crops'), 'dir');
+  report();
+  assert.deepEqual(fs.readdirSync(elsewhere).sort(), crops);
+  for (const name of crops) assert.equal(fs.readFileSync(path.join(elsewhere, name), 'utf8'), `keep ${name}\n`, name);
+  assert.ok(fs.lstatSync(path.join(outDir, 'crops')).isDirectory());
+  assert.deepEqual(fs.readdirSync(path.join(outDir, 'crops')).sort(), crops);
+});

@@ -576,9 +576,9 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
   };
 }
 
-/** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
 export { writeEntry };
 
+/** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
 export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
 
 /** Whether a regular file is at `file`: a directory or symlink with the twin's name is never a twin. */
