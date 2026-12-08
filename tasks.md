@@ -113,6 +113,7 @@ breaks. Ordered by what a user meets first.
   elements) into one named for every kind of element, with every page's crops.
   Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
   Review round 2: the identical-only twin is offered only when uncut; a reference from main fc83df69c pins it.
+  Review round 3: the identical-only twin replaces its entry (never written through a hard link).
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is

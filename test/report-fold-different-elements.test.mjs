@@ -542,6 +542,30 @@ test('report.identical-folded.md is written only beside both folds, never shippe
   }
 });
 
+test('a report.identical-folded.md hard-linked to a file outside the output folder is replaced, never written through', () => {
+  const fixture = savedButtons();
+  try {
+    const outside = path.join(fixture.root, 'outside.txt');
+    fs.writeFileSync(outside, 'keep me\n');
+    const outDir = path.join(fixture.root, 'linked');
+    const twin = path.join(outDir, 'report.identical-folded.md');
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.linkSync(outside, twin);
+    const r = run(fixture, outDir, {});
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'keep me\n');
+    assert.equal(fs.statSync(twin).nlink, 1);
+    assert.ok(r.identicalMd.includes('### Get started button'), r.identicalMd);
+    // A later report with no identical twin removes only its own entry, never the outside file.
+    fs.rmSync(twin);
+    fs.linkSync(outside, twin);
+    run(fixture, outDir, { foldPages: false });
+    assert.equal(fs.existsSync(twin), false);
+    assert.equal(fs.readFileSync(outside, 'utf8'), 'keep me\n');
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
 test('past a budget both folds fit but the identical fold does not, no identical twin is written or used', async () => {
   const { renderArtifactHtmlChecked } = await import('../dist/report/html.js');
   const fixture = savedButtons();

@@ -951,10 +951,16 @@ function foldableChange(
 ): { sentence: string; key: string } | undefined {
   if (section.findings.some((f) => f.kind === 'state' && f.path !== subjectPath(f))) return undefined;
   const props = (list: PropChange[]) => list.map((p) => JSON.stringify([p.prop, p.before, p.after])).sort();
+  // Each element's findings, grouped once: a section can hold many elements.
+  const byPath = new Map<string, ChangeSection['findings']>();
+  for (const f of section.findings) {
+    const list = byPath.get(subjectPath(f));
+    if (list) list.push(f);
+    else byPath.set(subjectPath(f), [f]);
+  }
   const exact = (p: string) =>
     JSON.stringify(
-      section.findings
-        .filter((f) => subjectPath(f) === p)
+      (byPath.get(p) ?? [])
         // Every field but which element (path, class, component name; a state's target path).
         .map((f) =>
           JSON.stringify(
