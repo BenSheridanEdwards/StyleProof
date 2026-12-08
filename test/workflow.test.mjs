@@ -471,7 +471,10 @@ function releaseSandbox(t) {
     [
       '#!/bin/sh',
       'state="$STUB_STATE"',
-      'if [ "$1" = publish ]; then echo published >> "$state/publishes"; exit 0; fi',
+      'if [ "$1" = install ]; then echo "$*" >> "$state/installs"; exit 0; fi',
+      'if [ "$1" = --version ]; then cat "$state/npm-version" 2>/dev/null || echo 11.21.3; exit 0; fi',
+      'case " $* " in *" _npmUser.name "*) cat "$state/publisher" 2>/dev/null || echo "GitHub Actions"; exit 0;; esac',
+      'if [ "$1" = publish ]; then echo published >> "$state/publishes"; echo "token=${NODE_AUTH_TOKEN:-none}" >> "$state/publish-auth"; exit 0; fi',
       'n=$(($(cat "$state/views" 2>/dev/null || echo 0) + 1)); echo "$n" > "$state/views"',
       'clock=$(cat "$state/clock"); echo "$clock" >> "$state/reads"',
       'echo $((clock + $(cat "$state/read-cost" 2>/dev/null || echo 0))) > "$state/clock"',
@@ -523,7 +526,7 @@ function releaseSandbox(t) {
     set(file, value) {
       fs.writeFileSync(path.join(state, file), `${value}\n`);
     },
-    run(name, { sha, outputs = {} }) {
+    run(name, { sha, outputs = {}, env = {} }) {
       const step = releaseStep(name);
       git('checkout', '-q', '--detach', sha);
       const output = path.join(state, `output-${name.replace(/\W+/g, '-')}`);
@@ -540,6 +543,7 @@ function releaseSandbox(t) {
           GITHUB_SHA: sha,
           GH_TOKEN: 'test-token',
           NODE_AUTH_TOKEN: 'test-token',
+          ...env,
         },
       });
       const values = Object.fromEntries(
@@ -739,6 +743,49 @@ test('publish reads npm every 10 s until a 10-minute deadline by the clock (#155
       if (readCost === 0) assert.equal(reads.at(-1) - reads[0], 600, `${name}: the last read is at the deadline`);
     }
   }
+});
+
+test('publish runs a pinned npm 11 for trusted publishing and says who published (#1585)', (t) => {
+  const sandbox = releaseSandbox(t);
+  const sha = sandbox.commit('10.0.2');
+  sandbox.set('published', '10.0.2');
+  sandbox.set('visible-at', 1010);
+  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(sandbox.lines('installs'), ['install -g npm@11.21.3 --ignore-scripts --no-audit --no-fund']);
+  assert.deepEqual(sandbox.lines('publishes'), ['published']);
+  assert.deepEqual(sandbox.lines('publish-auth'), ['token=test-token'], 'the token stays as the fallback');
+  assert.match(result.stdout, /::notice::styleproof@10\.0\.2 was published by GitHub Actions\./);
+  const step = releaseStep('Publish to npm');
+  assert.match(step.run, /npm install -g npm@11\.21\.3 --ignore-scripts/);
+  assert.ok(
+    step.run.indexOf('npm install -g npm@') < step.run.indexOf('npm publish'),
+    'npm 11 is in place before publishing',
+  );
+  assert.match(release, /^permissions:\n(?: {2}.*\n)*? {2}id-token: write$/m);
+});
+
+test('publish refuses an npm older than trusted publishing needs, before publishing (#1585)', (t) => {
+  const sandbox = releaseSandbox(t);
+  const sha = sandbox.commit('10.0.2');
+  sandbox.set('npm-version', '10.9.2');
+  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /::error::npm 10\.9\.2 is older than 11\.5\.1/);
+  assert.deepEqual(sandbox.lines('publishes'), []);
+});
+
+test('publish without NPM_TOKEN goes on with trusted publishing only (#1585)', (t) => {
+  const sandbox = releaseSandbox(t);
+  const sha = sandbox.commit('10.0.2');
+  sandbox.set('published', '10.0.2');
+  sandbox.set('visible-at', 1010);
+  sandbox.set('publisher', 'GitHub Actions');
+  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' }, env: { NODE_AUTH_TOKEN: '' } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /::notice::NPM_TOKEN is not set — publishing with trusted publishing \(OIDC\) only\./);
+  assert.deepEqual(sandbox.lines('publish-auth'), ['token=none']);
+  assert.match(result.stdout, /Verified styleproof@10\.0\.2 on npm/);
 });
 
 test('shipped and generated workflows carry no stale actions/* pins (#706)', () => {
