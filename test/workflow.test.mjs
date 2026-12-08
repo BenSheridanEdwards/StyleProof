@@ -433,6 +433,226 @@ test('release repair preserves an existing version tag and names the GitHub Rele
   assert.match(release, /git tag -f "\$MAJOR" "v\$\{\{ steps\.check\.outputs\.version \}\}"/);
 });
 
+// Runs release.yml's own shell against a scratch repository: a bare `origin`,
+// package.json versions per commit, and fake `npm`, `gh` and `sleep` that read
+// what is "published" from files.
+const releaseSteps = load(release).jobs.release.steps;
+const releaseStep = (name) => {
+  const step = releaseSteps.find((candidate) => candidate.name === name);
+  assert.ok(step, `release.yml must have a "${name}" step`);
+  return step;
+};
+
+function releaseSandbox(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-release-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const work = path.join(dir, 'work');
+  const bin = path.join(dir, 'bin');
+  const state = path.join(dir, 'state');
+  for (const folder of [work, bin, state]) fs.mkdirSync(folder);
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: work, encoding: 'utf8' });
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  spawnSync('git', ['init', '-q', '--bare', path.join(dir, 'origin.git')]);
+  git('init', '-q');
+  git('config', 'user.email', 'release@example.test');
+  git('config', 'user.name', 'Release Test');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
+  git('remote', 'add', 'origin', path.join(dir, 'origin.git'));
+  fs.writeFileSync(
+    path.join(bin, 'npm'),
+    [
+      '#!/bin/sh',
+      'state="$STUB_STATE"',
+      'if [ "$1" = publish ]; then echo published >> "$state/publishes"; exit 0; fi',
+      'n=$(($(cat "$state/views" 2>/dev/null || echo 0) + 1)); echo "$n" > "$state/views"',
+      'spec=""; for arg in "$@"; do case "$arg" in styleproof@*) spec="${arg#styleproof@}";; esac; done',
+      'visible=$(cat "$state/visible-after" 2>/dev/null || echo 0)',
+      'if grep -qx "$spec" "$state/published" 2>/dev/null && [ "$n" -gt "$visible" ]; then echo "$spec"; exit 0; fi',
+      'echo "npm error 404 No match found for version $spec" >&2; exit 1',
+      '',
+    ].join('\n'),
+  );
+  fs.writeFileSync(
+    path.join(bin, 'gh'),
+    [
+      '#!/bin/sh',
+      'if [ "$1 $2" = "release view" ] && grep -qx "$3" "$STUB_STATE/releases" 2>/dev/null; then echo "$3"; exit 0; fi',
+      'echo "release not found" >&2; exit 1',
+      '',
+    ].join('\n'),
+  );
+  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\necho slept >> "$STUB_STATE/sleeps"\n');
+  for (const tool of ['npm', 'gh', 'sleep']) fs.chmodSync(path.join(bin, tool), 0o755);
+
+  const lines = (file) =>
+    fs.existsSync(path.join(state, file)) ? fs.readFileSync(path.join(state, file), 'utf8').trim().split('\n') : [];
+  return {
+    git,
+    lines,
+    commit(version) {
+      fs.writeFileSync(path.join(work, 'package.json'), `${JSON.stringify({ name: 'styleproof', version })}\n`);
+      git('add', 'package.json');
+      git('commit', '-q', '--allow-empty', '-m', `v${version}`);
+      return git('rev-parse', 'HEAD');
+    },
+    // A finished release: npm, the version tag and the GitHub Release exist.
+    release(version, sha) {
+      git('tag', `v${version}`, sha);
+      fs.appendFileSync(path.join(state, 'published'), `${version}\n`);
+      fs.appendFileSync(path.join(state, 'releases'), `v${version}\n`);
+    },
+    set(file, value) {
+      fs.writeFileSync(path.join(state, file), `${value}\n`);
+    },
+    run(name, { sha, outputs = {} }) {
+      const step = releaseStep(name);
+      git('checkout', '-q', '--detach', sha);
+      const output = path.join(state, `output-${name.replace(/\W+/g, '-')}`);
+      fs.writeFileSync(output, '');
+      const body = step.run.replace(/\$\{\{ steps\.check\.outputs\.(\w+) \}\}/g, (_, key) => outputs[key] ?? '');
+      const result = spawnSync('bash', ['-e', '-c', body], {
+        cwd: work,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          STUB_STATE: state,
+          GITHUB_OUTPUT: output,
+          GITHUB_SHA: sha,
+          GH_TOKEN: 'test-token',
+          NODE_AUTH_TOKEN: 'test-token',
+        },
+      });
+      const values = Object.fromEntries(
+        fs
+          .readFileSync(output, 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => line.split('=')),
+      );
+      return { status: result.status, stdout: result.stdout, stderr: result.stderr, outputs: values };
+    },
+    remoteTag(tag) {
+      const result = spawnSync('git', ['rev-parse', `refs/tags/${tag}^{commit}`], {
+        cwd: path.join(dir, 'origin.git'),
+        encoding: 'utf8',
+      });
+      return result.status === 0 ? result.stdout.trim() : '';
+    },
+  };
+}
+
+test('the release check repairs a missing or stale major alias and never moves it back (#1552)', (t) => {
+  const cases = [
+    // A later push to main that does not bump the version runs the same check.
+    { name: 'later push, alias current', run: 'later', alias: 'v10.0.1', released: 'false', moveAlias: 'false' },
+    { name: 'later push, alias behind', run: 'later', alias: 'v10.0.0', released: 'false', moveAlias: 'true' },
+    { name: 'complete release, alias at its tag', alias: 'v10.0.1', released: 'false', moveAlias: 'false' },
+    { name: 'complete release, alias missing', alias: null, released: 'false', moveAlias: 'true' },
+    { name: 'complete release, alias at the previous release', alias: 'v10.0.0', released: 'false', moveAlias: 'true' },
+    { name: 'complete release, alias on an untagged commit', alias: 'untagged', released: 'false', moveAlias: 'true' },
+    { name: 'complete release, alias on the previous major', alias: 'v9.0.0', released: 'false', moveAlias: 'true' },
+    { name: 'rerun of an older release', run: '10.0.0', alias: 'v10.0.1', released: 'false', moveAlias: 'false' },
+    {
+      name: 'new version, alias at the previous release',
+      run: 'new',
+      alias: 'v10.0.1',
+      released: 'true',
+      moveAlias: 'true',
+    },
+    {
+      name: 'new version, alias at a newer release',
+      run: 'behind',
+      alias: 'v10.1.0',
+      released: 'true',
+      moveAlias: 'false',
+    },
+  ];
+  for (const scenario of cases) {
+    const sandbox = releaseSandbox(t);
+    const shas = {
+      '9.0.0': sandbox.commit('9.0.0'),
+      '10.0.0': sandbox.commit('10.0.0'),
+      untagged: sandbox.commit('10.0.0'),
+      '10.0.1': sandbox.commit('10.0.1'),
+    };
+    sandbox.release('9.0.0', shas['9.0.0']);
+    sandbox.release('10.0.0', shas['10.0.0']);
+    sandbox.release('10.0.1', shas['10.0.1']);
+    let sha = shas['10.0.1'];
+    if (scenario.run === '10.0.0') sha = shas['10.0.0'];
+    if (scenario.run === 'later') sha = sandbox.commit('10.0.1');
+    if (scenario.run === 'new') sha = sandbox.commit('10.0.2');
+    if (scenario.run === 'behind') {
+      sha = sandbox.commit('10.0.2');
+      shas['10.1.0'] = sandbox.commit('10.1.0');
+      sandbox.release('10.1.0', shas['10.1.0']);
+    }
+    if (scenario.alias === 'untagged') sandbox.git('tag', 'v10', shas.untagged);
+    else if (scenario.alias) sandbox.git('tag', 'v10', scenario.alias);
+    const result = sandbox.run('Has this version been released?', { sha });
+    assert.equal(result.status, 0, `${scenario.name}: ${result.stderr}`);
+    assert.equal(result.outputs.released, scenario.released, `${scenario.name}: released`);
+    assert.equal(result.outputs.move_alias, scenario.moveAlias, `${scenario.name}: move_alias`);
+  }
+});
+
+test('a complete release with a stale alias moves only the alias, to the version tag (#1552)', (t) => {
+  const sandbox = releaseSandbox(t);
+  const previous = sandbox.commit('10.0.0');
+  const current = sandbox.commit('10.0.1');
+  sandbox.release('10.0.0', previous);
+  sandbox.release('10.0.1', current);
+  sandbox.git('tag', 'v10', previous);
+  sandbox.git('push', '-q', 'origin', 'refs/tags/v10.0.0', 'refs/tags/v10.0.1', 'refs/tags/v10');
+
+  const check = sandbox.run('Has this version been released?', { sha: current });
+  assert.deepEqual([check.outputs.released, check.outputs.move_alias], ['false', 'true']);
+  assert.match(check.stdout, /moving only the v10 alias/);
+
+  // Every other gated step of the release job needs a new or partial release; only the alias move runs.
+  assert.equal(releaseStep('Move the major tag').if, "steps.check.outputs.move_alias == 'true'");
+  for (const step of releaseSteps) {
+    if (!step.if || step.name === 'Move the major tag') continue;
+    // The Playwright cache save is skipped when its restore step was: its key is empty then.
+    assert.match(step.if, /released == 'true'|playwright-cache\.outputs\.cache-primary-key != ''/, step.name);
+  }
+
+  const move = sandbox.run('Move the major tag', { sha: current, outputs: check.outputs });
+  assert.equal(move.status, 0, move.stderr);
+  assert.equal(sandbox.remoteTag('v10'), current);
+  assert.equal(sandbox.remoteTag('v10.0.0'), previous, 'the version tags are untouched');
+  assert.equal(sandbox.remoteTag('v10.0.1'), current);
+  assert.deepEqual(sandbox.lines('publishes'), [], 'nothing is published');
+});
+
+test('publish waits up to 10 minutes for npm to show the version (#1554)', (t) => {
+  for (const { name, visibleAfter, status } of [
+    { name: 'shows after about 4 minutes, as 10.0.0 did', visibleAfter: 25, status: 0 },
+    { name: 'never shows', visibleAfter: 1000, status: 1 },
+  ]) {
+    const sandbox = releaseSandbox(t);
+    const sha = sandbox.commit('10.0.2');
+    sandbox.set('published', '10.0.2');
+    sandbox.set('visible-after', visibleAfter);
+    const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
+    assert.equal(result.status, status, `${name}: ${result.stderr}`);
+    assert.deepEqual(sandbox.lines('publishes'), ['published'], `${name}: publishes once`);
+    if (status === 0) {
+      assert.match(result.stdout, /Verified styleproof@10\.0\.2 on npm/);
+      assert.equal(sandbox.lines('sleeps').length, 24, `${name}: polls until it shows`);
+    } else {
+      assert.match(result.stdout, /::error::npm registry returned <empty> for styleproof@10\.0\.2/);
+      assert.equal(sandbox.lines('sleeps').length, 60, `${name}: gives up after 60 polls, 10 s apart`);
+    }
+  }
+});
+
 test('shipped and generated workflows carry no stale actions/* pins (#706)', () => {
   const stalePin = /actions\/[a-z-]+@v[0-5]\b/;
   const dirs = ['.github/workflows', 'example'];

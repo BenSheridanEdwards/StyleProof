@@ -66,6 +66,9 @@ jobs:
 
       # A release is complete only when npm, the immutable version tag, and the
       # GitHub Release all exist. Partial states re-enter the repair path.
+      # The major alias (v10) is current when it points at this version's tag or
+      # at a newer release of the same major; a complete release whose alias is
+      # behind or missing repairs only the alias, and the alias never moves back.
       - name: Has this version been released?
         id: check
         env:
@@ -76,8 +79,29 @@ jobs:
           PUBLISHED="$(npm view "styleproof@${VERSION}" version 2>/dev/null || true)"
           TAG_SHA="$(git rev-list -n 1 "v$VERSION" 2>/dev/null || true)"
           RELEASE_TAG="$(gh release view "v$VERSION" --json tagName --jq .tagName 2>/dev/null || true)"
+          MAJOR="v${VERSION%%.*}"
+          ALIAS_SHA="$(git rev-list -n 1 "$MAJOR" 2>/dev/null || true)"
+          ALIAS_CURRENT=false
+          if [ -n "$ALIAS_SHA" ] && [ "$ALIAS_SHA" = "$TAG_SHA" ]; then
+            ALIAS_CURRENT=true
+          elif [ -n "$ALIAS_SHA" ]; then
+            ALIAS_VERSION="$(git show "$ALIAS_SHA:package.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{try{process.stdout.write(String(JSON.parse(s).version))}catch{}})" || true)"
+            ALIAS_TAG_SHA="$(git rev-list -n 1 "v$ALIAS_VERSION" 2>/dev/null || true)"
+            if [ -n "$ALIAS_VERSION" ] && [ "$ALIAS_TAG_SHA" = "$ALIAS_SHA" ] && [ "$(node -e "const n=(v)=>v.split('-')[0].split('.').map(Number);const a=n(process.argv[1]),b=n(process.argv[2]);let r=0;for(let i=0;i<3&&!r;i++)r=Math.sign(a[i]-b[i]);process.stdout.write(String(a[0]===b[0]&&r>0))" "$ALIAS_VERSION" "$VERSION")" = true ]; then
+              ALIAS_CURRENT=true
+            fi
+          fi
+          if [ "$ALIAS_CURRENT" = true ]; then
+            echo "move_alias=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "move_alias=true" >> "$GITHUB_OUTPUT"
+          fi
           if [ "$PUBLISHED" = "$VERSION" ] && [ -n "$TAG_SHA" ] && [ "$RELEASE_TAG" = "v$VERSION" ]; then
-            echo "::notice::styleproof@${VERSION}, tag v$VERSION, and its GitHub Release are complete."
+            if [ "$ALIAS_CURRENT" = true ]; then
+              echo "::notice::styleproof@${VERSION}, tag v$VERSION, its GitHub Release and the $MAJOR alias are complete."
+            else
+              echo "::notice::styleproof@${VERSION}, tag v$VERSION and its GitHub Release are complete; moving only the $MAJOR alias."
+            fi
             echo "released=false" >> "$GITHUB_OUTPUT"
           else
             if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
@@ -164,13 +188,15 @@ jobs:
             # Local `npm publish` keeps the prepublishOnly safety net.
             npm publish --provenance --access public --ignore-scripts
           fi
+          # npm can take several minutes to show a provenance publish (about 4
+          # for 10.0.0), so wait up to 10 minutes and skip npm's local cache.
           PUBLISHED=""
-          for attempt in 1 2 3 4 5 6; do
-            PUBLISHED="$(npm view "styleproof@${VERSION}" version 2>/dev/null || true)"
+          for attempt in $(seq 1 60); do
+            PUBLISHED="$(npm view --prefer-online "styleproof@${VERSION}" version 2>/dev/null || true)"
             if [ "$PUBLISHED" = "$VERSION" ]; then
               break
             fi
-            echo "::notice::Waiting for styleproof@${VERSION} to propagate on npm (attempt ${attempt}/6)."
+            echo "::notice::Waiting for styleproof@${VERSION} to propagate on npm (attempt ${attempt}/60)."
             sleep 10
           done
           if [ "$PUBLISHED" != "$VERSION" ]; then
@@ -234,9 +260,11 @@ jobs:
 
       # Move the major alias (for example v10) to this release, so consumers pinning
       # the supported major always receive its latest compatible release. A
-      # GITHUB_TOKEN push does not retrigger workflows, so this never loops.
+      # GITHUB_TOKEN push does not retrigger workflows, so this never loops. The
+      # check step decides: it runs after a new release, or alone when only the
+      # alias is behind, and never moves the alias back from a newer release.
       - name: Move the major tag
-        if: steps.check.outputs.released == 'true'
+        if: steps.check.outputs.move_alias == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
