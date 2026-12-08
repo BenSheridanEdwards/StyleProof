@@ -10,7 +10,14 @@ import { diffStyleMaps } from '../dist/diff.js';
 import { reviewDiffDigest } from '../dist/review-digest.js';
 import { mkTmp, rmTmp } from './helpers.mjs';
 import { compare, reportFor, sectionOf } from './own-box-harness.mjs';
-import { CARD, WRAP, scene, writeOwnBoxReferenceCaptures } from './own-box-reference-fixture.mjs';
+import {
+  CARD,
+  WRAP,
+  declared,
+  scene,
+  withEvidence,
+  writeOwnBoxReferenceCaptures,
+} from './own-box-reference-fixture.mjs';
 
 /**
  * #1569: a size/position change from the element's own CSS is a reviewable change. Its CSS Typed
@@ -24,7 +31,8 @@ const PURPLE = 'rgb(124, 58, 237)';
 
 /** report.md, report.html and the PR comment for base → head scenes on `index@768`; `edit`
  *  reshapes both maps, for example a capture with no Typed OM values for one element. */
-const run = (t, base, head, edit = (map) => map) => reportFor(t, edit(scene(base)), edit(scene(head)));
+const run = (t, base, head, edit = (map) => map) =>
+  reportFor(t, edit(scene({ evidence: true, ...base })), edit(scene({ evidence: true, ...head })));
 
 /** compare's lines for the Card, ending with `row`. */
 const cardRow = (row) =>
@@ -141,30 +149,65 @@ test('#1569 one shared test: the report fold, the CLI count and the geometry-onl
   assert.equal(isGeometryOnlyGroup([raw[1]]), true);
 });
 
-test('#1569 the diff tags a size/position row as own only when both Typed OM computed values prove it', () => {
-  const card = (head, typed) => ({
-    elements: { [CARD]: { tag: 'div', cls: 'card', style: { width: head ? '260px' : '240px' }, ...typed } },
+test('#1569 the diff tags a size/position row as own only when Typed OM values and the winning declarations prove it', () => {
+  const card = (width, { typed = { height: 'auto' }, style = {} } = {}) => ({
+    elements: {
+      [CARD]: { tag: 'div', cls: 'card', style: { width, ...style }, ...(typed ? { computedValueStyle: typed } : {}) },
+    },
     defaults: {},
     states: {},
   });
-  const own = (a, b) => diffStyleMaps(a, b).find((f) => f.path === CARD)?.ownBoxProps;
-  const proof = { computedValueStyle: { height: 'auto' } };
-  assert.deepEqual(own(card(false, proof), card(true, proof)), ['width'], '240px → 260px is the own CSS');
-  assert.equal(own(card(false, {}), card(true, proof)), undefined, 'a side with no Typed OM values proves nothing');
+  const evidence = (map, entry) => withEvidence(map, { [CARD]: entry });
+  const own = (a, b, includeStructure = false) =>
+    diffStyleMaps(a, b, { includeStructure }).find((f) => f.path === CARD)?.ownBoxProps;
+  const pair = (before, after, declaredBefore, declaredAfter) => [
+    evidence(before, declared({ width: declaredBefore })),
+    evidence(after, declared({ width: declaredAfter })),
+  ];
+  const [a, b] = pair(card('240px'), card('260px'), '240px', '260px');
+  assert.deepEqual(own(a, b), ['width'], 'the winning 240px → 260px is the own CSS');
+  assert.equal(own(a, b, true), undefined, 'a compare that includes structure (migration) tags nothing');
+  assert.equal(own(card('240px'), card('260px')), undefined, 'no declaration evidence (captureReach off)');
+  assert.equal(
+    own(a, { ...b, reach: { ...b.reach, boxDeclarations: { unknown: 'read failed', elements: {} } } }),
+    undefined,
+  );
+  assert.equal(own(a, withEvidence(card('260px'), { [CARD]: null })), undefined, 'an element with no evidence');
+  assert.equal(
+    own(a, withEvidence(card('260px'), { [CARD]: { ...declared({ width: '260px' }), width: null } })),
+    undefined,
+  );
+  assert.equal(
+    own(...pair(card('240px', { typed: null }), card('260px'), '240px', '260px')),
+    undefined,
+    'no Typed OM values',
+  );
+  // The winner held: 15rem after the root's font size changed is not the element's own.
+  assert.equal(own(...pair(card('240px'), card('270px'), '15rem', '15rem')), undefined);
+  // A var() token change resolves the same declaration differently: the element's own.
+  const token = (value) => card(value, { style: { '--card-w': value } });
+  assert.deepEqual(own(...pair(token('240px'), token('260px'), 'var(--card-w)', 'var(--card-w)')), ['width']);
   // `auto` → `auto`: the used width moved, the computed value did not (a box that became inline).
-  const auto = (head) => ({
+  const inline = (head) => ({
     elements: {
       [CARD]: {
         tag: 'div',
         cls: 'card',
         style: { width: head ? 'auto' : '240px', display: head ? 'inline' : 'block' },
-        ...(head ? { computedValueStyle: { height: 'auto' } } : { computedValueStyle: { width: 'auto' } }),
+        computedValueStyle: head ? { height: 'auto' } : { width: 'auto' },
       },
     },
     defaults: {},
     states: {},
   });
-  assert.equal(own(auto(false), auto(true)), undefined);
+  assert.equal(own(evidence(inline(false), declared()), evidence(inline(true), declared())), undefined);
+});
+
+test('#1569 without declaration evidence (captureReach off) an own width change folds, as on main', (t) => {
+  const out = reportFor(t, scene(), scene({ cardWidth: 260, buttonColor: PURPLE }));
+  assert.equal(sectionOf(out.md, 'Card'), undefined);
+  assert.match(sectionOf(out.md, 'Folded size/position rows outside the crops') ?? '', /\*\*Card\*\* `div\.card`/);
+  assert.doesNotMatch(compare(out).stdout, /\(\.card\)/);
 });
 
 test('#1569 an approval binds to which size/position rows were shown: the review digest covers ownBoxProps', () => {

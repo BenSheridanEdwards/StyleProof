@@ -9,12 +9,14 @@ import { assessComparisonTruth } from '../dist/findings-clean.js';
 import { reviewDiffDigest } from '../dist/review-digest.js';
 import { makeMap, mkTmp, rmTmp, spawnSyncBounded as spawnSync } from './helpers.mjs';
 import { compare, reportFor, sectionOf } from './own-box-harness.mjs';
+import { declared, withEvidence } from './own-box-reference-fixture.mjs';
 
 /**
- * #1569 review round 1. The own-change rule must not show a reviewer more than an approval binds
- * (a row paired by geometry across keys stays folded), must not take a size that only followed a
- * font-size change elsewhere for the element's own (`rem`, `em`, a `calc()` term), and must not
- * let declared live text drop a row the element's own CSS changed.
+ * #1569 review rounds 1 and 2. The own-change rule must not show a reviewer more than an approval
+ * binds (a row paired by geometry across keys stays folded), must not take a size whose winning
+ * declaration held (`15rem`, `15em`, a `calc()` term) for the element's own, and must not let
+ * declared live text drop a row the element's own CSS changed. The maps carry the box
+ * declarations a captureReach capture records (`reach.boxDeclarations`).
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,34 +34,41 @@ const DEFAULTS = Object.fromEntries(
 const CARD = 'body > div:nth-child(1)';
 const BUTTON = 'body > button:nth-child(2)';
 
-/** A page at 768px: the root (`rootFont` px), `elements`, and a Go button with background `button`. */
-function page({ rootFont = 16, button = BLUE, elements = {}, metadata } = {}) {
-  return {
-    ...makeMap({
-      defaults: DEFAULTS,
-      elements: {
-        html: {
-          tag: 'html',
-          rect: [0, 0, 768, 600],
-          style: rootFont === 16 ? {} : { 'font-size': `${rootFont}px` },
-          computedValueStyle: AUTO,
+/** A page at 768px: the root (`rootFont` px), `elements`, a Go button with background `button`, and
+ *  the capture's winning box declarations `evidence` (path → longhands). */
+function page({ rootFont = 16, button = BLUE, elements = {}, metadata, evidence = {} } = {}) {
+  return withEvidence(
+    {
+      ...makeMap({
+        defaults: DEFAULTS,
+        elements: {
+          html: {
+            tag: 'html',
+            rect: [0, 0, 768, 600],
+            style: rootFont === 16 ? {} : { 'font-size': `${rootFont}px` },
+            computedValueStyle: AUTO,
+          },
+          body: { tag: 'body', rect: [0, 0, 768, 600], ownTextLength: 0, computedValueStyle: AUTO },
+          ...elements,
+          [BUTTON]: {
+            tag: 'button',
+            cls: 'btn',
+            text: 'Go',
+            ownTextLength: 2,
+            rect: [20, 200, 80, 40],
+            style: { 'background-color': button },
+            computedValueStyle: AUTO,
+          },
         },
-        body: { tag: 'body', rect: [0, 0, 768, 600], ownTextLength: 0, computedValueStyle: AUTO },
-        ...elements,
-        [BUTTON]: {
-          tag: 'button',
-          cls: 'btn',
-          text: 'Go',
-          ownTextLength: 2,
-          rect: [20, 200, 80, 40],
-          style: { 'background-color': button },
-          computedValueStyle: AUTO,
-        },
-      },
-    }),
-    ...(metadata ? { metadata } : {}),
-  };
+      }),
+      ...(metadata ? { metadata } : {}),
+    },
+    evidence,
+  );
 }
+
+/** The Card's recorded winners: `width` as declared, its authored 40px height. */
+const cardEvidence = (width, at = CARD) => ({ [at]: declared({ width, height: '40px' }) });
 
 /** The Card at `CARD`: used width `width`, Typed OM width `computed` (absent when it equals the used one). */
 const card = ({ width = 240, computed, font, extra = {} } = {}) => ({
@@ -103,8 +112,8 @@ const MAIN_DIGEST_ACROSS_ROW_IDS = 'bf302c785738d4a8e6711aaf234dfab33978c2dfcbf3
 test('#1569 a row paired by geometry across keys stays folded, so the review digest is still main’s', (t) => {
   const out = reportFor(
     t,
-    page({ elements: list('aaa111', 40) }),
-    page({ button: PURPLE, elements: list('bbb222', 60) }),
+    page({ elements: list('aaa111', 40), evidence: { [ROW('aaa111')]: declared({ height: '40px' }) } }),
+    page({ button: PURPLE, elements: list('bbb222', 60), evidence: { [ROW('bbb222')]: declared({ height: '60px' }) } }),
   );
   assert.equal(sectionOf(out.md, 'Row'), undefined, `the row got a section:\n${out.md}`);
   assert.doesNotMatch(out.md, /`height` from `40px` to `60px`/);
@@ -129,8 +138,8 @@ test('#1569 a moved element’s own width shows only where the digest’s certif
     },
     'body > div:nth-child(2)': card({ width: 260 })[CARD],
   };
-  const before = page({ elements: card({ width: 240 }) });
-  const after = page({ button: PURPLE, elements: moved });
+  const before = page({ elements: card({ width: 240 }), evidence: cardEvidence('240px') });
+  const after = page({ button: PURPLE, elements: moved, evidence: cardEvidence('260px', 'body > div:nth-child(2)') });
   // The certifier pairs it by its own text (structure excluded): the digest hashes the tagged row.
   assert.match(sectionOf(reportFor(t, before, after).md, 'Card') ?? '', /`width` from `240px` to `260px`/);
   // In migration the digest compares same paths (structure included), so the row folds.
@@ -146,30 +155,34 @@ test('#1569 a moved element’s own width shows only where the digest’s certif
   assert.doesNotMatch(migration.md, /`width` from `240px` to `260px`/, migration.md);
 });
 
-// ── finding 2: sizes that followed a font-size change elsewhere ───────────────
+// ── finding 2: sizes whose winning declaration held ───────────────────────────
 
-test('#1569 a rem width that followed a root font-size change folds', (t) => {
-  const out = reportFor(
-    t,
-    page({ elements: card({ width: 240, font: '16px' }) }),
-    page({ rootFont: 18, button: PURPLE, elements: card({ width: 270, font: '16px' }) }),
-  );
-  assert.equal(sectionOf(out.md, 'Card'), undefined, `the card got a section:\n${out.md}`);
-  assert.match(sectionOf(out.md, 'Folded size/position rows outside the crops') ?? '', /`width` \| `240px` \| `270px`/);
-  assert.doesNotMatch(compare(out).stdout, /\(\.card\)/);
+test('#1569 a size whose winning declaration held folds although its computed width moved', (t) => {
+  // 15rem after the root's font size changed, and calc(100% - 2rem) with it.
+  for (const [winner, from, to, computed] of [
+    ['15rem', 240, 270],
+    ['calc(100% - 2rem)', 736, 732, ['calc(100% - 32px)', 'calc(100% - 36px)']],
+  ]) {
+    const out = reportFor(
+      t,
+      page({ elements: card({ width: from, computed: computed?.[0] }), evidence: cardEvidence(winner) }),
+      page({
+        rootFont: 18,
+        button: PURPLE,
+        elements: card({ width: to, computed: computed?.[1] }),
+        evidence: cardEvidence(winner),
+      }),
+    );
+    assert.equal(sectionOf(out.md, 'Card'), undefined, `${winner}: the card got a section:\n${out.md}`);
+    assert.match(
+      sectionOf(out.md, 'Folded size/position rows outside the crops') ?? '',
+      new RegExp(`\\| \`${from}px\` \\| \`${to}px\` \\|`),
+    );
+    assert.doesNotMatch(compare(out).stdout, /\(\.card\)/);
+  }
 });
 
-test('#1569 a calc() width with a rem term that followed a root font-size change folds', (t) => {
-  const out = reportFor(
-    t,
-    page({ elements: card({ width: 736, computed: 'calc(100% - 32px)', font: '16px' }) }),
-    page({ rootFont: 18, button: PURPLE, elements: card({ width: 732, computed: 'calc(100% - 36px)', font: '16px' }) }),
-  );
-  assert.equal(sectionOf(out.md, 'Card'), undefined, `the card got a section:\n${out.md}`);
-  assert.doesNotMatch(compare(out).stdout, /\(\.card\)/);
-});
-
-test('#1569 an em width that followed an ancestor font-size change folds; the font size stays shown', (t) => {
+test('#1569 an em width after an ancestor font-size change folds; the font size stays shown', (t) => {
   // `.panel { font-size: 16px → 20px }` holds `.card { width: 15em }`: the card inherits 20px.
   const panel = (font) => ({
     'body > div:nth-child(1) > section:nth-child(1)': {
@@ -183,8 +196,12 @@ test('#1569 an em width that followed an ancestor font-size change folds; the fo
   });
   const out = reportFor(
     t,
-    page({ elements: card({ width: 240, extra: panel('16px') }) }),
-    page({ button: PURPLE, elements: card({ width: 300, font: '20px', extra: panel('20px') }) }),
+    page({ elements: card({ width: 240, extra: panel('16px') }), evidence: cardEvidence('15em') }),
+    page({
+      button: PURPLE,
+      elements: card({ width: 300, font: '20px', extra: panel('20px') }),
+      evidence: cardEvidence('15em'),
+    }),
   );
   const [shown, folded = ''] = (sectionOf(out.md, 'Card') ?? '').split('Folded size/position rows:');
   assert.match(shown, /The card \(Card\) changes text size from `16px` to `20px`\./);
@@ -196,14 +213,15 @@ test('#1569 an em width that followed an ancestor font-size change folds; the fo
   assert.doesNotMatch(stdout, /width: 240px → 300px/);
 });
 
-test('#1569 an authored px width on a page that also changes the root font size keeps its section', (t) => {
+test('#1569 an authored width whose ratio matches a root font-size change keeps its section', (t) => {
+  // The root goes 16px → 20px and the icon's own rule 32px → 40px: the same 1.25 ratio.
   const out = reportFor(
     t,
-    page({ elements: card({ width: 240, font: '16px' }) }),
-    page({ rootFont: 18, button: PURPLE, elements: card({ width: 260, font: '16px' }) }),
+    page({ elements: card({ width: 32 }), evidence: cardEvidence('32px') }),
+    page({ rootFont: 20, button: PURPLE, elements: card({ width: 40 }), evidence: cardEvidence('40px') }),
   );
-  assert.match(sectionOf(out.md, 'Card') ?? '', /`width` from `240px` to `260px`/);
-  assert.match(compare(out).stdout, /\(\.card\)\n(?: {4}.+\n)* {4}width: 240px → 260px$/m);
+  assert.match(sectionOf(out.md, 'Card') ?? '', /`width` from `32px` to `40px`/);
+  assert.match(compare(out).stdout, /\(\.card\)\n(?: {4}.+\n)* {4}width: 32px → 40px$/m);
 });
 
 // ── finding 3: declared live text and the element's own size ──────────────────
@@ -233,9 +251,15 @@ test('#1569 declared live text never drops the element’s own width: the compar
       pseudo: { '::before': { height } },
     },
   });
-  const before = page({ elements: card({ width: 240, extra: { ...age('open 102.1d'), ...aside('10px') } }) });
-  const after = page({ elements: card({ width: 260, extra: { ...age('open 103.1d'), ...aside('20px') } }) });
-  const findings = diffStyleMaps(before, after);
+  const before = page({
+    elements: card({ width: 240, extra: { ...age('open 102.1d'), ...aside('10px') } }),
+    evidence: cardEvidence('240px'),
+  });
+  const after = page({
+    elements: card({ width: 260, extra: { ...age('open 103.1d'), ...aside('20px') } }),
+    evidence: cardEvidence('260px'),
+  });
+  const findings = diffStyleMaps(before, after, { includeStructure: false });
   const liveText = {
     declared: true,
     freeze: false,
@@ -253,8 +277,16 @@ test('#1569 declared live text never drops the element’s own width: the compar
 test('#1569 a card holding a declared live timestamp keeps its authored width section', (t) => {
   const out = reportFor(
     t,
-    page({ metadata: LIVE, elements: card({ width: 240, extra: age('open 102.1d') }) }),
-    page({ metadata: LIVE, elements: card({ width: 260, extra: age('open 103.1d') }) }),
+    page({
+      metadata: LIVE,
+      elements: card({ width: 240, extra: age('open 102.1d') }),
+      evidence: cardEvidence('240px'),
+    }),
+    page({
+      metadata: LIVE,
+      elements: card({ width: 260, extra: age('open 103.1d') }),
+      evidence: cardEvidence('260px'),
+    }),
   );
   assert.match(sectionOf(out.md, 'Card') ?? '', /`width` from `240px` to `260px`/, out.md);
 });

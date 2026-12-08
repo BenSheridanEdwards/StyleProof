@@ -59,7 +59,7 @@ export type RenderCtx = {
   liveText: LiveTextAudit;
   includeNoise: boolean;
   requireStateIdentity: boolean;
-  /** The certifier compares structure (migration): its findings are same-path, unlike the report's diff. */
+  /** Migration compare: the certifier pairs same paths only, so no row is promoted as an element's own. */
   migration?: boolean;
 };
 

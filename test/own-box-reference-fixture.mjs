@@ -37,6 +37,22 @@ const box = (w, h) => ({
 });
 
 export const CARD = 'body > main > div:nth-child(1)';
+
+/** A capture's winning box declarations for one element: `width`/`height` and their logical twins. */
+export const declared = ({ width = '', height = '' } = {}) => ({
+  width,
+  'inline-size': width,
+  height,
+  'block-size': height,
+  'transform-origin': '',
+  'perspective-origin': '',
+});
+
+/** `map` as captureReach records it: an empty served-rule ledger and these box declarations. */
+export const withEvidence = (map, elements) => ({
+  ...map,
+  reach: { version: 2, scope: 'compared', sheets: [], rules: [], boxDeclarations: { elements } },
+});
 export const COPY = 'body > main > p:nth-child(2)';
 export const WRAP = 'body > main';
 export const BUTTON = 'body > button:nth-child(2)';
@@ -55,13 +71,14 @@ export function scene({
   buttonColor = 'rgb(37, 99, 235)',
   buttonPadding = 16,
   typedOm = true,
+  evidence = false,
 } = {}) {
   const typed = (values) => (typedOm ? { computedValueStyle: values } : {});
   const cardBox = cardHeight + 2 * cardPadding;
   const copyHeight = 18 * copyLines;
   const wrapHeight = 20 + cardBox + 12 + copyHeight + 20;
   const buttonWidth = 40 + 2 * buttonPadding;
-  return makeMap({
+  const map = makeMap({
     elements: {
       body: { tag: 'body', rect: [0, 0, 768, 600], ownTextLength: 0, style: box(768, 600), ...typed(AUTO_BOX) },
       [WRAP]: {
@@ -110,6 +127,8 @@ export function scene({
       },
     },
   });
+  // With captureReach the capture records the Card's winning declarations: its authored size.
+  return evidence ? withEvidence(map, { [CARD]: declared({ width: px(cardWidth), height: px(cardHeight) }) }) : map;
 }
 
 /** Write `index@768` (and any other `pages`) for a base and a head scene under `root`. */

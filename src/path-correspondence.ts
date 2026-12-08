@@ -89,6 +89,18 @@ function remapStyleMap(before: StyleMap, remap: PathRemap): StyleMap {
       : {}),
     ...(proof ? { stateComputedValueStyle: remapStateLayer(proof) } : {}),
     volatile: before.volatile?.map(remap).filter((p): p is string => p !== null),
+    // Box declarations are keyed by element path too: a moved element keeps its own evidence (#1569).
+    ...(before.reach?.boxDeclarations
+      ? {
+          reach: {
+            ...before.reach,
+            boxDeclarations: {
+              ...before.reach.boxDeclarations,
+              elements: remapKeys(before.reach.boxDeclarations.elements, remap),
+            },
+          },
+        }
+      : {}),
     liveCandidates: withPath(before.liveCandidates),
     overlays: withPath(before.overlays),
   };

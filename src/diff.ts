@@ -22,7 +22,7 @@ import {
 export type { BaselineFailureReceipt } from './map-store.js';
 import { styleValuesEqual } from './canonicalize.js';
 import { GENERATED_PSEUDOS, INHERITED_PROPERTIES, CURRENTCOLOR_PROPERTIES } from './pseudo-references.js';
-import { addCounts, countFindings, ownBoxProps } from './findings-clean.js';
+import { addCounts, countFindings, ownBoxProps, type BoxSide } from './findings-clean.js';
 import { correspondBeforeMap, correspondContentShiftedPaths, presentationBeforeMap } from './path-correspondence.js';
 import { pixelDiffSurface, type PixelOptions, type PixelSurfaceResult } from './pixel-diff.js';
 import {
@@ -321,26 +321,27 @@ function contentLengthSignal(ea: Element, eb: Element) {
   return ea.ownTextLength !== eb.ownTextLength ? ('changed' as const) : undefined;
 }
 
-/** An element's computed font size in px: its own captured value, else its tag's default. */
-function fontSizePx(map: StyleMap, element: Element | undefined): number {
-  return element ? parseFloat(element.style['font-size'] ?? map.defaults[element.tag]?.['font-size'] ?? '') : NaN;
+/** One side's evidence for {@link ownBoxProps}: Typed OM values and the capture's box declarations. */
+function boxSide(map: StyleMap, elementPath: string, element: Element): BoxSide {
+  const evidence = map.reach?.boxDeclarations;
+  const complete = evidence && evidence.unknown === undefined;
+  return {
+    computed: element.computedValueStyle,
+    // An element the capture did not read had every sizing longhand computing to a keyword.
+    ...(complete ? { declared: elementPath in evidence.elements ? evidence.elements[elementPath] : {} } : {}),
+    style: element.style,
+  };
 }
 
-/** The after/before font-size ratios that moved: the root's (`rem`) and the element's own (`em`). */
-function fontScales(a: StyleMap, b: StyleMap, ea: Element, eb: Element): number[] {
-  return [
-    fontSizePx(b, b.elements.html) / fontSizePx(a, a.elements.html),
-    fontSizePx(b, eb) / fontSizePx(a, ea),
-  ].filter((scale) => Number.isFinite(scale) && scale > 0 && scale !== 1);
-}
-
-/** The base layer's own-text and own-box signals; a pseudo layer carries neither. */
-function baseLayerSignals(props: PropChange[], [a, b]: [StyleMap, StyleMap], ea: Element, eb: Element) {
+/** The base layer's own-text and own-box signals; a pseudo layer carries neither. Own-box rows are
+ *  tagged only when structure is excluded: a migration compare pairs nothing but same paths. */
+function baseLayerSignals(props: PropChange[], [a, b]: [StyleMap, StyleMap], p: string, ownBox: boolean) {
+  const [ea, eb] = [a.elements[p]!, b.elements[p]!];
   const signal = contentLengthSignal(ea, eb);
-  const ownBox = ownBoxProps(props, ea.computedValueStyle, eb.computedValueStyle, fontScales(a, b, ea, eb));
+  const own = ownBox ? ownBoxProps(props, boxSide(a, p, ea), boxSide(b, p, eb)) : [];
   return {
     ...(signal ? { contentLengthSignal: signal } : {}),
-    ...(ownBox.length ? { ownBoxProps: ownBox } : {}),
+    ...(own.length ? { ownBoxProps: own } : {}),
   };
 }
 
@@ -381,7 +382,7 @@ function recordDroppedHostSizeDeltas(
 }
 
 /** Style findings for an element present (same tag) on both sides, one per changed layer. */
-function pairedFindings(p: string, a: StyleMap, b: StyleMap, ea: Element, eb: Element): Finding[] {
+function pairedFindings(p: string, a: StyleMap, b: StyleMap, ea: Element, eb: Element, ownBox: boolean): Finding[] {
   const findings: Finding[] = [];
   const hostSizeDeltas = new Map<string, number>();
   for (const pseudo of [null, ...unionKeys(ea.pseudo ?? {}, eb.pseudo ?? {})]) {
@@ -402,7 +403,7 @@ function pairedFindings(p: string, a: StyleMap, b: StyleMap, ea: Element, eb: El
       cls: ea.cls,
       pseudo,
       props,
-      ...(pseudo === null ? baseLayerSignals(props, [a, b], ea, eb) : {}),
+      ...(pseudo === null ? baseLayerSignals(props, [a, b], p, ownBox) : {}),
     });
   }
   return findings;
@@ -519,7 +520,7 @@ function elementFindings(p: string, { a, b, includeStructure }: DiffCtx): Findin
   const ea = a.elements[p];
   const eb = b.elements[p];
   if (!ea || !eb) return includeStructure ? oneSidedFindings(p, ea, eb, b) : [];
-  if (ea.tag === eb.tag) return pairedFindings(p, a, b, ea, eb);
+  if (ea.tag === eb.tag) return pairedFindings(p, a, b, ea, eb, !includeStructure);
   if (!includeStructure) return [];
   const component = eb.component ? { component: eb.component } : {};
   return [{ kind: 'dom', path: p, cls: ea.cls, change: 'retagged', detail: `<${ea.tag}> → <${eb.tag}>`, ...component }];

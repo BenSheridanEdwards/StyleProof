@@ -95,47 +95,70 @@ function isAutoMarginEchoEvidence(f: Finding, p: PropChange): boolean {
   return f.kind === 'state' && f.autoMarginEchoDropped === true && STATE_STRIP.has(p.prop);
 }
 
-const PX_LENGTH = /(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px/gi;
+/** One side of an element for {@link ownBoxProps}. */
+export type BoxSide = {
+  /** CSS Typed OM computed values that differ from the used ones; absent when the capture had none. */
+  computed?: Record<string, string>;
+  /**
+   * The winning declared value of each longhand (capture `reach.boxDeclarations`): absent when the
+   * map has no complete evidence; `null`, or a `null` longhand, when it could not be resolved;
+   * `{}` for an element the capture did not need to read (every sizing longhand a keyword).
+   */
+  declared?: Record<string, string | null> | null;
+  /** The element's captured style, for its custom properties (`var()`) and used values. */
+  style: Record<string, string>;
+};
 
-/**
- * True when `after` is `before` with every px length multiplied by one of `fontScales` and
- * nothing else changed: a `rem` or `em` length (alone, or as its own `calc()`/`clamp()` term)
- * that followed a font-size change, since the computed value resolves those units to px.
- */
-function scaledByFontSize(before: string, after: string, fontScales: number[]): boolean {
-  const lengths = (value: string) => [...value.matchAll(PX_LENGTH)].map((match) => Number(match[1]));
-  if (before.replace(PX_LENGTH, 'L') !== after.replace(PX_LENGTH, 'L')) return false;
-  const [from, to] = [lengths(before), lengths(after)];
-  return (
-    from.length > 0 &&
-    fontScales.some((scale) =>
-      from.every((length, i) => Math.abs(length * scale - to[i]!) <= Math.max(0.05, Math.abs(to[i]!) * 1e-4)),
-    )
-  );
+const KEYWORD_VALUE = /^(?:auto|none|normal)$/;
+
+/** `value` with each `var(--name, fallback)` replaced by the element's custom property, or its fallback. */
+function resolveVars(value: string, custom: Record<string, string>, depth = 0): string {
+  const at = value.indexOf('var(');
+  if (at < 0 || depth > 8) return value;
+  let end = at + 4;
+  for (let open = 1; end < value.length && open > 0; end++)
+    open += value[end] === '(' ? 1 : value[end] === ')' ? -1 : 0;
+  const inner = value.slice(at + 4, end - 1);
+  const comma = inner.indexOf(',');
+  const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+  const substituted = custom[name] ?? (comma < 0 ? '' : resolveVars(inner.slice(comma + 1), custom, depth + 1));
+  return resolveVars(`${value.slice(0, at)}${substituted.trim()}${value.slice(end)}`, custom, depth + 1);
+}
+
+/** A declared value with its whitespace normalised, so reformatting alone is not a change. */
+const normaliseDeclared = (value: string) =>
+  value
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .trim();
+
+/** The value that decides `property` on one side, or undefined when there is no evidence. */
+function declaredValue(side: BoxSide, property: string, computed: string): string | undefined {
+  if (side.declared === undefined || side.declared === null) return undefined;
+  // A keyword computes from itself (or from no declaration): no read was needed.
+  if (KEYWORD_VALUE.test(computed)) return computed;
+  const declared = side.declared[property];
+  return typeof declared === 'string' ? normaliseDeclared(resolveVars(declared, side.style)) : undefined;
 }
 
 /**
- * The size/position longhands among `props` that the element's own CSS changed. Each side's
- * computed value is its CSS Typed OM value, or the used value when the capture recorded none
- * (it records only values that differ). A reflow moves the used pixels of an `auto`, `%` or
- * `50% 50%` box but never its computed value; an authored `240px` → `260px` changes both.
- * A change that only scales with a font size (`fontScales`: the root's and the element's
- * after/before font-size ratios that moved) is a `rem`/`em` length following a font-size change
- * elsewhere, so it is not the element's own either. A side without Typed OM values (a legacy
- * capture) proves nothing, so nothing is returned.
+ * The size/position longhands among `props` that the element's own CSS changed: the computed
+ * value changed (CSS Typed OM, or the used value where the capture recorded none) and so did the
+ * declaration that wins it in the cascade, with `var()` resolved through the element's custom
+ * properties. A box that only followed a change elsewhere keeps its winning declaration: an
+ * `auto` box, `15rem` after the root's font size changed, `50cqw` in a wider container. Without
+ * Typed OM values or declaration evidence on either side, nothing is returned and the row folds.
  */
-export function ownBoxProps(
-  props: PropChange[],
-  computedBefore: Record<string, string> | undefined,
-  computedAfter: Record<string, string> | undefined,
-  fontScales: number[] = [],
-): string[] {
+export function ownBoxProps(props: PropChange[], before: BoxSide, after: BoxSide): string[] {
+  const [computedBefore, computedAfter] = [before.computed, after.computed];
   if (!computedBefore || !computedAfter) return [];
   return props
     .filter((p) => {
       if (!DERIVED_PROPS.has(p.prop)) return false;
-      const [before, after] = [computedBefore[p.prop] ?? p.before, computedAfter[p.prop] ?? p.after];
-      return !styleValuesEqual(before, after) && !scaledByFontSize(before, after, fontScales);
+      const [from, to] = [computedBefore[p.prop] ?? p.before, computedAfter[p.prop] ?? p.after];
+      if (styleValuesEqual(from, to)) return false;
+      const [declaredFrom, declaredTo] = [declaredValue(before, p.prop, from), declaredValue(after, p.prop, to)];
+      return declaredFrom !== undefined && declaredTo !== undefined && declaredFrom !== declaredTo;
     })
     .map((p) => p.prop);
 }

@@ -15,7 +15,6 @@ import { structureChangeIdentity, type ElevatedVisibleStructure } from './visibl
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
 import {
   diffStyleMapDirs,
-  diffStyleMaps,
   auditLiveTextDirs,
   presentationDiffStyleMaps,
   summarizeComparability,
@@ -313,9 +312,9 @@ function prepareReportSurfaces(
       if (sd.missing) return { sd, findings: sd.findings };
       if (blocked(sd)) return { sd, findings: [] };
       const [before, after] = [ctx.load(ctx.beforeDir, sd.surface), ctx.load(ctx.afterDir, sd.surface)];
-      // The digest hashes the certifier's findings: in migration it compares same paths, structure included.
-      const certified =
-        ctx.migration && !includeStructure ? diffStyleMaps(before, after, { includeStructure: true }) : sd.findings;
+      // Rows shown as an element's own are exactly the certifier's tagged rows, which the digest hashes.
+      // A migration compare pairs nothing but same paths and tags none, so nothing is promoted there.
+      const certified = ctx.migration || includeStructure ? [] : sd.findings;
       const corresponded = keepCertifiedOwnBox(
         presentationDiffStyleMaps(before, after, { includeStructure }),
         certified,
