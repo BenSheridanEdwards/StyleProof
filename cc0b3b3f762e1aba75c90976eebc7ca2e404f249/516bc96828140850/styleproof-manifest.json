@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "packageVersion": "10.0.0",
+  "sha": "cc0b3b3f762e1aba75c90976eebc7ca2e404f249",
+  "dirty": false,
+  "dirtyAllow": [
+    "docs/**",
+    ".github/**",
+    ".agents/**",
+    ".claude/**",
+    "CHANGELOG.md",
+    "README.md"
+  ],
+  "spec": "example/styleproof.spec.ts",
+  "specHash": "bc8ddc1fce08137d86daa6c99a865024e28dc72dcd354b2565e49d57572af957",
+  "harnessHash": "b80c065cde3f9efd5a2fff6ab9bab09ec205616e085aee08abb55e0751202e1d",
+  "lockfile": "pnpm-lock.yaml",
+  "lockfileHash": "25302bb14acaf71a57a56308b0f95202e2906e9da73717229e727c725a2e56c4",
+  "playwrightVersion": "1.61.1",
+  "browserVersion": "149.0.7827.55",
+  "platform": "linux",
+  "arch": "x64",
+  "nodeMajor": "22",
+  "screenshots": true,
+  "har": false,
+  "compatibilityKey": "516bc96828140850",
+  "createdAt": "2026-12-08T09:47:23.147Z"
+}
