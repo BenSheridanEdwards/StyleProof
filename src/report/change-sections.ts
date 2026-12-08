@@ -1,8 +1,9 @@
 import { encodeSectionMeta, sectionRef, sectionRefIndex, SECTION_END, type SectionRegistry } from './section-meta.js';
 import type { ReportMarkdown } from './sections.js';
-import { cropStem } from './png.js';
+import { cropStem, readPng } from './png.js';
 import type { SectionMetaPage } from './section-meta.js';
-import { writeBudgetedPair, cropGapReason } from './crop-budget.js';
+import { writeBudgetedPair, cropGapReason, unwriteBudgetedPair, type CropBudget } from './crop-budget.js';
+import path from 'node:path';
 import type { PNG } from 'pngjs';
 import type { RenderCtx } from './shared.js';
 import {
@@ -618,15 +619,139 @@ function cropContains(ctx: RenderCtx, box: Box, frame: Box, before: PNG, after: 
   );
 }
 
-/** Whether main's crop of `box`, as each side actually cuts it, contains `target` on both sides. */
-function framedAsMain(ctx: RenderCtx, target: Box, box: Box, [before, after]: [PNG, PNG]): boolean {
-  const { aligned, inCommon, w, h } = cropWindow(ctx, box, before, after);
+/** Where each side's crop of `box` is cut from its screenshot, as `renderCropPair` cuts it. */
+function cutWindows(ctx: RenderCtx, box: Box, pngs: [PNG, PNG]): Box[] {
+  const { aligned, inCommon, w, h } = cropWindow(ctx, box, pngs[0], pngs[1]);
   const frame = inCommon ? aligned : box;
-  return [before, after].every((png) => {
-    const x = Math.max(0, Math.min(Math.round(frame.x + frame.w / 2 - w / 2), png.width - w));
-    const y = Math.max(0, Math.min(Math.round(frame.y + frame.h / 2 - h / 2), png.height - h));
-    return contains({ x, y, w: Math.min(w, png.width), h: Math.min(h, png.height) }, target);
-  });
+  return pngs.map((png) => ({
+    x: Math.max(0, Math.min(Math.round(frame.x + frame.w / 2 - w / 2), png.width - w)),
+    y: Math.max(0, Math.min(Math.round(frame.y + frame.h / 2 - h / 2), png.height - h)),
+    w: Math.min(w, png.width),
+    h: Math.min(h, png.height),
+  }));
+}
+
+/** Whether main's crop of `box`, as each side actually cuts it, contains `target` on both sides. */
+function framedAsMain(ctx: RenderCtx, target: Box, box: Box, pngs: [PNG, PNG]): boolean {
+  return cutWindows(ctx, box, pngs).every((cut) => contains(cut, target));
+}
+
+/** How many source pixels one written pixel covers per axis: `halvePng` halves `from` (rounding up) until it is `to`. */
+export function halvingFactor(from: number, to: number): number {
+  let [size, factor] = [from, 1];
+  while (size > to) [size, factor] = [Math.ceil(size / 2), factor * 2];
+  return factor;
+}
+
+/**
+ * The written pixels a source span covers after halving by `factor`: every output pixel whose block
+ * holds part of it, from the block of its first pixel through the block of its last.
+ */
+export function projectSpan(start: number, size: number, factor: number): [number, number] {
+  const first = Math.floor(Math.floor(start) / factor);
+  const last = Math.floor((Math.ceil(start + size) - 1) / factor);
+  return [first, last - first + 1];
+}
+
+/**
+ * Whether a downscaled pair still shows a member's change: the written images differ where a member
+ * is on each side, scaled as the writer scaled them. Halving can average a change away (#1455).
+ */
+function writtenShowsMembers(
+  ctx: RenderCtx,
+  frame: { box: Box; maps: [StyleMap, StyleMap] },
+  pngs: [PNG, PNG],
+  paths: string[],
+  rels: [string, string],
+): boolean {
+  const written = rels.map((rel) => readPng(path.join(ctx.outDir, rel)));
+  const cuts = cutWindows(ctx, frame.box, pngs);
+  const at = (side: 0 | 1, p: string) => {
+    const [rect, png, cut] = [screenshotRectOf(frame.maps[side].elements[p]), written[side], cuts[side]];
+    const box = rect && rectToBox(rect);
+    if (!png || !visible(box)) return null;
+    const f = halvingFactor(cut.w, png.width);
+    const [x, w] = projectSpan(box.x - cut.x, box.w, f);
+    const [y, h] = projectSpan(box.y - cut.y, box.h, f);
+    return onCanvas({ x, y, w, h }, png, png);
+  };
+  const [before, after] = written;
+  if (!before || !after) return false;
+  const oneOrigin =
+    cuts[0].x === cuts[1].x &&
+    cuts[0].y === cuts[1].y &&
+    before.width === after.width &&
+    before.height === after.height;
+  return paths.some((p) => pairShowsMember(at(0, p), at(1, p), before, after, oneOrigin));
+}
+
+/**
+ * Whether a written pair shows a member's change, from its footprint on each side. With one crop
+ * origin on both sides, only a difference at the same place counts, in either footprint: a member
+ * that moved is compared where it was and where it is, never its old pixels against its new ones,
+ * which two identical images can still differ at. With different origins, as `changedBetween`.
+ */
+export function pairShowsMember(
+  left: Box | null,
+  right: Box | null,
+  before: PNG,
+  after: PNG,
+  oneOrigin: boolean,
+): boolean {
+  if (oneOrigin) return [left, right].some((box) => box !== null && changedPixels(box, before, after));
+  if (left && right) return changedBetween(left, right, before, after);
+  const only = left ?? right;
+  return Boolean(only && changedPixels(only, before, after));
+}
+
+/** Keep a moved pair when it was written and, if downscaled, still shows a member's change. */
+function keepsMovedPair(
+  ctx: RenderCtx,
+  budget: CropBudget,
+  frame: { box: Box; maps: [StyleMap, StyleMap] },
+  images: CropImages,
+  [pngs, paths]: [[PNG, PNG], string[]],
+): boolean {
+  if (!images.before || !images.after) return false;
+  return (
+    ctx.crops.downscaled === budget.downscaled ||
+    writtenShowsMembers(ctx, frame, pngs, paths, [images.before, images.after])
+  );
+}
+
+/**
+ * Main's crop of `box`, moved as little as needed to hold `target` (the group's members on both
+ * sides), when the moved crop as each side actually cuts it holds them all (#1455).
+ */
+function slidToFit(ctx: RenderCtx, target: Box, box: Box, pngs: [PNG, PNG]): Box | undefined {
+  // The context box may run past the shorter screenshot; the moved crop is checked against both canvases.
+  const { aligned, w, h } = cropWindow(ctx, box, pngs[0], pngs[1]);
+  const slide = (at: number, start: number, end: number, size: number) =>
+    Math.max(Math.ceil(end) - size, Math.min(at, Math.floor(start)));
+  const slid = {
+    x: slide(aligned.x, target.x, target.x + target.w, w),
+    y: slide(aligned.y, target.y, target.y + target.h, h),
+    w,
+    h,
+  };
+  return framedAsMain(ctx, target, slid, pngs) ? slid : undefined;
+}
+
+/**
+ * A group that fits one crop: main's crop when it holds every member (`true`), else that crop moved
+ * to hold them, kept only when `exposed` says a member shows in the maps the crop was found with.
+ */
+function groupFit(
+  ctx: RenderCtx,
+  shown: Box | null | undefined,
+  box: Box | null | undefined,
+  pngs: [PNG, PNG],
+  exposed: () => boolean,
+) {
+  if (!shown || !box) return;
+  if (framedAsMain(ctx, shown, box, pngs)) return true;
+  const slid = slidToFit(ctx, shown, box, pngs);
+  return slid && exposed() ? slid : undefined;
 }
 
 function memberFrame(ctx: RenderCtx, locations: [Rect | undefined, Rect | undefined], pngs: [PNG, PNG]) {
@@ -666,7 +791,7 @@ function hiddenByAncestor(map: StyleMap, path: string): boolean {
   return false;
 }
 
-function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], state: PairState) {
+function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], state: PairState, moved = true) {
   const { section, surface } = input;
   if (section.paths.length <= 1) return;
   const stateSurface = `${surface}.${state}`;
@@ -686,7 +811,18 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
   );
   // Only the part of the group the screenshots show has to fit main's frame.
   const shown = group && onCanvas(group, before, after);
-  if (shown && input.box && framedAsMain(ctx, shown, input.box, pngs)) return;
+  // When main's crop cuts a member on a side, it moves to hold every member if the group fits in it.
+  // Exposure is checked in the maps the crop is found with: a state's members may be hidden at rest.
+  // Without `moved` (the moved pair was not kept), the frame is main's.
+  const fit = groupFit(
+    ctx,
+    shown,
+    input.box,
+    pngs,
+    () => moved && hasExposedChangedEntry(maps[0], maps[1], section.paths, pngs),
+  );
+  if (fit === true) return;
+  if (fit) return { box: fit, whole: true, maps };
   // Prefer the member shown highest: its head location, or its base location when hidden on head.
   // The caption claims no order, only that the member shown changed.
   const shows = (side: 0 | 1, path: string) =>
@@ -746,23 +882,47 @@ function statePair(
 }
 
 function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, pngs: [PNG, PNG]) {
+  const [budget, seq] = [{ ...ctx.crops }, input.seq.crop];
+  const frame = sectionFrame(ctx, input, pngs, state);
+  const pair = framedPair(ctx, input, state, pngs, frame);
+  if (!frame || !('whole' in frame) || keepsMovedPair(ctx, budget, frame, pair.images, [pngs, input.section.paths]))
+    return pair;
+  // The moved pair did not fit the crop budget, or downscaling erased its change: take it back and
+  // frame one member, as main does.
+  unwriteBudgetedPair(
+    ctx,
+    budget,
+    [pair.images.before, pair.images.after].filter((rel) => rel !== undefined),
+  );
+  input.seq.crop = seq;
+  return framedPair(ctx, input, state, pngs, sectionFrame(ctx, input, pngs, state, false));
+}
+
+function framedPair(
+  ctx: RenderCtx,
+  input: SectionInput,
+  state: PairState,
+  pngs: [PNG, PNG],
+  frame: ReturnType<typeof sectionFrame>,
+) {
   const { section, box } = input;
   const [pngA, pngB] = pngs;
-  const frame = sectionFrame(ctx, input, pngs, state);
   const cropBox = frame?.box ?? box;
+  // A crop that holds the whole group is main's frame, moved: it says what main says.
+  const member = frame && !('whole' in frame) ? frame : undefined;
   if (!cropBox || (!frame && !hasExposedChangedEntry(input.maps[0], input.maps[1], section.paths, pngs))) {
     // Both screenshots exist, so no changed element shows in them: a crop would mislead.
     const evidence: CropEvidence = { visualEvidence: 'not-rendered', reason: MISLEADING_CROP_REASON };
     return { md: ['', cropNote(box, pngA, pngB) ?? ''], images: {} as CropImages, evidence };
   }
-  const what = frame
+  const what = member
     ? `one changed ${section.noun}`
     : `${section.paths.length > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}`;
   const pair = renderCropPair(ctx, {
     surface: input.surface,
     suffix: String(++input.seq.crop),
     box: cropBox,
-    sideBoxes: frame?.sideBoxes,
+    sideBoxes: member?.sideBoxes,
     pngA,
     pngB,
     rectsA: [],
@@ -771,7 +931,7 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
     captions: { annotated: '', zoom: (factor) => `magnified ${factor}×` },
     alsoInView: (windows) => input.alsoInView?.(windows, state),
   })!;
-  if (frame && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(what)}.</sub>`);
+  if (member && pair.images.after) pair.md.push('', `<sub>Showing ${escapeHtmlAttribute(what)}.</sub>`);
   return { ...pair, what };
 }
 type SectionPairs = {

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
 import { writeEntry } from './entry.js';
@@ -94,6 +95,12 @@ export function writeBudgetedPair(
   b.files += 2;
   b.bytes += bytes;
   return [pair[0], pair[1]];
+}
+
+/** Take back a pair the caller will not show: remove its written files and restore the budget from before it. */
+export function unwriteBudgetedPair(ctx: RenderCtx, before: CropBudget, rels: string[]): void {
+  for (const rel of rels) fs.rmSync(path.join(ctx.outDir, rel), { force: true });
+  Object.assign(ctx.crops, before);
 }
 
 /** Why a crop was just left out: the budget ran out, or this image could not fit the per-file limit. */
