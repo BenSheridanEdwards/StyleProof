@@ -2192,6 +2192,8 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 | `--include-layout-noise`   | off                 | Keep size/position-derived longhands (`height`, `width`, `transform-origin`, `top`, …) that a reflow changes up the whole ancestor chain.    |
 | `--include-content`        | off                 | Render the advisory content layer; needs captures taken with `captureText` on (the default); never affects the check.                        |
 
+A grouped crop that shows every member uses more of the crop budget than one member's crop, so a report near the budget may omit a later crop (the report says so); raise `--max-crop-bytes` (`maxCropBytes`) to show it.
+
 `styleproof-report` exits `0` when there are no changes, `1` when a report was generated, and `2` on a usage error.
 
 `styleproof-capture` (`styleproof crawl`) — see the bullet above and [Match a design pixel-for-pixel](#match-a-design-pixel-for-pixel).
