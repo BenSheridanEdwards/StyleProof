@@ -1441,6 +1441,21 @@ renamed section's title is not unique on its page, or the new title is another
 section's, nothing folds. The headline counts the section once and its elements
 on each page. `report.json` and the crops are unchanged.
 
+Both folds also run across the 🧱 Global chrome tier and the pages' own
+sections (#1543). Pages that changed identically form one chrome group, but a
+page that shares their header and changed in other ways too keeps its own
+sections, so the same header change could show twice. Now a page's section
+that renders the same as a chrome section folds into the chrome section: its
+elements are the same paths, which changed on every page that renders them,
+so the change is chrome there too. The banner then counts every page the
+chrome sections are on ("across all 3"). A chrome section that folds with a
+page's section on _different_ elements moves out of the chrome tier into that
+page's place in the change list, since an element only some pages render is
+not chrome; a content change is never shown under the chrome banner. When no
+chrome section is left, the banner goes. The folded section's "On" line names
+every page of the chrome group, not only the one its crops come from. Whether
+two pages happened to change identically no longer decides what folds.
+
 Each output with a budget keeps the most folded version its budget cuts nothing
 from: both folds, then identical sections only, then the unfolded one, the same
 as without folding. `report.md` and `report.html` fold together: both are the same

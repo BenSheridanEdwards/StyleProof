@@ -113,6 +113,10 @@ breaks. Ordered by what a user meets first.
   Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
   Review round 2: the identical-only twin is offered only when uncut; a reference from main fc83df69c pins it.
   Review round 3: the identical-only twin replaces its entry (never written through a hard link).
+- [#1543](https://github.com/BenSheridanEdwards/StyleProof/issues/1543) (blocks 10.0.0), the same change on a
+  shared template and on another page splits into a chrome section and a page section: branch
+  `fix/report-fold-across-chrome`. Both folds now run across the chrome tier: identical copies fold into the
+  chrome section, and a different-elements fold with a chrome section lands outside the chrome tier.
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
