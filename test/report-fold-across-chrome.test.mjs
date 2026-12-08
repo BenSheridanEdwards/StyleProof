@@ -7,6 +7,15 @@ import { generateStructuralStyleMapReportForTesting as report } from '../dist/re
 import { reportCommentSummary } from '../dist/report-comment.js';
 import { decodeSectionMeta } from '../dist/report/section-meta.js';
 import { makeMap, solidPng, rmTmp, tmpDirs, writeCapture } from './helpers.mjs';
+import { folderManifest } from './fold-elements-reference-fixture.mjs';
+import {
+  CHOOSE_BUTTON,
+  FOLD_CHROME_CAPTURES,
+  SHARED_BUTTON,
+  link as pageLink,
+  primary as pageButton,
+  writePages,
+} from './fold-chrome-reference-fixture.mjs';
 
 /**
  * #1543: home and about share a template and change identically, so they form the shared-chrome
@@ -323,6 +332,100 @@ test('two chrome groups with the same change on different elements fold inside t
       ),
       folded.md,
     );
+    assert.equal(folded.unfoldedMd, unfolded.md);
+  } finally {
+    rmTmp(dirs.root);
+  }
+});
+
+/** Main's output folder for a reference capture (`test/fixtures/fold-chrome-main-reference`, from main 9ad52b3ff). */
+const mainFiles = (name) =>
+  JSON.parse(
+    fs.readFileSync(new URL(`./fixtures/fold-chrome-main-reference/${name}/files.json`, import.meta.url), 'utf8'),
+  );
+
+/** This build's report for a reference capture: its output folder (name → sha256) and report.md. */
+function reference(name) {
+  const dirs = tmpDirs();
+  try {
+    const result = report({ ...FOLD_CHROME_CAPTURES[name](dirs.root), outDir: dirs.outDir, layout: 'visual-first' });
+    return { files: folderManifest(dirs.outDir), md: fs.readFileSync(result.reportMdPath, 'utf8') };
+  } finally {
+    rmTmp(dirs.root);
+  }
+}
+
+test("a chrome section never stops a fold made without the chrome tier: every output is main's", () => {
+  // Get started (home and about, chrome) repeats Subscribe's path (news), so it cannot join
+  // Subscribe and Choose (pricing); they still fold, as on main, and Get started stays in the chrome tier.
+  const { files, md } = reference('four-pages');
+  assert.deepEqual(headings(md).slice(1), [
+    '## Changes',
+    chromeBanner('2 of 4'),
+    '### Get started button',
+    '### Feed link',
+    '### Subscribe and Choose buttons',
+  ]);
+  assert.ok(md.includes('_On news @ 1280 and pricing @ 1280_'), md);
+  assert.match(md, /^\*\*3 changes to review\*\* on 4 pages at 1280px wide: 4 elements\.$/m);
+  assert.deepEqual(files, mainFiles('four-pages'));
+});
+
+test("with a chrome group and nothing to fold, every output is main's byte for byte", () => {
+  // Pricing's Acme link turns red, not purple, so it does not fold into the chrome tier's Acme link.
+  const { files, md } = reference('chrome-no-fold');
+  assert.deepEqual(headings(md).slice(1), [
+    '## Changes',
+    chromeBanner('2 of 3'),
+    '### Acme link',
+    '### Acme link',
+    '### Choose button',
+  ]);
+  assert.ok(!('report.unfolded.md' in files) && !('report.identical-folded.md' in files), Object.keys(files).join());
+  assert.deepEqual(files, mainFiles('chrome-no-fold'));
+});
+
+test('a fold made without the chrome tier joins a chrome section whole, its pages in render order', () => {
+  // The four-page case with a shared header: news's and pricing's Acme links fold without the chrome
+  // tier, and that fold joins the chrome tier's Acme link; Subscribe and Choose still fold as on main.
+  const dirs = tmpDirs();
+  writePages(dirs.root, ['about', 'home', 'news', 'pricing'], (page, head) => ({
+    'body > header > a:nth-child(1)': pageLink('brand', 'Acme', [10, 10], head),
+    ...(page === 'pricing'
+      ? { [CHOOSE_BUTTON]: pageButton('Choose', [220, 500], head) }
+      : { [SHARED_BUTTON]: pageButton(page === 'news' ? 'Subscribe' : 'Get started', [20, 500], head) }),
+    // Home and about also recolour a footer link, so news is not in their chrome group.
+    ...(page === 'home' || page === 'about'
+      ? { 'body > footer > a:nth-child(1)': pageLink('docs', 'Docs', [20, 700], head, '#dc2626') }
+      : {}),
+  }));
+  try {
+    const { folded, unfolded } = both(dirs);
+    assert.deepEqual(headings(unfolded.md).slice(1), [
+      '## Changes',
+      chromeBanner('2 of 4'),
+      '### Acme link',
+      '### Get started button',
+      '### Docs link',
+      '### Acme link',
+      '### Subscribe button',
+      '### Acme link',
+      '### Choose button',
+    ]);
+    assert.deepEqual(headings(folded.md).slice(1), [
+      '## Changes',
+      chromeBanner('all 4'),
+      '### Acme link',
+      '### Get started button',
+      '### Docs link',
+      '### Subscribe and Choose buttons',
+    ]);
+    assert.ok(
+      section(folded.md, 'Acme link').includes('_On about @ 1280, home @ 1280, news @ 1280 and pricing @ 1280_'),
+      folded.md,
+    );
+    assert.ok(section(folded.md, 'Subscribe and Choose buttons').includes('_On news @ 1280 and pricing @ 1280_'));
+    assert.match(folded.md, /^\*\*4 changes to review\*\*/m);
     assert.equal(folded.unfoldedMd, unfolded.md);
   } finally {
     rmTmp(dirs.root);

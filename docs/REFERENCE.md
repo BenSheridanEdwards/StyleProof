@@ -1456,6 +1456,15 @@ chrome section is left, the banner goes. The folded section's "On" line names
 every page of the chrome group, not only the one its crops come from. Whether
 two pages happened to change identically no longer decides what folds.
 
+The chrome tier only adds to the folds made without it. Both folds first run on
+the pages' own sections alone, exactly as they do when no chrome group forms;
+every section folded there stays folded with the same sections. A page's
+section, with the copies folded into it, joins a chrome section only when no
+group of different elements holds it and no "Also in view" entry of any fold
+then names a section folded away. A chrome section joins a group of different
+elements only when the group stays valid with it (no element path or page in
+two of its sections, every title clear); otherwise the group folds without it.
+
 Each output with a budget keeps the most folded version its budget cuts nothing
 from: both folds, then identical sections only, then the unfolded one, the same
 as without folding. `report.md` and `report.html` fold together: both are the same
