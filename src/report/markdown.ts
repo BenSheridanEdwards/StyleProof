@@ -1,6 +1,7 @@
 import type { Finding, PropChange } from '../diff.js';
 import { derivedLonghandCount } from '../findings-clean.js';
 import { codeValue, escapeInlineMarkdown } from '../code-span.js';
+import { recoveryPath } from './recovery.js';
 import { describeChange, toHex, type DescribeCtx, type ElementChange } from '../describe.js';
 import {
   groupByPath,
@@ -179,7 +180,7 @@ function renderElements(findings: Finding[], maxElements = 40, folded = false): 
         '',
         folded
           ? `_…and ${blocks.slice(i).reduce((n, b) => n + b.rows, 0)} more size/position rows folded._`
-          : `_…and ${blocks.length - i} more element(s) — see report.json (subject to its findings cap), or the original diff input._`,
+          : `_…and ${blocks.length - i} more element(s) — see report.json (subject to its findings cap), or ${recoveryPath()}._`,
       );
       break;
     }

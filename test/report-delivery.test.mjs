@@ -644,7 +644,7 @@ test('a report with hundreds of sections still fits one GitHub comment', async (
   assert.ok(body.startsWith(MARKER));
   assert.match(
     body,
-    /^_This comment reached GitHub's size limit\. \d+ more changes are listed in the full report: open it from the link at the end of this comment\._$/m,
+    /^_This comment reached GitHub's size limit\. \d+ more changes are listed in the full report: open it from the link at the end of this comment\. For every finding, rerun `styleproof compare <beforeDir> <afterDir> --json <file>` on the original captures\._$/m,
   );
   const left = Number(body.match(/(\d+) more changes?/)[1]);
   const shown = (body.match(/^### Card titles$/gm) ?? []).length;

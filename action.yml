@@ -873,6 +873,8 @@ runs:
       env:
         REPORT_STORAGE: ${{ inputs.report-storage }}
         REPORT_MAX_BYTES: ${{ inputs.report-max-bytes }}
+        STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
+        STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
       run: |
         node --input-type=module <<'NODE'
         import fs from 'node:fs';
@@ -899,6 +901,10 @@ runs:
                 htmlMaxBytes: Number(process.env.REPORT_MAX_BYTES),
                 // The receipts are the report.md shipped with this HTML.
                 receiptBytes: Buffer.byteLength(text) + fs.statSync(`${dir}/report.json`).size,
+                // The directories the report compared, named where images are omitted (#1564).
+                ...(process.env.STYLEPROOF_BASELINE_DIR && process.env.STYLEPROOF_FRESH_DIR
+                  ? { recovery: { beforeDir: process.env.STYLEPROOF_BASELINE_DIR, afterDir: process.env.STYLEPROOF_FRESH_DIR } }
+                  : {}),
               });
           return { text: rendered.html, cut: rendered.cut };
         };

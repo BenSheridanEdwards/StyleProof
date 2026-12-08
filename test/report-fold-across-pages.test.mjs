@@ -591,7 +591,7 @@ test('past the Markdown budget a page whose sections all folded keeps its summar
     const full = both(fixture).folded.md;
     assert.equal(sectionsTitled(full, 'Save button').length, 1, full);
     assert.match(full, BOTH_PAGES);
-    const { folded } = both(fixture, { maxReportBytes: 1400 });
+    const { folded } = both(fixture, { maxReportBytes: 1400, nameRecoveryDirs: false });
     assert.doesNotMatch(folded.md, /^### /m, folded.md);
     assert.match(folded.md, /^- `home@1280` · 2 change\(s\)/m, folded.md);
     assert.match(folded.md, /^- `pricing@1280` · 1 change\(s\)/m, folded.md);
@@ -603,7 +603,7 @@ test('past the Markdown budget a page whose sections all folded keeps its summar
 test('past the Markdown budget a page with a section folded into a cut block keeps its line', () => {
   const fixture = pagePair(sharedSave);
   try {
-    const { folded } = both(fixture, { maxReportBytes: 1400 });
+    const { folded } = both(fixture, { maxReportBytes: 1400, nameRecoveryDirs: false });
     assert.doesNotMatch(folded.md, /^### /m, folded.md);
     assert.match(folded.md, /^- `home@1280` · 2 change\(s\)/m, folded.md);
     assert.match(folded.md, /^- `pricing@1280` · 2 change\(s\)/m, folded.md);
@@ -1261,6 +1261,7 @@ test("a folded report.md whose report.html is cut ships main's report.md and rep
       maxBytes: 2_000_000,
       htmlMaxBytes,
       receiptBytes,
+      recovery: { beforeDir: fixture.beforeDir, afterDir: fixture.afterDir },
     });
     assert.equal(folded.html, expected);
 

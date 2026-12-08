@@ -108,6 +108,8 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
   result: generateStyleMapReport({
     beforeDir: inputs.beforeDir,
     afterDir: inputs.afterDir,
+    // Cached maps are restored into temporary directories that are gone after this run.
+    nameRecoveryDirs: !inputs.cacheCapture,
     outDir: opts.out,
     imageBaseUrl: opts['image-base-url'] || undefined,
     pad: numeric('pad'),
@@ -175,6 +177,7 @@ try {
       htmlMaxBytes,
       maxBytes: maxArtifactBytes,
       receiptBytes: Buffer.byteLength(markdown) + fs.statSync(result.reportJsonPath).size,
+      ...(inputs.cacheCapture ? {} : { recovery: { beforeDir: inputs.beforeDir, afterDir: inputs.afterDir } }),
     });
     return { text: rendered.html, cut: rendered.cut };
   };

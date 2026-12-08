@@ -12,6 +12,7 @@ import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
 import { COMPACT_SECTION_MARKER, moreSectionsLine, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
+import { recoveryPath, type RecoveryDirs } from './recovery.js';
 import { renderArtifactHtmlChecked } from './html.js';
 import { entryAt, writeEntry } from './entry.js';
 import type { DigestRow } from './digest.js';
@@ -174,24 +175,24 @@ function chromeCalloutLines(nChrome: number, chromeBases: number, totalBases: nu
   ];
 }
 
-function cappedNoticeLines(budget: number): string[] {
+function cappedNoticeLines(budget: number, dirs?: RecoveryDirs): string[] {
   return [
     '',
     '## … more changed surfaces (summarized to keep this report renderable)',
     '',
     `_This report reached its ~${Math.round(budget / 1000)} KB display budget (GitHub does not render ` +
-      `markdown past ~512 KB), so the surfaces below are listed as one-liners. Their full property ` +
-      `tables remain in the original diff input; available crops are in \`crops/\` — the certification above covers every ` +
+      `markdown past ~512 KB), so the surfaces below are listed as one-liners. For their full property ` +
+      `tables, ${recoveryPath(dirs)}; available crops are in \`crops/\` — the certification above covers every ` +
       `surface; only the inline detail is capped._`,
     '',
   ];
 }
 
 /** The shorter cap notice, for budgets too small for cappedNoticeLines. */
-function omittedNoticeLines(budget: number): string[] {
+function omittedNoticeLines(budget: number, dirs?: RecoveryDirs): string[] {
   return [
     '',
-    `_Inline detail omitted at the ${budget}-byte display budget; use the original diff input for full data._`,
+    `_Inline detail omitted at the ${budget}-byte display budget; for full data, ${recoveryPath(dirs)}._`,
     '',
   ];
 }
@@ -235,6 +236,8 @@ export class ReportMarkdown {
   constructor(
     private readonly maxBytes: number,
     private readonly visualFirst = false,
+    /** The compared map directories its capped notices name (#1564). */
+    private readonly recovery?: RecoveryDirs,
   ) {}
 
   private compactLine(line: string): string {
@@ -262,7 +265,7 @@ export class ReportMarkdown {
    * `blocks`, when given, gets each queued block's copy.
    */
   clone(blocks?: Map<Block, Block>): ReportMarkdown {
-    const copy = new ReportMarkdown(this.maxBytes, this.visualFirst);
+    const copy = new ReportMarkdown(this.maxBytes, this.visualFirst, this.recovery);
     for (const line of this.lines) copy.lines.push(line);
     for (const block of this.blocks) {
       const twin = { ...block, full: block.full.slice() };
@@ -295,21 +298,21 @@ export class ReportMarkdown {
     let tail = [...notices, ...evidence];
     if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
     this.trimmed = true;
-    const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
+    const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0), this.recovery))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
-    if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes)) + count)) {
+    if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes, this.recovery)) + count)) {
       tail = [...notices, ...evidenceOmittedLines(this.maxBytes)];
     }
     const closing = count + addedBytes(tail);
     const dropped = this.layOutCapped(closing);
-    if (dropped > 0) this.push(['', this.compactLine(moreSectionsLine(dropped))], addedBytes(tail));
+    if (dropped > 0) this.push(['', this.compactLine(moreSectionsLine(dropped, this.recovery))], addedBytes(tail));
     this.push(tail, 0);
   }
 
   /** Full detail, then one-liners, always leaving `closing` bytes; returns the summaries left out. */
   private layOutCapped(closing: number): number {
-    const fullNotice = cappedNoticeLines(this.maxBytes);
-    const notice = this.fits(fullNotice, closing) ? fullNotice : omittedNoticeLines(this.maxBytes);
+    const fullNotice = cappedNoticeLines(this.maxBytes, this.recovery);
+    const notice = this.fits(fullNotice, closing) ? fullNotice : omittedNoticeLines(this.maxBytes, this.recovery);
     let i = 0;
     // Full detail while it leaves room for the notice too; a heading that does not fit is skipped.
     for (; i < this.blocks.length; i++) {
@@ -507,6 +510,8 @@ export type ReportArtifacts = Pick<
   identicalMd?: string[];
   htmlMaxBytes?: number;
   deferHtml?: boolean;
+  /** The compared map directories report.html names when it omits images (#1564). */
+  recovery?: RecoveryDirs;
   maxJsonBytes?: number;
   maxArtifactBytes?: number;
   crops: CropBudget;
@@ -793,6 +798,7 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
         maxBytes: a.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
         htmlMaxBytes: a.htmlMaxBytes,
         receiptBytes: Buffer.byteLength(text) + Buffer.byteLength(serialized) + 256,
+        recovery: a.recovery,
       });
       return { text: rendered.html, cut: rendered.cut };
     };

@@ -1,6 +1,7 @@
 import { isUnder, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
 import { containerOf, isSameOrDescendant } from './geometry.js';
 import { codeValue } from '../code-span.js';
+import { recoveryPath } from './recovery.js';
 import { shortElementName } from './shared.js';
 
 /**
@@ -153,7 +154,7 @@ export function spacingLines(changes: SiblingSpacingChange[]): string[] {
 
   if (more > 0)
     lines.push(
-      `_…and ${more} more spacing change(s) — see report.json (subject to its findings cap), or the original diff input._`,
+      `_…and ${more} more spacing change(s) — see report.json (subject to its findings cap), or ${recoveryPath()}._`,
     );
   return ['', lines.join('<br>\n')];
 }

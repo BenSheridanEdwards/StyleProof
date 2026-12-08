@@ -1,6 +1,7 @@
 import { createSectionRegistry } from './report/section-meta.js';
 import { finishSections } from './report/change-sections.js';
 import type { ReportBlock } from './report/sections.js';
+import { recoveryPath } from './report/recovery.js';
 import { capturedComment } from './report/captured.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -142,6 +143,9 @@ export type ReportOptions = {
   foldPages?: boolean;
   beforeDir: string;
   afterDir: string;
+  /** @internal False when beforeDir/afterDir are temporary restores: capped notices then name
+   *  `<beforeDir> <afterDir>` in their recovery command instead of the directories (#1564). */
+  nameRecoveryDirs?: boolean;
   outDir: string;
   /** Prefix for image URLs in report.md (default: relative paths). */
   imageBaseUrl?: string;
@@ -244,6 +248,7 @@ function buildContext(opts: ReportOptions, liveText: LiveTextAudit): RenderCtx {
   return {
     beforeDir,
     afterDir,
+    ...(opts.nameRecoveryDirs === false ? {} : { recovery: { beforeDir, afterDir } }),
     outDir,
     img: (rel) => (imageBaseUrl ? `${imageBaseUrl.replace(/\/$/, '')}/${rel}` : rel),
     load: createMapLoader(),
@@ -610,7 +615,11 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
-  const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
+  const md = new ReportMarkdown(
+    opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES,
+    ctx.layout === 'visual-first',
+    ctx.recovery,
+  );
   const headlineInput = (fold?: FoldResult) => ({
     ...(ctx.layout === 'visual-first'
       ? sectionSummary(
@@ -685,7 +694,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     md.append([
       '',
       `_${ctx.crops.omitted} crop(s) omitted by crop size or report budget limits ` +
-        `(${ctx.crops.maxFiles} files / ${ctx.crops.maxBytes / 1_000_000} MB, \`--max-crop-files\` / \`--max-crop-bytes\`); every change is still listed and counted; full findings remain in the original diff input (not included in the report artifact)._`,
+        `(${ctx.crops.maxFiles} files / ${ctx.crops.maxBytes / 1_000_000} MB, \`--max-crop-files\` / \`--max-crop-bytes\`); every change is still listed and counted; for full findings, ${recoveryPath(ctx.recovery)} (not included in the report artifact)._`,
     ]);
   }
 
@@ -719,6 +728,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     crops: ctx.crops,
     htmlMaxBytes: opts.htmlMaxBytes,
     deferHtml: opts.deferHtml,
+    recovery: ctx.recovery,
     maxJsonBytes: opts.maxJsonBytes,
     maxArtifactBytes: opts.maxArtifactBytes,
     md: md.lines,
@@ -769,8 +779,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
       ? [
           '',
           `_${findingsOmitted.rows} finding row(s) in ${findingsOmitted.groups} change group(s) omitted from report.json ` +
-            `at its byte budget (${(opts.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES) / 1000} KB); every change is counted, ` +
-            'use the original diff input for every finding (not included in the report artifact)._',
+            `at its byte budget (${(opts.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES) / 1000} KB); every change is counted; ` +
+            `for every finding, ${recoveryPath(ctx.recovery)} (not included in the report artifact)._`,
         ]
       : [];
 
@@ -859,7 +869,8 @@ function finishMarkdown(
   const layOut = (target: ReportMarkdown, gaps: Parameters<typeof cropGapLines>[0]) => {
     if (ctx.layout === 'visual-first') {
       const limits = { maxCrops: ctx.maxCrops, maxFiles: ctx.crops.maxFiles, maxBytes: ctx.crops.maxBytes };
-      for (const [i, line] of cropGapLines(gaps, limits).entries()) target.lines.splice(a.gapIndex + i, 0, line);
+      for (const [i, line] of cropGapLines(gaps, limits, ctx.recovery).entries())
+        target.lines.splice(a.gapIndex + i, 0, line);
     }
     if (a.captured) target.append([a.captured]);
     target.finish(a.evidence, a.notices);
