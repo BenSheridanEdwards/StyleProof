@@ -241,7 +241,6 @@ function render(outDir) {
     afterDir,
     outDir,
     includeContent: true,
-    layout: 'legacy',
   });
   fs.rmSync(res.reportJsonPath, { force: true }); // commit the human report + images only
   fs.rmSync(work, { recursive: true, force: true });

@@ -68,12 +68,6 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
-  `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
-  well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
-  shows what the PR comment carries, not the whole report; update the demo freshness test
-  (`test/demo-report.test.mjs`), whose CSS-only check edits a literal only the legacy HTML has; then
-  regenerate the demo and README report.
 - Release 10.0.0 (replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
   Before the release pull request merges (merging the version bump publishes): visual-first is the
   default on `main`; `[Unreleased]` moves into a dated `[10.0.0]` section; `npm pack` of the release
@@ -102,8 +96,13 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [#1539](https://github.com/BenSheridanEdwards/StyleProof/issues/1539), a crop file linked outside the output folder
-  is written through: branch `fix/report-crop-entries` writes every crop and Where map with `writeEntry`.
+- [Issue #1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532) and gap 8: branch
+  `fix/report-default-layout-docs`. CLI help and `ReportOptions` comments describe the visual-first
+  default; the two legacy-vs-legacy tests are legacy checks; the partial-baseline facts are asserted on
+  the default layout. Gap 8: the `layout: 'legacy'` pins are gone from `scripts/demo-report.mjs` and
+  `scripts/live-readme-report.mjs`; the README sample is built with `reportCommentSummary`, with
+  `<img src="crops/…">` and `(crops/…)` paths rewritten; `docs/demo/**` and `docs/readme/live-report/**`
+  are regenerated on the visual-first layout; the tests that read them now check visual-first output.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
   different elements on two pages: branch `fix/report-fold-different-elements`, built on #1519 and merged with

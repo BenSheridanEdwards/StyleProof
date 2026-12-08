@@ -273,12 +273,29 @@ test('the committed demo report renders completely (#698)', () => {
   const md = fs.readFileSync(path.join(here, '..', 'docs/demo/report.md'), 'utf8');
   const html = renderReportHtml(md, { outDir: path.join(here, '..', 'docs/demo') });
   assert.equal(html, fs.readFileSync(path.join(here, '..', 'docs/demo/report.html'), 'utf8'));
-  assert.match(html, /<h2>🗺️ StyleProof report<\/h2>/);
+  assert.match(html, /<h1>StyleProof report<\/h1>/);
   for (const crop of fs.readdirSync(path.join(here, '..', 'docs/demo/crops')).filter((f) => f.endsWith('.png'))) {
-    assert.ok(
-      html.includes(
-        `src="data:image/png;base64,${fs.readFileSync(path.join(here, '..', 'docs/demo/crops', crop)).toString('base64')}"`,
+    const data = `"data:image/png;base64,${fs.readFileSync(path.join(here, '..', 'docs/demo/crops', crop)).toString('base64')}"`;
+    // Visual-first draws a section's Where map as SVG over the inlined whole-page image; its PNG is the fallback.
+    // The map counts as rendered only when its target embeds, byte for byte, a whole-page screenshot
+    // of the same surface from the demo's crops (`<surface>-page-base.png` or `-page-head.png`).
+    const svgWhere = html.match(
+      new RegExp(
+        `<svg [^>]*class="map" data-fallback="crops/${crop.replaceAll('.', '\\.')}"><defs>.*?<use href="#(sp-page-\\d+)"`,
       ),
+    );
+    const surface = crop.replace(/-\d+-\d+-where\.png$/, '');
+    const pages = ['base', 'head']
+      .map((side) => path.join(here, '..', 'docs/demo/crops', `${surface}-page-${side}.png`))
+      .filter((file) => fs.existsSync(file))
+      .map((file) => fs.readFileSync(file).toString('base64'));
+    const whereShown =
+      svgWhere &&
+      pages.some(
+        (page) => page.length > 0 && html.includes(`<image id="${svgWhere[1]}" href="data:image/png;base64,${page}"`),
+      );
+    assert.ok(
+      html.includes(`src=${data}`) || html.includes(`href=${data}`) || whereShown,
       `every demo crop must be inlined in report.html — missing crops/${crop}`,
     );
   }
