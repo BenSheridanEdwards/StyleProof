@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
 import { renderArtifactHtmlChecked } from '../dist/report/html.js';
-import { artifactPair, isRegularFile, UNFOLDED_REPORT_MD } from '../dist/report/sections.js';
+import { artifactHtml, isRegularFile, replaceFile, UNFOLDED_REPORT_MD, writeEntry } from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 
@@ -144,12 +144,14 @@ if (sourceBindingFailed) {
     );
     const labeled =
       relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
-    fs.writeFileSync(file, labeled);
+    // report.md is written as main writes it; the twin's entry is replaced, never written through.
+    if (file === twinPath) replaceFile(file, labeled);
+    else fs.writeFileSync(file, labeled);
   }
 }
 // Bindings and diagnostic labels change sibling sizes; use their final bytes. report.md and
 // report.html share the artifact budget: a folded report.md stays only when its HTML is not cut;
-// otherwise report.md becomes the twin (main's, already labelled), the twin goes, and the HTML is its.
+// otherwise report.md becomes the twin (main's, already labelled) before its HTML is rendered.
 
 try {
   const render = (markdown) => {
@@ -162,12 +164,13 @@ try {
     return { text: rendered.html, cut: rendered.cut };
   };
   const [markdown, twin] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
-  const pair = artifactPair(render, markdown, twin);
-  if (twin !== undefined && !pair.twin) {
-    fs.writeFileSync(result.reportMdPath, pair.markdown);
-    fs.rmSync(twinPath);
-  }
-  fs.writeFileSync(result.reportHtmlPath, pair.html);
+  const html = artifactHtml(
+    render,
+    { md: result.reportMdPath, twin: twinPath, html: result.reportHtmlPath },
+    markdown,
+    twin,
+  );
+  writeEntry(result.reportHtmlPath, html);
 } catch (error) {
   console.error(`report-max-bytes: ${error.message}; increase the budget`);
   process.exit(2);

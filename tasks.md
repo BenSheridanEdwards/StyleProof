@@ -105,14 +105,7 @@ breaks. Ordered by what a user meets first.
 - [Issue #1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (blocks 10.0.0): a grouped crop that fits in
   one crop holds every member on both sides when the crop cut around its context would leave one out. Branch
   `fix/report-group-crop-context-trim`.
-- [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
-  blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
-  structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
-  crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
-- Merge order for the report pull requests that touch the same renderer code: gap 4 merged as
-  [#1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519); #1423 is rebased onto main next and
-  reviewed again at the rebased head.
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
@@ -171,6 +164,13 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423):
+  the report defaults to the visual-first layout; `layout: 'legacy'` / `--layout legacy` keeps the previous
+  one (main ca2da3340). Follow-ups, not blocking:
+  [#1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532) (CLI help, option comments, test names and
+  visual-first assertions for the baseline-failure facts) and
+  [#1533](https://github.com/BenSheridanEdwards/StyleProof/issues/1533) (the "On" line omits other widths).
+  Before 10.0.0: regenerate the README example and the demo on the visual-first layout.
 - 2026-12-08: merged [pull request #1525](https://github.com/BenSheridanEdwards/StyleProof/pull/1525):
   a grouped visual-first section whose members start from different values no longer states one starting
   value (#1453). Follow-up, not blocking: [#1530](https://github.com/BenSheridanEdwards/StyleProof/issues/1530).
