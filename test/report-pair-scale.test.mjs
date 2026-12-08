@@ -123,7 +123,7 @@ test('a pair whose sides differ in size records the size of each side (RV20-05)'
   assert.deepEqual(region.size, { w: aw, h: ah, base: { w: bw, h: bh } });
 });
 
-test('default and legacy retain identical main-shaped report artifacts', (t) => {
+test('the legacy layout writes one side-by-side composite crop per region, the same bytes on every run', (t) => {
   const root = mkTmp('styleproof-pair-legacy-');
   t.after(() => rmTmp(root));
   for (const side of ['before', 'after']) {
@@ -132,17 +132,19 @@ test('default and legacy retain identical main-shaped report artifacts', (t) => 
     };
     writeCapture(path.join(root, side), 'home@1280', makeMap({ elements }), solidPng(1280, 400));
   }
-  const reports = [undefined, 'legacy'].map((layout, i) => {
+  // Two runs into different folders: nothing in report.md, report.json or a crop may depend on the folder.
+  const reports = [0, 1].map((i) => {
     const outDir = path.join(root, `out-${i}`);
     generateReport({
       beforeDir: path.join(root, 'before'),
       afterDir: path.join(root, 'after'),
       outDir,
-      ...(layout ? { layout } : {}),
+      layout: 'legacy',
     });
     return outDir;
   });
   const crops = fs.readdirSync(path.join(reports[0], 'crops')).sort();
+  assert.deepEqual(fs.readdirSync(path.join(reports[1], 'crops')).sort(), crops);
   assert.ok(crops.some((name) => name.endsWith('-composite.png')));
   assert.ok(crops.every((name) => !/-(before|after)\.png$/.test(name)));
   for (const file of ['report.md', 'report.json', ...crops.map((name) => `crops/${name}`)]) {

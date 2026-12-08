@@ -30,12 +30,15 @@ const cli = defineCli({
     pad: { value: 'px', help: 'padding around changed rects when cropping (default: 12)' },
     'report-max-bytes': { value: 'bytes', help: 'combined HTML, Markdown and JSON byte ceiling (default: 2000000)' },
     'html-max-bytes': { value: 'bytes', help: 'self-contained HTML byte ceiling (default: 2000000)' },
-    'max-crops': { value: 'n', help: 'max crop regions per surface before collapsing (default: 8)' },
+    'max-crops': {
+      value: 'n',
+      help: "max crop regions per surface (default: 8). With more style regions than this: visual-first keeps every section and marks the crops past it cropOmitted: 'max-crops'; legacy collapses all of them into one union crop. Content and structure changes past it stay listed without a crop",
+    },
     'max-crop-files': { value: 'n', help: 'whole-report crop file ceiling (default: 60)' },
     'max-crop-bytes': { value: 'bytes', help: 'whole-report crop byte ceiling (default: 900000)' },
     'fold-details-at': {
       value: 'n',
-      help: "row count at which a crop's property tables fold under a <details> toggle (default: 0 = always; 'Infinity' = never)",
+      help: "legacy layout only: row count at which a crop's property tables fold under a <details> toggle (default: 0 = always; 'Infinity' = never)",
     },
     'min-width': { value: 'px', help: 'minimum crop width, for context (default: 320)' },
     'min-height': { value: 'px', help: 'minimum crop height, for context (default: 180)' },

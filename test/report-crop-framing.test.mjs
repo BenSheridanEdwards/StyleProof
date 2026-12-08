@@ -624,17 +624,17 @@ test('a small changed element is cropped on its enclosing card, pixel for pixel'
       }
     }
   }
-  for (const layout of ['legacy', undefined]) {
-    const legacy = generateStyleMapReport({
-      beforeDir: path.join(root, 'before'),
-      afterDir: path.join(root, 'after'),
-      outDir: path.join(root, String(layout)),
-      layout,
-    });
-    const own = JSON.parse(fs.readFileSync(legacy.reportJsonPath, 'utf8')).surfaces[0].regions[0];
-    const crop = PNG.sync.read(fs.readFileSync(path.join(root, String(layout), own.images.composite)));
-    assert.deepEqual([crop.width, crop.height], [816, 220]);
-  }
+  // The legacy layout frames the same card in one side-by-side composite.
+  const legacyOut = path.join(root, 'legacy');
+  const legacy = generateStyleMapReport({
+    beforeDir: path.join(root, 'before'),
+    afterDir: path.join(root, 'after'),
+    outDir: legacyOut,
+    layout: 'legacy',
+  });
+  const own = JSON.parse(fs.readFileSync(legacy.reportJsonPath, 'utf8')).surfaces[0].regions[0];
+  const crop = PNG.sync.read(fs.readFileSync(path.join(legacyOut, own.images.composite)));
+  assert.deepEqual([crop.width, crop.height], [816, 220], 'legacy composite frames the whole card');
 });
 
 test('an element as large as the crop window keeps its own frame', (t) => {

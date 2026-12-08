@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { foldedGeometryFindings } from './report/markdown.js';
 import { createCropBudget } from './report/crop-budget.js';
+import { entryAt } from './report/entry.js';
 import type { ChangeReachLevel } from './config.js';
 import { captureKeysIn, mergeSurfaceKeyLookup, surfaceElementPaths } from './capture.js';
 import { withStyleMapReadScope } from './capture/map-io.js';
@@ -151,14 +152,18 @@ export type ReportOptions = {
   minHeight?: number;
   /** Crops taller than this are clamped (default 1600px). */
   maxHeight?: number;
-  /** Changed-element footprint (px) at or below which a magnified zoom crop is added (default 64; 0 disables). */
+  /** Legacy layout only: changed-element footprint (px) at or below which a magnified zoom crop is added
+   *  (default 64; 0 disables). Visual-first ignores it. */
   zoomBelow?: number;
-  /** Max crop regions per surface before collapsing into one union crop (default 8). */
+  /** Max crop regions per surface (default 8). With more style regions than this: visual-first keeps
+   *  every section and marks the crops past it `cropOmitted: 'max-crops'`; legacy collapses all of
+   *  them into one union crop. Content and structure changes past it stay listed without a crop. */
   maxCrops?: number;
   /** Whole-report crop ceilings (default 60 files / 900_000 bytes). Zero disables crops. */
   maxCropFiles?: number;
   maxCropBytes?: number;
-  /** Row count at which a crop's property tables fold under `<details>` (default 0 = always; Infinity = never). */
+  /** Legacy layout only: row count at which a crop's property tables fold under `<details>`
+   *  (default 0 = always; Infinity = never). Visual-first ignores it. */
   foldDetailsAt?: number;
   /** Include size/position-derived longhands. Off by default: on a reflow they would anchor crops to the whole page. */
   includeLayoutNoise?: boolean;
@@ -559,7 +564,10 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     liveText,
   });
   const comparabilitySummary = summarizeComparability(gates.comparability, ctx.requireStateIdentity);
-  fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true });
+  // crops/ is this report's own folder: a link with its name (to a folder elsewhere) is replaced by one.
+  const cropsDir = path.join(outDir, 'crops');
+  if (entryAt(cropsDir)?.isSymbolicLink()) fs.unlinkSync(cropsDir);
+  fs.mkdirSync(cropsDir, { recursive: true });
 
   // 2. Decide what the report shows, and what it may claim about it.
   const surfacePaths = surfaceElementPaths(beforeDir, afterDir);

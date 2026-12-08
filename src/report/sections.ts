@@ -13,6 +13,7 @@ import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
 import { COMPACT_SECTION_MARKER, moreSectionsLine, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { renderArtifactHtmlChecked } from './html.js';
+import { entryAt, writeEntry } from './entry.js';
 import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
@@ -630,6 +631,8 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
   };
 }
 
+export { writeEntry };
+
 /** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
 export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
 /**
@@ -638,16 +641,6 @@ export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
  * budget of their own, before the unfolded one.
  */
 export const IDENTICAL_FOLDED_REPORT_MD = 'report.identical-folded.md';
-
-/** What is at `file` without following a symlink, or undefined when nothing is. */
-function entryAt(file: string): fs.Stats | undefined {
-  try {
-    return fs.lstatSync(file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
-}
 
 /** Whether a regular file is at `file`: a directory or symlink with the twin's name is never a twin. */
 export function isRegularFile(file: string): boolean {
@@ -674,16 +667,6 @@ export function replaceFile(file: string, content: string): void {
     fs.rmSync(temp, { force: true });
     throw error;
   }
-}
-
-/**
- * Write `file` as its own entry: an earlier link with its name (a symlink, or a file hard-linked
- * elsewhere) is unlinked first, so nothing is written through it. Anything else is written as main.
- */
-export function writeEntry(file: string, content: string): void {
-  const earlier = entryAt(file);
-  if (earlier && (earlier.isSymbolicLink() || (earlier.isFile() && earlier.nlink > 1))) fs.unlinkSync(file);
-  fs.writeFileSync(file, content);
 }
 
 /**
