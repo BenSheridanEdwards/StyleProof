@@ -20,7 +20,9 @@ import { rmTmp } from './helpers.mjs';
  * served CSS is stable keeps its reach evidence and its count.
  */
 
-const DIFF = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'styleproof-diff.mjs');
+const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin');
+const DIFF = path.join(BIN, 'styleproof-diff.mjs');
+const REPORT = path.join(BIN, 'styleproof-report.mjs');
 const directory = path.join(os.tmpdir(), `styleproof-reach-unstable-${randomUUID()}`);
 let color = 'navy';
 let unstable = true;
@@ -96,6 +98,15 @@ test.describe.serial('served CSS that differs between self-check loads', () => {
       defineCrawlCapture({ ...shared, captureReach: reach, dir: `head${suffix}` });
     });
   }
+  // Two unstable captures of the same page with no visible change: only reach can decide the exit.
+  for (const dir of ['same-a', 'same-b'])
+    test.describe(`unchanged ${dir}`, () => {
+      test.beforeAll(() => {
+        color = 'navy';
+        unstable = true;
+      });
+      defineCrawlCapture({ ...shared, captureReach: true, dir });
+    });
   test.describe('stable base', () => {
     test.beforeAll(() => {
       color = 'navy';
@@ -158,6 +169,32 @@ test.describe.serial('served CSS that differs between self-check loads', () => {
     expect(diff.stdout).toContain(
       "2 evidence gap(s) — certify fails; review-gate needs approval (changeReach: 'gate')",
     );
+  });
+
+  test("with no visible change, only reach decides: held under changeReach: 'gate', not under the default", () => {
+    const [a, b] = ['same-a', 'same-b'].map((dir) => path.join(directory, dir));
+    for (const dir of [a, b]) expect(map(path.basename(dir)).reach?.unknown).toMatch(UNSTABLE);
+    expect(diffStyleMapDirs(a, b).counts).toEqual({ dom: 0, style: 0, state: 0 });
+    for (const level of ['gate', 'default'] as const) {
+      // A folder of its own, outside any repository, with or without the gate in its config.
+      const cwd = path.join(directory, `cli-${level}`);
+      fs.mkdirSync(cwd, { recursive: true });
+      if (level === 'gate')
+        fs.writeFileSync(path.join(cwd, 'styleproof.config.mjs'), "export default { changeReach: 'gate' };\n");
+      const diff = spawnSync(process.execPath, [DIFF, a, b], { cwd, encoding: 'utf8' });
+      expect(diff.status, `${level} diff: ${diff.stdout}${diff.stderr}`).toBe(level === 'gate' ? 1 : 0);
+      // These maps carry no trusted source SHA, so the report CLI exits 1 as an unverified diagnostic
+      // either way; its verdict line shows whether reach held the run. The cli-flow e2e checks both
+      // CLIs' exit codes on source-bound captures.
+      const report = spawnSync(process.execPath, [REPORT, a, b, '--out', path.join(cwd, 'out')], {
+        cwd,
+        encoding: 'utf8',
+      });
+      if (level === 'gate')
+        expect(report.stdout).toContain('✗ reach gate — 2 changed CSS rule(s) or reach evidence gap(s)');
+      else expect(report.stdout).toContain('no reviewable computed-style changes');
+      expect(report.stdout.includes('reach gate'), report.stdout).toBe(level === 'gate');
+    }
   });
 
   test('a page whose served CSS is stable keeps its reach evidence and its count', () => {

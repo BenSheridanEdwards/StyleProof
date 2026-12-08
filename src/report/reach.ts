@@ -146,10 +146,15 @@ function sheetsOnSides([first, second]: LedgerPart[]): { text: string; single: b
   return { text: `${many(first.n, 'stylesheet')} on base and ${second.n} on head`, single: false };
 }
 
-/** Captures whose served CSS could not be read, or was not the same twice, each with its reason unless they share one. */
+/**
+ * Captures whose served CSS could not be read, or was not the same twice, each with its reason
+ * unless they share one. A reason can quote an authored selector, so it is escaped for Markdown.
+ */
 function unknownWhere(parts: LedgerPart[]): string {
-  if (parts.every((p) => p.detail === parts[0].detail)) return `${onSides(parts, 'capture').text} (${parts[0].detail})`;
-  return parts.map((p) => `${many(p.n, `${p.side} capture`)} (${p.detail})`).join(' and ');
+  const detail = (part: LedgerPart) => escapeInlineMarkdown(part.detail);
+  if (parts.every((p) => p.detail === parts[0].detail))
+    return `${onSides(parts, 'capture').text} (${detail(parts[0])})`;
+  return parts.map((p) => `${many(p.n, `${p.side} capture`)} (${detail(p)})`).join(' and ');
 }
 
 /** One kind of served-CSS gap on one or both sides, said once with one remedy. */
@@ -187,7 +192,7 @@ function ledgerGapPhrases(gaps: ReachGap[]): string[] {
       out.push(
         gap.reason.startsWith('reach ledger incomplete;')
           ? 'the record of served CSS is incomplete — recapture with `captureReach`'
-          : `${gap.side ? `${gap.side}: ` : ''}${gap.reason} — ${gap.remedy}`,
+          : `${gapReason(gap)} — ${gap.remedy}`,
       );
       continue;
     }
@@ -369,7 +374,8 @@ export function assessReachDirs(beforeDir: string, afterDir: string, level: Chan
   return assessReach({ beforeDir, afterDir, load: createMapLoader() }, level);
 }
 
-const gapReason = (gap: ReachGap): string => `${gap.side ? `${gap.side}: ` : ''}${gap.reason}`;
+/** A gap's side and reason for report Markdown; the reason can quote authored CSS, so it is escaped. */
+const gapReason = (gap: ReachGap): string => `${gap.side ? `${gap.side}: ` : ''}${escapeInlineMarkdown(gap.reason)}`;
 
 /** Fixed copy and counts only; CSS evidence is escaped in the detail tables below. */
 export function reachStripLines(reach: ReportReach): string[] {

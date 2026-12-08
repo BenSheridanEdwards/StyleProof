@@ -352,9 +352,13 @@ the first report's summary counts the changed CSS rules, for example `… 12
 elements, 3 changed CSS rules.` The count appears only when the record of served
 CSS is complete on both sides. A stylesheet StyleProof cannot read (cross-origin
 without CORS, for example), or served CSS that differs between the capture's two
-self-check reads of a page (per-load generated selectors, or style tags injected
-in a varying order), leaves it out, because the number of changed rules is then
-unknown; report.json names the reason. Under the default `changeReach`, reach
+self-check reads of a page leaves it out, because the number of changed rules is
+then unknown; report.json names the reason. Served CSS differs between the reads
+when a rule is added or removed under a per-load selector (CSS-in-JS with
+generated class names), when a rule's declarations change on each load (a
+timestamp in the CSS), or when rules are reordered within one stylesheet.
+Stylesheets served in a different order do not count: StyleProof sorts them
+before it compares. Under the default `changeReach`, reach
 never fails a capture and never changes a verdict; only `changeReach: 'gate'` in
 `styleproof.config.ts` makes those evidence gaps hold a run. To turn collection
 off, set `captureReach: false` in the spec. A spec scaffolded before this
