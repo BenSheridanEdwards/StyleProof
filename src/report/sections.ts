@@ -646,8 +646,8 @@ export function artifactHtml(
     } catch {
       // The folded report.html could not fit its budget at all: main's pair decides.
     }
-    replaceFile(files.md, twin);
-    fs.unlinkSync(files.twin);
+    // The twin on disk becomes report.md in one rename: no new entry is needed.
+    fs.renameSync(files.twin, files.md);
   }
   try {
     return render(twin ?? markdown).text;
@@ -683,7 +683,7 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   // twin file an earlier report left, and leaves anything else with its name alone.
   if (twin !== undefined) {
     try {
-      replaceFile(twinPath, twin);
+      writeEntry(twinPath, twin);
     } catch {
       // The twin cannot be created here (a folder that takes no new entries): nothing folds, and
       // report.md is the unfolded one, as without folding.

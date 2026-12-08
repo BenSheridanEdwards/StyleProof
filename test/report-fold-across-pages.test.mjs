@@ -1434,13 +1434,46 @@ test(
     const outDir = path.join(root, 'out');
     try {
       const captures = writeFoldReferenceCaptures(root);
+      const unfoldedDir = path.join(root, 'unfolded');
+      report({ ...captures, outDir: unfoldedDir, layout: 'visual-first', foldPages: false });
       report({ ...captures, outDir, layout: 'visual-first', foldPages: false });
+      fs.writeFileSync(path.join(outDir, 'report.html'), 'earlier\n');
       fs.chmodSync(outDir, 0o555);
       report({ ...captures, outDir, layout: 'visual-first' });
       for (const name of ['report.md', 'report.json'])
         assert.ok(fs.readFileSync(path.join(outDir, name)).equals(reference(name)), name);
       assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
-      assert.ok(fs.statSync(path.join(outDir, 'report.html')).size > 0);
+      assert.equal(
+        fs.readFileSync(path.join(outDir, 'report.html'), 'utf8'),
+        fs.readFileSync(path.join(unfoldedDir, 'report.html'), 'utf8'),
+        "report.html is this run's unfolded one",
+      );
+    } finally {
+      fs.chmodSync(outDir, 0o755);
+      rmTmp(root);
+    }
+  },
+);
+
+test(
+  'a folder that takes no new entries keeps a fold whose twin is already there, as main',
+  { skip: process.getuid?.() === 0 },
+  () => {
+    const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-locked-twin-'));
+    const outDir = path.join(root, 'out');
+    try {
+      const captures = writeFoldReferenceCaptures(root);
+      report({ ...captures, outDir, layout: 'visual-first' });
+      const folded = fs.readFileSync(path.join(outDir, 'report.md'));
+      fs.writeFileSync(path.join(outDir, 'report.unfolded.md'), 'stale\n');
+      fs.chmodSync(outDir, 0o555);
+      report({ ...captures, outDir, layout: 'visual-first' });
+      assert.ok(fs.readFileSync(path.join(outDir, 'report.md')).equals(folded), 'report.md stays folded');
+      assert.ok(
+        fs.readFileSync(path.join(outDir, 'report.unfolded.md')).equals(reference('report.md')),
+        'the twin is current',
+      );
     } finally {
       fs.chmodSync(outDir, 0o755);
       rmTmp(root);
