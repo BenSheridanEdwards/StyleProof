@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { classifyClassReach, combineClassReach } from '../dist/class-join.js';
 import { changedScriptRanges } from '../dist/script-join-git.js';
-import { assertDeterministicReach } from '../dist/runner/self-check.js';
+import { reconcileReach } from '../dist/runner/self-check.js';
 import { captureAuthorShadowRoots } from '../dist/capture/class-presence.js';
 
 const facts = {
@@ -147,7 +147,7 @@ for (const [firstFrames, secondFrames] of [
   test(`self-check keeps omission uncertainty: ${firstFrames} → ${secondFrames}`, () => {
     const first = map({ classPresence: { ...facts, frames: firstFrames } }),
       again = map({ classPresence: { ...facts, frames: secondFrames } });
-    assert.doesNotThrow(() => assertDeterministicReach(first, again, 'home'));
+    assert.doesNotThrow(() => reconcileReach(first, again));
     assert.equal(first.classPresence.unstable, true);
     assert.ok(
       judge('el.className="old"', 'el.className="new"', first, first).units.every((u) => u.status === 'unknown'),

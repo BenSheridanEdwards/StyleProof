@@ -4,7 +4,27 @@ import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 import * as reach from '../dist/capture/reach.js';
 import { servedRulesOf, trackServedRules } from '../dist/capture/reach.js';
-import { assertDeterministicReach } from '../dist/runner/self-check.js';
+import { reconcileReach } from '../dist/runner/self-check.js';
+
+/**
+ * The map a capture keeps after self-check reads `first` and then `again` (#1565): reach that agrees
+ * is kept as it is; reach that does not is kept, marked unknown with the difference.
+ */
+function reconciled(first, again) {
+  const kept = structuredClone(first);
+  reconcileReach(kept, again);
+  return kept;
+}
+const UNSTABLE = /^not reproducible across self-check reads: /;
+/** The self-check keeps the first read's reach evidence as it is. */
+const assertKept = (first, again) => assert.deepEqual(reconciled(first, again).reach, first.reach);
+/** The self-check marks the first read's reach evidence unknown, with the difference, and keeps its rules. */
+function assertUnstable(first, again, reason) {
+  const { reach } = reconciled(first, again);
+  assert.match(reach.unknown, UNSTABLE);
+  assert.match(reach.unknown, reason);
+  assert.deepEqual(reach.rules, first.reach?.rules ?? []);
+}
 
 const readerReasons = {
   ':root { --tone: var(--w\\61rn); }': 'unsupported var() reference',
@@ -552,7 +572,7 @@ test('identical imports on consecutive documents pass the reach self-check', asy
     afterNavigation: [{ ...imported, styleSheetId: 'current' }],
   });
   assert.deepEqual(first.sheets, ['/import.css']);
-  assert.doesNotThrow(() => assertDeterministicReach({ reach: first }, { reach: again }, 'home'));
+  assertKept({ reach: first }, { reach: again });
 });
 
 test('recreating an iframe with an unchanged import passes the reach self-check', async () => {
@@ -562,7 +582,7 @@ test('recreating an iframe with an unchanged import passes the reach self-check'
     afterNavigation: [{ ...sheet, styleSheetId: 'new', frameId: 'new-child' }],
   });
   assert.deepEqual(first.sheets, ['/import.css']);
-  assertDeterministicReach({ reach: first }, { reach: again }, 'home');
+  assertKept({ reach: first }, { reach: again });
 });
 
 test('unchanged authored CSS passes the reach self-check after cache restore', async () => {
@@ -574,14 +594,14 @@ test('unchanged authored CSS passes the reach self-check after cache restore', a
   });
   assert.equal(first.rules[0]?.used, true);
   assert.equal(again.rules[0]?.used, true);
-  assertDeterministicReach({ reach: first }, { reach: again }, 'home');
+  assertKept({ reach: first }, { reach: again });
 });
 
 for (const [kind, header] of [
   ['linked', { isInline: false, sourceURL: 'https://example.test/app.css' }],
   ['constructed', { isConstructed: true }],
 ]) {
-  test(`reach self-check rejects drift in an application-owned ${kind} sheet with a marker-like rule`, async () => {
+  test(`reach self-check marks drift unknown in an application-owned ${kind} sheet with a marker-like rule`, async () => {
     const sheet = {
       ...header,
       styleSheetId: 'app',
@@ -590,10 +610,7 @@ for (const [kind, header] of [
     const [first, again] = await trackedLedger([sheet], {
       afterNavigation: [{ ...sheet, text: sheet.text.replace('red', 'blue') }],
     });
-    assert.throws(
-      () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
-      /rule content or match evidence changed for \.closed-panel/,
-    );
+    assertUnstable({ reach: first }, { reach: again }, /rule content or match evidence changed for \.closed-panel/);
   });
 }
 
@@ -602,7 +619,7 @@ for (const [used, missedStart] of [
   [false, false],
   [false, true],
 ]) {
-  test(`reach self-check rejects unreadable imports ${used ? 'with' : 'without'} recorded usage after cache restore${missedStart ? ' when the navigation start was missed' : ''}`, async () => {
+  test(`reach self-check marks unreadable imports unknown ${used ? 'with' : 'without'} recorded usage after cache restore${missedStart ? ' when the navigation start was missed' : ''}`, async () => {
     const app = { styleSheetId: 'app', text: 'h1 { color: navy; }', used: true };
     const imported = {
       styleSheetId: 'import',
@@ -617,10 +634,7 @@ for (const [used, missedStart] of [
       missedStart,
       afterNavigation: [app, imported],
     });
-    assert.throws(
-      () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
-      /unreadable stylesheet count changed \(0 → 1\)/,
-    );
+    assertUnstable({ reach: first }, { reach: again }, /unreadable stylesheet count changed \(0 → 1\)/);
   });
 }
 
@@ -629,10 +643,7 @@ test('stylesheet announcements before cache restore preserve CSS drift in the re
     restore: true,
     afterNavigation: [{ styleSheetId: 'restored', text: '.a { color: blue; }' }],
   });
-  assert.throws(
-    () => assertDeterministicReach({ reach: first }, { reach: again }, 'home'),
-    /rule content or match evidence changed for \.a/,
-  );
+  assertUnstable({ reach: first }, { reach: again }, /rule content or match evidence changed for \.a/);
 });
 
 for (const [before, after, reason] of [
@@ -644,7 +655,7 @@ for (const [before, after, reason] of [
       elements: [],
       reach: { sheets: ['inline'], rules: keys.map((key) => ({ sheet: 0, key, hash: 'abc' })) },
     });
-    assert.throws(() => assertDeterministicReach(capture(before), capture(after), 'home'), reason);
+    assertUnstable(capture(before), capture(after), reason);
   });
 }
 
@@ -652,16 +663,13 @@ test('reach self-check names the source and destination of a moved rule', () => 
   const capture = (sheet) => ({
     reach: { sheets: ['/first.css', '/second.css'], rules: [{ sheet, key: '.moved', hash: 'abc' }] },
   });
-  assert.throws(
-    () => assertDeterministicReach(capture(0), capture(1), 'home'),
-    /rule moved.*\.moved.*\/first\.css.*\/second\.css/,
-  );
+  assertUnstable(capture(0), capture(1), /rule moved.*\.moved.*\/first\.css.*\/second\.css/);
 });
 
-test('reach self-check rejects ledger drift and missing evidence with unchanged styles', () => {
+test('reach self-check marks ledger drift and missing evidence unknown with unchanged styles, never throwing', () => {
   const reach = { sheets: ['inline'], rules: [{ sheet: 0, key: '.a', hash: 'abc', used: true }] };
   const first = { elements: [], reach };
-  assert.doesNotThrow(() => assertDeterministicReach(first, structuredClone(first), 'home'));
+  assertKept(first, structuredClone(first));
   for (const [changed, reason] of [
     [undefined, /ledger missing/],
     [{ ...reach, rules: [{ ...reach.rules[0], used: undefined }] }, /match evidence changed for \.a/],
@@ -670,13 +678,17 @@ test('reach self-check rejects ledger drift and missing evidence with unchanged 
     [{ ...reach, sheets: ['constructed'] }, /served stylesheet list changed/],
     [{ ...reach, unreadable: 1 }, /unreadable stylesheet count changed \(0 → 1\)/],
   ]) {
-    assert.throws(
-      () => assertDeterministicReach(first, { elements: [], reach: changed }, 'home'),
-      (error) =>
-        /self-check failed: home is non-deterministic.*reach/.test(error.message) && reason.test(error.message),
-    );
+    assert.doesNotThrow(() => reconcileReach(structuredClone(first), { elements: [], reach: changed }));
+    assertUnstable(first, { elements: [], reach: changed }, reason);
   }
-  assert.throws(() => assertDeterministicReach({ elements: [] }, { elements: [] }, 'home'), /reach.*missing/);
+  // A first read with no ledger keeps an empty one, marked unknown, so reports treat it as a gap.
+  assert.deepEqual(reconciled({ elements: [] }, { elements: [] }).reach, {
+    version: 2,
+    scope: 'compared',
+    sheets: [],
+    rules: [],
+    unknown: 'not reproducible across self-check reads: ledger missing',
+  });
 });
 
 for (const [selector, expected, chain = []] of [
@@ -1487,23 +1499,19 @@ test('reach self-check compares unknown ledgers strictly', () => {
     elements: [],
     reach: { version: 2, scope: 'compared', sheets: [], rules: [], unknown: 'ambiguous identical stylesheets' },
   };
-  assert.doesNotThrow(() => assertDeterministicReach(first, structuredClone(first), 'home'));
-  assert.throws(
-    () =>
-      assertDeterministicReach(
-        first,
-        {
-          elements: [],
-          reach: {
-            version: 2,
-            scope: 'compared',
-            sheets: ['inline'],
-            rules: [{ sheet: 0, key: '.a', hash: 'abc', used: true }],
-          },
-        },
-        'home',
-      ),
-    /self-check failed: home is non-deterministic.*reach/,
+  assertKept(first, structuredClone(first));
+  assertUnstable(
+    first,
+    {
+      elements: [],
+      reach: {
+        version: 2,
+        scope: 'compared',
+        sheets: ['inline'],
+        rules: [{ sheet: 0, key: '.a', hash: 'abc', used: true }],
+      },
+    },
+    /reader status changed \(ambiguous identical stylesheets → known\)/,
   );
 });
 

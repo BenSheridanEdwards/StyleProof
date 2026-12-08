@@ -16,7 +16,7 @@ import { DANGER_SOURCE, DANGER_TEXT_SOURCE, SUBMITS_FORM_SOURCE } from '../dange
 import { realNow } from '../spec-clock.js';
 import { captureArtifactStem } from '../surface-keys.js';
 import { popupDomSnapshot, type PopupCandidate, type PopupSnapshotArgs } from './browser.js';
-import { assertDeterministicReach, assertDeterministicScriptReach, selfCheckErrorMessage } from './self-check.js';
+import { assertDeterministicScriptReach, reconcileReach, selfCheckErrorMessage } from './self-check.js';
 import { captureOptionsFor, resolvePopupCaptureOptions } from './settings.js';
 import type { ExpandedSurface, ResolvedPopupCaptureOptions, Settings } from './types.js';
 
@@ -168,7 +168,7 @@ async function assertPopupDeterministic(
     }
     const again = await captureOpenedPopupMap({ ...run, scriptReach }, popupId);
     if (run.s.captureScriptReach) assertDeterministicScriptReach(first, again, `${run.surface.key}-${popupId}`);
-    if (run.s.captureReach) assertDeterministicReach(first, again, `${run.surface.key}-${popupId}`);
+    if (run.s.captureReach) reconcileReach(first, again);
     const drift = diffStyleMaps(first, again);
     if (drift.length) {
       throw new Error(

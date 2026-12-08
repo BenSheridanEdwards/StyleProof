@@ -347,6 +347,24 @@ application explicitly:
 styleproof setup --project-dir apps/web
 ```
 
+The scaffolded spec turns on Change Reach collection (`captureReach: true`), so
+the first report's summary counts the changed CSS rules, for example `… 12
+elements, 3 changed CSS rules.` The count appears only when the record of served
+CSS is complete on both sides. A stylesheet StyleProof cannot read (cross-origin
+without CORS, for example), or served CSS that differs between the capture's two
+self-check reads of a page leaves it out, because the number of changed rules is
+then unknown; report.json names the reason. Served CSS differs between the reads
+when a rule is added or removed under a per-load selector (CSS-in-JS with
+generated class names), when a rule's declarations change on each load (a
+timestamp in the CSS), or when rules are reordered within one stylesheet.
+Stylesheets served in a different order do not count: StyleProof sorts them
+before it compares. Under the default `changeReach`, reach
+never fails a capture and never changes a verdict; only `changeReach: 'gate'` in
+`styleproof.config.ts` makes those evidence gaps hold a run. To turn collection
+off, set `captureReach: false` in the spec. A spec scaffolded before this
+release is yours: `styleproof-init --upgrade` leaves it as it is, so add
+`captureReach: true` to it yourself to get the count.
+
 `--project-dir` changes where dependencies are installed and all setup commands
 run. `--dir` remains the capture-spec path inside that project, for example
 `--project-dir apps/web --dir e2e/styleproof.custom.spec.ts`.
@@ -655,7 +673,7 @@ selector functions. Only top-level form-state tokens are relaxed, with every rel
 A changed stylesheet no capture loaded, such as a lazy route's or code-split chunk's CSS, is not checked yet: the report labels it **Not checked**, gives capture guidance, and the gate does not hold it.
 A matched rule whose declarations lost the cascade, or changed no computed value StyleProof records, in every captured state still reads reached.
 Reader failures preserve the capture and record reach unknown with no rule evidence, listed under `changeReach: 'warn'` and held only under opt-in `changeReach: 'gate'`.
-When self-check is enabled, a missing or changing reach ledger fails capture and the error identifies the difference.
+When self-check is enabled, a missing or changing reach ledger no longer fails capture (#1565): the map keeps its ledger, marked unknown with the difference (`not reproducible across self-check reads: …`), so the report has no changed-CSS-rules count, and only `changeReach: 'gate'` holds it as an evidence gap.
 Rules matched only outside compared elements stay `unmeasured` and also hold
 the opt-in gate. Global state and pseudo-element probes exclude the head subtree and
 framework-ignored elements, including the hover sink. Full-page capture preserves inline style attributes, including

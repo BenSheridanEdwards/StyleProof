@@ -651,6 +651,45 @@ for (const changeReach of ['gate', 'warn']) {
   });
 }
 
+test('an unstable-ledger difference quoting authored CSS renders literally in report.md and report.html (#1565)', (t) => {
+  // A selector holding Markdown and HTML: emphasis, a code span, a tag and a link.
+  const selector = '[data-x="*a* _b_ `c` <b>bold</b> [l](u)"]';
+  const reason = `not reproducible across self-check reads: rule added: ${selector}`;
+  const unstable = () => ({
+    ...map(),
+    reach: { version: 2, scope: 'compared', sheets: [], rules: [], unknown: reason },
+  });
+  // The visual-first report.md names an unstable gap only where it holds the run (gate).
+  for (const [layout, changeReach] of [
+    ['legacy', 'warn'],
+    ['legacy', 'gate'],
+    ['visual-first', 'gate'],
+  ]) {
+    const label = `${layout} ${changeReach}`;
+    const output = report(fixture(t, [map()], [unstable()]), { layout, changeReach });
+    // report.json keeps the original text.
+    assert.ok(
+      output.json.reach.gaps.some((gap) => gap.kind === 'ledger' && gap.reason.endsWith(`: ${reason}`)),
+      label,
+    );
+    // report.md writes every special character escaped, so none of it is formatting or HTML.
+    assert.ok(
+      output.md.includes('rule added: \\[data-x="\\*a\\* \\_b\\_ \\`c\\` &lt;b&gt;bold&lt;/b&gt; \\[l\\](u)"\\]'),
+      label,
+    );
+    assert.ok(!output.md.includes('<b>bold</b>'), label);
+    // report.html shows the selector as text: no emphasis, code, tag or link made from it.
+    const literal = selector
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+    assert.ok(output.html.includes(literal), `${label}: ${literal}`);
+    for (const rendered of ['<b>bold</b>', '<em>a</em>', '<em>b</em>', '<code>c</code>', 'href="u"'])
+      assert.ok(!output.html.includes(rendered), `${label}: ${rendered}`);
+  }
+});
+
 test('script-only captures name unavailable map SHAs rather than inventing a source diff', async () => {
   const { assessReachMaps } = await import('../dist/report/reach.js');
   const capture = {

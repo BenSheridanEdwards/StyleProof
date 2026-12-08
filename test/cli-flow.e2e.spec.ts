@@ -21,6 +21,7 @@ const CLI = path.join(root, 'bin/styleproof.mjs');
 const INIT = path.join(root, 'bin/styleproof-init.mjs');
 const MAP = path.join(root, 'bin/styleproof-map.mjs');
 const DIFF = path.join(root, 'bin/styleproof-diff.mjs');
+const REPORT = path.join(root, 'bin/styleproof-report.mjs');
 const PLAYWRIGHT_BIN = path.join(root, 'node_modules/.bin');
 
 // Ports are handed to child processes/servers only AFTER this returns, so the
@@ -237,6 +238,129 @@ test('styleproof setup infers a production server and the generated capture runs
   } finally {
     fs.rmSync(app, { recursive: true, force: true });
     fs.rmSync(remote, { recursive: true, force: true });
+  }
+});
+
+test('the spec styleproof setup writes gives the first report a changed-CSS-rules count (#1565)', async () => {
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), 'styleproof-cli-flow-reach-'));
+  const port = await freePort();
+  try {
+    writeFixtureApp(app, port);
+    git(app, ['init', '-q']);
+    git(app, ['config', 'user.email', 'styleproof@example.test']);
+    git(app, ['config', 'user.name', 'StyleProof Test']);
+    git(app, ['checkout', '-qb', 'main']);
+    const setup = run(app, process.execPath, [
+      CLI,
+      'setup',
+      '--skip-install',
+      '--skip-browser',
+      '--base-url',
+      `http://127.0.0.1:${port}`,
+    ]);
+    expect(setup.status, setup.stderr + setup.stdout).toBe(0);
+    expect(fs.readFileSync(path.join(app, 'e2e/styleproof.spec.ts'), 'utf8')).toContain('  captureReach: true,');
+    git(app, ['add', '-A']);
+    git(app, ['commit', '-qm', 'styleproof setup']);
+    const base = run(app, process.execPath, [CLI, 'capture', '--dir', 'base']);
+    expect(base.status, base.stderr + base.stdout).toBe(0);
+
+    // One visible CSS edit: the body text colour.
+    const server = path.join(app, 'server.mjs');
+    const source = fs.readFileSync(server, 'utf8');
+    expect(source).toContain('color: rgb(0, 0, 0);');
+    fs.writeFileSync(server, source.replace('color: rgb(0, 0, 0);', 'color: rgb(124, 58, 237);'));
+    git(app, ['commit', '-qam', 'restyle']);
+    const head = run(app, process.execPath, [CLI, 'capture', '--dir', 'head']);
+    expect(head.status, head.stderr + head.stdout).toBe(0);
+
+    const out = path.join(app, 'out');
+    const report = run(app, process.execPath, [REPORT, '.styleproof/maps/base', '.styleproof/maps/head', '--out', out]);
+    // The default verdict: changes to review, reported; reach holds nothing under the default changeReach.
+    expect(report.status, report.stderr + report.stdout).toBe(1);
+    expect(report.stdout).toContain('✗ 1 changed surface(s)');
+    const markdown = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+    // The edited body rule is inherited by the nav and main, so three elements change; one CSS rule changed.
+    expect(markdown).toContain('**3 changes to review** on `index` at 1280px wide: 3 elements, 1 changed CSS rule.');
+    const json = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8'));
+    expect(json.reach).toMatchObject({ level: 'warn', blocking: 0, counts: { reached: 1 } });
+  } finally {
+    fs.rmSync(app, { recursive: true, force: true });
+  }
+});
+
+test('served CSS that differs between self-check loads, with no visible change: diff and report exit 0 by default, 1 under changeReach: gate (#1565)', async () => {
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), 'styleproof-cli-flow-unstable-'));
+  const port = await freePort();
+  try {
+    writeFixtureApp(app, port);
+    // Each load adds a rule for a class no element has: the served CSS differs, computed styles do not.
+    const server = path.join(app, 'server.mjs');
+    const source = fs.readFileSync(server, 'utf8');
+    expect(source).toContain('</style></head>');
+    fs.writeFileSync(
+      server,
+      source.replace(
+        '</style></head>',
+        "</style><script>document.head.append(Object.assign(document.createElement('style'), { textContent: '.r' + Math.random().toString(36).slice(2) + ' { color: red; }' }));</script></head>",
+      ),
+    );
+    git(app, ['init', '-q']);
+    git(app, ['config', 'user.email', 'styleproof@example.test']);
+    git(app, ['config', 'user.name', 'StyleProof Test']);
+    git(app, ['checkout', '-qb', 'main']);
+    const setup = run(app, process.execPath, [
+      CLI,
+      'setup',
+      '--skip-install',
+      '--skip-browser',
+      '--base-url',
+      `http://127.0.0.1:${port}`,
+    ]);
+    expect(setup.status, setup.stderr + setup.stdout).toBe(0);
+    // Declare the one route, as the spec's comment shows, so completeness is asserted.
+    const spec = path.join(app, 'e2e/styleproof.spec.ts');
+    const generated = fs.readFileSync(spec, 'utf8');
+    expect(generated).toContain('  captureReach: true,');
+    fs.writeFileSync(spec, generated.replace("  from: '/',", "  from: '/',\n  expected: ['index'],"));
+    git(app, ['add', '-A']);
+    git(app, ['commit', '-qm', 'styleproof setup']);
+    const sha = git(app, ['rev-parse', 'HEAD']).stdout.trim();
+
+    // Two captures of the same clean commit: no visible change, and each map's reach is unknown.
+    for (const dir of ['a', 'b']) {
+      const capture = run(app, process.execPath, [CLI, 'capture', '--dir', dir]);
+      expect(capture.status, capture.stderr + capture.stdout).toBe(0);
+      expect(loadStyleMap(path.join(app, '.styleproof/maps', dir, 'index@1280.json.gz')).reach?.unknown).toMatch(
+        /^not reproducible across self-check reads: rule (?:added|removed): \.r/,
+      );
+    }
+    const bound = ['--expected-before-sha', sha, '--expected-after-sha', sha];
+    const maps = ['.styleproof/maps/a', '.styleproof/maps/b'];
+    const clis = () => ({
+      diff: run(app, process.execPath, [DIFF, ...maps, ...bound]),
+      report: run(app, process.execPath, [REPORT, ...maps, ...bound, '--out', path.join(app, 'out')]),
+    });
+    const byDefault = clis();
+    for (const [name, result] of Object.entries(byDefault))
+      expect(result.status, `${name}: ${result.stdout}${result.stderr}`).toBe(0);
+
+    const config = path.join(app, 'styleproof.config.ts');
+    const configured = fs.readFileSync(config, 'utf8');
+    expect(configured).toContain('export default defineConfig({');
+    fs.writeFileSync(
+      config,
+      configured.replace('export default defineConfig({', "export default defineConfig({\n  changeReach: 'gate',"),
+    );
+    const gated = clis();
+    for (const [name, result] of Object.entries(gated))
+      expect(result.status, `${name}: ${result.stdout}${result.stderr}`).toBe(1);
+    expect(gated.diff.stdout).toContain(
+      "evidence gap(s) — certify fails; review-gate needs approval (changeReach: 'gate')",
+    );
+    expect(gated.report.stdout).toContain('✗ reach gate — 2 changed CSS rule(s) or reach evidence gap(s)');
+  } finally {
+    fs.rmSync(app, { recursive: true, force: true });
   }
 });
 
