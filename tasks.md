@@ -1,5 +1,65 @@
 # Tasks
 
+## North-star audit of the released 10.0.0, 8 Dec 2026
+
+Run for real with `styleproof@10.0.0` installed from the npm registry (`npm install`, resolved from
+`registry.npmjs.org`, no install-script warning) into a fresh copy of the audit app: a small Vite app
+whose nav links `index` and `pricing-html` (an `about` page exists but is not linked), captured at 360
+and 768px wide. The head change set the brand colour (blue to purple) and the button padding. Each
+statement of `docs/NORTH_STAR.md` is listed with the command and its result.
+
+**Holds on 10.0.0**
+
+- Setup: `npx styleproof setup` exits 0 and writes an advisory-mode config.
+- Deterministic: two captures of one commit, then
+  `styleproof compare .styleproof/maps/base .styleproof/maps/base2 --allow-unasserted`, exit 0, no
+  changes.
+- Actionable (CLI): `styleproof compare .styleproof/maps/base .styleproof/maps/head` exits 1 and names
+  the element and the exact properties: `.btn` `padding: 8px 16px → 12px 20px` and
+  `background-color: rgb(37, 99, 235) → rgb(124, 58, 237)`, as one 🧱 Global chrome change across the
+  4 captured surfaces.
+- Summary first, partly: `styleproof report … --out <dir>` exits 1; report.md opens with
+  `**1 change to review** on index and pricing-html at 360 and 768px wide: 1 element.` The changed CSS
+  rules are missing (gap 9 below).
+- One change = one section: the button change is one section, not one per page or width.
+- Clean evidence, Light and dark: report.html is the visual-first report by default, with the
+  Auto / Light / Dark switch, the Where map ringing the changed element, unedited crops and the CSS
+  behind **Show the CSS**.
+- Product-state warning: under the headline, report.md says
+  `⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare` and asks
+  to declare `productState` on both sides.
+- No internal diagnostics: report.md has no Change Reach or provenance text; its Certification block
+  says only that coverage is not asserted (no `expected` registry).
+- Complete: with `expected: ['index', 'pricing-html', 'about']`, `styleproof capture --dir cov` exits 1
+  with `nav regression — expected route(s) no longer linked from /: about`.
+- Certify, with `expected: ['index', 'pricing-html']` and source-bound SHAs
+  (`compare <before> <after> --expected-before-sha <sha> --expected-after-sha <sha>`):
+  - a no-visual refactor (padding spelled out as longhands, a CSS comment) exits 0 with
+    `✓ coverage complete`, `✓ determinism proven` and `✓ 0 reviewable computed-style changes`;
+  - a 1px change (`.hero-title` 44px to 45px at 768) exits 1 with `font-size: 44px → 45px`;
+  - removing the Get started link exits 1 with `1 visible element addition(s)/removal(s) (reviewable)`,
+    and the inventory reports `navigable set unchanged`, because pricing is still linked from the nav.
+
+**Falls short or not yet proven on 10.0.0**
+
+- Summary first: no changed-CSS-rules count, because `styleproof setup` does not turn `captureReach`
+  on (gap 9, [#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565)).
+- Complete: a capped report names no recovery path (gap 7,
+  [#1564](https://github.com/BenSheridanEdwards/StyleProof/issues/1564)).
+- Two modes and Action footer: review-gate approval is unproven on a hosted run with the `@v10` Action
+  (gap 11, [#1566](https://github.com/BenSheridanEdwards/StyleProof/issues/1566)). The PR comment and its
+  footer were not run in this audit.
+- One change = one section, in a section folded across pages: the images don't say which page they
+  show ([#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544), pull request
+  [#1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561) open), and neither do an unfolded
+  chrome section ([#1559](https://github.com/BenSheridanEdwards/StyleProof/issues/1559)) or the
+  "Show the whole page" pairs of a folded section
+  ([#1563](https://github.com/BenSheridanEdwards/StyleProof/issues/1563)).
+- Not run in this audit: product-state identity certification with a matching `productState`, a failed
+  data request, and an inventory removal that leaves a page unreachable from the nav (the Complete check
+  above covers the capture side).
+- Not a north-star statement, still open: `styleproof --version` exits 2 (Queued below).
+
 ## North-star audit, 6 Dec 2026
 
 Run for real on a small Vite app (two pages, hover and focus states, one breakpoint) with the
@@ -22,7 +82,8 @@ breaks. Ordered by what a user meets first.
 1. **9.0.0 is what users install.** Fixed bugs still reach users, e.g. `styleproof setup --mode review-gate`
    writes `blocking: 'advisory'` (reproduced on 9.0.0; issue #1412, fixed on `main` by pull request #1425).
    Fix: release 10.0.0.
-   Status: open until 10.0.0 publishes; prepared on branch `release/v10.0.0`.
+   Status: closed by the 10.0.0 release (pull request #1550, main ae6218ab9; on npm since 08:45 UTC on
+   8 Dec 2026). The audit above was run on the registry install.
 2. **The report users get is the legacy layout** ("What the report contains"). On `main`, visual-first
    is an internal library option; the CLI rejects `--layout` and the Action posts the legacy report.
    Fix: [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423).
@@ -62,7 +123,8 @@ breaks. Ordered by what a user meets first.
    `styleproof compare <beforeDir> <afterDir> --json <file>` on the original captures.
    Status: mostly closed by #1456 (main 5b8e90dbc): the comment carries every section, the contract
    describes each layout, and the job summary drops crop images it cannot show; #1472 says where the
-   crops are without an image host. Still open: no report names the recovery path for a capped report.
+   crops are without an image host. Still open: no report names the recovery path for a capped report
+   ([#1564](https://github.com/BenSheridanEdwards/StyleProof/issues/1564)).
 8. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
    README sample need regenerating after gap 2.
    Status: closed by #1538 (#1532; main 9ad52b3ff).
@@ -71,7 +133,7 @@ breaks. Ordered by what a user meets first.
    Turning it on is not enough yet: on the audit app, `captureReach: true` fails the self-check on every
    surface ("served CSS reach evidence changed or is missing") on every run, and the capture is discarded.
    Status: the self-check is fixed by #1443 (main 133b07e45). Still open: setup does not turn
-   `captureReach` on (In progress).
+   `captureReach` on ([#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565)).
 10. **Setup does not help an adopter declare product state** ("Product-state warning"). The warning is
     right when identity is unproven, but the generated crawl spec has no `productState` placeholder or
     pointer, so a new adopter's paired captures stay unproven until they find
@@ -80,32 +142,30 @@ breaks. Ordered by what a user meets first.
 11. **Review-gate approval is unproven on a hosted run** ("Two modes"). This repository's live dogfood
     runs in advisory mode, and no recorded run shows a reviewer's tick turning the `StyleProof` status
     green. Needs a consumer repository run with `require-approval: true`.
-    Status: open.
+    Status: open ([#1566](https://github.com/BenSheridanEdwards/StyleProof/issues/1566)).
 
 ## Queued
 
-- Release 10.0.0 (replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
-  Before the release pull request merges (merging the version bump publishes): visual-first is the
-  default on `main`; `[Unreleased]` moves into a dated `[10.0.0]` section; `npm pack` of the release
-  head installs in a fresh project outside the repository and passes a real capture, compare and
-  report; if a gate file changes, `enforcement-approval` is signed off as `BenSheridanEdwards` on the
-  release head (ADR 0008; the Chief of Staff gives it for Ben only when the change keeps or tightens a check). After publishing:
-  install `styleproof@10.0.0` from npm in a fresh folder and rerun this audit. Prepared on branch
-  `release/v10.0.0`. After the release, its own gate-file pull request:
-  [#1551](https://github.com/BenSheridanEdwards/StyleProof/issues/1551) (two gate-file comments still pin the
-  `@v9` Action, including the copyable usage example in `styleproof-approve-reusable.yml`).
+- North-star gaps left after the 10.0.0 audit, in order:
+  [#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565) (setup turns on `captureReach`, gap 9),
+  [#1564](https://github.com/BenSheridanEdwards/StyleProof/issues/1564) (a capped report names its recovery
+  path, gap 7) and [#1566](https://github.com/BenSheridanEdwards/StyleProof/issues/1566) (review-gate approval
+  on a hosted run with the `@v10` Action, gap 11).
 - File the follow-up issues: QA3-02, QA3-03, RV5-06, RV5-08, QA11-01; the
   [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
-  `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
-  crop size after 10.0.0. Already filed: the large-page render slowdown (#1329), artifact storage (#1418).
-- Open pull requests from earlier work, triaged 6 Dec: #1429, #1433 and #1434 wait until after 10.0.0. Each
-  needs a rebase. Their last CI runs (November) failed the dependency audit on `picomatch@4.0.5`. That audit
-  passes on today's `main`, so the rebase reruns it. #1431 (config-file trust, draft) gets a rebase and review after the report work.
-- [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the release commit.
-- [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording, after 10.0.0.
+  `--version` flag (`styleproof --version` still exits 2 on 10.0.0); visual-first QA15-02 and QA15-03; the
+  `png.ts` crop size. Already filed: the large-page render slowdown (#1329), artifact storage (#1418).
+- Open pull requests from earlier work, triaged 6 Dec, now unblocked by the 10.0.0 release: #1429, #1433 and
+  #1434 each need a rebase onto `main` and a fresh review, after the report follow-ups below. Their last CI
+  runs (November) failed the dependency audit on `picomatch@4.0.5`. That audit passes on today's `main`, so
+  the rebase reruns it. #1431 (config-file trust, draft) gets a rebase and review after the report work.
+- [Issue #1313](https://github.com/BenSheridanEdwards/StyleProof/issues/1313): verify the identity fix on the
+  release commit, now 10.0.0 at ae6218ab9.
+- [Issue #1324](https://github.com/BenSheridanEdwards/StyleProof/issues/1324): counted-clause wording; it
+  waited for 10.0.0, which has shipped.
 - [Issue #1319](https://github.com/BenSheridanEdwards/StyleProof/issues/1319): GitHub ignores `.gitattributes` `merge=union` for `CHANGELOG.md`.
-- Docs pass after 10.0.0 work settles: selective remap's `git diff --no-relative` needs Git 2.28 or later, so
-  say the minimum Git version where the docs list requirements (from the #1430 review).
+- Docs pass: selective remap's `git diff --no-relative` needs Git 2.28 or later, so say the minimum Git
+  version where the docs list requirements (from the #1430 review).
 - [Issue #1473](https://github.com/BenSheridanEdwards/StyleProof/issues/1473): draw the Where map for a single
   changed element with no before/after pair, as for a group (from the #1440 review; not blocking).
 - [Issue #1471](https://github.com/BenSheridanEdwards/StyleProof/issues/1471): the PR comment drops a
@@ -115,7 +175,26 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
+- [Pull request #1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561): each page's images in a
+  section folded across pages sit under that page's label
+  ([#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544)). Report follow-ups after it:
+  [#1546](https://github.com/BenSheridanEdwards/StyleProof/issues/1546),
+  [#1533](https://github.com/BenSheridanEdwards/StyleProof/issues/1533) and
+  [#1549](https://github.com/BenSheridanEdwards/StyleProof/issues/1549). Found by its real run and reviews,
+  not blocking: [#1559](https://github.com/BenSheridanEdwards/StyleProof/issues/1559) (an unfolded chrome
+  section doesn't name the pages it stands for),
+  [#1560](https://github.com/BenSheridanEdwards/StyleProof/issues/1560) (in report.html a page's Where caption
+  runs into its pair, and a group's notes come before its pairs) and
+  [#1563](https://github.com/BenSheridanEdwards/StyleProof/issues/1563) (the "Show the whole page" pairs in a
+  folded section don't name their page; reproduces on 10.0.0).
+- Release workflow follow-ups, one pull request:
+  [#1558](https://github.com/BenSheridanEdwards/StyleProof/issues/1558) (a later push can tag the wrong commit
+  when npm has the version but no tag exists) with
+  [#1562](https://github.com/BenSheridanEdwards/StyleProof/issues/1562) (narrow the npm-wait comment and assert
+  each step's exact `if:`).
+- [#1555](https://github.com/BenSheridanEdwards/StyleProof/issues/1555): a crawl coverage-gap failure ends with
+  a misleading "unrecorded failure class (e.g. nondeterminism)" line (found in the 10.0.0 release check; not
+  blocking).
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
@@ -172,6 +251,24 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1557](https://github.com/BenSheridanEdwards/StyleProof/pull/1557):
+  the release workflow waits up to 10 minutes for npm to show a new version, and a rerun repairs a major
+  alias left behind or missing, never moving it back from a newer release
+  ([#1554](https://github.com/BenSheridanEdwards/StyleProof/issues/1554),
+  [#1552](https://github.com/BenSheridanEdwards/StyleProof/issues/1552); main 1394c3391). Follow-ups in
+  In progress: #1558 and #1562.
+- 2026-12-08: merged [pull request #1556](https://github.com/BenSheridanEdwards/StyleProof/pull/1556):
+  eslint and typescript-eslint move to releases that need `minimatch` 11, so the dependency audit passes
+  (main 211e7dc0b).
+- 2026-12-08: merged [pull request #1553](https://github.com/BenSheridanEdwards/StyleProof/pull/1553):
+  the reusable approve workflow's usage comment and the release comments name `@v10`
+  ([#1551](https://github.com/BenSheridanEdwards/StyleProof/issues/1551); main 2af25c7e0).
+- 2026-12-08: released 10.0.0: merged [pull request #1550](https://github.com/BenSheridanEdwards/StyleProof/pull/1550)
+  (main ae6218ab9; replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
+  On npm as `latest` since 08:45 UTC; tags `v10.0.0` and `v10` point at ae6218ab9, and the GitHub Release is
+  published. The first release run failed after npm accepted the publish, because its 60-second wait for npm
+  was too short; the second run tagged and published the release (fixed for later releases by #1557). Closes
+  gap 1. Audited on the registry install: see "North-star audit of the released 10.0.0" above.
 - 2026-12-08: merged [pull request #1545](https://github.com/BenSheridanEdwards/StyleProof/pull/1545):
   the same change folds across the 🧱 Global chrome tier and a page's own sections, so a page that shares the
   header with others but has its own changes no longer repeats the header sections
