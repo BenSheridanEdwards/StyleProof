@@ -2,11 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
 import { reportCommentSummary } from '../dist/report-comment.js';
 import { decodeSectionMeta } from '../dist/report/section-meta.js';
-import { makeMap, solidPng, rmTmp, tmpDirs, writeCapture } from './helpers.mjs';
+import { makeMap, rmTmp, tmpDirs, writeCapture } from './helpers.mjs';
 import { imageGroups } from './fold-main-layout.mjs';
 
 /**
@@ -57,18 +58,30 @@ const HOME_TITLE = {
 };
 
 /**
+ * A screenshot whose every pixel differs with its place and `seed`: crops from different places,
+ * pages or sides never have the same bytes, so an image report.html inlines names its crop file.
+ */
+function gradientPng(width, height, seed) {
+  const png = new PNG({ width, height });
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) png.data.set([x % 256, y % 256, seed, 255], (y * width + x) * 4);
+  return PNG.sync.write(png);
+}
+
+/**
  * Each page's capture at 1280px, with a screenshot unless `screenshots` is false; `elements[page]`
  * maps each path to its element on a side.
  */
 function pages(elements, { width = 400, height = 300, screenshots = true } = {}) {
   const dirs = tmpDirs();
+  let seed = 0;
   for (const [page, paths] of Object.entries(elements))
     for (const [dir, head] of [
       [dirs.beforeDir, false],
       [dirs.afterDir, true],
     ]) {
       const map = makeMap({ elements: Object.fromEntries(Object.entries(paths).map(([p, at]) => [p, at(head)])) });
-      writeCapture(dir, `${page}@1280`, map, screenshots ? solidPng(width, height) : null);
+      writeCapture(dir, `${page}@1280`, map, screenshots ? gradientPng(width, height, (seed += 40)) : null);
     }
   return dirs;
 }
@@ -171,9 +184,91 @@ const captionsOf = (lines) =>
     return at >= 0 ? [line.slice(at)] : [];
   });
 
+/** A verified image base: a commit-bound public blob folder, as the Action passes it. */
+const IMAGE_BASE = `https://github.com/BenSheridanEdwards/StyleProof/blob/${'c'.repeat(40)}/pr-7/`;
+const CROP_FILE = /crops\/([\w.-]+\.png)/g;
+
+/**
+ * Under each "Shown on" label of a section in report.md or the PR comment, in order: each Where
+ * map's crop file, each pair's before and after crop files, and each "Also in view" line.
+ */
+function markdownItems(lines) {
+  const groups = [];
+  for (const line of lines) {
+    if (line === '<details>') break;
+    const files = [...line.matchAll(CROP_FILE)].map((m) => m[1]);
+    if (line.startsWith('_Shown on ')) groups.push({ page: line.slice('_Shown on '.length, -1), items: [] });
+    else if (line.includes('<br><sub>Where: ')) groups.at(-1)?.items.push(...files.map((f) => `where ${f}`));
+    else if (line.startsWith('| <img ')) groups.at(-1)?.items.push(`before ${files[0]}`, `after ${files[1]}`);
+    else if (line.startsWith('Also in view: ')) groups.at(-1)?.items.push(line);
+  }
+  return groups;
+}
+
+/** An "Also in view" line as report.html writes it: its code spans as `<code>`. */
+const htmlCaption = (line) =>
+  line
+    .split('`')
+    .map((part, i) => (i % 2 ? `<code>${part}</code>` : part))
+    .join('');
+
+/**
+ * The same in report.html, where crops are inlined: each inlined image is named by the crop file
+ * with its bytes (every crop's bytes differ, gradientPng), and each caption is turned back into
+ * its Markdown line by matching the section's own lines.
+ */
+function htmlItems(html, id, crops, mdLines) {
+  const byData = new Map(
+    Object.entries(crops).map(([name, bytes]) => [`data:image/png;base64,${bytes.toString('base64')}`, name]),
+  );
+  assert.equal(byData.size, Object.keys(crops).length, 'every crop file has its own bytes');
+  const name = (src) => (src.startsWith('crops/') ? src.slice('crops/'.length) : byData.get(src));
+  const captions = new Map(mdLines.filter((l) => l.startsWith('Also in view: ')).map((l) => [htmlCaption(l), l]));
+  const start = html.indexOf(`<section class="change" id="${id}">`);
+  const card = html.slice(start, html.indexOf('</section>', start));
+  const item =
+    /data-fallback="crops\/([\w.-]+)"|<img class="map" src="([^"]+)"|<img class="shot (before|after)" src="([^"]+)"|<p>(Also in view: .*?)<\/p>/g;
+  return card
+    .slice(0, card.indexOf('<details class="more'))
+    .split('<h3 class="page">Shown on ')
+    .slice(1)
+    .map((part) => ({
+      page: part.slice(0, part.indexOf('</h3>')),
+      items: [...part.matchAll(item)].map(([, fallback, map, side, shot, caption]) => {
+        if (fallback) return `where ${fallback}`;
+        if (map) return `where ${name(map)}`;
+        if (side) return `${side} ${name(shot)}`;
+        return captions.get(caption) ?? `unknown caption ${caption}`;
+      }),
+    }));
+}
+
+/** A section of the PR comment, which drops the section markers: it runs to the next heading. */
+function commentSection(comment, title) {
+  const from = comment.indexOf(`### ${title}`);
+  const next = comment.findIndex((line, i) => i > from && line.startsWith('#'));
+  return comment.slice(from, next < 0 ? comment.length : next);
+}
+
+/**
+ * A section's crop files and captions under each label, the same in report.md, report.html and the
+ * PR comment with images (a verified image base).
+ */
+function itemsOf(folded, title) {
+  const lines = section(folded.md, title);
+  const items = markdownItems(lines);
+  const id = decodeSectionMeta(lines[1]).id;
+  assert.deepEqual(htmlItems(folded.html, id, folded.crops, lines), items, `report.html crops: ${title}`);
+  const comment = reportCommentSummary(folded.md, { imageBase: IMAGE_BASE }).split('\n');
+  assert.deepEqual(markdownItems(commentSection(comment, title)), items, `the PR comment with images: ${title}`);
+  return items;
+}
+
 /**
  * Every section folded across pages (its "On" line names several pages), with its groups in
- * report.md, report.html and the PR comment, which must all be the same.
+ * report.md, report.html and the PR comment, which must all be the same: the labels, and under
+ * each the same crop files and captions in the same order. The comment is checked with images
+ * (a verified image base) and text only (labels and Where captions).
  */
 function foldedGroups(folded) {
   const comment = reportCommentSummary(folded.md).split('\n');
@@ -181,12 +276,10 @@ function foldedGroups(folded) {
     const lines = section(folded.md, title);
     if (!lines.some((line) => /^_On .+ and .+_$/.test(line))) return [];
     const groups = mdGroups(lines);
-    assert.deepEqual(htmlGroups(folded.html, decodeSectionMeta(lines[1]).id), groups, `report.html: ${title}`);
-    // The comment drops the section markers: its section runs to the next heading.
-    const from = comment.indexOf(`### ${title}`);
-    const next = comment.findIndex((line, i) => i > from && line.startsWith('#'));
-    const inComment = comment.slice(from, next < 0 ? comment.length : next);
-    assert.deepEqual(captionsOf(inComment), captionsOf(lines), `the PR comment: ${title}`);
+    const id = decodeSectionMeta(lines[1]).id;
+    assert.deepEqual(htmlGroups(folded.html, id), groups, `report.html: ${title}`);
+    itemsOf(folded, title);
+    assert.deepEqual(captionsOf(commentSection(comment, title)), captionsOf(lines), `the PR comment: ${title}`);
     return [{ title, groups }];
   });
 }
@@ -205,8 +298,29 @@ const CHOOSE_GROUP = (maps = true) => ({
   pairs: ['Before: the first choose button'],
 });
 
+/** A link on home and a badge on pricing, each beside that page's buttons and changed its own way. */
+const DOCS_LINK = {
+  'body > main > a:nth-child(2)': (head) => ({
+    tag: 'a',
+    cls: 'docs',
+    text: 'Docs',
+    rect: [150, 110, 40, 20],
+    style: { color: head ? '#dc2626' : '#111827' },
+  }),
+};
+const SALE_BADGE = {
+  'body > p:nth-child(1)': (head) => ({
+    tag: 'p',
+    cls: 'badge',
+    text: 'Sale',
+    rect: [150, 150, 40, 20],
+    style: { color: head ? '#16a34a' : '#111827' },
+  }),
+};
+
 /** The fixtures every folded-section check runs on. */
 const FIXTURES = {
+  captions: () => pages({ home: { ...GET_STARTED, ...DOCS_LINK }, pricing: { ...CHOOSE, ...SALE_BADGE } }),
   identical: () => pages({ home: { ...GET_STARTED, ...HOME_TITLE }, pricing: GET_STARTED }),
   different: () => pages({ home: GET_STARTED, pricing: CHOOSE }),
   chrome: () =>
@@ -366,4 +480,36 @@ test('the PR comment under its budget: when it cuts the folded comment, it is th
         String(maxChars),
       );
   });
+});
+
+test('with images, each page\'s Where map, pair and "Also in view" line sit under its own label in every output', () => {
+  // Each page's buttons have another element in view: the Docs link on home, the Sale badge on
+  // pricing. With 11 crop files, pricing's Where map is left out and its pair stays.
+  const home = ['home-1280-1-1-where.png', 'home-1280-1-before.png', 'home-1280-1-after.png'];
+  const pricing = ['pricing-1280-4-1-where.png', 'pricing-1280-4-before.png', 'pricing-1280-4-after.png'];
+  const expected = (maps) => [
+    {
+      page: 'home @ 1280',
+      items: [`where ${home[0]}`, `before ${home[1]}`, `after ${home[2]}`, 'Also in view: `a.docs` (Docs link)'],
+    },
+    {
+      page: 'pricing @ 1280',
+      items: [
+        ...(maps ? [`where ${pricing[0]}`] : []),
+        `before ${pricing[1]}`,
+        `after ${pricing[2]}`,
+        'Also in view: `p.badge` (Badge)',
+      ],
+    },
+  ];
+  for (const [options, maps] of [
+    [{}, true],
+    [{ maxCropFiles: 11 }, false],
+  ])
+    withFixture('captions', (fixture) => {
+      const { folded } = both(fixture, options);
+      assert.deepEqual(sectionTitles(folded.md), ['Get started and Choose buttons', 'Docs link', 'Badge'], folded.md);
+      assert.deepEqual(itemsOf(folded, 'Get started and Choose buttons'), expected(maps), JSON.stringify(options));
+      assert.equal(pricing[0] in folded.crops, maps, "pricing's Where map file");
+    });
 });

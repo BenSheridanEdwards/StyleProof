@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,17 +63,24 @@ export function imageGroups(lines) {
 
 const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
+/** report.md rendered to report.html, as the artifact writer renders it when no budget cuts it. */
+const rendered = (md, outDir) => renderReportHtml(md.endsWith('\n') ? md.slice(0, -1) : md, { outDir });
+
 /**
  * An output folder's manifest (name → sha256) with each folded Markdown file laid out as before
  * #1544 (mainLayout), and report.html as that report.md renders: what main writes for the same
  * folds. Every other file is hashed as it is. Only for folders whose report.html no budget cut.
+ *
+ * Its report.html hash is a fresh render, so first the report.html on disk must be exactly this
+ * build's report.md rendered: an artifact writer that wrote a cut or stale report.html fails here.
  */
 export function mainLayoutManifest(outDir) {
   const files = folderManifest(outDir);
   const read = (name) => fs.readFileSync(path.join(outDir, name), 'utf8');
+  assert.equal(read('report.html'), rendered(read('report.md'), outDir), 'report.html on disk is report.md rendered');
   const md = mainLayout(read('report.md'));
   files['report.md'] = sha256(md);
-  files['report.html'] = sha256(renderReportHtml(md.endsWith('\n') ? md.slice(0, -1) : md, { outDir }));
+  files['report.html'] = sha256(rendered(md, outDir));
   if (files['report.identical-folded.md'])
     files['report.identical-folded.md'] = sha256(mainLayout(read('report.identical-folded.md')));
   return files;
