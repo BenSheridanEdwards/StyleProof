@@ -850,6 +850,7 @@ runs:
         # It is rewritten through a new file renamed over it, never appended through its entry.
         if [ -f styleproof-report/report.unfolded.md ] && [ ! -L styleproof-report/report.unfolded.md ]; then
           twin_tmp="$(mktemp styleproof-report/.report.unfolded.md.XXXXXX)"
+          trap 'rm -f "$twin_tmp"' EXIT
           {
             cat styleproof-report/report.unfolded.md
             printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \

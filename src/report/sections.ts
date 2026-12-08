@@ -642,8 +642,10 @@ export function artifactHtml(
   try {
     return render(twin ?? markdown).text;
   } catch (error) {
-    // No report.html for this run: remove an earlier run's, so it never sits beside this report.md.
-    if (isRegularFile(files.html)) fs.unlinkSync(files.html);
+    // No report.html for this run: remove an earlier run's entry (a file or a link, never its
+    // target), so it never sits beside this report.md. A directory with its name is left alone.
+    const earlier = entryAt(files.html);
+    if (earlier && !earlier.isDirectory()) fs.unlinkSync(files.html);
     throw error;
   }
 }

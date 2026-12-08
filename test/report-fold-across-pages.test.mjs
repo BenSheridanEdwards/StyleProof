@@ -11,6 +11,15 @@ import { generateStructuralStyleMapReportForTesting as report } from '../dist/re
 import { reportCommentSummary } from '../dist/report-comment.js';
 import { decodeSectionMeta } from '../dist/report/section-meta.js';
 import { replaceFile } from '../dist/report/sections.js';
+
+const entryExists = (file) => {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+};
 import { sha256 } from '../dist/node-util.js';
 import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
 import { stampCertifyingFixture } from './certifying-fixture.mjs';
@@ -1359,6 +1368,30 @@ test("a failed report.html in a reused folder leaves no earlier report.html besi
       assert.ok(fs.readFileSync(path.join(outDir, name)).equals(reference(name)), name);
     assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
     assert.equal(fs.existsSync(path.join(outDir, 'report.html')), false, "the earlier run's report.html is gone");
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('a failed report.html removes an earlier report.html link, not its target', () => {
+  const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-html-link-'));
+  try {
+    const captures = writeFoldReferenceCaptures(root);
+    const outDir = path.join(root, 'out');
+    fs.mkdirSync(outDir, { recursive: true });
+    const target = path.join(root, 'elsewhere.html');
+    fs.writeFileSync(target, 'kept\n');
+    fs.symlinkSync(target, path.join(outDir, 'report.html'));
+    report({ ...captures, outDir, layout: 'visual-first' });
+    assert.throws(
+      () => report({ ...captures, outDir, layout: 'visual-first', htmlMaxBytes: 1 }),
+      /HTML byte budget cannot fit report text/,
+    );
+    assert.ok(fs.readFileSync(path.join(outDir, 'report.md')).equals(reference('report.md')));
+    assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
+    assert.equal(entryExists(path.join(outDir, 'report.html')), false, 'the earlier report.html link is gone');
+    assert.ok(fs.existsSync(target), 'its target is not removed');
   } finally {
     rmTmp(root);
   }
