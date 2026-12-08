@@ -1,13 +1,16 @@
 import { escapeHtmlAttribute } from '../code-span.js';
-import { andList } from './change-line.js';
+import { andList, subjectPhrase } from './change-line.js';
 import {
   SECTION_END,
   WHERE_LINE,
   decodeSectionMeta,
+  encodeSectionMeta,
+  isImagePairRow,
   isSectionMetaLine,
   type SectionCopy,
   type SectionMeta,
 } from './section-meta.js';
+import { plural, sectionNoun, textNoun, type SectionSubject } from './section-title.js';
 import type { ReportBlock } from './sections.js';
 import { presentationMaps, type RenderCtx } from './shared.js';
 
@@ -22,6 +25,12 @@ import { presentationMaps, type RenderCtx } from './shared.js';
  * The one exception: an "Also in view" entry only the later copy has, naming a section of its own
  * page that stays shown, describes a crop no longer shown, so it does not keep the copies apart.
  * The kept copy gains an "On" line listing every page by its own section label.
+ *
+ * Then the same change on different elements (#1512): sections on different pages whose elements
+ * are all different, but whose change is the same (exact longhands and values, states, size
+ * change, sentence apart from the elements, CSS, crop states and missing-crop reasons) fold into
+ * the first, which keeps every page's crops, Where maps and "Also in view" entries and is named for
+ * every kind of element (foldDifferentElements).
  */
 
 const ALSO_IN_VIEW = 'Also in view: ';
@@ -32,8 +41,10 @@ type Copy = {
   page: { block: ReportBlock; surface: string };
   /** Lines `start` to `end` (inclusive) of the block: the blank line, heading, … , section end. */
   start: number;
+  heading: number;
   end: number;
   info: SectionCopy;
+  meta: SectionMeta;
   /** The copy minus page label, crop references and "Also in view" lines. */
   shape: string;
   /** The "Also in view" entries after each pair (by the pair's position in the section). */
@@ -53,6 +64,8 @@ export type FoldResult = {
   alsoOn: Map<object, string[]>;
   /** Downscaled crops of folded copies, which the report no longer shows. */
   downscaled: number;
+  /** Of `sections`, those folded as the same change on different elements (#1512). */
+  differentElements: number;
 };
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -117,7 +130,7 @@ function copyAt(
   const { shape, alsoInView } = shapeOf(ctx, lines.slice(heading, end + 1), info, meta);
   const start = lines[heading - 1] === '' ? heading - 1 : heading;
   const onLine = onLineSlot(lines, heading, end, info.page);
-  return { page, start, end, info, shape, alsoInView, ...(onLine ? { onLine } : {}) };
+  return { page, start, heading, end, info, meta, shape, alsoInView, ...(onLine ? { onLine } : {}) };
 }
 
 /** Every change section copy, in render order, read from the final rendered blocks. */
@@ -270,11 +283,303 @@ function applyEdits(edits: Edits): void {
   }
 }
 
+/** A section left after the identical-copy fold, with the copies folded into it and every page it is on. */
+type Unit = { copy: Copy; folded: Copy[]; pages: string[]; parts: Parts; title: string };
+
+/** A section's parts after its sentence: Where maps, crop pairs (with notes) and its CSS to the section end. */
+type Parts = { place: string[]; pairs: string[]; tail: string[] };
+
+const SHOW_CSS = '<summary>Show the CSS</summary>';
+
+/** A copy split into its parts, or undefined when it is not laid out as a change section is. */
+function partsOf(copy: Copy): Parts | undefined {
+  const lines = copy.page.block.full;
+  const sentence = copy.heading + 3;
+  if (lines[copy.heading + 2] !== '' || sentence >= copy.end) return undefined;
+  const own = `_On ${copy.info.page}_`;
+  const place: string[] = [];
+  let i = sentence + 1;
+  for (; i + 1 < copy.end && lines[i] === '' && (WHERE_LINE.test(lines[i + 1]) || lines[i + 1] === own); i += 2)
+    if (lines[i + 1] !== own) place.push('', lines[i + 1]);
+  let css = i;
+  while (css < copy.end && !(lines[css] === '<details>' && lines[css + 1] === SHOW_CSS)) css++;
+  const tail = css < copy.end && css > i && lines[css - 1] === '' ? css - 1 : css;
+  return { place, pairs: lines.slice(i, tail), tail: lines.slice(tail, copy.end + 1) };
+}
+
+/**
+ * The crop pairs masked and their "Also in view" lines left out (each page keeps its own): what is
+ * left, state labels and notes, must be the same on every page.
+ */
+function skeleton(lines: string[]): string[] {
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (!line.startsWith(ALSO_IN_VIEW)) kept.push(isImagePairRow(line) ? '\u0001' : line);
+    else if (kept.at(-1) === '') kept.pop();
+  }
+  return kept;
+}
+
+/** What must be the same for two sections to fold as one change on different elements. */
+function changeKey(unit: Pick<Unit, 'copy' | 'parts'>): string | undefined {
+  const { info, meta } = unit.copy;
+  if (!info.change || !info.subject) return undefined;
+  return JSON.stringify([
+    info.change.sentence,
+    info.change.key,
+    info.gaps.map((gap) => gap.reason).sort(),
+    meta.pairs.map((pair) => pair.state),
+    meta.pages.map((page) => page.state),
+    skeleton(unit.parts.pairs),
+    unit.parts.tail,
+  ]);
+}
+
+const capitalise = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * The folded section's title and the elements its sentence names, every kind of element by name:
+ * "Get started and Choose buttons", "the Get started button and both Choose buttons". Elements of
+ * one kind on several pages count together ("all 4 nav links").
+ */
+function foldedNames(subjects: SectionSubject[]): { title: string; who: string } {
+  const kinds = new Map<string, SectionSubject>();
+  for (const subject of subjects) {
+    const noun = sectionNoun(subject);
+    const seen = kinds.get(noun);
+    kinds.set(
+      noun,
+      seen
+        ? {
+            ...seen,
+            texts: [...seen.texts, ...subject.texts],
+            count: seen.count + subject.count,
+            sameSelectorCount: seen.sameSelectorCount + subject.sameSelectorCount,
+          }
+        : subject,
+    );
+  }
+  const all = [...kinds];
+  const who = andList(all.map(([noun, subject]) => subjectPhrase(subject, noun)));
+  const named = all.map(([, subject]) => textNoun(subject));
+  const tag = named[0]?.noun;
+  const title = named.every((n) => n !== null && n.noun === tag)
+    ? `${andList(named.map((n) => n!.text))} ${plural(tag!)}`
+    : andList(all.map(([noun, subject]) => (subject.count > 1 ? plural(noun) : noun)));
+  return { title: capitalise(title), who };
+}
+
+/** An "Also in view" line with each entry naming a renamed section naming it by its new title. */
+function renamed(line: string, names: Map<string, string> | undefined): string {
+  if (!names?.size || !line.startsWith(ALSO_IN_VIEW)) return line;
+  const entries = line.slice(ALSO_IN_VIEW.length).split(/, (?=`)/);
+  return `${ALSO_IN_VIEW}${entries
+    .map((entry) => {
+      for (const [from, to] of names)
+        if (entry.endsWith(` (${from})`)) return `${entry.slice(0, entry.length - from.length - 2)}(${to})`;
+      return entry;
+    })
+    .join(', ')}`;
+}
+
+/** The kept section's metadata with every page's elements, crop pairs, Where maps and whole pages. */
+function mergedMeta(metas: SectionMeta[]): SectionMeta {
+  let offset = 0;
+  const where = metas.flatMap((meta) => {
+    const rest = meta.pages.findIndex((page) => page.state === 'rest');
+    const at = rest < 0 ? -1 : offset + rest;
+    offset += meta.pages.length;
+    return meta.where.map((map) => ({ ...map, rest: at }));
+  });
+  return {
+    ...metas[0],
+    paths: metas.flatMap((meta) => meta.paths),
+    more: metas.reduce((n, meta) => n + meta.more, 0),
+    pairs: metas.flatMap((meta) => meta.pairs),
+    where,
+    pages: metas.flatMap((meta) => meta.pages),
+  };
+}
+
+/** Headings on a block, by title. */
+function headingCounts(block: ReportBlock): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const line of block.full)
+    if (line.startsWith('### ')) counts.set(line.slice(4), (counts.get(line.slice(4)) ?? 0) + 1);
+  return counts;
+}
+
+/** Sections whose change key matches, in render order of their first. */
+function byChange(units: Unit[]): Unit[][] {
+  const byKey = new Map<string, Unit[]>();
+  for (const unit of units) {
+    const key = changeKey(unit);
+    if (key === undefined) continue;
+    const list = byKey.get(key);
+    if (list) list.push(unit);
+    else byKey.set(key, [unit]);
+  }
+  return [...byKey.values()];
+}
+
+/** Every copy a unit stands for: the section shown and the identical copies folded into it. */
+const copiesOf = (unit: Unit): Copy[] => [unit.copy, ...unit.folded];
+
+/** Whether the sections are on pages none of the others is on and share no element path. */
+function apart(group: Unit[]): boolean {
+  const blocks = group.flatMap((unit) => copiesOf(unit).map((copy) => copy.page.block));
+  const paths = group.flatMap((unit) => unit.copy.info.paths);
+  return new Set(blocks).size === blocks.length && new Set(paths).size === paths.length;
+}
+
+type Group = { units: Unit[]; title: string; who: string };
+
+/**
+ * Groups of sections that are the same change on different elements on different pages, each
+ * with its title. A group folds only when its sections are apart, each renamed section is the only
+ * one with its title on its page, and the new title is no other section's there; otherwise none of
+ * it folds.
+ */
+function differentElementGroups(units: Unit[]): Group[] {
+  const titles = new Map<ReportBlock, Map<string, number>>();
+  const titlesOf = (copy: Copy) => {
+    const block = copy.page.block;
+    if (!titles.has(block)) titles.set(block, headingCounts(block));
+    return titles.get(block)!;
+  };
+  const clear = (unit: Unit, title: string) =>
+    !/[()]/.test(title) &&
+    copiesOf(unit).every((copy) => {
+      const counts = titlesOf(copy);
+      return counts.get(unit.title) === 1 && (title === unit.title || !counts.get(title));
+    });
+  const groups: Group[] = [];
+  for (const group of byChange(units)) {
+    if (group.length < 2 || !apart(group)) continue;
+    const { title, who } = foldedNames(group.map((unit) => unit.copy.info.subject!));
+    if (!group.every((unit) => clear(unit, title))) continue;
+    for (const unit of group)
+      for (const copy of copiesOf(unit)) {
+        titlesOf(copy).delete(unit.title);
+        titlesOf(copy).set(title, 1);
+      }
+    groups.push({ units: group, title, who });
+  }
+  return groups;
+}
+
+/** Each page's renamed sections: old title to new. */
+function renames(groups: Group[]): Map<ReportBlock, Map<string, string>> {
+  const names = new Map<ReportBlock, Map<string, string>>();
+  for (const { units, title } of groups)
+    for (const unit of units.filter((u) => u.title !== title))
+      for (const copy of copiesOf(unit)) {
+        if (!names.has(copy.page.block)) names.set(copy.page.block, new Map());
+        names.get(copy.page.block)!.set(unit.title, title);
+      }
+  return names;
+}
+
+/** The folded section's lines, in place of the kept section's. */
+function foldedSection({ units, title, who }: Group, names: Map<ReportBlock, Map<string, string>>): string[] {
+  const [kept] = units;
+  const of = (unit: Unit, part: string[]) => part.map((line) => renamed(line, names.get(unit.copy.page.block)));
+  return [
+    ...kept.copy.page.block.full.slice(kept.copy.start, kept.copy.heading),
+    `### ${title}`,
+    encodeSectionMeta(mergedMeta(units.map((unit) => unit.copy.meta))),
+    '',
+    kept.copy.info.change!.sentence.replace(/\0/g, (_, at: number) => (at === 0 ? capitalise(who) : who)),
+    ...units.flatMap((unit) => unit.parts.place),
+    '',
+    `_On ${andList(units.flatMap((unit) => unit.pages))}_`,
+    ...units.flatMap((unit) => of(unit, unit.parts.pairs)),
+    ...of(kept, kept.parts.tail),
+  ];
+}
+
+/**
+ * A later section's missing-crop entries fold into the kept one's for the same reason, which then
+ * names their pages. Returns the entries folded away.
+ */
+function foldGaps(kept: Unit, later: Unit, alsoOn: Map<object, string[]>): object[] {
+  const open = kept.copy.info.gaps.slice();
+  return later.copy.info.gaps.flatMap((gap) => {
+    const at = open.findIndex((candidate) => candidate.reason === gap.reason);
+    if (at < 0) return [];
+    const [match] = open.splice(at, 1);
+    alsoOn.set(match, [...(alsoOn.get(match) ?? []), gap.where, ...(alsoOn.get(gap) ?? [])]);
+    alsoOn.delete(gap);
+    return [gap];
+  });
+}
+
+/** Every other "Also in view" line naming a renamed section on its page names its new title. */
+function renameElsewhere(names: Map<ReportBlock, Map<string, string>>, edits: Edits): void {
+  for (const [block, map] of names) {
+    const e = editsOf(edits, block);
+    block.full.forEach((line, i) => {
+      const next = renamed(line, map);
+      if (next !== line && !e.drop.has(i) && !e.lines.has(i)) e.lines.set(i, [next]);
+    });
+  }
+}
+
+/** Drop lines `start` to `end` of a copy's block. */
+function dropCopy(edits: Edits, copy: Copy, from = copy.start): void {
+  for (let i = from; i <= copy.end; i++) editsOf(edits, copy.page.block).drop.add(i);
+}
+
+/**
+ * Fold the same change on different elements across pages (#1512) into the first section in render
+ * order: one title and sentence naming every kind of element, every page's Where maps, crop pairs
+ * and "Also in view" entries, the CSS once, and an "On" line naming every page. "Also in view"
+ * entries naming a renamed section name its new title. Returns the sections folded away and the
+ * missing-crop entries they counted, which the kept section's entries now name the pages of.
+ */
+function foldDifferentElements(
+  copies: Copy[],
+  byKept: Map<Copy, Copy[]>,
+  folded: Set<Copy>,
+  edits: Edits,
+  alsoOn: Map<object, string[]>,
+): { sections: number; gaps: object[] } {
+  const units = copies.flatMap((copy): Unit[] => {
+    const parts = folded.has(copy) ? undefined : partsOf(copy);
+    if (!parts) return [];
+    const others = byKept.get(copy) ?? [];
+    const pages = [copy, ...others].map((c) => c.info.page);
+    return [{ copy, folded: others, pages, parts, title: copy.page.block.full[copy.heading].slice(4) }];
+  });
+  const groups = differentElementGroups(units);
+  const names = renames(groups);
+  const gaps: object[] = [];
+  let sections = 0;
+  for (const group of groups) {
+    const [kept, ...later] = group.units;
+    editsOf(edits, kept.copy.page.block).lines.set(kept.copy.start, foldedSection(group, names));
+    dropCopy(edits, kept.copy, kept.copy.start + 1);
+    for (const unit of later) {
+      dropCopy(edits, unit.copy);
+      for (const gap of foldGaps(kept, unit, alsoOn)) gaps.push(gap);
+    }
+    sections += later.length;
+  }
+  renameElsewhere(names, edits);
+  return { sections, gaps };
+}
+
 /**
  * Fold change sections identical across pages into the first copy, in the page blocks' rendered
- * Markdown. A page whose sections all fold keeps an empty block with its summary line.
+ * Markdown, then, unless `differentElements` is false, the same change on different elements across
+ * pages (foldDifferentElements). A page whose sections all fold keeps an empty block with its
+ * summary line.
  */
-export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBlock; surface: string }>): FoldResult {
+export function foldAcrossPages(
+  ctx: RenderCtx,
+  pages: Array<{ block: ReportBlock; surface: string }>,
+  { differentElements = true } = {},
+): FoldResult {
   const copies = copiesIn(ctx, pages);
   const folds = settleFolds(candidateFolds(copies), copies);
   const byKept = new Map<Copy, Copy[]>();
@@ -288,13 +593,19 @@ export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBloc
     duplicateElements += duplicates(ctx, into, later);
     for (const copy of later) for (let i = copy.start; i <= copy.end; i++) editsOf(edits, copy.page.block).drop.add(i);
   }
-  applyEdits(edits);
   const folded = [...folds.keys()];
+  const alsoOn = gapPages(folds);
+  const different = differentElements
+    ? foldDifferentElements(copies, byKept, new Set(folded), edits, alsoOn)
+    : { sections: 0, gaps: [] };
+  applyEdits(edits);
   return {
-    sections: folds.size,
+    sections: folds.size + different.sections,
+    differentElements: different.sections,
     duplicateElements,
-    gaps: new Set(folded.flatMap((copy) => copy.info.gaps)),
-    alsoOn: gapPages(folds),
+    gaps: new Set([...folded.flatMap((copy) => copy.info.gaps), ...different.gaps]),
+    alsoOn,
+    // A section folded from different elements keeps its crops, so only identical copies' leave.
     downscaled: folded.reduce((n, copy) => n + copy.info.downscaled, 0),
   };
 }

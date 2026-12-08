@@ -1,3 +1,5 @@
+import type { SectionSubject } from './section-title.js';
+
 export type PairState = string;
 export type SectionMetaPair = {
   state: PairState;
@@ -15,6 +17,11 @@ export type SectionMetaWhere = {
   page: [number, number];
   view: [number, number, number, number];
   boxes: Array<[number, number, number, number]>;
+  /**
+   * Only in a section folded across pages from different elements (#1512): the index in `pages` of
+   * this map's own page at rest, or -1 when it has none. Otherwise the map's page is the first at rest.
+   */
+  rest?: number;
 };
 export type SectionMetaPage = {
   state: PairState;
@@ -46,6 +53,14 @@ export type SectionCopy = {
   findings: string;
   gaps: Array<{ reason: string; where: string }>;
   downscaled: number;
+  /**
+   * The change apart from which elements made it (#1512), or undefined when it cannot fold with other
+   * elements: its sentence with the elements as `\0` (always as several), and its exact findings
+   * and size change, the same for every element.
+   */
+  change?: { sentence: string; key: string };
+  /** The elements as the sentence names them. */
+  subject?: SectionSubject;
 };
 export type SectionRegistry = {
   metas: SectionMeta[];
@@ -112,7 +127,8 @@ const isWhere = (v: unknown): v is SectionMetaWhere => {
     isTuple(w.page, 2) &&
     isTuple(w.view, 4) &&
     Array.isArray(w.boxes) &&
-    w.boxes.every((b) => isTuple(b, 4))
+    w.boxes.every((b) => isTuple(b, 4)) &&
+    (w.rest === undefined || Number.isInteger(w.rest))
   );
 };
 const isPage = (v: unknown): v is SectionMetaPage => {

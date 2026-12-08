@@ -261,7 +261,8 @@ const stateWords = (state: string) =>
   state === 'rest' ? '' : STATE_WORDS[state] ? `while ${STATE_WORDS[state]}` : `in :${state}`;
 function whereFigure(meta: SectionMeta, index: number, alt: string, caption: string): string {
   const where = meta.where[index];
-  const page = meta.pages.find((p) => p.state === 'rest');
+  // A section folded from different elements across pages names each map's own page (#1512).
+  const page = where.rest === undefined ? meta.pages.find((p) => p.state === 'rest') : meta.pages[where.rest];
   const href = page ? (where.side === 'after' ? page.after : page.before) : '';
   const figcaption = `<figcaption>${inline(caption)}</figcaption>`;
   if (!href || !safeCrop(href)) {

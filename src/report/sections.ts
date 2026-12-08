@@ -250,11 +250,18 @@ export class ReportMarkdown {
     return block;
   }
 
-  /** A copy with the same lines and queued blocks (each block's lines copied), not yet laid out. */
-  clone(): ReportMarkdown {
+  /**
+   * A copy with the same lines and queued blocks (each block's lines copied), not yet laid out.
+   * `blocks`, when given, gets each queued block's copy.
+   */
+  clone(blocks?: Map<Block, Block>): ReportMarkdown {
     const copy = new ReportMarkdown(this.maxBytes, this.visualFirst);
     for (const line of this.lines) copy.lines.push(line);
-    for (const block of this.blocks) copy.blocks.push({ ...block, full: block.full.slice() });
+    for (const block of this.blocks) {
+      const twin = { ...block, full: block.full.slice() };
+      blocks?.set(block, twin);
+      copy.blocks.push(twin);
+    }
     copy.trimmed = this.trimmed;
     return copy;
   }
@@ -446,6 +453,11 @@ export type ReportArtifacts = Pick<
   outDir: string;
   /** The unfolded report.md when report.md is folded across pages (gap 4); otherwise absent. */
   unfoldedMd?: string[];
+  /**
+   * The report.md with only identical sections folded, when report.md also folds the same change
+   * on different elements (#1512) and the identical-only one folds too; otherwise absent.
+   */
+  identicalMd?: string[];
   htmlMaxBytes?: number;
   deferHtml?: boolean;
   maxJsonBytes?: number;
@@ -577,6 +589,12 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
 
 /** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
 export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
+/**
+ * The report.md with only identical sections folded (#1519's fold), beside a report.md that also
+ * folds the same change on different elements (#1512): the first fallback for outputs cut to a
+ * budget of their own, before the unfolded one.
+ */
+export const IDENTICAL_FOLDED_REPORT_MD = 'report.identical-folded.md';
 
 /** What is at `file` without following a symlink, or undefined when nothing is. */
 function entryAt(file: string): fs.Stats | undefined {
@@ -629,24 +647,41 @@ export function writeEntry(file: string, content: string): void {
  * report.html for the report.md already on disk (gap 4). report.md and report.html share the
  * artifact budget, so they fold together or not at all. With a twin (`twin`, main's report.md),
  * the folded HTML is kept only when its budget cuts nothing. Otherwise, including when it throws,
- * report.md is first replaced by the twin and the twin removed, and the HTML is rendered from it:
- * main's HTML, and should that render throw, main's error with main's report.md on disk. `render`
- * takes a whole report.md and counts it as the receipts, so they are the report.md shipped.
+ * the identical-only twin (`identical`, #1519's fold), when given, is tried the same way: kept, it
+ * replaces report.md and the unfolded twin stays. Otherwise report.md is replaced by the unfolded
+ * twin, no twin is left, and the HTML is rendered from it: main's HTML, and should that render
+ * throw, main's error with main's report.md on disk. `render` takes a whole report.md and counts it
+ * as the receipts, so they are the report.md shipped.
  */
 export function artifactHtml(
   render: (markdown: string) => { text: string; cut: boolean },
-  files: { md: string; twin: string; html: string },
+  files: { md: string; twin: string; identical?: string; html: string },
   markdown: string,
   twin: string | undefined,
+  identical?: string,
 ): string {
   if (twin !== undefined) {
-    try {
-      const folded = render(markdown);
-      if (!folded.cut) return folded.text;
-    } catch {
-      // The folded report.html could not fit its budget at all: main's pair decides.
+    const uncut = (text: string): string | undefined => {
+      try {
+        const rendered = render(text);
+        return rendered.cut ? undefined : rendered.text;
+      } catch {
+        // This folded report.html could not fit its budget at all: the next version decides.
+        return undefined;
+      }
+    };
+    const folded = uncut(markdown);
+    if (folded !== undefined) return folded;
+    if (identical !== undefined && files.identical !== undefined) {
+      const kept = uncut(identical);
+      // The identical-only twin on disk becomes report.md in one rename; the unfolded twin stays.
+      if (kept !== undefined) {
+        fs.renameSync(files.identical, files.md);
+        return kept;
+      }
+      fs.unlinkSync(files.identical);
     }
-    // The twin on disk becomes report.md in one rename: no new entry is needed.
+    // The unfolded twin on disk becomes report.md in one rename: no new entry is needed.
     fs.renameSync(files.twin, files.md);
   }
   try {
@@ -660,38 +695,67 @@ export function artifactHtml(
   }
 }
 
+/** Whether a twin can be written at `file`: nothing is there, or a regular file is. */
+const twinFree = (file: string): boolean => !entryAt(file) || isRegularFile(file);
+
+/**
+ * The report.md versions to write. Folded across pages, report.md has its unfolded twin for outputs
+ * with a budget of their own, and with the different-elements fold also its identical-only twin. A
+ * twin can be written only where no directory or link has its name: otherwise report.md is the
+ * version after it.
+ */
+function artifactVersions(a: Pick<ReportArtifacts, 'outDir' | 'md' | 'unfoldedMd' | 'identicalMd'>) {
+  const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
+  const identicalPath = path.join(a.outDir, IDENTICAL_FOLDED_REPORT_MD);
+  const text = (lines: string[] | undefined) => (lines ? `${lines.join('\n')}\n` : undefined);
+  const folded = text(a.md.length > 0 ? a.md : undefined) ?? '';
+  const unfolded = text(a.unfoldedMd);
+  const identicalText = unfolded === undefined ? undefined : text(a.identicalMd);
+  let markdown = folded;
+  if (unfolded !== undefined && !twinFree(twinPath)) markdown = unfolded;
+  else if (identicalText !== undefined && !twinFree(identicalPath)) markdown = identicalText;
+  return {
+    markdown,
+    twin: markdown === unfolded ? undefined : unfolded,
+    identical: markdown === folded ? identicalText : undefined,
+    twinPath,
+    identicalPath,
+  };
+}
+
 /** Write the three siblings within one artifact budget: report.md and report.json first, as main. */
 export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(a).json) {
   const reportMdPath = path.join(a.outDir, 'report.md');
   const reportJsonPath = path.join(a.outDir, 'report.json');
   const reportHtmlPath = path.join(a.outDir, 'report.html');
   const serialized = JSON.stringify(json, null, 2);
-  // Folded across pages, report.md has its unfolded twin for outputs with a budget of their own. A
-  // twin can be written only where no directory or link has its name: otherwise nothing folds.
-  const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
-  const twinFree = !entryAt(twinPath) || isRegularFile(twinPath);
-  const unfolded = a.unfoldedMd ? `${a.unfoldedMd.join('\n')}\n` : undefined;
-  let twin = twinFree ? unfolded : undefined;
-  let markdown =
-    unfolded !== undefined && twin === undefined ? unfolded : a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
+  const versions = artifactVersions(a);
+  const { twinPath, identicalPath } = versions;
+  let { markdown, twin, identical } = versions;
 
   // Each file replaces its entry, never written through a link an earlier folder left: a later
   // fallback or cleanup then changes only this run's files.
   writeEntry(reportMdPath, markdown);
   writeEntry(reportJsonPath, serialized);
-  // The twin replaces the entry too; a report with no twin unlinks a stale
-  // twin file an earlier report left, and leaves anything else with its name alone.
+  // Each twin replaces its entry too; a report with no such twin unlinks a stale twin file an
+  // earlier report left, and leaves anything else with its name alone. A twin that cannot be
+  // created here (a folder that takes no new entries) makes report.md the version after it.
   if (twin !== undefined) {
     try {
       writeEntry(twinPath, twin);
     } catch {
-      // The twin cannot be created here (a folder that takes no new entries): nothing folds, and
-      // report.md is the unfolded one, as without folding.
-      markdown = twin;
-      twin = undefined;
+      [markdown, twin, identical] = [twin, undefined, undefined];
       writeEntry(reportMdPath, markdown);
     }
   } else if (isRegularFile(twinPath)) fs.unlinkSync(twinPath);
+  if (identical !== undefined) {
+    try {
+      writeEntry(identicalPath, identical);
+    } catch {
+      [markdown, identical] = [identical, undefined];
+      writeEntry(reportMdPath, markdown);
+    }
+  } else if (isRegularFile(identicalPath)) fs.unlinkSync(identicalPath);
 
   if (!a.deferHtml) {
     const render = (text: string) => {
@@ -705,7 +769,13 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
     };
     writeEntry(
       reportHtmlPath,
-      artifactHtml(render, { md: reportMdPath, twin: twinPath, html: reportHtmlPath }, markdown, twin),
+      artifactHtml(
+        render,
+        { md: reportMdPath, twin: twinPath, identical: identicalPath, html: reportHtmlPath },
+        markdown,
+        twin,
+        identical,
+      ),
     );
   }
   return { reportMdPath, reportJsonPath, reportHtmlPath };
