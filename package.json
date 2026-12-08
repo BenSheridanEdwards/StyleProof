@@ -127,7 +127,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
     "esbuild": "^0.28.2",
-    "eslint": "^10.8.1",
+    "eslint": "^10.16.0",
     "fallow": "3.34.0",
     "globals": "^17.11.0",
     "husky": "^9.1.7",
@@ -139,6 +139,6 @@
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.67.0"
+    "typescript-eslint": "^8.74.0"
   }
 }
