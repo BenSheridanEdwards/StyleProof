@@ -271,3 +271,72 @@ test('the same moved pair within the crop budget is kept and shows both outlined
   for (const count of [...report.rings(0), ...report.rings(1)]) assert.ok(count > 0, String(count));
   assert.doesNotMatch(report.markdown, /Showing one changed/);
 });
+
+/** The same seeded noise on both sides: unchanged context too varied to compress well. */
+function noisePng(height) {
+  const png = new PNG({ width: WIDTH, height });
+  let seed = 1466;
+  for (let at = 0; at < png.data.length; at += 4) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    png.data.set([seed % 256, (seed >> 8) & 255, (seed >> 16) % 256, 255], at);
+  }
+  return png;
+}
+
+const SHADOWED = [`body > hr:nth-child(1)`, `${SECTION} > hr:nth-child(1)`];
+/**
+ * #1455's moved pair over the per-file cap, for two unmoved 200 × 4 dividers whose only change is
+ * the colour of a sharp shadow cast 40px to their right: the first at y=100, the second at y=1,696
+ * in a section to y=1,720, on noise. The 320 × 1,600 pair is halved twice to fit the cap.
+ */
+function shadowPairReport(t) {
+  const sides = [30, 150].map((red) => {
+    const png = noisePng(2400);
+    const elements = { [SECTION]: { tag: 'section', rect: [0, 1600, WIDTH, 120] } };
+    for (const [index, y] of [100, 1696].entries()) {
+      const box = [0, y, 200, 4];
+      elements[SHADOWED[index]] = {
+        tag: 'hr',
+        rect: box,
+        style: { 'box-shadow': `rgb(${red}, 0, 0) 40px 0px 0px 0px` },
+      };
+      fill(png, [200, y, 40, 4], [red, index, 0]);
+      fill(png, box, [90, 90, 90]);
+    }
+    return { map: makeMap({ elements }), png };
+  });
+  const fixture = memoryReportFixture(
+    t,
+    'rules@320',
+    sides.map((side) => side.map),
+    sides.map((side) => PNG.sync.write(side.png)),
+  );
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  const group = regions.find((region) => region.paths.includes(SHADOWED[0]));
+  const [before, after] = ['before', 'after'].map((side) =>
+    PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side]))),
+  );
+  // Written pixels where Before and After differ, in the rows a divider's shadow is written on.
+  const changedIn = ([top, bottom]) => {
+    let count = 0;
+    for (let row = top; row <= bottom && before.height === after.height; row++)
+      for (let x = 0; x < before.width; x++) {
+        const at = (row * before.width + x) * 4;
+        if (!before.data.subarray(at, at + 4).equals(after.data.subarray(at, at + 4))) count++;
+      }
+    return count;
+  };
+  return { size: group.size, changedIn, markdown: fs.readFileSync(result.reportMdPath, 'utf8') };
+}
+
+test('a downscaled moved pair whose dividers change only their shadow is kept, both shadows changed', (t) => {
+  // Halved twice, the pair is 80 × 400 from y=100: the first divider is written on row 0, the second
+  // (rows 1,596 to 1,599 of the crop) on row 399. Only their shadows changed, so the check that keeps
+  // the pair must count what each divider paints outside its box, or it drops the pair to one divider.
+  const report = shadowPairReport(t);
+  assert.deepEqual(report.size, { w: 80, h: 400 });
+  assert.doesNotMatch(report.markdown, /Showing one changed/);
+  // The 40 shadow columns, written 4 to 1, differ on each divider's row; nothing else does.
+  assert.deepEqual([report.changedIn([0, 0]), report.changedIn([399, 399]), report.changedIn([0, 399])], [10, 10, 20]);
+});
