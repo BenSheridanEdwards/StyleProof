@@ -7,10 +7,12 @@ import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
 import { renderArtifactHtmlChecked } from '../dist/report/html.js';
 import {
-  artifactPair,
+  artifactHtml,
   IDENTICAL_FOLDED_REPORT_MD,
   isRegularFile,
+  replaceFile,
   UNFOLDED_REPORT_MD,
+  writeEntry,
 } from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
@@ -153,13 +155,15 @@ if (sourceBindingFailed) {
     );
     const labeled =
       relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
-    fs.writeFileSync(file, labeled);
+    // report.md is written as main writes it; a twin's entry is replaced, never written through.
+    if (file !== result.reportMdPath) replaceFile(file, labeled);
+    else fs.writeFileSync(file, labeled);
   }
 }
 // Bindings and diagnostic labels change sibling sizes; use their final bytes. report.md and
 // report.html share the artifact budget: a folded report.md stays only when its HTML is not cut;
 // otherwise report.md becomes the identical-only twin when its HTML is not cut, else the unfolded
-// twin (main's, already labelled); a twin report.md no longer needs goes, and the HTML is its.
+// twin (main's, already labelled), before its HTML is rendered; a twin report.md no longer needs goes.
 
 try {
   const render = (markdown) => {
@@ -172,11 +176,14 @@ try {
     return { text: rendered.html, cut: rendered.cut };
   };
   const [markdown, twin, identical] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
-  const pair = artifactPair(render, markdown, twin, identical);
-  if (pair.markdown !== markdown) fs.writeFileSync(result.reportMdPath, pair.markdown);
-  if (twin !== undefined && !pair.twin) fs.rmSync(twinPath);
-  if (identical !== undefined && pair.markdown !== markdown) fs.rmSync(identicalPath);
-  fs.writeFileSync(result.reportHtmlPath, pair.html);
+  const html = artifactHtml(
+    render,
+    { md: result.reportMdPath, twin: twinPath, identical: identicalPath, html: result.reportHtmlPath },
+    markdown,
+    twin,
+    identical,
+  );
+  writeEntry(result.reportHtmlPath, html);
 } catch (error) {
   console.error(`report-max-bytes: ${error.message}; increase the budget`);
   process.exit(2);

@@ -106,10 +106,6 @@ breaks. Ordered by what a user meets first.
   visual-first section states one starting value when members start from different ones. Branch
   `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own
   resting value, so such members get their own sections and Show the CSS shows the resting value.
-- [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
-  blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
-  structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
-  crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
   different elements on two pages: branch `fix/report-fold-different-elements`, built on #1519 and merged with
@@ -117,9 +113,6 @@ breaks. Ordered by what a user meets first.
   elements) into one named for every kind of element, with every page's crops.
   Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
   Review round 2: the identical-only twin is offered only when uncut; a reference from main fc83df69c pins it.
-- Merge order for the report pull requests that touch the same renderer code: gap 4 merged as
-  [#1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519); #1423 is rebased onto main next and
-  reviewed again at the rebased head.
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
@@ -178,6 +171,13 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423):
+  the report defaults to the visual-first layout; `layout: 'legacy'` / `--layout legacy` keeps the previous
+  one (main ca2da3340). Follow-ups, not blocking:
+  [#1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532) (CLI help, option comments, test names and
+  visual-first assertions for the baseline-failure facts) and
+  [#1533](https://github.com/BenSheridanEdwards/StyleProof/issues/1533) (the "On" line omits other widths).
+  Before 10.0.0: regenerate the README example and the demo on the visual-first layout.
 - 2026-12-07: merged [pull request #1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519):
   the visual-first report folds a change section that renders the same on several pages into one, with an
   "On" line naming every page; report.json and the crops stay one section per page, byte for byte

@@ -847,11 +847,17 @@ runs:
           "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}' \
           >> styleproof-report/report.md
         # A report folded across pages keeps its twins in step for the HTML and comment fallbacks.
+        # Each is rewritten through a new file renamed over it, never appended through its entry.
         for twin in report.unfolded.md report.identical-folded.md; do
           if [ -f "styleproof-report/$twin" ] && [ ! -L "styleproof-report/$twin" ]; then
-            printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \
-              "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}' \
-              >> "styleproof-report/$twin"
+            twin_tmp="$(mktemp "styleproof-report/.$twin.XXXXXX")"
+            trap 'rm -f "$twin_tmp"' EXIT
+            {
+              cat "styleproof-report/$twin"
+              printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \
+                "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}'
+            } > "$twin_tmp"
+            mv -f "$twin_tmp" "styleproof-report/$twin"
           fi
         done
 
@@ -873,12 +879,12 @@ runs:
         import { pathToFileURL } from 'node:url';
 
         const { renderReportHtmlChecked, renderArtifactHtmlChecked } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
-        const { artifactPair, isRegularFile } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
+        const { artifactHtml, isRegularFile, writeEntry } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
         const dir = 'styleproof-report';
         const markdown = fs.readFileSync(`${dir}/report.md`, 'utf8');
         // report.md and report.html share this budget: a report folded across pages stays folded only
         // when its HTML is not cut; otherwise report.md becomes its identical-only twin when that HTML
-        // is not cut, else its unfolded twin (main's), and a twin report.md no longer needs goes.
+        // is not cut, else its unfolded twin (main's), before its HTML renders.
         const twinPath = `${dir}/report.unfolded.md`;
         const identicalPath = `${dir}/report.identical-folded.md`;
         const unfolded = isRegularFile(twinPath) ? fs.readFileSync(twinPath, 'utf8') : undefined;
@@ -899,16 +905,18 @@ runs:
         let html;
 
         try {
-          const pair = artifactPair(render, markdown, unfolded, identical);
-          if (pair.markdown !== markdown) fs.writeFileSync(`${dir}/report.md`, pair.markdown);
-          if (unfolded !== undefined && !pair.twin) fs.rmSync(twinPath);
-          if (identical !== undefined && pair.markdown !== markdown) fs.rmSync(identicalPath);
-          html = pair.html;
+          html = artifactHtml(
+            render,
+            { md: `${dir}/report.md`, twin: twinPath, identical: identicalPath, html: `${dir}/report.html` },
+            markdown,
+            unfolded,
+            identical,
+          );
         } catch (error) {
           throw new Error(`report-max-bytes: ${error.message}; increase the budget`);
         }
 
-        fs.writeFileSync(`${dir}/report.html`, html);
+        writeEntry(`${dir}/report.html`, html);
         NODE
 
     - id: publish
