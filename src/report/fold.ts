@@ -64,6 +64,8 @@ export type FoldResult = {
   alsoOn: Map<object, string[]>;
   /** Downscaled crops of folded copies, which the report no longer shows. */
   downscaled: number;
+  /** Of `sections`, those folded as the same change on different elements (#1512). */
+  differentElements: number;
 };
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -566,10 +568,15 @@ function foldDifferentElements(
 
 /**
  * Fold change sections identical across pages into the first copy, in the page blocks' rendered
- * Markdown, then the same change on different elements across pages (foldDifferentElements). A
- * page whose sections all fold keeps an empty block with its summary line.
+ * Markdown, then, unless `differentElements` is false, the same change on different elements across
+ * pages (foldDifferentElements). A page whose sections all fold keeps an empty block with its
+ * summary line.
  */
-export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBlock; surface: string }>): FoldResult {
+export function foldAcrossPages(
+  ctx: RenderCtx,
+  pages: Array<{ block: ReportBlock; surface: string }>,
+  { differentElements = true } = {},
+): FoldResult {
   const copies = copiesIn(ctx, pages);
   const folds = settleFolds(candidateFolds(copies), copies);
   const byKept = new Map<Copy, Copy[]>();
@@ -585,10 +592,13 @@ export function foldAcrossPages(ctx: RenderCtx, pages: Array<{ block: ReportBloc
   }
   const folded = [...folds.keys()];
   const alsoOn = gapPages(folds);
-  const different = foldDifferentElements(copies, byKept, new Set(folded), edits, alsoOn);
+  const different = differentElements
+    ? foldDifferentElements(copies, byKept, new Set(folded), edits, alsoOn)
+    : { sections: 0, gaps: [] };
   applyEdits(edits);
   return {
     sections: folds.size + different.sections,
+    differentElements: different.sections,
     duplicateElements,
     gaps: new Set([...folded.flatMap((copy) => copy.info.gaps), ...different.gaps]),
     alsoOn,
