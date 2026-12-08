@@ -56,8 +56,8 @@ result), holding in part, or not run.
 - Light and dark: report.html has the Auto / Light / Dark switch; whether Auto follows the system theme
   was not checked on 10.0.0 (it was on `main` in the 6 Dec audit).
 - One change = one section, in a section folded across pages: the images don't say which page they
-  show ([#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544), pull request
-  [#1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561) open), and neither do an unfolded
+  show ([#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544); fixed on `main` by pull request
+  [#1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561), not in 10.0.0), and neither do an unfolded
   chrome section ([#1559](https://github.com/BenSheridanEdwards/StyleProof/issues/1559)) or the
   "Show the whole page" pairs of a folded section
   ([#1563](https://github.com/BenSheridanEdwards/StyleProof/issues/1563)).
@@ -196,14 +196,14 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [Pull request #1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561): each page's images in a
-  section folded across pages sit under that page's label
-  ([#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544)). Report follow-ups after it:
+- Report follow-ups, in order: [#1568](https://github.com/BenSheridanEdwards/StyleProof/issues/1568) (from
+  the #1561 review: a literal `![` in a code span is read as an image, so a "Shown on" label can stay over a
+  group with no image in the text-only comment or the job summary, and two smaller cases),
   [#1546](https://github.com/BenSheridanEdwards/StyleProof/issues/1546),
   [#1533](https://github.com/BenSheridanEdwards/StyleProof/issues/1533) and
-  [#1549](https://github.com/BenSheridanEdwards/StyleProof/issues/1549). Found by its real run and reviews,
-  not blocking: [#1559](https://github.com/BenSheridanEdwards/StyleProof/issues/1559) (an unfolded chrome
-  section doesn't name the pages it stands for),
+  [#1549](https://github.com/BenSheridanEdwards/StyleProof/issues/1549). Found by the #1561 real run and
+  reviews, not blocking: [#1559](https://github.com/BenSheridanEdwards/StyleProof/issues/1559) (an unfolded
+  chrome section doesn't name the pages it stands for),
   [#1560](https://github.com/BenSheridanEdwards/StyleProof/issues/1560) (in report.html a page's Where caption
   runs into its pair, and a group's notes come before its pairs) and
   [#1563](https://github.com/BenSheridanEdwards/StyleProof/issues/1563) (the "Show the whole page" pairs in a
@@ -272,6 +272,11 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561): in a
+  section folded across pages, each page's Where map and pairs sit under "Shown on <page> @ <width>", and a
+  group gets that label only while it shows an image in that output, in report.md, report.html, the PR comment
+  and the job summary ([#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544); main f6a1f66e6;
+  not in 10.0.0). Follow-ups in In progress: #1568, #1559, #1560 and #1563.
 - 2026-12-08: merged [pull request #1557](https://github.com/BenSheridanEdwards/StyleProof/pull/1557):
   the release workflow waits up to 10 minutes for npm to show a new version, and a rerun repairs a major
   alias left behind or missing, never moving it back from a newer release
@@ -336,7 +341,7 @@ breaks. Ordered by what a user meets first.
   [#1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532) (CLI help, option comments, test names and
   visual-first assertions for the baseline-failure facts) and
   [#1533](https://github.com/BenSheridanEdwards/StyleProof/issues/1533) (the "On" line omits other widths).
-  Before 10.0.0: regenerate the README example and the demo on the visual-first layout.
+  The README example and the demo were then regenerated on the visual-first layout by #1538.
 - 2026-12-08: merged [pull request #1525](https://github.com/BenSheridanEdwards/StyleProof/pull/1525):
   a grouped visual-first section whose members start from different values no longer states one starting
   value (#1453). Follow-up, not blocking: [#1530](https://github.com/BenSheridanEdwards/StyleProof/issues/1530).
@@ -355,7 +360,7 @@ breaks. Ordered by what a user meets first.
   [#1523](https://github.com/BenSheridanEdwards/StyleProof/issues/1523),
   [#1528](https://github.com/BenSheridanEdwards/StyleProof/issues/1528),
   [#1529](https://github.com/BenSheridanEdwards/StyleProof/issues/1529). The same change on different
-  elements is [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0).
+  elements is [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (fixed before 10.0.0 by #1537).
 - 2026-12-07: merged [pull request #1524](https://github.com/BenSheridanEdwards/StyleProof/pull/1524):
   selective remap counts a conventional wrapper that is also a surface entry, so a change reaching it
   re-captures every surface; when the wrapper check decides the verdict, the reason names the wrapper. The
