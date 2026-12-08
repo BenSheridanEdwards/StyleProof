@@ -441,32 +441,38 @@ test('a receipt marker in map-supplied code-span values does not break the read-
     }),
     stateLayers: ['hover', 'focus', 'active', 'checked', 'disabled', 'placeholder-shown', `hover ${injection}`],
   });
-  const dirs = pairFixture({
-    surface: 'home@1280',
-    before: map('rgb(0, 0, 0)', ''),
-    after: map(injection, ` ${injection}`),
-  });
-  let markdown;
-  let reportJson;
-  try {
-    const result = generateStyleMapReport(dirs);
-    markdown = fs.readFileSync(result.reportMdPath, 'utf8');
-    reportJson = fs.readFileSync(result.reportJsonPath, 'utf8');
-  } finally {
-    rmTmp(dirs.root);
-  }
-  for (const value of ['`:hover x <!', '`#000000` → `x <!', '`url(a.png) x <!', '`4px x <!', '`1fr x <!', '`none x <!'])
-    assert.ok(markdown.includes(value), `${value} reaches report.md as a code span`);
-  const published = `${markdown}\n<!-- ${RECEIPT} -->\n`;
-  await verifyPublishedReceipt(publishOptions(serveByName({ 'report.md': published, 'report.json': reportJson })));
-  // The approval read-back counts raw markers across the whole file, the same way.
-  assert.equal(published.match(/<!-- styleproof-receipt/g).length, 1);
-  for (const second of [RECEIPT, 'styleproof-receipt head-sha:def run-id:1 run-attempt:1']) {
-    await assert.rejects(
-      verifyPublishedReceipt(
-        publishOptions(serveByName({ 'report.md': `${published}<!-- ${second} -->\n`, 'report.json': reportJson })),
-      ),
-      /do not trust this run's report/,
-    );
+  // The legacy layout writes the colour as a state delta; visual-first writes it in a CSS row.
+  for (const [layout, colorValue] of [
+    ['legacy', '`#000000` → `x <!'],
+    ['visual-first', '`rgb(0, 0, 0)` | `x <!'],
+  ]) {
+    const dirs = pairFixture({
+      surface: 'home@1280',
+      before: map('rgb(0, 0, 0)', ''),
+      after: map(injection, ` ${injection}`),
+    });
+    let markdown;
+    let reportJson;
+    try {
+      const result = generateStyleMapReport({ ...dirs, layout });
+      markdown = fs.readFileSync(result.reportMdPath, 'utf8');
+      reportJson = fs.readFileSync(result.reportJsonPath, 'utf8');
+    } finally {
+      rmTmp(dirs.root);
+    }
+    for (const value of ['`:hover x <!', colorValue, '`url(a.png) x <!', '`4px x <!', '`1fr x <!', '`none x <!'])
+      assert.ok(markdown.includes(value), `${value} reaches report.md as a code span`);
+    const published = `${markdown}\n<!-- ${RECEIPT} -->\n`;
+    await verifyPublishedReceipt(publishOptions(serveByName({ 'report.md': published, 'report.json': reportJson })));
+    // The approval read-back counts raw markers across the whole file, the same way.
+    assert.equal(published.match(/<!-- styleproof-receipt/g).length, 1);
+    for (const second of [RECEIPT, 'styleproof-receipt head-sha:def run-id:1 run-attempt:1']) {
+      await assert.rejects(
+        verifyPublishedReceipt(
+          publishOptions(serveByName({ 'report.md': `${published}<!-- ${second} -->\n`, 'report.json': reportJson })),
+        ),
+        /do not trust this run's report/,
+      );
+    }
   }
 });

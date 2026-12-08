@@ -219,12 +219,10 @@ test('visual-first summary has one change count across Markdown, HTML and the PR
 });
 
 test('legacy summaries keep the distinct-changes line', (t) => {
-  for (const layout of [undefined, 'legacy']) {
-    const result = renderTwoChangeGroups(t, layout);
-    const md = fs.readFileSync(result.reportMdPath, 'utf8');
-    assert.match(
-      md,
-      /^\*\*2 distinct changes\*\* \(2 computed-style difference\(s\)\) in 2 changed surface bases with an existing baseline\.$/m,
-    );
-  }
+  const result = renderTwoChangeGroups(t, 'legacy');
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  assert.match(
+    md,
+    /^\*\*2 distinct changes\*\* \(2 computed-style difference\(s\)\) in 2 changed surface bases with an existing baseline\.$/m,
+  );
 });
