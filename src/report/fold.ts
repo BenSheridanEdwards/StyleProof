@@ -33,13 +33,13 @@ import { presentationMaps, type RenderCtx } from './shared.js';
  * every kind of element (foldDifferentElements).
  *
  * Both run across the shared-chrome tier too (#1543), which only adds to the folds made without it:
- * both first run on the pages' own sections alone, exactly as with no chrome group. Then a page's
- * kept copy with the copies folded into it joins an identical chrome section, and a chrome section
- * identical to a member of a group of different elements joins that member (withChromeCopies); and
- * a chrome section joins the group of different elements of its change when the group stays valid
- * with it (withChrome). A chrome section is on every page of its group. A fold of different elements
- * with a chrome section goes outside the chrome tier (hostOf), and the chrome banner is redrawn for
- * what the chrome tier then shows (rebanner).
+ * both first run on the pages' own sections alone, exactly as with no chrome group. Then sections
+ * that render the same fold together once, into a group's member if one holds it, else into the
+ * first chrome section (withChromeCopies); and a chrome section joins the group of different
+ * elements of its change when the group stays valid with it (withChrome). A section is on every page
+ * of its group, chrome or not. A fold of different elements with a chrome section goes outside the
+ * chrome tier (hostOf), and the chrome banner is redrawn for what the chrome tier then shows
+ * (rebanner).
  */
 
 const ALSO_IN_VIEW = 'Also in view: ';
@@ -79,11 +79,11 @@ export type FoldResult = {
 
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Every page a copy is on: a shared-chrome section is on each page of its group (#1543). */
-const pagesOf = (copy: Copy): string[] => copy.page.chrome?.labels ?? [copy.info.page];
+/** Every page a copy is on: each page of its block's group, chrome or not (#1543). */
+const pagesOf = (copy: Copy): string[] => copy.page.labels;
 
 /** Every surface a copy is on. */
-const surfacesOf = (copy: Copy): string[] => copy.page.chrome?.surfaces ?? [copy.page.surface];
+const surfacesOf = (copy: Copy): string[] => copy.page.surfaces;
 
 /**
  * The section's final metadata (pairs, Where maps and whole-page pairs attached) without its id and
@@ -682,7 +682,7 @@ function rebanner(banner: ChromeBanner, pages: FoldPage[], joined: string[]): vo
   const chrome = pages.filter((page) => page.chrome);
   const own = banner.block.full.slice(0, banner.size);
   const live = chrome.filter((page) => shows(page.block, page.block === banner.block ? banner.size : 0));
-  const groups = live.map((page, i) => (i === 0 ? page.chrome!.surfaces.concat(joined) : page.chrome!.surfaces));
+  const groups = live.map((page, i) => (i === 0 ? page.surfaces.concat(joined) : page.surfaces));
   const next = groups.length ? banner.lines(groups) : [];
   const replace = (block: ReportBlock, lines: string[]) => {
     block.full.length = 0;
@@ -731,77 +731,111 @@ function keptBy(folds: Folds): Map<Copy, Copy[]> {
   return byKept;
 }
 
+/** What two copies that render the same share: `same` apart from their pages. */
+const identity = (copy: Copy): string => JSON.stringify([copy.shape, copy.info.findings, reasons(copy)]);
+
 /**
- * The identical folds with the chrome tier (#1543): those without it (`own`), chrome copies into an
- * earlier chrome copy, and each page's kept copy that renders as a chrome section does, with the
- * copies folded into it, into that chrome section (clusterJoins). A kept copy that a group of
- * different elements holds stays in it; a chrome section identical to it folds into it instead
- * (intoGroupMember). A join that would hide a section an "Also in view" entry of any fold names is
- * dropped (settleJoins), so every fold without the chrome tier still holds.
+ * The identical folds with the chrome tier (#1543), which only add to those without it (`own`).
+ * Sections are taken as without the chrome tier: each page's kept copy with the copies folded into
+ * it, and each chrome copy alone. Sections that render the same form one class, and each class folds
+ * once, whatever order the folds were found in (classJoins): into the member of a group of different
+ * elements when it holds one, else into the first chrome section, each section that can join. A join
+ * that would hide a section an "Also in view" entry of any fold names is dropped and barred, and the
+ * classes fold again, until none is dropped (settleJoins), so every fold without the chrome tier
+ * still holds.
  */
 function withChromeCopies(copies: Copy[], own: Folds, groups: Group[], titles: Titles): Folds {
-  const chrome = copies.filter((copy) => copy.page.chrome);
-  const folds: Folds = new Map([...own, ...settleFolds(candidateFolds(chrome), chrome)]);
-  const shown = chrome.filter((copy) => !folds.has(copy));
   const groupOf = new Map(groups.flatMap((group) => group.units.map((unit) => [unit.copy, group] as const)));
-  const joins = clusterJoins(copies, own, shown, groupOf);
-  const receiving = new Set([...joins.values()].flatMap((join) => [...join.values()].map((fold) => fold.kept)));
-  const kept = keptBy(folds);
-  const intoGroups = new Map<Copy, Group>();
-  for (const copy of shown.filter((c) => !receiving.has(c) && !kept.has(c))) {
-    const member = intoGroupMember(copy, groupOf, titles);
-    if (!member) continue;
-    joins.set(copy, new Map([[copy, member.fold]]));
-    intoGroups.set(copy, member.group);
+  const byKept = keptBy(own);
+  const classes = new Map<string, Copy[][]>();
+  for (const copy of copies.filter((c) => !own.has(c))) {
+    const cluster = [copy, ...(byKept.get(copy) ?? [])];
+    classes.set(identity(copy), [...(classes.get(identity(copy)) ?? []), cluster]);
   }
-  settleJoins(joins, folds, copies);
-  // Re-added in render order, so the chrome section's "On" line names each cluster's pages in order.
-  for (const join of joins.values())
-    for (const [member, fold] of join) {
-      folds.delete(member);
-      folds.set(member, fold);
-    }
-  // A chrome section that joined a group goes by the group's title on its page.
-  for (const [copy, group] of intoGroups) if (joins.has(copy)) titles.retitle([copy], titleOf(copy), group.title);
+  const barred = new Map<Copy, Set<Copy>>();
+  for (;;) {
+    const { joins, into } = classJoins([...classes.values()], groupOf, titles, barred);
+    const found = new Map([...joins].map(([head, join]) => [head, join.get(head)!.kept]));
+    settleJoins(joins, own, copies);
+    const dropped = [...found].filter(([head]) => !joins.has(head));
+    for (const [head, host] of dropped) barred.set(head, new Set([...(barred.get(head) ?? []), host]));
+    if (dropped.length) continue;
+    return applyJoins(copies, own, joins, into, titles);
+  }
+}
+
+/** `own` with each join, its copies in render order; a section that joined a group takes its title. */
+function applyJoins(copies: Copy[], own: Folds, joins: Map<Copy, Folds>, into: Map<Copy, Group>, titles: Titles) {
+  const order = new Map(copies.map((copy, i) => [copy, i]));
+  const folds: Folds = new Map(own);
+  // Re-added in render order, so each kept section's "On" line names its pages in order.
+  const members = [...joins.values()].flatMap((join) => [...join]);
+  for (const [member, fold] of members.sort(([a], [b]) => order.get(a)! - order.get(b)!)) {
+    folds.delete(member);
+    folds.set(member, fold);
+  }
+  for (const [head, group] of into) titles.retitle([...joins.get(head)!.keys()], titleOf(head), group.title);
   return folds;
 }
 
 /**
- * Each page's kept copy that renders as a shown chrome section does, with the copies folded into it,
- * folded into that chrome section, unless a group of different elements holds it.
+ * Each class's joins: its host is the section a group of different elements holds, else its first
+ * chrome section; every other section of the class that can join the host does (joinOf). Sections
+ * left with a chrome section among them take the next host, until none is left.
  */
-function clusterJoins(copies: Copy[], own: Folds, shown: Copy[], groupOf: Map<Copy, Group>): Map<Copy, Folds> {
-  const clusters = keptBy(own);
+function classJoins(classes: Copy[][][], groupOf: Map<Copy, Group>, titles: Titles, barred: Map<Copy, Set<Copy>>) {
   const joins = new Map<Copy, Folds>();
-  for (const head of copies.filter((copy) => !copy.page.chrome && !own.has(copy) && !groupOf.has(copy))) {
-    const members = [head, ...(clusters.get(head) ?? [])];
-    for (const into of shown.filter((c) => same(c, head))) {
-      const extras = members.map((member) => extraEntries(into, member));
-      if (extras.some((entry) => entry === null)) continue;
-      joins.set(head, new Map(members.map((member, i) => [member, { kept: into, extras: extras[i]! }])));
-      break;
+  const into = new Map<Copy, Group>();
+  const blocks = new Map<Group, Set<ReportBlock>>();
+  for (const sections of classes) {
+    let rest = sections;
+    for (let host = hostIn(rest, groupOf); host; host = hostIn(rest, groupOf)) {
+      const kept = host[0];
+      const group = groupOf.get(kept);
+      if (group && !blocks.has(group))
+        blocks.set(group, new Set(group.units.flatMap((unit) => copiesOf(unit).map((copy) => copy.page.block))));
+      rest = rest.filter((cluster) => {
+        if (cluster === host) return false;
+        const join = barred.get(cluster[0])?.has(kept) ? undefined : joinOf(cluster, kept, group, titles, blocks);
+        if (!join) return true;
+        joins.set(cluster[0], join);
+        if (group) into.set(cluster[0], group);
+        return false;
+      });
     }
   }
-  return joins;
+  return { joins, into };
+}
+
+/** A class's next host: the section a group holds, else its first chrome section. */
+const hostIn = (sections: Copy[][], groupOf: Map<Copy, Group>): Copy[] | undefined =>
+  sections.find((cluster) => groupOf.has(cluster[0])) ?? sections.find((cluster) => cluster[0].page.chrome);
+
+/**
+ * A section's copies folded into `kept` when each renders as `kept` does and shows no state pair or
+ * "Also in view" entry it lacks. Into a group's member, also when the group stays on different
+ * pages and the section's title can become the group's (its pages' titles clear).
+ */
+function joinOf(
+  cluster: Copy[],
+  kept: Copy,
+  group: Group | undefined,
+  titles: Titles,
+  blocks: Map<Group, Set<ReportBlock>>,
+): Folds | undefined {
+  if (!cluster.every((member) => same(kept, member))) return undefined;
+  const extras = cluster.map((member) => extraEntries(kept, member));
+  if (extras.some((entry) => entry === null)) return undefined;
+  if (group) {
+    const used = blocks.get(group)!;
+    if (cluster.some((copy) => used.has(copy.page.block))) return undefined;
+    if (!titles.clear(cluster, titleOf(cluster[0]), group.title)) return undefined;
+    for (const copy of cluster) used.add(copy.page.block);
+  }
+  return new Map(cluster.map((member, i) => [member, { kept, extras: extras[i]! }]));
 }
 
 const titleOf = (copy: Copy): string => copy.page.block.full[copy.heading].slice(4);
-
-/**
- * A chrome section that renders as a member of a group of different elements does (the same
- * elements and change, on other pages) folds into that member as its identical copy, so the group
- * keeps its title and sections and adds the chrome pages (#1543). Its title must be unique on its
- * page and the group's title no other section's there.
- */
-function intoGroupMember(copy: Copy, groupOf: Map<Copy, Group>, titles: Titles) {
-  for (const [member, group] of groupOf) {
-    if (!same(member, copy)) continue;
-    const extras = extraEntries(member, copy);
-    if (extras === null || !titles.clear([copy], titleOf(copy), group.title)) continue;
-    return { fold: { kept: member, extras }, group };
-  }
-  return undefined;
-}
 
 /**
  * Drop the chrome joins whose "Also in view" entries name a section folded away, and those on a page

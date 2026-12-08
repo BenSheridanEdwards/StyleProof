@@ -364,12 +364,17 @@ export function renderOneSidedSections(
   return { greenfieldNewSurfaces };
 }
 
-/** A page's change block, in render order, for folding across pages. */
+/**
+ * A change block, in render order, for folding across pages: the block of one group of pages that
+ * changed the same way, shown for `surface`. `surfaces` are every page of the group, in its order,
+ * and `labels` each as its sections label it; `chrome` marks the shared-chrome tier.
+ */
 export type FoldPage = {
   block: ReportBlock;
   surface: string;
-  /** A shared-chrome group's block: every page the group is on, by its label, the shown one first. */
-  chrome?: { surfaces: string[]; labels: string[] };
+  surfaces: string[];
+  labels: string[];
+  chrome?: true;
 };
 
 /**
@@ -416,19 +421,17 @@ export function renderChangedSections(
     if (!block) continue;
     if (first)
       chromeBanner = { block, size: banner.length, lines: (s) => bannerFor(s.map((surfaces) => ({ surfaces }))) };
-    const chrome = groups.chrome.includes(group) ? { chrome: chromePages(ctx, group) } : {};
-    pages.push({ block, surface: group.rep.sd.surface, ...chrome });
+    const chrome = groups.chrome.includes(group) ? { chrome: true as const } : {};
+    pages.push({ block, surface: group.rep.sd.surface, ...groupPages(ctx, group), ...chrome });
   }
   return { totalFindings, pages, ...(chromeBanner ? { banner: chromeBanner } : {}) };
 }
 
-/** A shared-chrome group's pages, the shown one first, each labelled as its sections label it. */
-function chromePages(ctx: RenderCtx, group: ChangeGroup): { surfaces: string[]; labels: string[] } {
-  const rep = group.rep.sd.surface;
-  const surfaces = [rep, ...group.surfaces.filter((surface) => surface !== rep)];
+/** A group's pages in its own order, each labelled as its sections label it. */
+function groupPages(ctx: RenderCtx, group: ChangeGroup): { surfaces: string[]; labels: string[] } {
   return {
-    surfaces,
-    labels: surfaces.map((surface) => {
+    surfaces: group.surfaces,
+    labels: group.surfaces.map((surface) => {
       const [before, after] = presentationMaps(ctx, surface);
       return formatSurfaceWithContext(surface, before, after);
     }),

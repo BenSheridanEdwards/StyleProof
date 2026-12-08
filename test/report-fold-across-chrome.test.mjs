@@ -29,6 +29,7 @@ import {
 const BLUE = '#2563eb';
 const PURPLE = '#7c3aed';
 const RED = '#dc2626';
+const BLUE_2 = '#16a34a';
 const PAGES = ['about', 'home', 'pricing'];
 const ALL_PAGES = '_On about @ 1280, home @ 1280 and pricing @ 1280_';
 
@@ -466,6 +467,125 @@ test('a chrome section identical to a member of a different-elements fold joins 
     // The button change counts once, and the shared button's element once.
     assert.match(unfolded.md, /^\*\*4 changes to review\*\* on 4 pages at 1280px wide: 4 elements\.$/m);
     assert.match(folded.md, /^\*\*2 changes to review\*\* on 4 pages at 1280px wide: 3 elements\.$/m);
+    assert.equal(folded.unfoldedMd, unfolded.md);
+  } finally {
+    rmTmp(dirs.root);
+  }
+});
+
+test('sections keep joining until nothing changes: two chrome groups and a group member fold as one', () => {
+  // Home/about and blog/docs share the Get started button but are separate chrome groups (their footer
+  // links change differently). Both chrome button sections and news's identical one, which folds
+  // with pricing's Choose button without the chrome tier, are one section, whatever joins first.
+  const dirs = tmpDirs();
+  writePages(dirs.root, ['about', 'blog', 'docs', 'home', 'news', 'pricing'], (page, head) => {
+    if (page === 'pricing') return { [CHOOSE_BUTTON]: pageButton('Choose', [220, 500], head) };
+    const footer = { about: 'Help', home: 'Help', blog: 'Docs', docs: 'Docs' }[page];
+    return {
+      [SHARED_BUTTON]: pageButton('Get started', [20, 500], head),
+      ...(footer
+        ? {
+            'body > footer > a:nth-child(1)': pageLink(
+              'foot',
+              footer,
+              [20, 700],
+              head,
+              footer === 'Help' ? RED : BLUE_2,
+            ),
+          }
+        : { 'body > aside > a:nth-child(1)': pageLink('feed', 'Feed', [20, 100], head, RED) }),
+    };
+  });
+  try {
+    const { folded, unfolded } = both(dirs);
+    assert.deepEqual(headings(unfolded.md).slice(1), [
+      '## Changes',
+      '## 🧱 Global chrome changes — across 4 of 6 captured surface base(s)',
+      '### Get started button',
+      '### Help link',
+      '### Get started button',
+      '### Docs link',
+      '### Feed link',
+      '### Get started button',
+      '### Choose button',
+    ]);
+    assert.deepEqual(headings(folded.md).slice(1), [
+      '## Changes',
+      '## 🧱 Global chrome changes — across 4 of 6 captured surface base(s)',
+      '### Help link',
+      '### Docs link',
+      '### Feed link',
+      '### Get started and Choose buttons',
+    ]);
+    const lines = section(folded.md, 'Get started and Choose buttons');
+    assert.ok(
+      lines.includes('_On about @ 1280, home @ 1280, blog @ 1280, docs @ 1280, news @ 1280 and pricing @ 1280_'),
+      lines.join('\n'),
+    );
+    assert.match(folded.md, /^\*\*4 changes to review\*\* on 6 pages at 1280px wide: 5 elements\.$/m);
+    assert.equal(folded.unfoldedMd, unfolded.md);
+  } finally {
+    rmTmp(dirs.root);
+  }
+});
+
+test('a fold names every page of each group that went into it, chrome or not', () => {
+  // Home/about change the header (the chrome group). News/blog change the header the same way and a
+  // badge that faq hosts unchanged, so they are a group but not chrome. Their header section folds
+  // into the chrome one, which then stands for all four pages, and so does the banner.
+  const dirs = tmpDirs();
+  const BADGE = 'body > main > p:nth-child(1)';
+  writePages(dirs.root, ['about', 'blog', 'faq', 'home', 'news'], (page, head) => ({
+    ...(page === 'faq' ? {} : { 'body > header > a:nth-child(1)': pageLink('brand', 'Acme', [10, 10], head) }),
+    ...(page === 'blog' || page === 'news'
+      ? { [BADGE]: { ...pageLink('badge', 'Sale', [20, 500], head, RED), tag: 'p' } }
+      : page === 'faq'
+        ? { [BADGE]: { ...pageLink('badge', 'Sale', [20, 500], false), tag: 'p' } }
+        : {}),
+  }));
+  try {
+    const { folded, unfolded } = both(dirs);
+    assert.deepEqual(headings(unfolded.md).slice(1), [
+      '## Changes',
+      chromeBanner('2 of 5'),
+      '### Acme link',
+      '### Acme link',
+      '### Badge',
+    ]);
+    assert.deepEqual(headings(folded.md).slice(1), [
+      '## Changes',
+      chromeBanner('4 of 5'),
+      '### Acme link',
+      '### Badge',
+    ]);
+    const lines = section(folded.md, 'Acme link');
+    assert.ok(lines.includes('_On about @ 1280, home @ 1280, blog @ 1280 and news @ 1280_'), lines.join('\n'));
+    assert.equal(folded.unfoldedMd, unfolded.md);
+  } finally {
+    rmTmp(dirs.root);
+  }
+});
+
+test('a fold without a chrome group names every width of a page whose widths changed the same way', () => {
+  // Home changed identically at 360 and 601px (one group, not chrome: one page); pricing at 601 has
+  // the same Acme link change and its own button. The Acme link folds and names all three captures.
+  const dirs = tmpDirs();
+  const elements = (page, head) => ({
+    'body > header > a:nth-child(1)': pageLink('brand', 'Acme', [10, 10], head),
+    ...(page.startsWith('pricing') ? { [CHOOSE_BUTTON]: pageButton('Choose', [220, 500], head) } : {}),
+  });
+  for (const key of ['home@360', 'home@601', 'pricing@601'])
+    for (const [dir, head] of [
+      [dirs.beforeDir, false],
+      [dirs.afterDir, true],
+    ])
+      writeCapture(dir, key, makeMap({ elements: elements(key, head) }), solidPng(400, 800));
+  try {
+    const { folded, unfolded } = both(dirs);
+    assert.ok(!unfolded.md.includes('🧱'), unfolded.md);
+    assert.deepEqual(headings(folded.md).slice(1), ['## Changes', '### Acme link', '### Choose button']);
+    const lines = section(folded.md, 'Acme link');
+    assert.ok(lines.includes('_On home @ 360, home @ 601 and pricing @ 601_'), lines.join('\n'));
     assert.equal(folded.unfoldedMd, unfolded.md);
   } finally {
     rmTmp(dirs.root);
