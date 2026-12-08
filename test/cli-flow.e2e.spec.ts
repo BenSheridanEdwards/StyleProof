@@ -21,6 +21,7 @@ const CLI = path.join(root, 'bin/styleproof.mjs');
 const INIT = path.join(root, 'bin/styleproof-init.mjs');
 const MAP = path.join(root, 'bin/styleproof-map.mjs');
 const DIFF = path.join(root, 'bin/styleproof-diff.mjs');
+const REPORT = path.join(root, 'bin/styleproof-report.mjs');
 const PLAYWRIGHT_BIN = path.join(root, 'node_modules/.bin');
 
 // Ports are handed to child processes/servers only AFTER this returns, so the
@@ -237,6 +238,54 @@ test('styleproof setup infers a production server and the generated capture runs
   } finally {
     fs.rmSync(app, { recursive: true, force: true });
     fs.rmSync(remote, { recursive: true, force: true });
+  }
+});
+
+test('the spec styleproof setup writes gives the first report a changed-CSS-rules count (#1565)', async () => {
+  const app = fs.mkdtempSync(path.join(os.tmpdir(), 'styleproof-cli-flow-reach-'));
+  const port = await freePort();
+  try {
+    writeFixtureApp(app, port);
+    git(app, ['init', '-q']);
+    git(app, ['config', 'user.email', 'styleproof@example.test']);
+    git(app, ['config', 'user.name', 'StyleProof Test']);
+    git(app, ['checkout', '-qb', 'main']);
+    const setup = run(app, process.execPath, [
+      CLI,
+      'setup',
+      '--skip-install',
+      '--skip-browser',
+      '--base-url',
+      `http://127.0.0.1:${port}`,
+    ]);
+    expect(setup.status, setup.stderr + setup.stdout).toBe(0);
+    expect(fs.readFileSync(path.join(app, 'e2e/styleproof.spec.ts'), 'utf8')).toContain('  captureReach: true,');
+    git(app, ['add', '-A']);
+    git(app, ['commit', '-qm', 'styleproof setup']);
+    const base = run(app, process.execPath, [CLI, 'capture', '--dir', 'base']);
+    expect(base.status, base.stderr + base.stdout).toBe(0);
+
+    // One visible CSS edit: the body text colour.
+    const server = path.join(app, 'server.mjs');
+    const source = fs.readFileSync(server, 'utf8');
+    expect(source).toContain('color: rgb(0, 0, 0);');
+    fs.writeFileSync(server, source.replace('color: rgb(0, 0, 0);', 'color: rgb(124, 58, 237);'));
+    git(app, ['commit', '-qam', 'restyle']);
+    const head = run(app, process.execPath, [CLI, 'capture', '--dir', 'head']);
+    expect(head.status, head.stderr + head.stdout).toBe(0);
+
+    const out = path.join(app, 'out');
+    const report = run(app, process.execPath, [REPORT, '.styleproof/maps/base', '.styleproof/maps/head', '--out', out]);
+    // The default verdict: changes to review, reported; reach holds nothing under the default changeReach.
+    expect(report.status, report.stderr + report.stdout).toBe(1);
+    expect(report.stdout).toContain('✗ 1 changed surface(s)');
+    const markdown = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+    // The edited body rule is inherited by the nav and main, so three elements change; one CSS rule changed.
+    expect(markdown).toContain('**3 changes to review** on `index` at 1280px wide: 3 elements, 1 changed CSS rule.');
+    const json = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8'));
+    expect(json.reach).toMatchObject({ level: 'warn', blocking: 0, counts: { reached: 1 } });
+  } finally {
+    fs.rmSync(app, { recursive: true, force: true });
   }
 });
 

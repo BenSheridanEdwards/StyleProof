@@ -22,7 +22,13 @@ import {
 import { captureKeysIn, type StyleMap } from '../capture.js';
 import { codeValue, escapeInlineMarkdown } from '../code-span.js';
 import type { ChangeReachLevel } from '../config.js';
-import { classifyRuleReach, type RuleReach, type RuleReachResult, type RuleReachStatus } from '../rule-reach.js';
+import {
+  classifyRuleReach,
+  UNSTABLE_REACH,
+  type RuleReach,
+  type RuleReachResult,
+  type RuleReachStatus,
+} from '../rule-reach.js';
 import { createMapLoader, type RenderCtx } from './shared.js';
 
 export type ReachGap =
@@ -87,7 +93,9 @@ function ledgerGaps(maps: StyleMap[], side: 'base' | 'head'): ReachGap[] {
     const count = maps.filter((map) => map.reach?.unknown === reason).length;
     add(
       `served CSS reach is unknown on ${count} ${side} capture(s): ${reason}`,
-      'simplify or remove the CSS shape named, then recapture',
+      reason.startsWith(`${UNSTABLE_REACH}: `)
+        ? 'serve the same CSS on every load (no per-load generated selectors or stylesheet order), then recapture'
+        : 'simplify or remove the CSS shape named, then recapture',
     );
   }
   const unreadable = maps.reduce((sum, m) => sum + (m.reach?.unreadable ?? 0), 0);
@@ -112,8 +120,12 @@ function ledgerPart(gap: ReachGap): LedgerPart | null {
   if ((m = r.match(/^no (base|head) captures;/))) return { kind: 'none', side: m[1] as Side, n: 0, detail: '' };
   if ((m = r.match(/^missing (base|head) ledger on (\d+) capture\(s\);/)))
     return { kind: 'missing', side: m[1] as Side, n: Number(m[2]), detail: '' };
-  if ((m = r.match(/^served CSS reach is unknown on (\d+) (base|head) capture\(s\): (.*)$/)))
-    return { kind: 'unknown', side: m[2] as Side, n: Number(m[1]), detail: m[3] };
+  if ((m = r.match(/^served CSS reach is unknown on (\d+) (base|head) capture\(s\): (.*)$/))) {
+    // Served CSS the two self-check reads disagreed on (#1565): read, but not the same twice.
+    const unstable = m[3].startsWith(`${UNSTABLE_REACH}: `);
+    const detail = unstable ? m[3].slice(UNSTABLE_REACH.length + 2) : m[3];
+    return { kind: unstable ? 'unstable' : 'unknown', side: m[2] as Side, n: Number(m[1]), detail };
+  }
   if ((m = r.match(/^(\d+) unreadable stylesheet\(s\) on (base|head);/)))
     return { kind: 'unreadable', side: m[2] as Side, n: Number(m[1]), detail: '' };
   return null;
@@ -134,7 +146,7 @@ function sheetsOnSides([first, second]: LedgerPart[]): { text: string; single: b
   return { text: `${many(first.n, 'stylesheet')} on base and ${second.n} on head`, single: false };
 }
 
-/** Captures whose served CSS could not be read, each with its reason unless they share one. */
+/** Captures whose served CSS could not be read, or was not the same twice, each with its reason unless they share one. */
 function unknownWhere(parts: LedgerPart[]): string {
   if (parts.every((p) => p.detail === parts[0].detail)) return `${onSides(parts, 'capture').text} (${parts[0].detail})`;
   return parts.map((p) => `${many(p.n, `${p.side} capture`)} (${p.detail})`).join(' and ');
@@ -153,6 +165,8 @@ const LEDGER_PHRASES: Record<string, (parts: LedgerPart[]) => string> = {
   },
   unknown: (parts) =>
     `StyleProof could not read the CSS served on ${unknownWhere(parts)} — simplify or remove that CSS, then recapture`,
+  unstable: (parts) =>
+    `the CSS served on ${unknownWhere(parts)} changed between StyleProof's two reads of the page — serve the same CSS on every load, then recapture`,
   unreadable: (parts) => {
     const { text, single } = sheetsOnSides(parts);
     return `${text} could not be read — make ${single ? 'it' : 'them'} readable (same-origin or CORS), then recapture`;
@@ -463,7 +477,8 @@ function uncheckedLine(reach: ReportReach): string | null {
           `${unmeasured.length} changed CSS rule${unmeasured.length === 1 ? '' : 's'} matched only elements StyleProof does not compare (${namedRules(unmeasured)})`,
         ]
       : []),
-    ...ledgerGapPhrases(reach.gaps.filter((gap) => gap.kind === 'ledger')),
+    // Unstable served CSS holds nothing under the default level: its reason stays in report.json (#1565).
+    ...ledgerGapPhrases(reach.gaps.filter((gap) => gap.kind === 'ledger' && ledgerPart(gap)?.kind !== 'unstable')),
   ];
   return parts.length ? `⚠️ **Change Reach could not check every changed CSS rule:** ${parts.join('; ')}.` : null;
 }

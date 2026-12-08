@@ -8,6 +8,7 @@ import { trackScriptReach } from '../capture/script-reach.js';
 import { warn } from '../capture/shared.js';
 import type { LiveRegionCandidate, ServedRules, StyleMap } from '../capture/types.js';
 import { diffStyleMaps, type Finding } from '../diff.js';
+import { UNSTABLE_REACH } from '../rule-reach.js';
 import { clearSurfaceCaptureFailure, markFatalCaptureFailure, recordSurfaceCaptureFailure } from '../map-store.js';
 import { UndrainedSurfaceTimeoutError } from '../surface-progress.js';
 import { captureOptionsFor } from './settings.js';
@@ -146,16 +147,28 @@ function reachDifference(first?: ServedRules, again?: ServedRules): string {
   return isDeepStrictEqual(first.rules, again.rules) ? 'ledger metadata changed' : 'served rule order changed';
 }
 
-/** Enabled reach evidence must be present and agree, even when computed styles agree. */
-export function assertDeterministicReach(first: StyleMap, again: StyleMap, surfaceKey: string): void {
+/**
+ * Served-CSS reach evidence counts only when both self-check reads agree on it. When they do not
+ * (a rule added, removed or reordered, the stylesheet list or unreadable count changed, a ledger
+ * missing), the capture goes on and the surface's ledger is kept but marked unknown with the
+ * difference, as script evidence is (#1565). The capture cannot know `changeReach`, a diff and
+ * report setting, so it never fails here: under the default `warn` an unknown ledger only drops
+ * the changed-CSS-rules count, and under `gate` the diff and report hold it as an evidence gap.
+ * Computed-style drift still fails the self-check.
+ */
+export function reconcileReach(first: StyleMap, again: StyleMap): void {
   // Advisory omission evidence may only lose confidence across self-check reads.
   if (first.classPresence && !isDeepStrictEqual(first.classPresence, again.classPresence))
     first.classPresence = { ...first.classPresence, unstable: true };
-  if (!first.reach || !again.reach || !isDeepStrictEqual(first.reach, again.reach)) {
-    throw new Error(
-      `styleproof self-check failed: ${surfaceKey} is non-deterministic — served CSS reach evidence: ${reachDifference(first.reach, again.reach)}.`,
-    );
-  }
+  if (first.reach && again.reach && isDeepStrictEqual(first.reach, again.reach)) return;
+  first.reach = {
+    version: 2,
+    scope: 'compared',
+    sheets: [],
+    rules: [],
+    ...first.reach,
+    unknown: `${UNSTABLE_REACH}: ${reachDifference(first.reach, again.reach)}`,
+  };
 }
 
 /** Compare mapped app-source evidence, never V8 script IDs, function names or counters. */
@@ -218,7 +231,7 @@ function firstScriptDifference(
   );
 }
 
-/** Capture the surface again and throw if computed styles or enabled reach evidence drifted. */
+/** Capture the surface again and throw if computed styles drifted; unstable reach evidence is marked unknown. */
 export async function assertDeterministic(
   page: Page,
   surface: ExpandedSurface,
@@ -249,7 +262,7 @@ export async function assertDeterministic(
     await scriptReach?.dispose();
   }
   if (settings.captureScriptReach) assertDeterministicScriptReach(first, again, surface.key);
-  if (settings.captureReach) assertDeterministicReach(first, again, surface.key);
+  if (settings.captureReach) reconcileReach(first, again);
   const drift = diffStyleMaps(first, again);
   if (drift.length) {
     throw new Error(
