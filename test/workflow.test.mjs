@@ -473,9 +473,11 @@ function releaseSandbox(t) {
       'state="$STUB_STATE"',
       'if [ "$1" = publish ]; then echo published >> "$state/publishes"; exit 0; fi',
       'n=$(($(cat "$state/views" 2>/dev/null || echo 0) + 1)); echo "$n" > "$state/views"',
+      'clock=$(cat "$state/clock"); echo "$clock" >> "$state/reads"',
+      'echo $((clock + $(cat "$state/read-cost" 2>/dev/null || echo 0))) > "$state/clock"',
       'spec=""; for arg in "$@"; do case "$arg" in styleproof@*) spec="${arg#styleproof@}";; esac; done',
-      'visible=$(cat "$state/visible-after" 2>/dev/null || echo 0)',
-      'if grep -qx "$spec" "$state/published" 2>/dev/null && [ "$n" -gt "$visible" ]; then echo "$spec"; exit 0; fi',
+      'visible=$(cat "$state/visible-at" 2>/dev/null || echo 0)',
+      'if grep -qx "$spec" "$state/published" 2>/dev/null && [ "$clock" -ge "$visible" ]; then echo "$spec"; exit 0; fi',
       'echo "npm error 404 No match found for version $spec" >&2; exit 1',
       '',
     ].join('\n'),
@@ -489,8 +491,17 @@ function releaseSandbox(t) {
       '',
     ].join('\n'),
   );
-  fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\necho slept >> "$STUB_STATE/sleeps"\n');
-  for (const tool of ['npm', 'gh', 'sleep']) fs.chmodSync(path.join(bin, tool), 0o755);
+  // A fake clock: `sleep` records the seconds it was asked for and advances it; `date +%s` reads it.
+  fs.writeFileSync(
+    path.join(bin, 'sleep'),
+    '#!/bin/sh\necho "$1" >> "$STUB_STATE/sleeps"\necho $(($(cat "$STUB_STATE/clock") + $1)) > "$STUB_STATE/clock"\n',
+  );
+  fs.writeFileSync(
+    path.join(bin, 'date'),
+    '#!/bin/sh\nif [ "$1" = +%s ]; then cat "$STUB_STATE/clock"; else exec /bin/date "$@"; fi\n',
+  );
+  fs.writeFileSync(path.join(state, 'clock'), '1000\n');
+  for (const tool of ['npm', 'gh', 'sleep', 'date']) fs.chmodSync(path.join(bin, tool), 0o755);
 
   const lines = (file) =>
     fs.existsSync(path.join(state, file)) ? fs.readFileSync(path.join(state, file), 'utf8').trim().split('\n') : [];
@@ -603,6 +614,14 @@ test('the release check repairs a missing or stale major alias and never moves i
       moveAlias: 'false',
     },
     {
+      name: 'rerun of a prerelease, alias at the next one past 2^53',
+      extra: ['10.1.0-rc.9007199254740992', '10.1.0-rc.9007199254740993'],
+      run: '10.1.0-rc.9007199254740992',
+      alias: 'v10.1.0-rc.9007199254740993',
+      released: 'false',
+      moveAlias: 'false',
+    },
+    {
       name: 'new final release, alias at its prerelease',
       extra: ['10.1.0-rc.1'],
       run: 'new:10.1.0',
@@ -684,27 +703,41 @@ test('a complete release with a stale alias moves only the alias, to the version
   assert.deepEqual(sandbox.lines('publishes'), [], 'nothing is published');
 });
 
-test('publish waits up to 10 minutes for npm to show the version (#1554)', (t) => {
-  // The first npm view is the pre-publish check; read n of the wait is view n + 1.
-  for (const { name, visibleAfter, status, sleeps } of [
-    { name: 'shows after about 4 minutes, as 10.0.0 did', visibleAfter: 25, status: 0, sleeps: 24 },
-    { name: 'shows at the 10-minute deadline (read 61)', visibleAfter: 61, status: 0, sleeps: 60 },
-    { name: 'never shows', visibleAfter: 1000, status: 1, sleeps: 60 },
+test('publish reads npm every 10 s until a 10-minute deadline by the clock (#1554)', (t) => {
+  // The fake clock starts at 1000, and each npm read advances it by read-cost seconds.
+  for (const { name, visibleAt, readCost = 0, status } of [
+    { name: 'shows after about 4 minutes, as 10.0.0 did', visibleAt: 240, status: 0 },
+    { name: 'shows at the 10-minute deadline', visibleAt: 600, status: 0 },
+    { name: 'never shows', visibleAt: 100000, status: 1 },
+    { name: 'never shows, and each read takes 3 s', visibleAt: 100000, readCost: 3, status: 1 },
   ]) {
     const sandbox = releaseSandbox(t);
     const sha = sandbox.commit('10.0.2');
     sandbox.set('published', '10.0.2');
-    sandbox.set('visible-after', visibleAfter);
+    sandbox.set('read-cost', readCost);
+    // visibleAt counts from the start of the wait, which follows the pre-publish read.
+    sandbox.set('visible-at', 1000 + readCost + visibleAt);
     const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
     assert.equal(result.status, status, `${name}: ${result.stderr}`);
     assert.deepEqual(sandbox.lines('publishes'), ['published'], `${name}: publishes once`);
+    const reads = sandbox.lines('reads').map(Number).slice(1);
+    const sleeps = sandbox.lines('sleeps').map(Number);
+    assert.ok(
+      sleeps.slice(0, -1).every((seconds) => seconds === 10),
+      `${name}: sleeps 10 s between reads: ${sleeps}`,
+    );
+    assert.ok(sleeps.at(-1) > 0 && sleeps.at(-1) <= 10, `${name}: the last sleep only reaches the deadline`);
     if (status === 0) {
       assert.match(result.stdout, /Verified styleproof@10\.0\.2 on npm/);
+      assert.equal(reads.at(-1) - reads[0], visibleAt, `${name}: the read that sees it`);
     } else {
       assert.match(result.stdout, /::error::npm registry returned <empty> for styleproof@10\.0\.2/);
-      assert.deepEqual(sandbox.lines('views'), ['62'], `${name}: 61 reads after the pre-publish check`);
+      // No read starts after the deadline, and the wait ends within one read of it.
+      const end = Number(sandbox.lines('clock')[0]) - reads[0];
+      assert.ok(reads.at(-1) - reads[0] <= 600, `${name}: last read starts by the deadline`);
+      assert.ok(end >= 600 && end <= 600 + readCost, `${name}: wait ends at ${end} s`);
+      if (readCost === 0) assert.equal(reads.at(-1) - reads[0], 600, `${name}: the last read is at the deadline`);
     }
-    assert.equal(sandbox.lines('sleeps').length, sleeps, `${name}: sleeps 10 s between reads, not after the last`);
   }
 });
 

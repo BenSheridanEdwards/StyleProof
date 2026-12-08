@@ -88,20 +88,21 @@ jobs:
             ALIAS_VERSION="$(git show "$ALIAS_SHA:package.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{try{process.stdout.write(String(JSON.parse(s).version))}catch{}})" || true)"
             ALIAS_TAG_SHA="$(git rev-list -n 1 "v$ALIAS_VERSION" 2>/dev/null || true)"
             # Prints true when the alias's release is newer than VERSION in the same
-            # major, by SemVer precedence: a prerelease is older than its release.
+            # major, by SemVer precedence: a prerelease is older than its release. Numbers
+            # compare exactly (BigInt), whatever their size.
             NEWER_JS="$(cat <<'JS'
           const parse = (v) => {
             const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
-            return m && { core: m.slice(1, 4).map(Number), pre: m[4] ? m[4].split('.') : [] };
+            return m && { core: m.slice(1, 4).map(BigInt), pre: m[4] ? m[4].split('.') : [] };
           };
           const part = (x, y) => {
             const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
-            if (nx && ny) return Math.sign(Number(x) - Number(y));
+            if (nx && ny) return BigInt(x) === BigInt(y) ? 0 : BigInt(x) < BigInt(y) ? -1 : 1;
             if (nx !== ny) return nx ? -1 : 1;
             return x < y ? -1 : x > y ? 1 : 0;
           };
           const compare = (a, b) => {
-            for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) return Math.sign(a.core[i] - b.core[i]);
+            for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) return a.core[i] < b.core[i] ? -1 : 1;
             if (!a.pre.length || !b.pre.length) return Math.sign(b.pre.length - a.pre.length);
             for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
               if (i >= a.pre.length) return -1;
@@ -217,16 +218,21 @@ jobs:
             npm publish --provenance --access public --ignore-scripts
           fi
           # npm can take several minutes to show a provenance publish (about 4
-          # for 10.0.0), so read it every 10 s for 10 minutes, the last read at the
-          # deadline, and skip npm's local cache.
+          # for 10.0.0). Read it every 10 s until a deadline 10 minutes from now,
+          # by the clock, with the last read at the deadline; skip npm's local cache.
           PUBLISHED=""
-          for attempt in $(seq 1 61); do
+          DEADLINE=$(( $(date +%s) + 600 ))
+          READS=0
+          while :; do
+            READS=$(( READS + 1 ))
             PUBLISHED="$(npm view --prefer-online "styleproof@${VERSION}" version 2>/dev/null || true)"
-            if [ "$PUBLISHED" = "$VERSION" ] || [ "$attempt" -eq 61 ]; then
-              break
-            fi
-            echo "::notice::Waiting for styleproof@${VERSION} to propagate on npm (read ${attempt}/61)."
-            sleep 10
+            [ "$PUBLISHED" = "$VERSION" ] && break
+            NOW=$(date +%s)
+            [ "$NOW" -ge "$DEADLINE" ] && break
+            WAIT=$(( DEADLINE - NOW ))
+            [ "$WAIT" -gt 10 ] && WAIT=10
+            echo "::notice::Waiting for styleproof@${VERSION} to propagate on npm (read ${READS}, $(( DEADLINE - NOW )) s left)."
+            sleep "$WAIT"
           done
           if [ "$PUBLISHED" != "$VERSION" ]; then
             echo "::error::npm registry returned ${PUBLISHED:-<empty>} for styleproof@${VERSION}"
