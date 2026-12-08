@@ -21,8 +21,15 @@ function grown(box: Box, by: number): Box | null {
   return out.w > 0 && out.h > 0 ? out : null;
 }
 
-/** The numbers in a computed value such as `matrix(-1, 0, 0, 1, 0, 0)` or `-1 1`. */
-const numbersIn = (value: string): number[] => (value.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+/**
+ * The numbers in a computed value such as `matrix(-1, 0, 0, 1, 0, 0)` or `-1 1`: inside its
+ * parentheses when it has them, so the `3` in the name `matrix3d` is never read as a number.
+ */
+function numbersIn(value: string): number[] {
+  const open = value.indexOf('(');
+  const inner = open === -1 ? value : value.slice(open + 1, value.lastIndexOf(')'));
+  return (inner.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+}
 
 /** The length of a vector. */
 const norm = (vector: number[]): number => Math.sqrt(vector.reduce((sum, n) => sum + n * n, 0));
@@ -35,13 +42,17 @@ const norm = (vector: number[]): number => Math.sqrt(vector.reduce((sum, n) => s
 function ownStretch(value: (prop: string) => string | undefined): number | null {
   const transform = value('transform') ?? 'none';
   const m = numbersIn(transform);
-  // matrix(a, b, c, d, tx, ty) and matrix3d's 16 values: the columns that turn or stretch.
-  const columns = transform.startsWith('matrix3d')
+  // matrix(a, b, c, d, tx, ty) and matrix3d's 16 values: the columns that turn or stretch. A
+  // matrix3d whose 3 × 3 part is the identity and has no perspective, as translateZ(1px) gives,
+  // is a pure translate.
+  const is3d = transform.startsWith('matrix3d');
+  const columns = is3d
     ? [m.slice(0, 3), m.slice(4, 7), m.slice(8, 11)]
     : transform.startsWith('matrix')
       ? [m.slice(0, 2), m.slice(2, 4)]
       : [];
-  const identity = columns.every((column, at) => column.every((n, i) => n === (i === at ? 1 : 0)));
+  const flat = !is3d || [m[3], m[7], m[11]].every((n) => n === 0);
+  const identity = flat && columns.every((column, at) => column.every((n, i) => n === (i === at ? 1 : 0)));
   const scale = numbersIn(value('scale') ?? 'none');
   const rotate = value('rotate') ?? 'none';
   if (identity && scale.every((n) => n === 1) && (rotate === 'none' || numbersIn(rotate).every((n) => n === 0)))
@@ -86,7 +97,9 @@ function shadowBox(border: Box, shadow: string, turn: { turned: boolean; stretch
 /**
  * The boxes an element paints outside its border box, from its captured styles: its outline
  * (`outline-width` + `outline-offset` out) and each outer `box-shadow`, each its own box (#1466).
- * A shadow offset away from the element leaves the gap between them unpainted.
+ * A shadow offset away from the element leaves the gap between them unpainted. The border box is
+ * already transformed, so under a transform that stretches lengths, as `scale(2)` does, the outline
+ * reaches as far out as that stretch takes it.
  */
 export function paintedBoxes(map: StyleMap, path: string, border: Box): Box[] {
   const entry = map.elements[path];
@@ -98,9 +111,11 @@ export function paintedBoxes(map: StyleMap, path: string, border: Box): Box[] {
       ? (Number.parseFloat(value('outline-width') ?? '') || 0) + (Number.parseFloat(value('outline-offset') ?? '') || 0)
       : 0;
   const shadow = value('box-shadow');
-  const turn = shadow && shadow !== 'none' ? turnOf(map, path) : { turned: false, stretch: 1 };
+  const paints = outline > 0 || (shadow && shadow !== 'none');
+  const turn = paints ? turnOf(map, path) : { turned: false, stretch: 1 };
   const shadows = shadow && shadow !== 'none' ? topLevelParts(shadow).map((part) => shadowBox(border, part, turn)) : [];
-  return [outline > 0 ? grown(border, Math.ceil(outline)) : null].concat(shadows).filter((box) => box !== null);
+  const ring = outline > 0 ? grown(border, Math.ceil(turn.stretch * outline)) : null;
+  return [ring].concat(shadows).filter((box) => box !== null);
 }
 
 /** The part of `box` inside `frame`, or null when they do not meet. */

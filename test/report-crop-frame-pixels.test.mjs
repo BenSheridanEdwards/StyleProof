@@ -36,6 +36,14 @@ const within =
   (col, row) =>
     col >= x && col < x + w && row >= y && row < y + h;
 
+/** A 2px outline 4px out, in CSS pixels: under `scale(2)` it paints 8 to 12 screenshot pixels out. */
+const SCALED_OUTLINE = (red) => ({
+  'outline-style': 'solid',
+  'outline-width': '2px',
+  'outline-offset': '4px',
+  'outline-color': `rgb(${red}, 0, 0)`,
+});
+
 /** Each case's card style on the side painted `red`. */
 const STYLES = {
   fill: (red) => ({ 'background-color': `rgb(${red}, 0, 0)` }),
@@ -56,6 +64,11 @@ const STYLES = {
     'box-shadow': 'rgb(0, 0, 0) 0px 60px 0px 0px',
   }),
   'moving-far-shadow': (red) => ({ 'box-shadow': `rgb(${red}, 0, 0) 0px 2000px 0px 0px` }),
+  'scaled-outline': (red) => ({ ...SCALED_OUTLINE(red), transform: 'matrix(2, 0, 0, 2, 0, 0)' }),
+  'scaled-outline-3d': (red) => ({
+    ...SCALED_OUTLINE(red),
+    transform: 'matrix3d(2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1)',
+  }),
   'shadow-sibling': (red) => ({
     'background-color': `rgb(${red}, 0, 0)`,
     'box-shadow': 'rgb(0, 0, 0) 0px 6px 0px 0px',
@@ -86,6 +99,7 @@ function cardReport(t, paint) {
       const style = (STYLES[paint] ?? STYLES.fill)(red);
       elements[card(index)] = { tag: 'article', cls: 'card', rect: box, style };
       if (paint === 'outline') fill(png, grow(box, 6), [red, index, 0], within(grow(box, 2)));
+      if (paint.startsWith('scaled-outline')) fill(png, grow(box, 12), [red, index, 0], within(grow(box, 8)));
       if (paint === 'box-shadow') fill(png, grow(box, 6), [red, index, 0], within(box));
       if (['far-shadow-colour', 'moving-far-shadow'].includes(paint))
         fill(png, [box[0], box[1] + 2000, box[2], box[3]], [red, index, 0]);
@@ -373,8 +387,8 @@ test('an unchanged shadow over a changed sibling does not move the frame off the
  * `matrix(-1, 0, 0, 1, 0, 0)` Chromium computes) or by a mirrored wrapper (`via: 'wrapper'`), so
  * the shadow paints 24px to the left, at x=56 to 72.
  */
-function mirroredIconReport(t, via = 'own') {
-  const MIRROR = { transform: 'matrix(-1, 0, 0, 1, 0, 0)' };
+function mirroredIconReport(t, via = 'own', mirror = 'matrix(-1, 0, 0, 1, 0, 0)') {
+  const MIRROR = { transform: mirror };
   const icon = (index) =>
     via === 'wrapper' ? `body > span:nth-child(${index + 1}) > i:nth-child(1)` : `body > i:nth-child(${index + 1})`;
   const sides = [30, 150].map((red) => {
@@ -426,4 +440,94 @@ test('an icon in a mirrored wrapper has its changed shadow found where it paints
   assert.equal(report.paths.length, 2);
   assert.deepEqual(report.shadow(0), [256, 256]);
   assert.match(report.markdown, /Showing one changed/);
+});
+
+// What Chromium stores for translateZ(1px): a matrix3d whose 3 × 3 part is the identity.
+const TRANSLATE_Z = 'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1)';
+
+/**
+ * A tall group of two cards whose fill changes, at y=80 and y=3,010, each in a row moved by
+ * `translateZ(1px)` beside a changed 12px strip at x=2 that casts a sharp, unchanged shadow 160px
+ * right, at x=162 to 174. The card, x=24 to 124, sits in the gap.
+ */
+function translatedRowReport(t) {
+  const row = (index) => `body > section:nth-child(${index + 1})`;
+  const [strip, rowCard] = [(i) => `${row(i)} > aside:nth-child(1)`, (i) => `${row(i)} > article:nth-child(2)`];
+  const sides = [30, 150].map((red) => {
+    const png = PNG.sync.read(solidPng(WIDTH, HEIGHT));
+    const elements = {};
+    for (const [index, y] of [80, 3010].entries()) {
+      elements[row(index)] = { tag: 'section', rect: [0, y, WIDTH, 40], style: { transform: TRANSLATE_Z } };
+      elements[strip(index)] = {
+        tag: 'aside',
+        rect: [2, y, 12, 40],
+        style: { 'background-color': `rgb(0, 0, ${red})`, 'box-shadow': 'rgb(0, 0, 0) 160px 0px 0px 0px' },
+      };
+      elements[rowCard(index)] = {
+        tag: 'article',
+        cls: 'card',
+        rect: [24, y, 100, 40],
+        style: { 'background-color': `rgb(${red}, 0, 0)` },
+      };
+      fill(png, [2, y, 12, 40], [0, 0, red]);
+      fill(png, [162, y, 12, 40], [0, 0, 0]);
+      fill(png, [24, y, 100, 40], [red, index, 0]);
+    }
+    return { map: makeMap({ elements }), png, red };
+  });
+  const fixture = memoryReportFixture(
+    t,
+    'rows@320',
+    sides.map((side) => side.map),
+    sides.map((side) => PNG.sync.write(side.png)),
+  );
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  const group = regions.find((region) => region.paths.includes(rowCard(0)));
+  const crop = (side) => PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
+  const cardPixels = (index) =>
+    ['before', 'after'].map((side, at) => {
+      const { data } = crop(side);
+      return data.filter((v, i) => i % 4 === 0 && v === sides[at].red && data[i + 1] === index && data[i + 2] === 0)
+        .length;
+    });
+  return { sides, crop, cardPixels, paths: group.paths };
+}
+
+test("a translateZ row is a pure translate: its strip's shadow does not hide the card beside it", (t) => {
+  // translateZ(1px) is stored as an identity matrix3d. It neither turns nor stretches the strip's
+  // shadow, so the shadow stays at x=162 to 174 and the first card is framed where main frames it:
+  // 320 × 180 from y=10, the whole card on both sides.
+  const report = translatedRowReport(t);
+  assert.equal(report.paths.length, 2);
+  assert.deepEqual(report.cardPixels(0), [100 * 40, 100 * 40]);
+  for (const [at, side] of ['before', 'after'].entries()) {
+    const [crop, source] = [report.crop(side), report.sides[at].png];
+    assert.deepEqual([crop.width, crop.height], [WIDTH, 180]);
+    const rows = source.data.subarray(10 * WIDTH * 4, (10 + 180) * WIDTH * 4);
+    assert.ok(crop.data.equals(rows), `${side} crop is rows 10 to 190 of its screenshot`);
+  }
+});
+
+test('a matrix3d that flips still turns a shadow: an icon in a rotateY(180deg) wrapper', (t) => {
+  // rotateY(180deg) is stored as matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1).
+  const report = mirroredIconReport(t, 'wrapper', 'matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)');
+  assert.deepEqual(report.shadow(0), [256, 256]);
+  assert.match(report.markdown, /Showing one changed/);
+});
+
+// A 2px outline 4px out on a card scaled 2×: the ring 8 to 12px outside the 100 × 40 box.
+const SCALED_RING = 124 * 64 - 116 * 56;
+
+test('a card under scale(2) whose only change is the outline colour shows its whole ring', (t) => {
+  const report = cardReport(t, 'scaled-outline');
+  assert.deepEqual(report.pixels(0), [SCALED_RING, SCALED_RING]);
+  assert.match(report.markdown, /Showing one changed card/);
+});
+
+test('a card under translateZ(1px) scale(2) whose only change is the outline colour shows its whole ring', (t) => {
+  // Stored as matrix3d(2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1): it stretches the outline too.
+  const report = cardReport(t, 'scaled-outline-3d');
+  assert.deepEqual(report.pixels(0), [SCALED_RING, SCALED_RING]);
+  assert.match(report.markdown, /Showing one changed card/);
 });
