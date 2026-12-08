@@ -169,6 +169,10 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1527](https://github.com/BenSheridanEdwards/StyleProof/pull/1527):
+  a grouped crop cut around its context moves to hold every member on both sides (#1455; main a7bcf9c63).
+  Follow-ups, not blocking: [#1534](https://github.com/BenSheridanEdwards/StyleProof/issues/1534) (screenshots of
+  different heights) and [#1535](https://github.com/BenSheridanEdwards/StyleProof/issues/1535) (crop budget order).
 - 2026-12-08: merged [pull request #1531](https://github.com/BenSheridanEdwards/StyleProof/pull/1531):
   report.md and report.json are written before report.html again, and the fold twin is never written through a
   link (#1529 items 1 and 2; main 82fc8b715). Follow-up, not blocking:

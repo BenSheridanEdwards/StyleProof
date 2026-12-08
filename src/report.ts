@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { foldedGeometryFindings } from './report/markdown.js';
 import { createCropBudget } from './report/crop-budget.js';
+import { entryAt } from './report/entry.js';
 import type { ChangeReachLevel } from './config.js';
 import { captureKeysIn, mergeSurfaceKeyLookup, surfaceElementPaths } from './capture.js';
 import { withStyleMapReadScope } from './capture/map-io.js';
@@ -562,7 +563,10 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     liveText,
   });
   const comparabilitySummary = summarizeComparability(gates.comparability, ctx.requireStateIdentity);
-  fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true });
+  // crops/ is this report's own folder: a link with its name (to a folder elsewhere) is replaced by one.
+  const cropsDir = path.join(outDir, 'crops');
+  if (entryAt(cropsDir)?.isSymbolicLink()) fs.unlinkSync(cropsDir);
+  fs.mkdirSync(cropsDir, { recursive: true });
 
   // 2. Decide what the report shows, and what it may claim about it.
   const surfacePaths = surfaceElementPaths(beforeDir, afterDir);
