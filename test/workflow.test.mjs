@@ -443,6 +443,10 @@ const releaseStep = (name) => {
   return step;
 };
 
+// Git exports variables such as GIT_INDEX_FILE and GIT_DIR to hooks; the fixture must not inherit them,
+// or its `git add` would write to the caller's repository.
+const fixtureEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+
 function releaseSandbox(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-release-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -451,11 +455,11 @@ function releaseSandbox(t) {
   const state = path.join(dir, 'state');
   for (const folder of [work, bin, state]) fs.mkdirSync(folder);
   const git = (...args) => {
-    const result = spawnSync('git', args, { cwd: work, encoding: 'utf8' });
+    const result = spawnSync('git', args, { cwd: work, encoding: 'utf8', env: fixtureEnv() });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
   };
-  spawnSync('git', ['init', '-q', '--bare', path.join(dir, 'origin.git')]);
+  spawnSync('git', ['init', '-q', '--bare', path.join(dir, 'origin.git')], { env: fixtureEnv() });
   git('init', '-q');
   git('config', 'user.email', 'release@example.test');
   git('config', 'user.name', 'Release Test');
@@ -518,7 +522,7 @@ function releaseSandbox(t) {
         cwd: work,
         encoding: 'utf8',
         env: {
-          ...process.env,
+          ...fixtureEnv(),
           PATH: `${bin}${path.delimiter}${process.env.PATH}`,
           STUB_STATE: state,
           GITHUB_OUTPUT: output,
@@ -541,6 +545,7 @@ function releaseSandbox(t) {
       const result = spawnSync('git', ['rev-parse', `refs/tags/${tag}^{commit}`], {
         cwd: path.join(dir, 'origin.git'),
         encoding: 'utf8',
+        env: fixtureEnv(),
       });
       return result.status === 0 ? result.stdout.trim() : '';
     },
@@ -572,6 +577,39 @@ test('the release check repairs a missing or stale major alias and never moves i
       released: 'true',
       moveAlias: 'false',
     },
+    // SemVer precedence: a prerelease is older than its release, and rc.2 is older than rc.10.
+    {
+      name: 'rerun of a prerelease, alias at its final release',
+      extra: ['10.1.0-rc.1', '10.1.0'],
+      run: '10.1.0-rc.1',
+      alias: 'v10.1.0',
+      released: 'false',
+      moveAlias: 'false',
+    },
+    {
+      name: 'complete final release, alias still at its prerelease',
+      extra: ['10.1.0-rc.1', '10.1.0'],
+      run: '10.1.0',
+      alias: 'v10.1.0-rc.1',
+      released: 'false',
+      moveAlias: 'true',
+    },
+    {
+      name: 'rerun of rc.2, alias at rc.10',
+      extra: ['10.1.0-rc.2', '10.1.0-rc.10'],
+      run: '10.1.0-rc.2',
+      alias: 'v10.1.0-rc.10',
+      released: 'false',
+      moveAlias: 'false',
+    },
+    {
+      name: 'new final release, alias at its prerelease',
+      extra: ['10.1.0-rc.1'],
+      run: 'new:10.1.0',
+      alias: 'v10.1.0-rc.1',
+      released: 'true',
+      moveAlias: 'true',
+    },
   ];
   for (const scenario of cases) {
     const sandbox = releaseSandbox(t);
@@ -584,8 +622,13 @@ test('the release check repairs a missing or stale major alias and never moves i
     sandbox.release('9.0.0', shas['9.0.0']);
     sandbox.release('10.0.0', shas['10.0.0']);
     sandbox.release('10.0.1', shas['10.0.1']);
+    for (const version of scenario.extra ?? []) {
+      shas[version] = sandbox.commit(version);
+      sandbox.release(version, shas[version]);
+    }
     let sha = shas['10.0.1'];
-    if (scenario.run === '10.0.0') sha = shas['10.0.0'];
+    if (shas[scenario.run]) sha = shas[scenario.run];
+    if (scenario.run?.startsWith('new:')) sha = sandbox.commit(scenario.run.slice(4));
     if (scenario.run === 'later') sha = sandbox.commit('10.0.1');
     if (scenario.run === 'new') sha = sandbox.commit('10.0.2');
     if (scenario.run === 'behind') {
@@ -617,6 +660,16 @@ test('a complete release with a stale alias moves only the alias, to the version
 
   // Every other gated step of the release job needs a new or partial release; only the alias move runs.
   assert.equal(releaseStep('Move the major tag').if, "steps.check.outputs.move_alias == 'true'");
+  const unguarded = releaseSteps.filter((step) => !step.if).map((step) => step.name ?? step.id ?? step.uses);
+  assert.deepEqual(unguarded, [
+    'actions/checkout@v7',
+    'pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413',
+    'node',
+    'pnpm-store',
+    'pnpm-cache',
+    'Has this version been released?',
+  ]);
+  assert.equal(load(release).jobs['github-packages'].if, "needs.release.outputs.released == 'true'");
   for (const step of releaseSteps) {
     if (!step.if || step.name === 'Move the major tag') continue;
     // The Playwright cache save is skipped when its restore step was: its key is empty then.
@@ -632,9 +685,11 @@ test('a complete release with a stale alias moves only the alias, to the version
 });
 
 test('publish waits up to 10 minutes for npm to show the version (#1554)', (t) => {
-  for (const { name, visibleAfter, status } of [
-    { name: 'shows after about 4 minutes, as 10.0.0 did', visibleAfter: 25, status: 0 },
-    { name: 'never shows', visibleAfter: 1000, status: 1 },
+  // The first npm view is the pre-publish check; read n of the wait is view n + 1.
+  for (const { name, visibleAfter, status, sleeps } of [
+    { name: 'shows after about 4 minutes, as 10.0.0 did', visibleAfter: 25, status: 0, sleeps: 24 },
+    { name: 'shows at the 10-minute deadline (read 61)', visibleAfter: 61, status: 0, sleeps: 60 },
+    { name: 'never shows', visibleAfter: 1000, status: 1, sleeps: 60 },
   ]) {
     const sandbox = releaseSandbox(t);
     const sha = sandbox.commit('10.0.2');
@@ -645,11 +700,11 @@ test('publish waits up to 10 minutes for npm to show the version (#1554)', (t) =
     assert.deepEqual(sandbox.lines('publishes'), ['published'], `${name}: publishes once`);
     if (status === 0) {
       assert.match(result.stdout, /Verified styleproof@10\.0\.2 on npm/);
-      assert.equal(sandbox.lines('sleeps').length, 24, `${name}: polls until it shows`);
     } else {
       assert.match(result.stdout, /::error::npm registry returned <empty> for styleproof@10\.0\.2/);
-      assert.equal(sandbox.lines('sleeps').length, 60, `${name}: gives up after 60 polls, 10 s apart`);
+      assert.deepEqual(sandbox.lines('views'), ['62'], `${name}: 61 reads after the pre-publish check`);
     }
+    assert.equal(sandbox.lines('sleeps').length, sleeps, `${name}: sleeps 10 s between reads, not after the last`);
   }
 });
 

@@ -87,7 +87,35 @@ jobs:
           elif [ -n "$ALIAS_SHA" ]; then
             ALIAS_VERSION="$(git show "$ALIAS_SHA:package.json" 2>/dev/null | node -e "let s='';process.stdin.on('data',c=>s+=c).on('end',()=>{try{process.stdout.write(String(JSON.parse(s).version))}catch{}})" || true)"
             ALIAS_TAG_SHA="$(git rev-list -n 1 "v$ALIAS_VERSION" 2>/dev/null || true)"
-            if [ -n "$ALIAS_VERSION" ] && [ "$ALIAS_TAG_SHA" = "$ALIAS_SHA" ] && [ "$(node -e "const n=(v)=>v.split('-')[0].split('.').map(Number);const a=n(process.argv[1]),b=n(process.argv[2]);let r=0;for(let i=0;i<3&&!r;i++)r=Math.sign(a[i]-b[i]);process.stdout.write(String(a[0]===b[0]&&r>0))" "$ALIAS_VERSION" "$VERSION")" = true ]; then
+            # Prints true when the alias's release is newer than VERSION in the same
+            # major, by SemVer precedence: a prerelease is older than its release.
+            NEWER_JS="$(cat <<'JS'
+          const parse = (v) => {
+            const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
+            return m && { core: m.slice(1, 4).map(Number), pre: m[4] ? m[4].split('.') : [] };
+          };
+          const part = (x, y) => {
+            const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+            if (nx && ny) return Math.sign(Number(x) - Number(y));
+            if (nx !== ny) return nx ? -1 : 1;
+            return x < y ? -1 : x > y ? 1 : 0;
+          };
+          const compare = (a, b) => {
+            for (let i = 0; i < 3; i++) if (a.core[i] !== b.core[i]) return Math.sign(a.core[i] - b.core[i]);
+            if (!a.pre.length || !b.pre.length) return Math.sign(b.pre.length - a.pre.length);
+            for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+              if (i >= a.pre.length) return -1;
+              if (i >= b.pre.length) return 1;
+              const c = part(a.pre[i], b.pre[i]);
+              if (c) return c;
+            }
+            return 0;
+          };
+          const [alias, version] = process.argv.slice(1).map(parse);
+          process.stdout.write(String(Boolean(alias && version && alias.core[0] === version.core[0] && compare(alias, version) > 0)));
+          JS
+            )"
+            if [ -n "$ALIAS_VERSION" ] && [ "$ALIAS_TAG_SHA" = "$ALIAS_SHA" ] && [ "$(node -e "$NEWER_JS" "$ALIAS_VERSION" "$VERSION")" = true ]; then
               ALIAS_CURRENT=true
             fi
           fi
@@ -189,14 +217,15 @@ jobs:
             npm publish --provenance --access public --ignore-scripts
           fi
           # npm can take several minutes to show a provenance publish (about 4
-          # for 10.0.0), so wait up to 10 minutes and skip npm's local cache.
+          # for 10.0.0), so read it every 10 s for 10 minutes, the last read at the
+          # deadline, and skip npm's local cache.
           PUBLISHED=""
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 61); do
             PUBLISHED="$(npm view --prefer-online "styleproof@${VERSION}" version 2>/dev/null || true)"
-            if [ "$PUBLISHED" = "$VERSION" ]; then
+            if [ "$PUBLISHED" = "$VERSION" ] || [ "$attempt" -eq 61 ]; then
               break
             fi
-            echo "::notice::Waiting for styleproof@${VERSION} to propagate on npm (attempt ${attempt}/60)."
+            echo "::notice::Waiting for styleproof@${VERSION} to propagate on npm (read ${attempt}/61)."
             sleep 10
           done
           if [ "$PUBLISHED" != "$VERSION" ]; then
