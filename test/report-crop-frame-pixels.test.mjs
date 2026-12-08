@@ -69,6 +69,22 @@ const STYLES = {
     ...SCALED_OUTLINE(red),
     transform: 'matrix3d(2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1)',
   }),
+  // A 1px outline 4px out under `scale: 2` and `transform: scale(2)`: 4×, so 16 to 20px out.
+  'double-scaled-outline': (red) => ({
+    'outline-style': 'solid',
+    'outline-width': '1px',
+    'outline-offset': '4px',
+    'outline-color': `rgb(${red}, 0, 0)`,
+    scale: '2',
+    transform: 'matrix(2, 0, 0, 2, 0, 0)',
+  }),
+  // The first card's ring lies outside its box; the second's, 2px in from its edge, inside it.
+  'outer-inner-outline': (red, index) => ({
+    'outline-style': 'solid',
+    'outline-width': '2px',
+    'outline-offset': index ? '-2px' : '2px',
+    'outline-color': `rgb(${red}, 0, 0)`,
+  }),
   'shadow-sibling': (red) => ({
     'background-color': `rgb(${red}, 0, 0)`,
     'box-shadow': 'rgb(0, 0, 0) 0px 6px 0px 0px',
@@ -96,10 +112,11 @@ function cardReport(t, paint) {
     const png = PNG.sync.read(solidPng(WIDTH, HEIGHT));
     const boxes = paint === 'moving-far-shadow' && red === 150 ? [[24, 3080, 100, 40], CARDS[1]] : CARDS;
     for (const [index, box] of boxes.entries()) {
-      const style = (STYLES[paint] ?? STYLES.fill)(red);
+      const style = (STYLES[paint] ?? STYLES.fill)(red, index);
       elements[card(index)] = { tag: 'article', cls: 'card', rect: box, style };
       if (paint === 'outline') fill(png, grow(box, 6), [red, index, 0], within(grow(box, 2)));
       if (paint.startsWith('scaled-outline')) fill(png, grow(box, 12), [red, index, 0], within(grow(box, 8)));
+      if (paint === 'double-scaled-outline') fill(png, grow(box, 20), [red, index, 0], within(grow(box, 16)));
       if (paint === 'box-shadow') fill(png, grow(box, 6), [red, index, 0], within(box));
       if (['far-shadow-colour', 'moving-far-shadow'].includes(paint))
         fill(png, [box[0], box[1] + 2000, box[2], box[3]], [red, index, 0]);
@@ -108,6 +125,10 @@ function cardReport(t, paint) {
       // The card's own body: unchanged when only its outline or shadow changes, changed otherwise;
       // the moving card is transparent.
       if (paint !== 'moving-far-shadow') fill(png, box, 'background-color' in style ? [red, index, 0] : [60, 60, 60]);
+      if (paint === 'outer-inner-outline') {
+        const [outer, inner] = index ? [box, grow(box, -2)] : [grow(box, 4), box];
+        fill(png, outer, [red, index, 0], within(inner));
+      }
       if (paint === 'shadow-sibling' && index === 0) {
         const strip = [box[0], box[1] + box[3] + 2, box[2], 10];
         elements[BELOW] = { tag: 'aside', rect: strip, style: { 'background-color': `rgb(0, 0, ${red})` } };
@@ -529,5 +550,101 @@ test('a card under translateZ(1px) scale(2) whose only change is the outline col
   // Stored as matrix3d(2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1): it stretches the outline too.
   const report = cardReport(t, 'scaled-outline-3d');
   assert.deepEqual(report.pixels(0), [SCALED_RING, SCALED_RING]);
+  assert.match(report.markdown, /Showing one changed card/);
+});
+
+/**
+ * A tall group of two 20 × 20 members at x=44, y=80 and y=3,010, each with a changed 20 × 20 strip
+ * 24px to its left whose shadow, cast 24px right onto the member, is transparent: stored as
+ * `rgba(0, 0, 0, 0) 24px 0px 0px 0px`, it paints nothing. With `ring`, the member's only change is a
+ * 2px outline 2px out, and the shadow's 8px spread lies over that ring; else the member's fill changes.
+ */
+function transparentShadowReport(t, ring = false) {
+  const member = (index) => `body > b:nth-child(${2 * index + 2})`;
+  const strip = (index) => `body > i:nth-child(${2 * index + 1})`;
+  const sides = [30, 150].map((red) => {
+    const png = PNG.sync.read(solidPng(WIDTH, HEIGHT));
+    const elements = {};
+    for (const [index, y] of [80, 3010].entries()) {
+      const box = [44, y, 20, 20];
+      elements[strip(index)] = {
+        tag: 'i',
+        rect: [20, y, 20, 20],
+        style: {
+          'background-color': `rgb(0, 0, ${red})`,
+          'box-shadow': `rgba(0, 0, 0, 0) 24px 0px 0px ${ring ? 8 : 0}px`,
+        },
+      };
+      elements[member(index)] = {
+        tag: 'b',
+        rect: box,
+        style: ring
+          ? {
+              'outline-style': 'solid',
+              'outline-width': '2px',
+              'outline-offset': '2px',
+              'outline-color': `rgb(${red}, 0, 0)`,
+            }
+          : { 'background-color': `rgb(${red}, 0, 0)` },
+      };
+      fill(png, [20, y, 20, 20], [0, 0, red]);
+      if (ring) fill(png, grow(box, 4), [red, index, 0], within(grow(box, 2)));
+      fill(png, box, ring ? [60, 60, 60] : [red, index, 0]);
+    }
+    return { map: makeMap({ elements }), png, red };
+  });
+  const fixture = memoryReportFixture(
+    t,
+    'marks@320',
+    sides.map((side) => side.map),
+    sides.map((side) => PNG.sync.write(side.png)),
+  );
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  const group = regions.find((region) => region.paths.includes(member(0)));
+  const crop = (side) => PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
+  const pixels = (index) =>
+    ['before', 'after'].map((side, at) => {
+      const { data } = crop(side);
+      return data.filter((v, i) => i % 4 === 0 && v === sides[at].red && data[i + 1] === index && data[i + 2] === 0)
+        .length;
+    });
+  return { sides, crop, pixels, markdown: fs.readFileSync(result.reportMdPath, 'utf8') };
+}
+
+test("a strip's transparent shadow over a changed member does not hide it: the frame is main's", (t) => {
+  // Main frames the first member, 320 × 180 from y=0 (its 12px-padded box is centred on y=90, so the
+  // crop is clamped to the top), the whole member on both sides.
+  const report = transparentShadowReport(t);
+  assert.deepEqual(report.pixels(0), [400, 400]);
+  for (const [at, side] of ['before', 'after'].entries()) {
+    const [crop, source] = [report.crop(side), report.sides[at].png];
+    assert.deepEqual([crop.width, crop.height], [WIDTH, 180]);
+    assert.ok(crop.data.equals(source.data.subarray(0, 180 * WIDTH * 4)), `${side} crop is rows 0 to 180`);
+  }
+});
+
+test("a strip's transparent shadow masks nothing: a member whose only change is its ring is framed", (t) => {
+  // The shadow, 8px wider than the member, lies over its outline ring; it paints nothing, so the
+  // ring's changed pixels are the member's own: 28 × 28 less 24 × 24 on each side.
+  const report = transparentShadowReport(t, true);
+  assert.deepEqual(report.pixels(0), [28 * 28 - 24 * 24, 28 * 28 - 24 * 24]);
+  assert.match(report.markdown, /Showing one changed/);
+});
+
+test('a member main frames by its box is framed, not one ahead of it that only paints outside its box', (t) => {
+  // Both cards change only their outline colour. The first card's ring is outside its box, so main,
+  // comparing boxes, skips it; the second card's ring is inside its box, so main frames that card.
+  const report = cardReport(t, 'outer-inner-outline');
+  assert.deepEqual(report.pixels(1), [100 * 40 - 96 * 36, 100 * 40 - 96 * 36]);
+  assert.deepEqual(report.pixels(0), [0, 0]);
+  assert.match(report.markdown, /Showing one changed card/);
+});
+
+test('scale: 2 with transform: scale(2) stretches the outline 4×: the whole ring shows', (t) => {
+  // Stored as scale "2" and transform "matrix(2, 0, 0, 2, 0, 0)". A 1px outline 4px out paints 16 to
+  // 20px outside the 100 × 40 box.
+  const report = cardReport(t, 'double-scaled-outline');
+  assert.deepEqual(report.pixels(0), [140 * 80 - 132 * 72, 140 * 80 - 132 * 72]);
   assert.match(report.markdown, /Showing one changed card/);
 });

@@ -696,7 +696,7 @@ function writtenShowsMembers(
   frame: { box: Box; maps: [StyleMap, StyleMap] },
   pngs: [PNG, PNG],
   paths: string[],
-  rels: [string, string],
+  [rels, painted]: [[string, string], boolean],
 ): boolean {
   const written = rels.map((rel) => readPng(path.join(ctx.outDir, rel)));
   const cuts = cutWindows(ctx, frame.box, pngs);
@@ -714,8 +714,8 @@ function writtenShowsMembers(
       return onCanvas({ x, y, w, h }, png, png);
     };
     const border = project(box);
-    const painted = paintedBoxes(frame.maps[side], p, box).map(project);
-    return border && { border, painted: painted.filter((b) => b !== null) };
+    const paints = painted ? paintedBoxes(frame.maps[side], p, box).map(project) : [];
+    return border && { border, painted: paints.filter((b) => b !== null) };
   };
   const [before, after] = written;
   if (!before || !after) return false;
@@ -756,19 +756,24 @@ export function pairShowsMember(
   return Boolean(only && atSamePlace(only));
 }
 
-/** Keep a moved pair when it was written and, if downscaled, still shows a member's change. */
+/**
+ * Keep a moved pair when it was written and, if downscaled, still shows a member's change. Main's
+ * check, by members' boxes, decides first. What members paint outside their boxes (#1466) keeps the
+ * pair only when main, dropping it, would frame no member (`framesNone`), so it never takes the
+ * place of a member main shows.
+ */
 function keepsMovedPair(
   ctx: RenderCtx,
   budget: CropBudget,
   frame: { box: Box; maps: [StyleMap, StyleMap] },
   images: CropImages,
-  [pngs, paths]: [[PNG, PNG], string[]],
+  [pngs, paths, framesNone]: [[PNG, PNG], string[], () => boolean],
 ): boolean {
   if (!images.before || !images.after) return false;
-  return (
-    ctx.crops.downscaled === budget.downscaled ||
-    writtenShowsMembers(ctx, frame, pngs, paths, [images.before, images.after])
-  );
+  if (ctx.crops.downscaled === budget.downscaled) return true;
+  const shows = (painted: boolean) =>
+    writtenShowsMembers(ctx, frame, pngs, paths, [[images.before!, images.after!], painted]);
+  return shows(false) || (framesNone() && shows(true));
 }
 
 /**
@@ -925,30 +930,43 @@ function overlapped(at: PlaceOf, path: string, others: string[]): boolean {
 }
 
 /**
- * The first of `paths` that a crop can frame. A member whose box no other change overlaps comes
- * first, in main's order: what members paint outside their boxes never reorders them. A partly
- * covered one counts by its own pixels outside what covers it (#1470). Either way, the pixels other
- * changes paint, outlines and shadows too, are masked when counting the member's own.
+ * The first of `paths` that a crop can frame. Main's choice comes first, unchanged: members whose box
+ * no other change overlaps, compared by their boxes alone, with nothing masked. So wherever main
+ * frames a member, this frames the same one in the same place. Only when main frames none (or with
+ * `mainOnly`, never) does a member count what it paints outside its box (#1466), with what other
+ * changes paint masked, and then a member another change overlaps, by its own pixels outside that
+ * change (#1470).
  */
-function firstMemberFrame(ctx: RenderCtx, paths: string[], at: PlaceOf, others: string[], pngs: [PNG, PNG]) {
-  const covered: [string, [Box[], Box[]]][] = [];
-  const frame = (path: string, cover: [Box[], Box[]]) => memberFrame(ctx, [at(0, path), at(1, path)], cover, pngs);
-  for (const path of paths) {
-    const cover = coverOf(at, path, others);
-    if (overlapped(at, path, others)) {
-      covered.push([path, cover]);
-      continue;
-    }
-    const found = frame(path, cover);
+function firstMemberFrame(
+  ctx: RenderCtx,
+  [paths, at, others]: [string[], PlaceOf, string[]],
+  pngs: [PNG, PNG],
+  mainOnly: boolean,
+) {
+  const bare = (side: 0 | 1, path: string) => {
+    const place = at(side, path);
+    return place && { border: place.border, painted: [] };
+  };
+  const covered = new Set(paths.filter((path) => overlapped(at, path, others)));
+  const open = paths.filter((path) => !covered.has(path));
+  for (const path of open) {
+    const found = memberFrame(ctx, [bare(0, path), bare(1, path)], [[], []], pngs);
     if (found) return found;
   }
-  for (const [path, cover] of covered) {
-    const found = frame(path, cover);
+  if (mainOnly) return;
+  for (const path of open.concat([...covered])) {
+    const found = memberFrame(ctx, [at(0, path), at(1, path)], coverOf(at, path, others), pngs);
     if (found) return found;
   }
 }
 
-function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], state: PairState, moved = true) {
+function sectionFrame(
+  ctx: RenderCtx,
+  input: SectionInput,
+  pngs: [PNG, PNG],
+  state: PairState,
+  [moved, mainOnly]: [boolean, boolean] = [true, false],
+) {
   const { section, surface } = input;
   if (section.paths.length <= 1) return;
   const stateSurface = `${surface}.${state}`;
@@ -994,7 +1012,7 @@ function sectionFrame(ctx: RenderCtx, input: SectionInput, pngs: [PNG, PNG], sta
     section.paths.indexOf(l) - section.paths.indexOf(r);
   // A member hidden on both sides cannot be the one the pair shows, whatever paints over it.
   const candidates = [...section.paths].sort(byShown).filter((path) => shows(0, path) || shows(1, path));
-  return firstMemberFrame(ctx, candidates, memberPlaces(maps), input.otherChanges ?? [], pngs);
+  return firstMemberFrame(ctx, [candidates, memberPlaces(maps), input.otherChanges ?? []], pngs, mainOnly);
 }
 
 function statePair(
@@ -1029,7 +1047,13 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
   const [budget, seq] = [{ ...ctx.crops }, input.seq.crop];
   const frame = sectionFrame(ctx, input, pngs, state);
   const pair = framedPair(ctx, input, state, pngs, frame);
-  if (!frame || !('whole' in frame) || keepsMovedPair(ctx, budget, frame, pair.images, [pngs, input.section.paths]))
+  // Whether main, dropping the moved pair, would frame no member here.
+  const framesNone = () => !sectionFrame(ctx, input, pngs, state, [false, true]);
+  if (
+    !frame ||
+    !('whole' in frame) ||
+    keepsMovedPair(ctx, budget, frame, pair.images, [pngs, input.section.paths, framesNone])
+  )
     return pair;
   // The moved pair did not fit the crop budget, or downscaling erased its change: take it back and
   // frame one member, as main does.
@@ -1039,7 +1063,7 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
     [pair.images.before, pair.images.after].filter((rel) => rel !== undefined),
   );
   input.seq.crop = seq;
-  return framedPair(ctx, input, state, pngs, sectionFrame(ctx, input, pngs, state, false));
+  return framedPair(ctx, input, state, pngs, sectionFrame(ctx, input, pngs, state, [false, false]));
 }
 
 function framedPair(

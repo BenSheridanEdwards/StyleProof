@@ -10,9 +10,32 @@ function topLevelParts(value: string): string[] {
     if (char === '(') depth++;
     if (char === ')') depth--;
     if (char === ',' && depth === 0) parts.push('');
-    else parts[parts.length - 1] += depth || char === ')' ? '' : char;
+    else parts[parts.length - 1] += char;
   }
   return parts;
+}
+
+/** A value with every parenthesised part, such as a colour's channels, left out. */
+function outsideParentheses(value: string): string {
+  let [out, depth] = ['', 0];
+  for (const char of value) {
+    if (char === '(') depth++;
+    if (!depth) out += char;
+    if (char === ')') depth--;
+  }
+  return out;
+}
+
+/**
+ * Whether a computed shadow's colour paints nothing: its alpha is 0. Chromium stores `transparent`,
+ * `#0000` and `rgb(0 0 0 / 0%)` as `rgba(0, 0, 0, 0)`, and keeps `/ 0` in `color(…)` or `oklch(…)`.
+ */
+function invisible(shadow: string): boolean {
+  const colour = /[a-z-]+\(([^)]*)\)/i.exec(shadow)?.[1];
+  if (colour === undefined) return /\btransparent\b/.test(shadow);
+  const channels = colour.split(',');
+  const alpha = colour.includes('/') ? colour.split('/')[1] : channels.length === 4 ? channels[3] : undefined;
+  return alpha !== undefined && Number.parseFloat(alpha) === 0;
 }
 
 /** `box` grown by `by` on every side, or null when that leaves nothing. */
@@ -57,8 +80,10 @@ function ownStretch(value: (prop: string) => string | undefined): number | null 
   const rotate = value('rotate') ?? 'none';
   if (identity && scale.every((n) => n === 1) && (rotate === 'none' || numbersIn(rotate).every((n) => n === 0)))
     return null;
+  // CSS applies `scale`, `rotate` and `transform` together, so their stretches multiply: `scale: 2`
+  // with `transform: scale(2)` is 4×. Each is at least 1, so the product bounds the stretch.
   const stretch = columns.reduce((most, column) => Math.max(most, norm(column)), 1);
-  return scale.reduce((most, n) => Math.max(most, Math.abs(n)), stretch);
+  return stretch * scale.reduce((most, n) => Math.max(most, Math.abs(n)), 1);
 }
 
 /**
@@ -85,7 +110,9 @@ function turnOf(map: StyleMap, path: string): { turned: boolean; stretch: number
  * every side, stretched as the transform stretches lengths.
  */
 function shadowBox(border: Box, shadow: string, turn: { turned: boolean; stretch: number }): Box | null {
-  const words = shadow.trim().split(/\s+/);
+  // A shadow that paints nothing on this side gives no box, so it masks nothing.
+  if (invisible(shadow)) return null;
+  const words = outsideParentheses(shadow).trim().split(/\s+/);
   const lengths = words.filter((word) => /^-?[\d.]+(?:e-?\d+)?px$/.test(word)).map(Number.parseFloat);
   if (words.includes('inset') || lengths.length < 2) return null;
   const [x, y, blur = 0, spread = 0] = lengths;
