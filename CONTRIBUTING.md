@@ -214,10 +214,14 @@ So a release is just a version bump in a normal PR:
 
 The publish step is **idempotent and fail-closed**: it skips publication only when
 that exact version already exists on npm, then verifies the registry before continuing.
-If the repository `NPM_TOKEN` secret is absent or npm does not confirm the version, the
-workflow stops before creating a tag or GitHub Release. Configure an npm **Automation**
-token in the repository before merging a version bump. Do not create the tag or move the
-major alias by hand.
+If the publish fails or npm does not confirm the version, the workflow stops before
+creating a tag or GitHub Release. It publishes with npm **trusted publishing** (OIDC):
+the `styleproof` package's trusted publisher on npmjs.com is this repository's
+`release.yml`, with no environment, and the job installs npm 11.21.3, which trusted
+publishing needs. The repository `NPM_TOKEN` secret stays as the fallback until the first
+release has published through trusted publishing; the publish step's notice says which
+credential published ("through trusted publishing (OIDC)", or "keep NPM_TOKEN"). Do not
+create the tag or move the major alias by hand.
 
 `dist/` is git-ignored on purpose; it ships via the npm `files` array (built at publish
 time), not via git — don't commit it. A manual `npm publish` works too but ships
