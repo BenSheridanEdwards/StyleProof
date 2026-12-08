@@ -5,59 +5,80 @@
 Run for real with `styleproof@10.0.0` installed from the npm registry (`npm install`, resolved from
 `registry.npmjs.org`, no install-script warning) into a fresh copy of the audit app: a small Vite app
 whose nav links `index` and `pricing-html` (an `about` page exists but is not linked), captured at 360
-and 768px wide. The head change set the brand colour (blue to purple) and the button padding. Each
-statement of `docs/NORTH_STAR.md` is listed with the command and its result.
+and 768px wide on one machine. The head change set the brand colour (blue to purple) and the button
+padding. Each statement of `docs/NORTH_STAR.md` is listed below as holding (with the command and its
+result), holding in part, or not run.
 
 **Holds on 10.0.0**
 
 - Setup: `npx styleproof setup` exits 0 and writes an advisory-mode config.
-- Deterministic: two captures of one commit, then
-  `styleproof compare .styleproof/maps/base .styleproof/maps/base2 --allow-unasserted`, exit 0, no
+- Deterministic, on one machine: `npx styleproof capture --dir base` and `npx styleproof capture --dir base2`
+  on one commit, then
+  `npx styleproof compare .styleproof/maps/base .styleproof/maps/base2 --allow-unasserted`, exit 0, no
   changes.
-- Actionable (CLI): `styleproof compare .styleproof/maps/base .styleproof/maps/head` exits 1 and names
+- Actionable (CLI): `npx styleproof compare .styleproof/maps/base .styleproof/maps/head` exits 1 and names
   the element and the exact properties: `.btn` `padding: 8px 16px → 12px 20px` and
   `background-color: rgb(37, 99, 235) → rgb(124, 58, 237)`, as one 🧱 Global chrome change across the
   4 captured surfaces.
-- Summary first, partly: `styleproof report … --out <dir>` exits 1; report.md opens with
-  `**1 change to review** on index and pricing-html at 360 and 768px wide: 1 element.` The changed CSS
-  rules are missing (gap 9 below).
-- One change = one section: the button change is one section, not one per page or width.
-- Clean evidence, Light and dark: report.html is the visual-first report by default, with the
-  Auto / Light / Dark switch, the Where map ringing the changed element, unedited crops and the CSS
-  behind **Show the CSS**.
+- One change = one section, for one element on several pages and widths:
+  `npx styleproof report .styleproof/maps/base .styleproof/maps/head --out ../report-default` exits 1;
+  the button change is one section with a plain-English name ("Get started link") and one sentence
+  ("The Get started link changes padding from `8px 16px` to `12px 20px` and background from blue to
+  purple. It is now 8px taller and 8px wider.").
+- Clean evidence: the same report's report.html is the visual-first report by default, with the Where
+  map ringing the changed element, unedited crops and the CSS behind **Show the CSS**.
 - Product-state warning: under the headline, report.md says
   `⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare` and asks
   to declare `productState` on both sides.
-- No internal diagnostics: report.md has no Change Reach or provenance text; its Certification block
-  says only that coverage is not asserted (no `expected` registry).
-- Complete: with `expected: ['index', 'pricing-html', 'about']`, `styleproof capture --dir cov` exits 1
-  with `nav regression — expected route(s) no longer linked from /: about`.
+- No internal diagnostics: report.md has no Change Reach or provenance text, and report.json keeps the
+  provenance (`sourceBinding`, `evidenceBinding`). There is no Change Reach data, because `captureReach`
+  is off (gap 9). report.md's first line, `⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.`,
+  says what blocks certification (this run passed no expected SHAs), and its Certification block says
+  coverage is not asserted (no `expected` registry).
+- Complete: with `expected: ['index', 'pricing-html', 'about']`, `npx styleproof capture --dir cov` exits
+  1 with `nav regression — expected route(s) no longer linked from /: about`.
 - Certify, with `expected: ['index', 'pricing-html']` and source-bound SHAs
-  (`compare <before> <after> --expected-before-sha <sha> --expected-after-sha <sha>`):
+  (`npx styleproof compare <before> <after> --expected-before-sha <sha> --expected-after-sha <sha>`):
   - a no-visual refactor (padding spelled out as longhands, a CSS comment) exits 0 with
     `✓ coverage complete`, `✓ determinism proven` and `✓ 0 reviewable computed-style changes`;
   - a 1px change (`.hero-title` 44px to 45px at 768) exits 1 with `font-size: 44px → 45px`;
   - removing the Get started link exits 1 with `1 visible element addition(s)/removal(s) (reviewable)`,
     and the inventory reports `navigable set unchanged`, because pricing is still linked from the nav.
 
-**Falls short or not yet proven on 10.0.0**
+**Holds in part on 10.0.0**
 
-- Summary first: no changed-CSS-rules count, because `styleproof setup` does not turn `captureReach`
-  on (gap 9, [#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565)).
+- Summary first: report.md opens with
+  `**1 change to review** on index and pricing-html at 360 and 768px wide: 1 element.` The changed CSS
+  rules are missing, because `styleproof setup` does not turn `captureReach` on (gap 9,
+  [#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565)).
 - Complete: a capped report names no recovery path (gap 7,
   [#1564](https://github.com/BenSheridanEdwards/StyleProof/issues/1564)).
-- Two modes and Action footer: review-gate approval is unproven on a hosted run with the `@v10` Action
-  (gap 11, [#1566](https://github.com/BenSheridanEdwards/StyleProof/issues/1566)). The PR comment and its
-  footer were not run in this audit.
+- Light and dark: report.html has the Auto / Light / Dark switch; whether Auto follows the system theme
+  was not checked on 10.0.0 (it was on `main` in the 6 Dec audit).
 - One change = one section, in a section folded across pages: the images don't say which page they
   show ([#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544), pull request
   [#1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561) open), and neither do an unfolded
   chrome section ([#1559](https://github.com/BenSheridanEdwards/StyleProof/issues/1559)) or the
   "Show the whole page" pairs of a folded section
   ([#1563](https://github.com/BenSheridanEdwards/StyleProof/issues/1563)).
-- Not run in this audit: product-state identity certification with a matching `productState`, a failed
-  data request, and an inventory removal that leaves a page unreachable from the nav (the Complete check
-  above covers the capture side).
+
+**Not run on 10.0.0**
+
+- What the gate compares, beyond resolved longhands on one element: pseudo-elements, layout boxes,
+  motion longhands, forced `:hover` / `:focus` / `:active` deltas, and that a screenshot-only difference
+  does not affect the gate. The head change touched none of them.
+- Deterministic across runners: every capture ran on one machine.
+- One change = one section, for different elements that changed the same way, and `currentColor`
+  followers marked under the colour that drove them: the head change had neither.
+- The report layout in a browser: crops first, the confidence strip, and pairs side by side that stack
+  on narrow screens. The report was opened at one viewport width (1100px).
+- Two modes and Action footer: review-gate approval on a hosted run with the `@v10` Action (gap 11,
+  [#1566](https://github.com/BenSheridanEdwards/StyleProof/issues/1566)), approved changes becoming the
+  baseline on merge, advisory mode staying non-blocking on a pull request, the PR comment and its footer.
+- What a green certifies: a compare where a capture's determinism is unproven (the blocking case), the
+  `expected` ledger travelling with the captured bundle, an inventory removal that leaves a page
+  unreachable from the nav (the Complete check above covers the capture side), a failed data request, and
+  product-state identity certification with a matching `productState`.
 - Not a north-star statement, still open: `styleproof --version` exits 2 (Queued below).
 
 ## North-star audit, 6 Dec 2026
