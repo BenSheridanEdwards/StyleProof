@@ -102,10 +102,9 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [Issue #1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (blocks 10.0.0): a grouped
-  visual-first section states one starting value when members start from different ones. Branch
-  `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own
-  resting value, so such members get their own sections and Show the CSS shows the resting value.
+- [Issue #1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (blocks 10.0.0): a grouped crop that fits in
+  one crop holds every member on both sides when the crop cut around its context would leave one out. Branch
+  `fix/report-group-crop-context-trim`.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
 - [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
   different elements on two pages: branch `fix/report-fold-different-elements`, built on #1519 and merged with
@@ -172,6 +171,10 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1531](https://github.com/BenSheridanEdwards/StyleProof/pull/1531):
+  report.md and report.json are written before report.html again, and the fold twin is never written through a
+  link (#1529 items 1 and 2; main 82fc8b715). Follow-up, not blocking:
+  [#1536](https://github.com/BenSheridanEdwards/StyleProof/issues/1536) (unusual output-folder states).
 - 2026-12-08: merged [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423):
   the report defaults to the visual-first layout; `layout: 'legacy'` / `--layout legacy` keeps the previous
   one (main ca2da3340). Follow-ups, not blocking:
@@ -179,6 +182,9 @@ breaks. Ordered by what a user meets first.
   visual-first assertions for the baseline-failure facts) and
   [#1533](https://github.com/BenSheridanEdwards/StyleProof/issues/1533) (the "On" line omits other widths).
   Before 10.0.0: regenerate the README example and the demo on the visual-first layout.
+- 2026-12-08: merged [pull request #1525](https://github.com/BenSheridanEdwards/StyleProof/pull/1525):
+  a grouped visual-first section whose members start from different values no longer states one starting
+  value (#1453). Follow-up, not blocking: [#1530](https://github.com/BenSheridanEdwards/StyleProof/issues/1530).
 - 2026-12-07: merged [pull request #1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519):
   the visual-first report folds a change section that renders the same on several pages into one, with an
   "On" line naming every page; report.json and the crops stay one section per page, byte for byte
