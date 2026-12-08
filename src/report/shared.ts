@@ -59,8 +59,6 @@ export type RenderCtx = {
   liveText: LiveTextAudit;
   includeNoise: boolean;
   requireStateIdentity: boolean;
-  /** Migration compare: the certifier pairs same paths only, so no row is promoted as an element's own. */
-  migration?: boolean;
 };
 
 /** The current surface's decoded screenshots, per render ctx: rendering visits one surface at a time. */

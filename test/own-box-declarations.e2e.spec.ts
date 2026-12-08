@@ -21,7 +21,13 @@ import { mkTmp, rmTmp } from './helpers.mjs';
 
 type Side = { css: string; body: string };
 
-async function capture(page: Page, side: Side, width: number, captureReach = true): Promise<StyleMap> {
+async function capture(
+  page: Page,
+  side: Side,
+  width: number,
+  captureReach = true,
+  boxDeclarationLimits?: { maxElements: number },
+): Promise<StyleMap> {
   await page.unrouteAll();
   await page.setViewportSize({ width, height: 800 });
   await page.route('http://box.test/**', (route) =>
@@ -32,7 +38,9 @@ async function capture(page: Page, side: Side, width: number, captureReach = tru
           body: `<!doctype html><html><head><link rel="stylesheet" href="/app.css"></head><body>${side.body}</body></html>`,
         }),
   );
-  const servedRules = captureReach ? await trackServedRules(page) : undefined;
+  const servedRules = captureReach
+    ? await trackServedRules(page, boxDeclarationLimits ? { boxDeclarationLimits } : {})
+    : undefined;
   try {
     await page.goto('http://box.test/', { waitUntil: 'load' });
     return await captureStyleMap(page, { stabilize: false, captureReach, ...(servedRules ? { servedRules } : {}) });
@@ -153,16 +161,70 @@ test('a changed @media rule is the element’s own only at the width where it wi
   expect(row(findingOf(await pair(page, base, head, 360), 'card'), 'width')).toBeUndefined();
 });
 
-test('a style attribute and a var() token change are the element’s own', async ({ page }) => {
-  const inline = (width: number) => ({
-    css: '.card { padding: 4px; }',
-    body: `<main class="wrap"><div class="card" style="width: ${width}px">Card</div></main>`,
-  });
-  expect(findingOf(await pair(page, inline(240), inline(260)), 'card')?.ownBoxProps).toContain('width');
+test('a var() token a stylesheet sets is the element’s own', async ({ page }) => {
   const token = (width: number) => page1(`:root { --card-w: ${width}px; } .card { width: var(--card-w); }`);
   const card = findingOf(await pair(page, token(240), token(260)), 'card');
   expect(row(card, 'width')).toBe('width 240px → 260px');
   expect(card?.ownBoxProps).toContain('width');
+});
+
+// ── sizes page script writes fold, as on main ─────────────────────────────────
+// Script writes the style attribute and presentational attributes from measurements, so they
+// change whenever something else moves. Their winner is no evidence (authored inline styles too).
+
+// A heading above grew, so the positioning script moved the dropdown down.
+const dropdown = (heading: number, top: number) => ({
+  css: `.wrap { position: relative; } .title { font-size: ${heading}px; margin: 0; }`,
+  body: `<main class="wrap"><h1 class="title">Plans</h1><div class="menu" style="position: absolute; left: 8px; top: ${top}px; width: 120px">Menu</div></main>`,
+});
+// An autosizing textarea grew with its text.
+const textarea = (rows: number) => ({
+  css: '.note { width: 200px; }',
+  body: `<main class="wrap"><textarea class="note" style="height: ${rows * 20}px">${'line\n'.repeat(rows)}</textarea></main>`,
+});
+// A chart script sized its bar from the data.
+const chart = (bar: number) => ({
+  css: '.chart { display: block; }',
+  body: `<main class="wrap"><svg class="chart" width="200" height="40"><rect class="bar" width="${bar}" height="20"></rect></svg></main>`,
+});
+
+/** The row for `prop` on `cls` changed and is not tagged as the element's own. */
+async function folds(page: Page, base: Side, head: Side, cls: string, prop: string) {
+  const finding = findingOf(await pair(page, base, head), cls);
+  expect(row(finding, prop), `the ${prop} changed`).toBeTruthy();
+  expect(finding?.ownBoxProps ?? []).toEqual([]);
+}
+
+test('script-written sizes fold: a dropdown’s inline top that moved because a heading above grew', async ({ page }) =>
+  folds(page, dropdown(24, 40), dropdown(48, 72), 'menu', 'top'));
+
+test('script-written sizes fold: an autosized textarea’s inline height', async ({ page }) =>
+  folds(page, textarea(2), textarea(4), 'note', 'height'));
+
+test('script-written sizes fold: an SVG rect width attribute', async ({ page }) =>
+  folds(page, chart(50), chart(80), 'bar', 'width'));
+
+test('a var() token set only in a style attribute folds (a trigger-width token on a popover)', async ({ page }) => {
+  const popover = (trigger: number) => ({
+    css: '.content { width: var(--trigger-width); }',
+    body: `<main class="wrap"><div class="popper" style="--trigger-width: ${trigger}px"><div class="content">Options</div></div></main>`,
+  });
+  const content = findingOf(await pair(page, popover(120), popover(160)), 'content');
+  expect(row(content, 'width')).toBe('width 120px → 160px');
+  expect(content?.ownBoxProps ?? []).toEqual([]);
+});
+
+test('an empty winner is no evidence: a lower rule changes under an unchanged inset: var(--g)', async ({ page }) => {
+  // `.card { top }` changes but loses to `.wrap .card { inset: var(--g) }`; the root's font size moves --g.
+  const side = (root: number, top: number) =>
+    page1(
+      `:root { font-size: ${root}px; --g: 1rem; } .wrap { position: relative; display: block; height: 200px; } .card { position: absolute; top: ${top}px; } .wrap .card { inset: var(--g); }`,
+    );
+  const maps = await pair(page, side(16, 10), side(20, 20));
+  const card = findingOf(maps, 'card');
+  expect(row(card, 'top')).toBe('top 16px → 20px');
+  expect(card?.ownBoxProps ?? []).toEqual([]);
+  expect(maps[1].reach?.boxDeclarations?.elements[CARD]?.top).toBeNull();
 });
 
 test('a changed rule overridden by an unchanged winner is not the element’s own', async ({ page }) => {
@@ -272,7 +334,8 @@ test('self-check: reads that disagree only in which declaration wins never fail,
     768,
   );
   expect(diffStyleMaps(first, again)).toEqual([]);
-  expect([declaredWidth(first), declaredWidth(again)]).toEqual(['15rem', '240px']);
+  // The style attribute's winner is no evidence; the rule's is `15rem`.
+  expect([declaredWidth(first), declaredWidth(again)]).toEqual(['15rem', null]);
   const { reconcileReach } = await import('../dist/runner/self-check.js');
   expect(() => reconcileReach(first, again)).not.toThrow();
   expect(first.reach?.unknown).toBeUndefined();
@@ -310,10 +373,10 @@ const CASES: Case[] = [
     own: true,
   },
   {
-    name: 'style attribute 240px ↔ 260px',
+    name: 'style attribute 240px ↔ 260px (folds, as script-written sizes do)',
     a: { css: '', body: '<main class="wrap"><div class="card" style="width: 240px">Card</div></main>' },
     b: { css: '', body: '<main class="wrap"><div class="card" style="width: 260px">Card</div></main>' },
-    own: true,
+    own: false,
   },
   {
     name: 'var() token 240px ↔ 260px',
@@ -473,4 +536,36 @@ test('binding: for each digest one set of own rows, both swap directions, in mig
         expect(seen.get(run.digest) ?? shown, `${what}: one digest, one set of rows`).toBe(shown);
         seen.set(run.digest, shown);
       }
+});
+
+// ── the read is bounded by a count: past the element cap, evidence is unknown ──
+
+test('a page over the element cap captures, marks its box evidence unknown, and folds', async ({ page }) => {
+  // 1,501 fixed-width tiles plus the Card: over BOX_DECLARATION_MAX_ELEMENTS (1,500).
+  const { BOX_DECLARATION_MAX_ELEMENTS } = await import('../dist/capture/reach.js');
+  expect(BOX_DECLARATION_MAX_ELEMENTS).toBe(1500);
+  const tiles = '<i class="tile"></i>'.repeat(1501);
+  const side = (width: number) => ({
+    css: `.tile { display: block; width: 10px; height: 2px; } .card { width: ${width}px; }`,
+    body: `<main class="wrap"><div class="card">Card</div>${tiles}</main>`,
+  });
+  const maps = await pair(page, side(240), side(260));
+  for (const map of maps) {
+    expect(Object.keys(map.elements).length).toBeGreaterThan(1500);
+    expect(map.reach?.boxDeclarations).toEqual({ unknown: '1502 elements to read, over the 1500 limit', elements: {} });
+  }
+  const card = findingOf(maps, 'card');
+  expect(row(card, 'width')).toBe('width 240px → 260px');
+  expect(card?.ownBoxProps ?? []).toEqual([]);
+});
+
+test('the cap is a count: the same page reads the same on every run, never a time budget', async ({ page }) => {
+  // A cap of 0 makes any candidate exceed it; the evidence is unknown and the card folds.
+  const capped = { maxElements: 0 };
+  const maps = [
+    await capture(page, page1('.card { width: 240px; }'), 768, true, capped),
+    await capture(page, page1('.card { width: 260px; }'), 768, true, capped),
+  ] as const;
+  expect(maps[1].reach?.boxDeclarations).toEqual({ unknown: '1 elements to read, over the 0 limit', elements: {} });
+  expect(findingOf(maps, 'card')?.ownBoxProps ?? []).toEqual([]);
 });

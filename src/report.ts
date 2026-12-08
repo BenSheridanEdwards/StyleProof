@@ -47,7 +47,7 @@ import {
   countChangedSurfaceScope,
   type ComparisonTruth,
 } from './change-groups.js';
-import { dropDeclaredLiveTextGeometry, keepCertifiedOwnBox } from './findings-clean.js';
+import { dropDeclaredLiveTextGeometry, keepCertifiedOwnBox, withoutOwnBox } from './findings-clean.js';
 import {
   collectLiveCandidateLabels,
   createMapLoader,
@@ -260,7 +260,6 @@ function buildContext(opts: ReportOptions, liveText: LiveTextAudit): RenderCtx {
     foldDetailsAt: layout === 'legacy' ? (opts.foldDetailsAt ?? 0) : 0,
     includeNoise: opts.includeLayoutNoise === true,
     requireStateIdentity: opts.requireStateIdentity === true,
-    migration: opts.migration === true,
   };
 }
 
@@ -312,12 +311,11 @@ function prepareReportSurfaces(
       if (sd.missing) return { sd, findings: sd.findings };
       if (blocked(sd)) return { sd, findings: [] };
       const [before, after] = [ctx.load(ctx.beforeDir, sd.surface), ctx.load(ctx.afterDir, sd.surface)];
-      // Rows shown as an element's own are exactly the certifier's tagged rows, which the digest hashes.
-      // A migration compare pairs nothing but same paths and tags none, so nothing is promoted there.
-      const certified = ctx.migration || includeStructure ? [] : sd.findings;
+      // Rows shown as an element's own are exactly the tagged rows of the comparison the digest
+      // hashes (`sd.findings`). In migration it carries no tags, so nothing is promoted there.
       const corresponded = keepCertifiedOwnBox(
         presentationDiffStyleMaps(before, after, { includeStructure }),
-        certified,
+        sd.findings,
       );
       const focused = ctx.includeNoise ? corresponded : cleanFindingsForDisplay(corresponded);
       const findings = dropDeclaredLiveTextGeometry(focused, ctx.liveText, sd.surface);
@@ -562,7 +560,12 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // 1. Compare the maps and audit the declare gates.
   // Base first, head second: current capture metadata wins when a surface's product key changed.
   const surfaceKeyOf = mergeSurfaceKeyLookup(beforeDir, afterDir);
-  const diff = diffStyleMapDirs(beforeDir, afterDir, { includeStructure });
+  const compared = diffStyleMapDirs(beforeDir, afterDir, { includeStructure });
+  // A migration compare (the diff CLI's, which the digest hashes) includes structure and tags no
+  // row as an element's own; this diff must agree, down to report.json's counts.
+  const diff = migration
+    ? { ...compared, surfaces: compared.surfaces.map((sd) => ({ ...sd, findings: withoutOwnBox(sd.findings) })) }
+    : compared;
   const gates = auditGates(opts, diff.comparability);
   const liveText = auditLiveTextDirs(beforeDir, afterDir);
   const ctx = buildContext(opts, liveText);

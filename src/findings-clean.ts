@@ -138,7 +138,9 @@ function declaredValue(side: BoxSide, property: string, computed: string): strin
   // A keyword computes from itself (or from no declaration): no read was needed.
   if (KEYWORD_VALUE.test(computed)) return computed;
   const declared = side.declared[property];
-  return typeof declared === 'string' ? normaliseDeclared(resolveVars(declared, side.style)) : undefined;
+  // A value that computes to something other than a keyword has a declaration: an empty winner
+  // means the read missed it (a shorthand that reads `var()`), so it is no evidence.
+  return declared ? normaliseDeclared(resolveVars(declared, side.style)) : undefined;
 }
 
 /**
@@ -168,6 +170,11 @@ function withOwnBox(f: StyleFinding, own: string[]): StyleFinding {
   const out: StyleFinding = { ...f, ownBoxProps: own };
   if (!own.length) delete out.ownBoxProps;
   return out;
+}
+
+/** `findings` with no own-box tags: what a migration compare, which tags none, would give. */
+export function withoutOwnBox(findings: Finding[]): Finding[] {
+  return findings.map((f) => (f.kind === 'style' && f.ownBoxProps ? withOwnBox(f, []) : f));
 }
 
 /**
