@@ -636,6 +636,23 @@ function framedAsMain(ctx: RenderCtx, target: Box, box: Box, pngs: [PNG, PNG]): 
   return cutWindows(ctx, box, pngs).every((cut) => contains(cut, target));
 }
 
+/** How many source pixels one written pixel covers per axis: `halvePng` halves `from` (rounding up) until it is `to`. */
+export function halvingFactor(from: number, to: number): number {
+  let [size, factor] = [from, 1];
+  while (size > to) [size, factor] = [Math.ceil(size / 2), factor * 2];
+  return factor;
+}
+
+/**
+ * The written pixels a source span covers after halving by `factor`: every output pixel whose block
+ * holds part of it, from the block of its first pixel through the block of its last.
+ */
+export function projectSpan(start: number, size: number, factor: number): [number, number] {
+  const first = Math.floor(Math.floor(start) / factor);
+  const last = Math.floor((Math.ceil(start + size) - 1) / factor);
+  return [first, last - first + 1];
+}
+
 /**
  * Whether a downscaled pair still shows a member's change: the written images differ where a member
  * is on each side, scaled as the writer scaled them. Halving can average a change away (#1455).
@@ -653,9 +670,10 @@ function writtenShowsMembers(
     const [rect, png, cut] = [screenshotRectOf(frame.maps[side].elements[p]), written[side], cuts[side]];
     const box = rect && rectToBox(rect);
     if (!png || !visible(box)) return null;
-    const scale = png.width / cut.w;
-    const scaled = { x: (box.x - cut.x) * scale, y: (box.y - cut.y) * scale, w: box.w * scale, h: box.h * scale };
-    return onCanvas(scaled, png, png);
+    const f = halvingFactor(cut.w, png.width);
+    const [x, w] = projectSpan(box.x - cut.x, box.w, f);
+    const [y, h] = projectSpan(box.y - cut.y, box.h, f);
+    return onCanvas({ x, y, w, h }, png, png);
   };
   const [before, after] = written;
   if (!before || !after) return false;

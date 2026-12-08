@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import { generateStyleMapReport } from '../dist/report.js';
+import { halvingFactor, projectSpan } from '../dist/report/change-sections.js';
 import { makeMap, memoryReportFixture, solidPng } from './helpers.mjs';
 
 // #1455: a grouped crop is cut to 1,600px around its context box. When that cut leaves a changed
@@ -269,4 +270,18 @@ test('a moved pair can use crop budget a later section needed, and the report sa
     { images: {}, cropOmitted: 'budget' },
   );
   assert.match(report.markdown, /✂️ \*\*1 change is missing crops\*\*, past the report's crop budget/);
+});
+
+test('a member is found in a halved crop at the writer’s scale, through its last row', () => {
+  // halvePng rounds each side up: 321×1600 halves once to 161×800, so one written pixel is 2×2.
+  assert.equal(halvingFactor(321, 161), 2);
+  assert.equal(halvingFactor(1600, 800), 2);
+  assert.equal(halvingFactor(321, 81), 4);
+  assert.equal(halvingFactor(320, 320), 1);
+  // A 4px divider at crop row 1596 of a 1,600-row crop is written on rows 798–799, inside 800 rows.
+  assert.deepEqual(projectSpan(1596, 4, 2), [798, 2]);
+  // Starting on an odd row, a 4px divider covers three written rows; its last row is kept.
+  assert.deepEqual(projectSpan(5, 4, 2), [2, 3]);
+  assert.deepEqual(projectSpan(4, 4, 2), [2, 2]);
+  assert.deepEqual(projectSpan(0, 1, 4), [0, 1]);
 });

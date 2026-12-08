@@ -164,6 +164,10 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1531](https://github.com/BenSheridanEdwards/StyleProof/pull/1531):
+  report.md and report.json are written before report.html again, and the fold twin is never written through a
+  link (#1529 items 1 and 2; main 82fc8b715). Follow-up, not blocking:
+  [#1536](https://github.com/BenSheridanEdwards/StyleProof/issues/1536) (unusual output-folder states).
 - 2026-12-08: merged [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423):
   the report defaults to the visual-first layout; `layout: 'legacy'` / `--layout legacy` keeps the previous
   one (main ca2da3340). Follow-ups, not blocking:
