@@ -1382,8 +1382,10 @@ test('a failed report.html removes an earlier report.html link, not its target',
     fs.mkdirSync(outDir, { recursive: true });
     const target = path.join(root, 'elsewhere.html');
     fs.writeFileSync(target, 'kept\n');
-    fs.symlinkSync(target, path.join(outDir, 'report.html'));
     report({ ...captures, outDir, layout: 'visual-first' });
+    // The link is put in place just before the failing run, so its cleanup is what this checks.
+    fs.rmSync(path.join(outDir, 'report.html'));
+    fs.symlinkSync(target, path.join(outDir, 'report.html'));
     assert.throws(
       () => report({ ...captures, outDir, layout: 'visual-first', htmlMaxBytes: 1 }),
       /HTML byte budget cannot fit report text/,
@@ -1391,7 +1393,7 @@ test('a failed report.html removes an earlier report.html link, not its target',
     assert.ok(fs.readFileSync(path.join(outDir, 'report.md')).equals(reference('report.md')));
     assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
     assert.equal(entryExists(path.join(outDir, 'report.html')), false, 'the earlier report.html link is gone');
-    assert.ok(fs.existsSync(target), 'its target is not removed');
+    assert.equal(fs.readFileSync(target, 'utf8'), 'kept\n', 'its target is not removed or changed');
   } finally {
     rmTmp(root);
   }
@@ -1423,6 +1425,29 @@ test('report files replace their entries, never written through an earlier link'
   }
 });
 
+test(
+  'a folder that takes no new entries gives the unfolded report, not a failed run',
+  { skip: process.getuid?.() === 0 },
+  () => {
+    const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-locked-'));
+    const outDir = path.join(root, 'out');
+    try {
+      const captures = writeFoldReferenceCaptures(root);
+      report({ ...captures, outDir, layout: 'visual-first', foldPages: false });
+      fs.chmodSync(outDir, 0o555);
+      report({ ...captures, outDir, layout: 'visual-first' });
+      for (const name of ['report.md', 'report.json'])
+        assert.ok(fs.readFileSync(path.join(outDir, name)).equals(reference(name)), name);
+      assert.equal(fs.existsSync(path.join(outDir, 'report.unfolded.md')), false);
+      assert.ok(fs.statSync(path.join(outDir, 'report.html')).size > 0);
+    } finally {
+      fs.chmodSync(outDir, 0o755);
+      rmTmp(root);
+    }
+  },
+);
+
 test('replaceFile removes its temporary file when the replace fails', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'replace-file-'));
   try {
@@ -1443,6 +1468,15 @@ test('a report.unfolded.md hard-linked to report.json is replaced, never written
     fs.mkdirSync(outDir, { recursive: true });
     fs.writeFileSync(path.join(outDir, 'report.json'), '{}\n');
     fs.linkSync(path.join(outDir, 'report.json'), path.join(outDir, 'report.unfolded.md'));
+    // The twin's own write is checked apart from report.json's: a second twin link to a sentinel.
+    const sentinel = path.join(root, 'sentinel.md');
+    fs.writeFileSync(sentinel, 'sentinel\n');
+    const outDir2 = path.join(root, 'out2');
+    fs.mkdirSync(outDir2, { recursive: true });
+    fs.linkSync(sentinel, path.join(outDir2, 'report.unfolded.md'));
+    report({ ...writeFoldReferenceCaptures(path.join(root, 'two')), outDir: outDir2, layout: 'visual-first' });
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'sentinel\n', 'the twin is not written through its link');
+    assert.ok(fs.readFileSync(path.join(outDir2, 'report.unfolded.md')).equals(reference('report.md')));
     report({ ...writeFoldReferenceCaptures(root), outDir, layout: 'visual-first' });
     const json = fs.readFileSync(path.join(outDir, 'report.json'));
     assert.ok(json.equals(reference('report.json')), "report.json is main's");

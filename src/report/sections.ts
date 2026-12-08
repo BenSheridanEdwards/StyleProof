@@ -671,8 +671,8 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
   const twinFree = !entryAt(twinPath) || isRegularFile(twinPath);
   const unfolded = a.unfoldedMd ? `${a.unfoldedMd.join('\n')}\n` : undefined;
-  const twin = twinFree ? unfolded : undefined;
-  const markdown =
+  let twin = twinFree ? unfolded : undefined;
+  let markdown =
     unfolded !== undefined && twin === undefined ? unfolded : a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
 
   // Each file replaces its entry, never written through a link an earlier folder left: a later
@@ -681,8 +681,17 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   writeEntry(reportJsonPath, serialized);
   // The twin replaces the entry too; a report with no twin unlinks a stale
   // twin file an earlier report left, and leaves anything else with its name alone.
-  if (twin !== undefined) replaceFile(twinPath, twin);
-  else if (isRegularFile(twinPath)) fs.unlinkSync(twinPath);
+  if (twin !== undefined) {
+    try {
+      replaceFile(twinPath, twin);
+    } catch {
+      // The twin cannot be created here (a folder that takes no new entries): nothing folds, and
+      // report.md is the unfolded one, as without folding.
+      markdown = twin;
+      twin = undefined;
+      writeEntry(reportMdPath, markdown);
+    }
+  } else if (isRegularFile(twinPath)) fs.unlinkSync(twinPath);
 
   if (!a.deferHtml) {
     const render = (text: string) => {
