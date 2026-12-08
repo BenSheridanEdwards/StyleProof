@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { captureStyleMap, generateStyleMapReport } from '../dist/index.js';
 import { captureStateLayerScreenshots } from '../dist/capture.js';
+import { reportCommentSummary } from '../dist/report-comment.js';
 import { writeCapture } from './fixture-util.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -62,40 +63,20 @@ const res = generateStyleMapReport({
   beforeDir,
   afterDir,
   outDir,
-  foldDetailsAt: Infinity,
-  minHeight: 72,
-  minWidth: 240,
-  zoomBelow: 0,
-  layout: 'legacy',
 });
 fs.rmSync(res.reportJsonPath, { force: true });
 fs.rmSync(work, { recursive: true, force: true });
 
-function restingChangesFirst(markdown) {
-  const heading = '## Changes\n\n';
-  const start = markdown.indexOf(heading);
-  if (start === -1) return markdown;
-  const bodyStart = start + heading.length;
-  // Only reorder ### change cards. Trailing "Nothing else" / Evidence stay put.
-  const trailMatch = markdown.slice(bodyStart).search(/\n(?=_Nothing else|<details>\n<summary>Evidence)/);
-  const bodyEnd = trailMatch === -1 ? markdown.length : bodyStart + trailMatch;
-  const body = markdown.slice(bodyStart, bodyEnd);
-  const trail = markdown.slice(bodyEnd);
-  const blocks = body.split(/(?=^### )/m).filter(Boolean);
-  const resting = blocks.filter(
-    (block) => block.startsWith('### ') && !['`:hover`', '`:focus`', '`:active`'].some((s) => block.includes(s)),
-  );
-  const states = blocks.filter((block) => !resting.includes(block));
-  return markdown.slice(0, bodyStart) + [...resting, ...states].join('') + trail;
-}
-
-const report = restingChangesFirst(fs.readFileSync(res.reportMdPath, 'utf8'));
-fs.writeFileSync(res.reportMdPath, report);
-const inlined = report.replaceAll('(crops/', '(docs/readme/live-report/crops/');
+const report = fs.readFileSync(res.reportMdPath, 'utf8');
+// The README shows the PR comment, whose images must resolve from the repository root.
+const inlined = report
+  .replaceAll('(crops/', '(docs/readme/live-report/crops/')
+  .replaceAll('src="crops/', 'src="docs/readme/live-report/crops/');
+const summary = reportCommentSummary(inlined, { keepImages: true });
 const comment = [
   '<!-- styleproof-report -->',
   '',
-  inlined.trim(),
+  summary.trim(),
   '',
   '- [ ] **Approve all changes**',
   '',
