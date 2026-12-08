@@ -1226,6 +1226,94 @@ function cropGap(pairs: SectionPairs, visualFirst: boolean) {
   return visualFirst && !shown ? pairs.evidence : {};
 }
 
+/** The elements a section's sentence names. */
+function sectionSubject(section: ChangeSection, maps: [StyleMap, StyleMap]): SectionSubject {
+  const entry = entryOf(maps, section.paths[0]);
+  return {
+    tag: entry?.tag ?? '',
+    cls: entry?.cls ?? '',
+    path: section.paths[0],
+    texts: section.paths.map((p) => entryOf(maps, p)?.text ?? ''),
+    count: section.paths.length,
+    sameSelectorCount: section.sameSelectorCount,
+  };
+}
+
+/**
+ * The change apart from which elements made it, for folding the same change on different elements
+ * across pages (#1512): the sentence with the elements as `\0`, and a key of the selector label and
+ * every element's exact findings (longhands, values, states, pseudo-elements) and size change, so
+ * only elements one page would put in one section fold. Undefined, so it never
+ * folds that way, unless every element changed exactly alike, by its own state only (a trigger on
+ * another element is a different element on each page), and by the same size.
+ */
+function foldableChange(
+  section: ChangeSection,
+  maps: [StyleMap, StyleMap],
+  sources: ReturnType<typeof lineSources> | undefined,
+  summarize: NonNullable<Parameters<typeof sectionLine>[3]>,
+): { sentence: string; key: string } | undefined {
+  if (section.findings.some((f) => f.kind === 'state' && f.path !== subjectPath(f))) return undefined;
+  const props = (list: PropChange[]) => list.map((p) => JSON.stringify([p.prop, p.before, p.after])).sort();
+  // Each element's findings, grouped once: a section can hold many elements.
+  const byPath = new Map<string, ChangeSection['findings']>();
+  for (const f of section.findings) {
+    const list = byPath.get(subjectPath(f));
+    if (list) list.push(f);
+    else byPath.set(subjectPath(f), [f]);
+  }
+  const exact = (p: string) =>
+    JSON.stringify(
+      (byPath.get(p) ?? [])
+        // Every field but which element (path, class, component name; a state's target path).
+        .map((f) =>
+          JSON.stringify(
+            Object.entries({ ...f, ...(f.kind === 'state' ? { sub: pseudoOf(f) ?? '' } : {}) })
+              .filter(([key]) => !['path', 'cls', 'component'].includes(key))
+              .map(([key, value]) => [key, key === 'props' ? props(value as PropChange[]) : value])
+              .sort(([a], [b]) => String(a).localeCompare(String(b))),
+          ),
+        )
+        .sort(),
+    );
+  const size = (p: string) => {
+    const a = maps[0].elements[p]?.rect;
+    const b = maps[1].elements[p]?.rect;
+    return a && b ? [b[2] - a[2], b[3] - a[3]] : null;
+  };
+  const each = section.paths.map((p) => JSON.stringify([exact(p), size(p)]));
+  if (!each.length || each.some((key) => key !== each[0])) return undefined;
+  const sentence = sectionLine(section, maps, sources, summarize, '\0');
+  // The selector label, as on one page: elements fold only where one page would give them one section.
+  return sentence.includes('\0') ? { sentence, key: JSON.stringify([section.selector, each[0]]) } : undefined;
+}
+
+/**
+ * Record a rendered change section's copy for folding across pages: its page, elements, findings,
+ * what it added to the missing-crop and downscaled counts since `counted`, and its foldable change.
+ */
+function recordCopy(
+  ctx: RenderCtx,
+  { section, maps, surface }: SectionInput,
+  a: {
+    page: string;
+    counted: { gaps: number; downscaled: number };
+    sources: ReturnType<typeof lineSources> | undefined;
+    summarize: ReturnType<typeof visualPropertySummary> | undefined;
+  },
+): void {
+  const change = a.summarize ? foldableChange(section, maps, a.sources, a.summarize) : undefined;
+  ctx.sections!.copies.set(ctx.sections!.metas.length - 1, {
+    surface,
+    page: a.page,
+    paths: section.paths,
+    findings: JSON.stringify(section.findings.map((f) => JSON.stringify(f)).sort()),
+    gaps: ctx.cropGaps?.slice(a.counted.gaps) ?? [],
+    downscaled: ctx.crops.downscaled - a.counted.downscaled,
+    ...(change ? { change, subject: sectionSubject(section, maps) } : {}),
+  });
+}
+
 export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
   const { section, maps } = input;
   const page = formatSurfaceWithContext(input.surface, maps[0], maps[1]);
@@ -1237,17 +1325,8 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
   const pairs = sectionPairs(ctx, input);
   const where = sectionWhereMaps(ctx, input, Boolean(pairs.images.after));
   const ref = registerSection(ctx, section, input, pairs, where);
-  if (ref) {
-    const findings = JSON.stringify(section.findings.map((f) => JSON.stringify(f)).sort());
-    ctx.sections!.copies.set(ctx.sections!.metas.length - 1, {
-      surface: input.surface,
-      page,
-      paths,
-      findings,
-      gaps: ctx.cropGaps?.slice(counted.gaps) ?? [],
-      downscaled: ctx.crops.downscaled - counted.downscaled,
-    });
-  }
+  const sources = summarize ? lineSources(section, maps) : undefined;
+  if (ref) recordCopy(ctx, input, { page, counted, sources, summarize });
   const boxes = (side: 0 | 1) =>
     paths.reduce<Box | null>((box, p) => unionVisibleBoxes(box, paddedRect(maps[side].elements[p], ctx.padBy)), null);
   return {
@@ -1256,7 +1335,7 @@ export function renderChangeSection(ctx: RenderCtx, input: SectionInput) {
       `### ${section.title}`,
       ...(ref ? [ref] : []),
       '',
-      sectionLine(section, maps, summarize ? lineSources(section, maps) : undefined, summarize),
+      sectionLine(section, maps, sources, summarize),
       ...placeLines(ctx, where, section.title, page, Boolean(summarize)),
       ...pairs.md,
       ...(summarize ? visualCssDetails(section, summarize) : cssDetailLines(section.findings)),

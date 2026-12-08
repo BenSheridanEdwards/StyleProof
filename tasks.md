@@ -102,14 +102,16 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [Issue #1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466) and
-  [issue #1470](https://github.com/BenSheridanEdwards/StyleProof/issues/1470) (block 10.0.0): a tall grouped crop
-  frames a member whose change is painted outside its border box (outline, box-shadow), or that another change
-  partly covers. Branch `fix/report-group-crop-frame-pixels`, on top of #1455's branch.
-- [Issue #1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (blocks 10.0.0): a grouped crop that fits in
-  one crop holds every member on both sides when the crop cut around its context would leave one out. Branch
-  `fix/report-group-crop-context-trim`.
+- [#1539](https://github.com/BenSheridanEdwards/StyleProof/issues/1539), a crop file linked outside the output folder
+  is written through: branch `fix/report-crop-entries` writes every crop and Where map with `writeEntry`.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
+- [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
+  different elements on two pages: branch `fix/report-fold-different-elements`, built on #1519 and merged with
+  main. Folds sections one page would group (same selector label, change, size and sentence apart from the
+  elements) into one named for every kind of element, with every page's crops.
+  Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
+  Review round 2: the identical-only twin is offered only when uncut; a reference from main fc83df69c pins it.
+  Review round 3: the identical-only twin replaces its entry (never written through a hard link).
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
@@ -168,6 +170,10 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1527](https://github.com/BenSheridanEdwards/StyleProof/pull/1527):
+  a grouped crop cut around its context moves to hold every member on both sides (#1455; main a7bcf9c63).
+  Follow-ups, not blocking: [#1534](https://github.com/BenSheridanEdwards/StyleProof/issues/1534) (screenshots of
+  different heights) and [#1535](https://github.com/BenSheridanEdwards/StyleProof/issues/1535) (crop budget order).
 - 2026-12-08: merged [pull request #1531](https://github.com/BenSheridanEdwards/StyleProof/pull/1531):
   report.md and report.json are written before report.html again, and the fold twin is never written through a
   link (#1529 items 1 and 2; main 82fc8b715). Follow-up, not blocking:

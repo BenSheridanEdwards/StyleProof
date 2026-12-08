@@ -100,6 +100,14 @@ export function sectionNoun(subject: Pick<SectionSubject, 'tag' | 'cls' | 'path'
   return tagNoun;
 }
 
+/** A noun named by the elements' shared text: the text and the tag's noun ("Choose", "button"), else null. */
+export function textNoun(
+  subject: Pick<SectionSubject, 'tag' | 'path' | 'texts'>,
+): { text: string; noun: string } | null {
+  const text = sectionText(subject);
+  return text ? { text, noun: TAG_NOUNS[leafTag(subject)] ?? 'element' } : null;
+}
+
 const capitalise = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The section's name: "Card titles", "Add to basket buttons", "Heading". */

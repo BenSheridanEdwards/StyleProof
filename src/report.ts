@@ -1,10 +1,12 @@
 import { createSectionRegistry } from './report/section-meta.js';
 import { finishSections } from './report/change-sections.js';
+import type { ReportBlock } from './report/sections.js';
 import { capturedComment } from './report/captured.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { foldedGeometryFindings } from './report/markdown.js';
 import { createCropBudget } from './report/crop-budget.js';
+import { entryAt } from './report/entry.js';
 import type { ChangeReachLevel } from './config.js';
 import { captureKeysIn, mergeSurfaceKeyLookup, surfaceElementPaths } from './capture.js';
 import { withStyleMapReadScope } from './capture/map-io.js';
@@ -557,7 +559,10 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     liveText,
   });
   const comparabilitySummary = summarizeComparability(gates.comparability, ctx.requireStateIdentity);
-  fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true });
+  // crops/ is this report's own folder: a link with its name (to a folder elsewhere) is replaced by one.
+  const cropsDir = path.join(outDir, 'crops');
+  if (entryAt(cropsDir)?.isSymbolicLink()) fs.unlinkSync(cropsDir);
+  fs.mkdirSync(cropsDir, { recursive: true });
 
   // 2. Decide what the report shows, and what it may claim about it.
   const surfacePaths = surfaceElementPaths(beforeDir, afterDir);
@@ -764,8 +769,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         ]
       : [];
 
-  // The unfolded report.md, when report.md is folded: report.html and the PR comment fall back to it.
-  artifacts.unfoldedMd = finishMarkdown(ctx, md, {
+  // The versions after report.md, when it is folded: report.html and the PR comment fall back to them.
+  const fallbacks = finishMarkdown(ctx, md, {
     fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
     pages: changed.pages,
     gapIndex,
@@ -792,6 +797,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         ),
     },
   });
+  artifacts.unfoldedMd = fallbacks.unfolded;
+  artifacts.identicalMd = fallbacks.identical;
 
   const paths = writeReportArtifacts(artifacts, json);
   return {
@@ -817,10 +824,15 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 }
 
 /**
- * Finish report.md: attach every section's final evidence, fold sections identical across pages
+ * Finish report.md: attach every section's final evidence, fold sections across pages
  * (visual-first), insert the missing-crop line and lay everything out within the byte budget. A
- * fold must never hide a page or change the unfolded report shows within the same budget: when the
- * folded layout would, report.md is the unfolded one.
+ * fold must never hide a page or change the unfolded report shows within the same budget. Three
+ * versions are laid out from the same rendered sections: both folds (identical sections, then the
+ * same change on different elements, #1512), identical sections only (#1519), and unfolded (main's).
+ * report.md is the first whose budget cuts nothing, else the unfolded one. Returns the versions
+ * after it, for the outputs with budgets of their own: `unfolded` whenever report.md folds, and
+ * `identical` when report.md has the different-elements fold and the identical-only one folds and is
+ * not cut.
  */
 function finishMarkdown(
   ctx: RenderCtx,
@@ -835,7 +847,7 @@ function finishMarkdown(
     downscaled: { block: ReturnType<ReportMarkdown['append']>; lines: (n: number) => string[] };
     headline: { opening: string[]; folded: (fold: FoldResult) => string[] };
   },
-): string[] | undefined {
+): { unfolded?: string[]; identical?: string[] } {
   if (ctx.sections) finishSections(ctx, md);
   const layOut = (target: ReportMarkdown, gaps: Parameters<typeof cropGapLines>[0]) => {
     if (ctx.layout === 'visual-first') {
@@ -845,27 +857,48 @@ function finishMarkdown(
     if (a.captured) target.append([a.captured]);
     target.finish(a.evidence, a.notices);
   };
-  const unfolded = a.fold ? md.clone() : undefined;
+  if (!a.fold) {
+    layOut(md, ctx.cropGaps ?? []);
+    return {};
+  }
+  const unfolded = md.clone();
+  const blocks = new Map<ReportBlock, ReportBlock>();
+  const identical = md.clone(blocks);
   // Fold from the final rendered sections (whole-page evidence attached), then give every count the
   // reader sees, the headline, the missing-crop line and the downscaled note, the sections left.
-  const fold = a.fold ? foldPagesInto(ctx, md, a.pages, a.headline) : undefined;
-  if (fold?.downscaled && a.downscaled.block)
-    a.downscaled.block.full = a.downscaled.lines(ctx.crops.downscaled - fold.downscaled);
-  // A folded section is one missing-crop entry naming every page it is on.
-  const gaps = (ctx.cropGaps ?? [])
-    .filter((gap) => !fold?.gaps.has(gap))
-    .map((gap) => {
-      const also = fold?.alsoOn.get(gap);
-      return also ? { ...gap, also } : gap;
-    });
-  layOut(md, gaps);
-  if (!unfolded || !fold?.sections) return undefined;
+  const foldInto = (target: ReportMarkdown, map: (block: ReportBlock) => ReportBlock, differentElements: boolean) => {
+    const pages = a.pages.map((page) => ({ ...page, block: map(page.block) }));
+    const fold = foldPagesInto(ctx, target, pages, a.headline, differentElements);
+    const downscaled = a.downscaled.block && map(a.downscaled.block);
+    if (fold.downscaled && downscaled) downscaled.full = a.downscaled.lines(ctx.crops.downscaled - fold.downscaled);
+    // A folded section is one missing-crop entry naming every page it is on.
+    const gaps = (ctx.cropGaps ?? [])
+      .filter((gap) => !fold.gaps.has(gap))
+      .map((gap) => {
+        const also = fold.alsoOn.get(gap);
+        return also ? { ...gap, also } : gap;
+      });
+    layOut(target, gaps);
+    return fold;
+  };
+  const both = foldInto(md, (block) => block, true);
+  const same = foldInto(identical, (block) => blocks.get(block)!, false);
   layOut(unfolded, ctx.cropGaps ?? []);
-  // Folded only when the byte budget cut nothing: then every change and page main shows is there.
-  if (!md.cut()) return unfolded.lines;
-  md.lines.length = 0;
-  for (const line of unfolded.lines) md.lines.push(line);
-  return undefined;
+  // A version folds only when the byte budget cut nothing: then every change and page main shows is there.
+  const keep = (version: ReportMarkdown) => {
+    md.lines.length = 0;
+    for (const line of version.lines) md.lines.push(line);
+  };
+  // Only a version its own budget cuts nothing from is kept or offered as a fallback.
+  const identicalFits = same.sections > 0 && !identical.cut();
+  if (both.differentElements && !md.cut())
+    return { unfolded: unfolded.lines, ...(identicalFits ? { identical: identical.lines } : {}) };
+  if (identicalFits) {
+    keep(identical);
+    return { unfolded: unfolded.lines };
+  }
+  keep(unfolded);
+  return {};
 }
 
 /**
@@ -878,8 +911,9 @@ function foldPagesInto(
   md: ReportMarkdown,
   pages: Parameters<typeof foldAcrossPages>[1],
   headline: { opening: string[]; folded: (fold: FoldResult) => string[] },
+  differentElements: boolean,
 ): FoldResult {
-  const fold = foldAcrossPages(ctx, pages);
+  const fold = foldAcrossPages(ctx, pages, { differentElements });
   if (!fold.sections) return fold;
   const next = headline.folded(fold);
   if (next.length !== headline.opening.length) throw new Error('folded report opening changed shape');
