@@ -7,6 +7,7 @@ import {
   encodeSectionMeta,
   isImagePairRow,
   isSectionMetaLine,
+  keepShownLabels,
   shownLine,
   type SectionCopy,
   type SectionMeta,
@@ -346,13 +347,12 @@ function cssAt(lines: string[], from: number, end: number): number {
 const showsImage = (lines: string[]): boolean => lines.some((line) => WHERE_LINE.test(line) || isImagePairRow(line));
 
 /**
- * In a section folded across pages, the label heading a page's image group (its Where maps, crop
- * pairs and their notes): the page it shows (#1544). Only when the section shows an image, so no
- * label stands over a missing crop alone; then every page's group that holds anything has one, so
- * a page's notes never read as another page's.
+ * The label heading a page's group in a section folded across pages (#1544): the page its Where
+ * maps and crop pairs show. Every group that holds anything gets one here; keepShownLabels then
+ * keeps it only over a group that shows an image, and turns any other group's notes into lines
+ * that name its page.
  */
-const pageLabel = (page: string, group: string[], section: boolean): string[] =>
-  section && group.some(Boolean) ? ['', shownLine(page)] : [];
+const pageLabel = (page: string, group: string[]): string[] => (group.some(Boolean) ? ['', shownLine(page)] : []);
 
 /** A copy split into its parts, or undefined when it is not laid out as a change section is. */
 function partsOf(copy: Copy): Parts | undefined {
@@ -627,7 +627,6 @@ function foldedSection({ units, title, who }: Group, names: Map<ReportBlock, Map
   const host = hostOf(units);
   const of = (unit: Unit, part: string[]) => part.map((line) => renamed(line, names.get(unit.copy.page.block)));
   const groups = units.map((unit) => [...unit.parts.place, ...of(unit, unit.parts.pairs)]);
-  const shown = groups.some(showsImage);
   return [
     ...host.copy.page.block.full.slice(host.copy.start, host.copy.heading),
     `### ${title}`,
@@ -637,7 +636,7 @@ function foldedSection({ units, title, who }: Group, names: Map<ReportBlock, Map
     '',
     `_On ${andList(pagesInOrder(units.flatMap(copiesOf)))}_`,
     // Each page's Where maps with its own crop pairs, under the label of that page (#1544).
-    ...groups.flatMap((group, i) => [...pageLabel(units[i].copy.info.page, group, shown), ...group]),
+    ...groups.flatMap((group, i) => [...pageLabel(units[i].copy.info.page, group), ...group]),
     ...of(host, host.parts.tail),
   ];
 }
@@ -717,6 +716,15 @@ function foldGroup(
     else if (unit.copy.page.chrome) out.chrome.add(unit.copy);
   }
   out.sections += later.length;
+}
+
+/** In each folded block, a page's label stays only over a group that shows an image; another group's notes name its page (#1544). */
+function keepLabels(blocks: Iterable<ReportBlock>): void {
+  for (const block of blocks) {
+    const lines = keepShownLabels(block.full, (line) => showsImage([line]));
+    block.full.length = 0;
+    for (const line of lines) block.full.push(line);
+  }
 }
 
 /** Whether a block shows anything past its first `from` lines. */
@@ -978,7 +986,7 @@ export function foldAcrossPages(
     const lines = into.page.block.full;
     // Then the label of the page its Where maps and crop pairs show (#1544).
     const group = lines.slice(replace ? at + 1 : at, cssAt(lines, at, into.end));
-    const head = [on, ...pageLabel(into.info.page, group, showsImage(group))];
+    const head = [on, ...pageLabel(into.info.page, group)];
     editsOf(edits, into.page.block).lines.set(at, replace ? head : [...head, '', lines[at]]);
     duplicateElements += duplicates(ctx, into, later);
     for (const copy of later) for (let i = copy.start; i <= copy.end; i++) editsOf(edits, copy.page.block).drop.add(i);
@@ -1001,6 +1009,7 @@ export function foldAcrossPages(
       )
     : { sections: 0, gaps: [], joined: [], chrome: new Set<Copy>() };
   applyEdits(edits);
+  keepLabels(edits.keys());
   // Copies folded into a chrome section still shown there: the chrome tier now covers their pages.
   const joined = [...byKept].flatMap(([into, later]) =>
     into.page.chrome && !different.chrome.has(into) ? later.flatMap(surfacesOf) : [],

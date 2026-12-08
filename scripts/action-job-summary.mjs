@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { isImagePairRow, WHERE_LINE } from '../dist/report/section-meta.js';
+import { isImagePairRow, keepShownLabels, WHERE_LINE } from '../dist/report/section-meta.js';
 
 // The job summary cannot show files under crops/. The report writes its crops in three
 // shapes, each on lines of their own:
@@ -63,4 +63,5 @@ for (let index = 0; index < lines.length; index++) {
   else if (where && isCrop(where[1])) output.push(`<sub>${where[2]}</sub>`);
   else emit(line);
 }
-process.stdout.write(output.join('\n'));
+// A folded section's "Shown on" label stays only over a page whose image the summary still shows (#1544).
+process.stdout.write(keepShownLabels(output, (line) => /<img\b|!\[/i.test(line)).join('\n'));

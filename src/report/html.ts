@@ -9,6 +9,9 @@ import {
   PAIR_ROW,
   SECTION_END,
   SHOWN_LINE,
+  isImagePairRow,
+  isPageNoteLine,
+  keepShownLabels,
   TEXT_SECTION_START,
   STATE_LABEL,
   WHERE_LINE,
@@ -371,17 +374,23 @@ const whereFigureAt = (meta: SectionMeta, i: number, where?: { alt: string; capt
   whereFigure(meta, i, decodeAttribute(where?.alt ?? 'Where on the page'), decodeAttribute(where?.caption ?? ''));
 const whereOf = (match: RegExpMatchArray) => ({ alt: match[1].match(/ alt="([^"]*)"/)?.[1] ?? '', caption: match[2] });
 
-type ImageGroup = { page: string; from: number; to: number };
+type ImageGroup = { page: string; from: number; to: number; next: number };
 
 /**
  * In a section folded across pages (#1544), each image group: from its "Shown on" line, naming the
- * page its images show, to the next one or the CSS. None in a section from one page.
+ * page its images show, to the next one, another page's note (isPageNoteLine) or the CSS. `next`
+ * is where the next group starts, so the page notes between them keep their place. None in a
+ * section from one page.
  */
 function imageGroups(body: string[]): ImageGroup[] {
   const css = body.findIndex((text, i) => text === '<details>' && body[i + 1] === '<summary>Show the CSS</summary>');
   const end = css < 0 ? body.length : css;
   const starts = body.flatMap((text, i) => (i < end && SHOWN_LINE.test(text) ? [i] : []));
-  return starts.map((from, k) => ({ page: body[from].match(SHOWN_LINE)![1], from, to: starts[k + 1] ?? end }));
+  return starts.map((from, k) => {
+    const next = starts[k + 1] ?? end;
+    const note = body.findIndex((text, i) => i > from && i < next && isPageNoteLine(text));
+    return { page: body[from].match(SHOWN_LINE)![1], from, to: note < 0 ? next : note, next };
+  });
 }
 
 /**
@@ -410,6 +419,8 @@ function groupedEvidence(meta: SectionMeta, body: string[], groups: ImageGroup[]
       `<div class="head"><div><h3 class="page">Shown on ${inline(page)}</h3></div>${figures.join('')}</div>`,
       renderBlocks(notes).join('\n'),
       pairs.join(''),
+      // Another page's notes, each naming its page, where report.md has them.
+      ...renderBlocks(body.slice(to, groups[g].next)),
     ].join('\n');
   });
   return [
@@ -421,9 +432,11 @@ function groupedEvidence(meta: SectionMeta, body: string[], groups: ImageGroup[]
   ].join('\n');
 }
 
-function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
+function sectionCard(title: string, meta: SectionMeta, markdown: string[]): string {
+  // A page's label stays only over a group with an image; another group's notes name its page (#1544).
+  const body = keepShownLabels(markdown, (line) => WHERE_LINE.test(line) || isImagePairRow(line));
   const groups = imageGroups(body);
-  const head = groups.length ? body.filter((_, i) => !groups.some((g) => g.from <= i && i < g.to)) : body;
+  const head = groups.length ? body.filter((_, i) => i < groups[0].from || i >= groups.at(-1)!.next) : body;
   const captions = pairCaptions(head);
   const parts = sectionParts(withoutCaptions(head, captions));
   const figures = groups.length ? [] : meta.where.map((_w, i) => whereFigureAt(meta, i, parts.wheres[i]));

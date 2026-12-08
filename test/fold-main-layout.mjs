@@ -10,20 +10,30 @@ import { folderManifest } from './fold-elements-reference-fixture.mjs';
 /** A folded section's label of the page an image group shows (#1544), as the tests expect it. */
 const SHOWN_LINE = /^_Shown on (.+)_$/;
 
+/** A page's note (#1544) as main wrote it: `_On P, while hovered: X_` → `**While hovered**`, ``, `_X_`. */
+function asMainNote(line) {
+  const note = /^_On ([^:]+): (.+)_$/.exec(line);
+  if (!note) return [line];
+  const state = note[1].split(', ')[1];
+  const label = state ? [`**${state.charAt(0).toUpperCase()}${state.slice(1)}**`, ''] : [];
+  return [...label, `_${note[2]}_`];
+}
+
 /**
  * A folded report.md laid out as before #1544, for tests that pin the rest of the output to main's
  * bytes. Since #1544 a folded section reads: sentence, its "On" line, then each page's group (a
  * "Shown on" line, that page's Where maps and its crop pairs). Main put every Where map above the
  * "On" line, then every pair, with no "Shown on" line. Only whole lines move or go: each "Shown on"
  * line with the blank line before it goes, and each Where map with the blank line before it moves
- * back above the "On" line. Nothing inside a line changes, and a section from one page, which has
- * no "Shown on" line, is left as it is.
+ * back above the "On" line. A page's note on one line (`_On pricing @ 1280, while hovered: …_`)
+ * goes back to main's lines: its state label, then the note. Nothing else inside a line changes,
+ * and a section from one page, which has neither, is left as it is.
  */
 export function mainLayout(md) {
-  const lines = md.split('\n');
+  const lines = md.split('\n').flatMap(asMainNote);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
-    const folded = lines[i].startsWith('_On ') && lines[i + 1] === '' && SHOWN_LINE.test(lines[i + 2] ?? '');
+    const folded = /^_On [^:]+_$/.test(lines[i]) && lines[i + 1] === '' && SHOWN_LINE.test(lines[i + 2] ?? '');
     if (!folded) {
       out.push(lines[i]);
       continue;

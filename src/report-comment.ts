@@ -10,6 +10,7 @@ import {
   isSectionMetaLine,
   moreSectionsLine,
   isImagePairRow,
+  keepShownLabels,
   PAIR_ROW,
   SECTION_END,
   STATE_LABEL,
@@ -312,8 +313,12 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const mapped = mapSectionLines(body, images, imageBase, keepUnverified);
   const raw = [title, ...mapped.filter((l): l is string => l !== null)];
   const filtered = filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact);
-  return finalizeBlock(images ? filtered : withoutDroppedMaps(raw, filtered));
+  // A folded section's "Shown on" label stays only over a page whose image the comment still shows (#1544).
+  return finalizeBlock(keepShownLabels(images ? filtered : withoutDroppedMaps(raw, filtered), showsImageTag));
 }
+
+/** Whether a comment line shows an image: an `<img>` tag or a Markdown image. */
+const showsImageTag = (line: string): boolean => /<img\b|!\[/i.test(line);
 
 /** Re-strip comments and approval boxes after image tags have been removed, so fragments cannot join. */
 function finalizeBlock(lines: string[]): string[] {
