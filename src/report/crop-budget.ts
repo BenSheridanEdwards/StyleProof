@@ -95,6 +95,12 @@ export function writeBudgetedPair(
   return [pair[0], pair[1]];
 }
 
+/** Take back a pair the caller will not show: remove its written files and restore the budget from before it. */
+export function unwriteBudgetedPair(ctx: RenderCtx, before: CropBudget, rels: string[]): void {
+  for (const rel of rels) fs.rmSync(path.join(ctx.outDir, rel), { force: true });
+  Object.assign(ctx.crops, before);
+}
+
 /** Why a crop was just left out: the budget ran out, or this image could not fit the per-file limit. */
 export const cropGapReason = (b: CropBudget): 'budget' | 'size' =>
   !b.exhausted && b.files < b.maxFiles ? 'size' : 'budget';
