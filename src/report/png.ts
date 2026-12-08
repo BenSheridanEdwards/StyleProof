@@ -9,15 +9,19 @@ import { type Box } from './geometry.js';
 /** A crop plus the document-space origin it was taken from. */
 export type Crop = { png: PNG; ox: number; oy: number };
 
+/** The rectangle of `src` that `cropPng` cuts: `w` × `h` centred on `box`, kept on the canvas. */
+export function cutRect(src: PNG, box: Box, w: number, h: number): Box {
+  const x = Math.max(0, Math.min(Math.round(box.x + box.w / 2 - w / 2), src.width - w));
+  const y = Math.max(0, Math.min(Math.round(box.y + box.h / 2 - h / 2), src.height - h));
+  return { x, y, w: Math.min(w, src.width), h: Math.min(h, src.height) };
+}
+
 /** Fixed-size crop centred on the box, clamped to the image. */
 export function cropPng(src: PNG, box: Box, w: number, h: number): Crop {
-  const ox = Math.max(0, Math.min(Math.round(box.x + box.w / 2 - w / 2), src.width - w));
-  const oy = Math.max(0, Math.min(Math.round(box.y + box.h / 2 - h / 2), src.height - h));
-  const cw = Math.min(w, src.width);
-  const ch = Math.min(h, src.height);
-  const out = new PNG({ width: cw, height: ch });
-  PNG.bitblt(src, out, Math.max(0, ox), Math.max(0, oy), cw, ch, 0, 0);
-  return { png: out, ox, oy };
+  const cut = cutRect(src, box, w, h);
+  const out = new PNG({ width: cut.w, height: cut.h });
+  PNG.bitblt(src, out, cut.x, cut.y, cut.w, cut.h, 0, 0);
+  return { png: out, ox: cut.x, oy: cut.y };
 }
 
 /** Deterministic 2×2 box average; duplicate the edge pixel for odd dimensions. */
