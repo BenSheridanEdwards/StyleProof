@@ -8,8 +8,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 - The usage comment in `styleproof-approve-reusable.yml` names the `@v10` workflow, as the generated caller and `example/styleproof-approve.yml` already do; copying it no longer pins the 9.x approve workflow (#1551).
-### Fixed
-
 - In a visual-first section folded across pages, the reader can now tell which images belong to which page. Before, a section such as "Get started and Choose buttons" listed every page's Where map, then the "On" line, then every page's before/after pair with no page label, so pricing's Where map sat directly above about's pair. Now the "On" line comes first, then each page's images under a "Shown on <page> @ <width>" label: that page's Where map, its pairs and their "Also in view" entries. A section folded from identical copies names the one page its images show the same way. `report.md`, `report.html` and the PR comment give the same order and labels. A page with no Where map keeps its label over the pairs it has, and a fold that shows no image at all has no label. A section from one page, `report.json`, the crops, the budgets and `report.unfolded.md` are unchanged (#1544).
 
 ## [10.0.0] - 2026-12-08
