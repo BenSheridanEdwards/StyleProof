@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
 import { reportCommentSummary } from '../dist/report-comment.js';
 import { decodeSectionMeta } from '../dist/report/section-meta.js';
-import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
+import { makeMap, mkTmp, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
+import { FOLD_ELEMENTS_CAPTURES, folderManifest } from './fold-elements-reference-fixture.mjs';
 
 /**
  * #1512: the same change on different elements on two pages is one section, named for every kind
@@ -495,9 +496,8 @@ test("the Action's re-render past a limit the identical fold fits ships the iden
   }
 });
 
-test('report.identical-folded.md is written only beside both folds, never shipped, and never over a directory', async () => {
-  const { collectReportFiles } = await import('../dist/report-publish.js');
-  // The Get started and Choose buttons (both folds) and a Save button on both pages (the identical fold).
+/** The Get started and Choose buttons (both folds) and a Save button on both pages (the identical fold). */
+function savedButtons() {
   const save = (head) => ({
     tag: 'button',
     cls: 'save',
@@ -505,10 +505,15 @@ test('report.identical-folded.md is written only beside both folds, never shippe
     rect: [800, 500, 60, 30],
     style: { color: head ? '#ff0000' : '#000000' },
   });
-  const fixture = pagePair((page, head) => ({ 'body > button.save': save(head), ...buttons()(page, head) }), {
+  return pagePair((page, head) => ({ 'body > button.save': save(head), ...buttons()(page, head) }), {
     width: 1000,
     height: 600,
   });
+}
+
+test('report.identical-folded.md is written only beside both folds, never shipped, and never over a directory', async () => {
+  const { collectReportFiles } = await import('../dist/report-publish.js');
+  const fixture = savedButtons();
   try {
     const plain = run(fixture, path.join(fixture.root, 'plain'), {});
     assert.deepEqual(headings(plain.md), ['### Get started and Choose buttons', '### Save button']);
@@ -534,5 +539,94 @@ test('report.identical-folded.md is written only beside both folds, never shippe
     assert.ok(fs.statSync(path.join(blocked, 'report.identical-folded.md')).isDirectory());
   } finally {
     rmTmp(fixture.root);
+  }
+});
+
+test('past a budget both folds fit but the identical fold does not, no identical twin is written or used', async () => {
+  const { renderArtifactHtmlChecked } = await import('../dist/report/html.js');
+  const fixture = savedButtons();
+  try {
+    // Unbudgeted, both folds are smaller than the identical fold (one section fewer).
+    const full = run(fixture, path.join(fixture.root, 'full'), {});
+    assert.ok(Buffer.byteLength(full.md) < Buffer.byteLength(full.identicalMd), 'the fixture: both folds are smaller');
+    // A Markdown budget both folds fit exactly: the identical fold is cut, so it is never written.
+    const maxReportBytes = Buffer.byteLength(full.md);
+    const fits = both(fixture, { maxReportBytes });
+    assert.equal(fits.folded.md, full.md, 'report.md has both folds');
+    assert.equal(fits.folded.identicalMd, undefined, 'a cut identical fold is never a twin');
+    assert.equal(fits.folded.unfoldedMd, fits.unfolded.md, "the unfolded twin is main's report.md");
+    // An HTML limit both folds' page is cut at: the fallback is main's, never a cut identical fold.
+    const json = fits.folded.json;
+    const cut = (text, limit) => {
+      try {
+        return renderArtifactHtmlChecked(text.replace(/\n$/, ''), {
+          outDir: path.join(fixture.root, 'folded'),
+          maxBytes: 50_000_000,
+          htmlMaxBytes: limit,
+          receiptBytes: Buffer.byteLength(text) + Buffer.byteLength(json) + 256,
+        }).cut;
+      } catch {
+        return true;
+      }
+    };
+    let [low, high] = [1000, 1e8];
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (cut(full.md, mid)) low = mid + 1;
+      else high = mid;
+    }
+    const html = both(fixture, { maxReportBytes, htmlMaxBytes: low - 1 });
+    assert.equal(html.folded.md, html.unfolded.md, "report.md is main's");
+    assert.equal(html.folded.html, html.unfolded.html, "report.html is main's");
+    assert.equal(html.folded.identicalMd, undefined);
+    assert.equal(html.folded.unfoldedMd, undefined);
+    // A directory at the identical twin's path: report.md is still both folds, not a cut identical fold.
+    const blocked = path.join(fixture.root, 'blocked');
+    fs.mkdirSync(path.join(blocked, 'report.identical-folded.md'), { recursive: true });
+    const dir = run(fixture, blocked, { maxReportBytes });
+    assert.equal(dir.md, full.md, 'report.md has both folds');
+    assert.equal(dir.unfoldedMd, fits.unfolded.md, "the unfolded twin is main's report.md");
+    assert.ok(fs.statSync(path.join(blocked, 'report.identical-folded.md')).isDirectory());
+  } finally {
+    rmTmp(fixture.root);
+  }
+});
+
+/** main's output for a reference capture (`test/fixtures/fold-elements-main-reference`, from main fc83df69c). */
+const mainReference = (name, file) =>
+  fs.readFileSync(new URL(`./fixtures/fold-elements-main-reference/${name}/${file}`, import.meta.url), 'utf8');
+
+/** This build's report for a reference capture, in a fresh folder: its folder manifest and report.md files. */
+function referenceRun(name) {
+  const root = mkTmp();
+  const outDir = path.join(root, 'out');
+  report({ ...FOLD_ELEMENTS_CAPTURES[name](root), outDir, layout: 'visual-first' });
+  const read = (file) => fs.readFileSync(path.join(outDir, file), 'utf8');
+  return { root, outDir, files: folderManifest(outDir), read };
+}
+
+test('report.identical-folded.md is byte for byte the report.md main writes for the same capture', () => {
+  const { root, files, read } = referenceRun('both-folds');
+  try {
+    const main = JSON.parse(mainReference('both-folds', 'files.json'));
+    assert.equal(read('report.identical-folded.md'), mainReference('both-folds', 'report.md'));
+    assert.equal(files['report.identical-folded.md'], main['report.md']);
+    // report.md folds both ways; every other file is main's, byte for byte, and the twin is new.
+    assert.deepEqual(headings(read('report.md')), ['### Get started and Choose buttons', '### Save button']);
+    assert.deepEqual(Object.keys(files).sort(), [...Object.keys(main), 'report.identical-folded.md'].sort());
+    for (const file of Object.keys(main).filter((f) => !['report.md', 'report.html'].includes(f)))
+      assert.equal(files[file], main[file], file);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test("with no different-elements fold, the output folder's files and bytes are main's", () => {
+  const { root, files, read } = referenceRun('no-different-fold');
+  try {
+    assert.match(read('report.md'), /^_On home @ 1280 and pricing @ 1280_$/m, 'the identical fold is made');
+    assert.deepEqual(files, JSON.parse(mainReference('no-different-fold', 'files.json')));
+  } finally {
+    rmTmp(root);
   }
 });

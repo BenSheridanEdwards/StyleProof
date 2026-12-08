@@ -826,7 +826,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
  * same change on different elements, #1512), identical sections only (#1519), and unfolded (main's).
  * report.md is the first whose budget cuts nothing, else the unfolded one. Returns the versions
  * after it, for the outputs with budgets of their own: `unfolded` whenever report.md folds, and
- * `identical` when report.md has the different-elements fold and the identical-only one folds too.
+ * `identical` when report.md has the different-elements fold and the identical-only one folds and is
+ * not cut.
  */
 function finishMarkdown(
   ctx: RenderCtx,
@@ -883,9 +884,11 @@ function finishMarkdown(
     md.lines.length = 0;
     for (const line of version.lines) md.lines.push(line);
   };
+  // Only a version its own budget cuts nothing from is kept or offered as a fallback.
+  const identicalFits = same.sections > 0 && !identical.cut();
   if (both.differentElements && !md.cut())
-    return { unfolded: unfolded.lines, ...(same.sections ? { identical: identical.lines } : {}) };
-  if (same.sections && !identical.cut()) {
+    return { unfolded: unfolded.lines, ...(identicalFits ? { identical: identical.lines } : {}) };
+  if (identicalFits) {
     keep(identical);
     return { unfolded: unfolded.lines };
   }
