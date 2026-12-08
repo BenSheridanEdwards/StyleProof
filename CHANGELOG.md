@@ -27,11 +27,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Breaking changes / migration
 
 1. **Upgrade the package and the Action together.** Install `styleproof@^10`, run
-   `npx styleproof-init --upgrade`, then `npx styleproof-init --check`. If you set StyleProof up with
-   `--external-server` or `--server-command "<command>"`, pass the same option to both commands: init
-   reads the server mode from its flags, not from the generated workflow. Without them it stops when
-   it can't infer a server from Next.js, Vite or a `start` or `preview` script, and where it can, it
-   rewrites your setup to the inferred server. `--upgrade` moves the
+   `npx styleproof-init --upgrade`, then `npx styleproof-init --check`. Pass both commands every
+   init option that only the generated workflow records, since a local run can't read it from there:
+   `--dir <spec path>` if your spec is not at `e2e/styleproof.spec.ts` and `styleproof.config` does not
+   set `spec`, and `--external-server` or `--server-command "<command>"` if you set StyleProof up with
+   one. Without `--dir`, `--upgrade` points the workflow at the default spec path and `--check` passes,
+   so CI looks for the wrong spec. Without the server option, init stops when it can't infer a server
+   from Next.js, Vite or a `start` or `preview` script, and where it can, it rewrites your setup to the
+   inferred server. The workflow layout, storage and gate mode are read from the existing workflow. `--upgrade` moves the
    generated workflows to `@v10` and refreshes single and split scaffolds (#1266). Change any
    hand-written `uses: BenSheridanEdwards/StyleProof@v9` or `styleproof-approve-reusable.yml@v9`
    pin, and any copy of `example/styleproof-approve.yml`, in the same change: the Action runs its
