@@ -273,12 +273,15 @@ test('the committed demo report renders completely (#698)', () => {
   const md = fs.readFileSync(path.join(here, '..', 'docs/demo/report.md'), 'utf8');
   const html = renderReportHtml(md, { outDir: path.join(here, '..', 'docs/demo') });
   assert.equal(html, fs.readFileSync(path.join(here, '..', 'docs/demo/report.html'), 'utf8'));
-  assert.match(html, /<h2>🗺️ StyleProof report<\/h2>/);
+  assert.match(html, /<h1>StyleProof report<\/h1>/);
   for (const crop of fs.readdirSync(path.join(here, '..', 'docs/demo/crops')).filter((f) => f.endsWith('.png'))) {
+    const data = `"data:image/png;base64,${fs.readFileSync(path.join(here, '..', 'docs/demo/crops', crop)).toString('base64')}"`;
+    // Visual-first draws a section's Where map as SVG over the inlined whole-page image; its PNG is the fallback.
+    const svgWhere = new RegExp(
+      `<svg [^>]*class="map" data-fallback="crops/${crop.replaceAll('.', '\\.')}"><defs>.*?<use href="#sp-page-`,
+    );
     assert.ok(
-      html.includes(
-        `src="data:image/png;base64,${fs.readFileSync(path.join(here, '..', 'docs/demo/crops', crop)).toString('base64')}"`,
-      ),
+      html.includes(`src=${data}`) || html.includes(`href=${data}`) || svgWhere.test(html),
       `every demo crop must be inlined in report.html — missing crops/${crop}`,
     );
   }

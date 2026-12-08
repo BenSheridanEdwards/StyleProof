@@ -13,7 +13,7 @@ you meant. In review-gate mode, the `StyleProof` check stays red until a reviewe
 
 ## What a report looks like
 
-This example uses the legacy report layout. The PR changed one button's padding and
+This is the report layout StyleProof posts by default. The PR changed one button's padding and
 background colour, and one link's hover, focus, and active colours. [What the report tells you](#what-the-report-tells-you)
 walks through it.
 
@@ -21,12 +21,11 @@ walks through it.
 <summary>How this example was made: a real run, not a mockup</summary>
 
 `scripts/live-readme-report.mjs` captures `example/demo/index.html` in Chromium twice, injecting a
-fixed CSS change between the captures, then renders the report and the PR comment it would post. The
-block is that comment, with three edits for this page: crop links repointed at
-`docs/readme/live-report/crops/`, element-level sections reordered so Save at rest comes before the
-Docs hover, focus, and active states, and `report.json` left out of the committed bundle. Every
-finding, value, and crop is what the run produced. Both sides of each interaction-state crop are in
-that state.
+fixed CSS change between the captures, then renders the report with default options and the PR comment
+it would post. The block is that comment, with two edits for this page: crop links repointed at
+`docs/readme/live-report/crops/` so the images show here, and `report.json` left out of the committed
+bundle. Every finding, value, and crop is what the run produced. Both sides of each interaction-state
+crop are in that state.
 
 </details>
 
@@ -34,134 +33,80 @@ that state.
 
 ## 🗺️ StyleProof report
 
-**1 change needs review**
+**2 changes to review** on `demo-button` at 900px wide: 2 elements.
 
-**1 distinct change** (2 computed-style difference(s) · 3 state-delta difference(s)) in 1 changed surface base with an existing baseline.
+### Docs link
 
-**What changed**
+On the Docs link, the text colour changes from `#a5f3fc` to `#fca5a5` when hovered, the outline colour changes from `#5eead4` to `#fca5a5` when focused, and the text colour changes from `#2dd4bf` to `#f87171` when pressed. At rest it looks the same.
 
-- `demo-button @ 900` — **`button.btn`** background teal (`#14b8a6`) → red (`#dc2626`), padding adjusted · **`a.link`** interaction states changed: `:hover`, `:focus`, `:active`
+<img src="docs/readme/live-report/crops/demo-button-900-3-1-where.png" width="320" alt="Where on demo-button @ 900: Docs link highlighted"><br><sub>Where: Docs link on demo-button @ 900</sub>
 
-## Changes
+**While hovered**
 
-### `button.btn` · 1 element restyled
+| Before                                                                                                                   | After                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-1-before.png" width="340" alt="Before: the docs link in :hover"> | <img src="docs/readme/live-report/crops/demo-button-900-1-after.png" width="340" alt="After: the docs link in :hover"> |
 
-_demo-button @ 900_
+**While focused**
 
-![before ◀ │ ▶ after](docs/readme/live-report/crops/demo-button-900-4-composite.png)
+| Before                                                                                                                   | After                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-2-before.png" width="340" alt="Before: the docs link in :focus"> | <img src="docs/readme/live-report/crops/demo-button-900-2-after.png" width="340" alt="After: the docs link in :focus"> |
 
-<sub>◀ before · after ▶</sub>
+**While pressed**
+
+| Before                                                                                                                    | After                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-3-before.png" width="340" alt="Before: the docs link in :active"> | <img src="docs/readme/live-report/crops/demo-button-900-3-after.png" width="340" alt="After: the docs link in :active"> |
 
 <details>
-<summary>Show highlight overlay</summary>
+<summary>Show the CSS</summary>
 
-![highlighted before ◀ │ ▶ after](docs/readme/live-report/crops/demo-button-900-4-annotated.png)
+**`a.link`**
 
-<sub>🔍 magenta boxes mark each change — changed: `button.btn`</sub>
+| Property                                              | Before               | After                |
+| ----------------------------------------------------- | -------------------- | -------------------- |
+| `:hover color`                                        | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:focus outline-color`                                | `rgb(94, 234, 212)`  | `rgb(252, 165, 165)` |
+| `:active color`                                       | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:hover caret-color` (follows `color`)                | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover outline-color` (follows `color`)              | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover column-rule-color` (follows `color`)          | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover row-rule-color` (follows `color`)             | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover text-decoration-color` (follows `color`)      | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover text-emphasis-color` (follows `color`)        | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover -webkit-text-fill-color` (follows `color`)    | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover -webkit-text-stroke-color` (follows `color`)  | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:active caret-color` (follows `color`)               | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active outline-color` (follows `color`)             | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active column-rule-color` (follows `color`)         | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active row-rule-color` (follows `color`)            | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active text-decoration-color` (follows `color`)     | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active text-emphasis-color` (follows `color`)       | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active -webkit-text-fill-color` (follows `color`)   | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active -webkit-text-stroke-color` (follows `color`) | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
 
 </details>
 
-**Btn** `button.btn`
+### Save button
 
-Style:
+The Save button changes padding from `14px 28px` to `18px 32px` and background from teal to red. It is now 8px taller and 8px wider.
 
-| Property           | Before      | After       |
-| ------------------ | ----------- | ----------- |
-| `padding`          | `14px 28px` | `18px 32px` |
-| `background-color` | `#14b8a6`   | `#dc2626`   |
+<img src="docs/readme/live-report/crops/demo-button-900-4-1-where.png" width="320" alt="Where on demo-button @ 900: Save button highlighted"><br><sub>Where: Save button on demo-button @ 900</sub>
 
-### `a.link` · 1 element restyled `:hover`
-
-_demo-button @ 900_
-
-![base :hover ◀ │ ▶ head :hover](docs/readme/live-report/crops/demo-button-900-1-composite.png)
-
-<sub>◀ base :hover · head :hover ▶</sub>
+| Before                                                                                                           | After                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-4-before.png" width="340" alt="Before: the save button"> | <img src="docs/readme/live-report/crops/demo-button-900-4-after.png" width="340" alt="After: the save button"> |
 
 <details>
-<summary>Show highlight overlay</summary>
+<summary>Show the CSS</summary>
 
-![highlighted base :hover ◀ │ ▶ head :hover](docs/readme/live-report/crops/demo-button-900-1-annotated.png)
-
-<sub>🔍 magenta boxes mark each change — changed: `a.link`</sub>
-
-</details>
-
-**Link** `a.link`
-
-Interactive-state changes:
-
-| State    | Property                                       | Before → After        |
-| -------- | ---------------------------------------------- | --------------------- |
-| `:hover` | `color`                                        | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `caret-color` _(currentColor)_               | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `outline-color` _(currentColor)_             | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `column-rule-color` _(currentColor)_         | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `row-rule-color` _(currentColor)_            | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `text-decoration-color` _(currentColor)_     | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `text-emphasis-color` _(currentColor)_       | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `-webkit-text-fill-color` _(currentColor)_   | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `-webkit-text-stroke-color` _(currentColor)_ | `#a5f3fc` → `#fca5a5` |
-
-### `a.link` · 1 element restyled `:focus`
-
-_demo-button @ 900_
-
-![base :focus ◀ │ ▶ head :focus](docs/readme/live-report/crops/demo-button-900-2-composite.png)
-
-<sub>◀ base :focus · head :focus ▶</sub>
-
-<details>
-<summary>Show highlight overlay</summary>
-
-![highlighted base :focus ◀ │ ▶ head :focus](docs/readme/live-report/crops/demo-button-900-2-annotated.png)
-
-<sub>🔍 magenta boxes mark each change — changed: `a.link`</sub>
+| Property                | Before              | After              |
+| ----------------------- | ------------------- | ------------------ |
+| `padding` (8 longhands) | `14px 28px`         | `18px 32px`        |
+| `background-color`      | `rgb(20, 184, 166)` | `rgb(220, 38, 38)` |
 
 </details>
-
-**Link** `a.link`
-
-Interactive-state changes:
-
-| State    | Property        | Before → After        |
-| -------- | --------------- | --------------------- |
-| `:focus` | `outline-color` | `#5eead4` → `#fca5a5` |
-
-### `a.link` · 1 element restyled `:active`
-
-_demo-button @ 900_
-
-![base :active ◀ │ ▶ head :active](docs/readme/live-report/crops/demo-button-900-3-composite.png)
-
-<sub>◀ base :active · head :active ▶</sub>
-
-<details>
-<summary>Show highlight overlay</summary>
-
-![highlighted base :active ◀ │ ▶ head :active](docs/readme/live-report/crops/demo-button-900-3-annotated.png)
-
-<sub>🔍 magenta boxes mark each change — changed: `a.link`</sub>
-
-</details>
-
-**Link** `a.link`
-
-Interactive-state changes:
-
-| State     | Property                                       | Before → After        |
-| --------- | ---------------------------------------------- | --------------------- |
-| `:active` | `color`                                        | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `caret-color` _(currentColor)_               | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `outline-color` _(currentColor)_             | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `column-rule-color` _(currentColor)_         | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `row-rule-color` _(currentColor)_            | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `text-decoration-color` _(currentColor)_     | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `text-emphasis-color` _(currentColor)_       | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `-webkit-text-fill-color` _(currentColor)_   | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `-webkit-text-stroke-color` _(currentColor)_ | `#2dd4bf` → `#f87171` |
-
-_Nothing else — no other element or inventory changes in this compare._
 
 - [ ] **Approve all changes**
 
@@ -173,16 +118,17 @@ _Tick **Approve all changes** to turn the **StyleProof** check green — write a
 
 ## What the report tells you
 
-- **The headline** says how many distinct changes need review. Here that is one change, made of 2 computed-style
-  differences and 3 interaction-state differences on one page.
-- **Each card is one changed element.** It names the element (`button.btn`), the page and viewport width it was
-  captured at (`demo-button @ 900`), and the property changes in one line.
-- **The before/after crop** shows the element on the base branch and on the pull request. Cards for `:hover`,
-  `:focus`, and `:active` show both sides in that state. A highlight overlay marking the change is one click away.
-  In the visual-first report, when a group is too tall for one crop, the pair frames one visible changed
-  element and says so, and the Where map marks all group members.
-- **The table** lists every changed computed property with its old and new value. Properties that follow
-  `currentColor` are nested under the colour that drove them.
+- **The headline** says how many changes need review and where: here two changes, on the `demo-button` page at
+  900px wide.
+- **Each section is one change.** Its heading names the element (Docs link, Save button) and a sentence says what
+  changed in plain words, with the old and new values.
+- **The Where map** is a small picture of the page with the changed element ringed, so you can find it.
+- **The before/after crops** show the element on the base branch and on the pull request, side by side and
+  unedited. A change that only shows on interaction gets a pair for each state: the Docs link has one pair
+  while hovered, one while focused and one while pressed. When a group is too tall for one crop, the pair
+  frames one visible changed element and says so, and the Where map marks all group members.
+- **Show the CSS** opens the exact computed values, old and new. Properties that follow `currentColor` say
+  which colour they follow.
 - **Warnings appear only when something is wrong**, such as a page that was not captured or captures that may not
   show the same product state. A fully certified run keeps that evidence collapsed.
 - **Approve all changes** turns the `StyleProof` check green once a reviewer with write access, other than the PR

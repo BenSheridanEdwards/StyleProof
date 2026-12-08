@@ -68,12 +68,6 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
-- Gap 8: after #1423 merges, drop the `layout: 'legacy'` pins in `scripts/demo-report.mjs` and
-  `scripts/live-readme-report.mjs`; make the README generator rewrite `<img src="crops/…">` paths as
-  well as Markdown `(crops/…)` links, and build the README sample with `reportCommentSummary` so it
-  shows what the PR comment carries, not the whole report; update the demo freshness test
-  (`test/demo-report.test.mjs`), whose CSS-only check edits a literal only the legacy HTML has; then
-  regenerate the demo and README report.
 - Release 10.0.0 (replaces closed [pull request #1315](https://github.com/BenSheridanEdwards/StyleProof/pull/1315)).
   Before the release pull request merges (merging the version bump publishes): visual-first is the
   default on `main`; `[Unreleased]` moves into a dated `[10.0.0]` section; `npm pack` of the release
@@ -105,7 +99,10 @@ breaks. Ordered by what a user meets first.
 - [Issue #1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532) and gap 8: branch
   `fix/report-default-layout-docs`. CLI help and `ReportOptions` comments describe the visual-first
   default; the two legacy-vs-legacy tests are legacy checks; the partial-baseline facts are asserted on
-  the default layout. Then the demo and README report are regenerated on the default layout.
+  the default layout. Gap 8: the `layout: 'legacy'` pins are gone from `scripts/demo-report.mjs` and
+  `scripts/live-readme-report.mjs`; the README sample is built with `reportCommentSummary`, with
+  `<img src="crops/…">` and `(crops/…)` paths rewritten; `docs/demo/**` and `docs/readme/live-report/**`
+  are regenerated on the visual-first layout; the tests that read them now check visual-first output.
 - [Issue #1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (blocks 10.0.0): a grouped
   visual-first section states one starting value when members start from different ones. Branch
   `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own
