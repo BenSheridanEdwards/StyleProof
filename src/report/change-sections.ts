@@ -1149,9 +1149,15 @@ function hasBorderColor(finding: Finding): finding is Exclude<Finding, { kind: '
   return finding.kind !== 'dom' && finding.props.some((prop) => BORDER_COLOR.test(prop.prop));
 }
 
-/** Surface groups share a representative only when their resolved state and border presentations agree. */
+/**
+ * Surface groups share a representative only when their resolved state and border presentations agree:
+ * colours (their follower labels), and every state value the state leaves alone, which reads as each
+ * surface's own resting value (#1453). Other values are already in the findings' signature.
+ */
 export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding[]): string {
   const summarize = visualPropertySummary(maps);
+  const presented = (f: Exclude<Finding, { kind: 'dom' }>, p: PropChange) =>
+    /(?:^|-)color$/.test(p.prop) || (isStateFinding(f) && (isNonValue(p.before) || isNonValue(p.after)));
   return JSON.stringify(
     findings
       .filter((f) => isStateFinding(f) || hasBorderColor(f))
@@ -1164,7 +1170,7 @@ export function visualPresentation(maps: [StyleMap, StyleMap], findings: Finding
           isStateFinding(f) && !ownState(f) ? sectionNoun(ownerSubject(maps, f)) : '',
           summarize(
             f,
-            f.props.filter((p) => /(?:^|-)color$/.test(p.prop)),
+            f.props.filter((p) => presented(f, p)),
           ),
         ]),
       )
@@ -1196,8 +1202,10 @@ function visualPropertySummary(maps: [StyleMap, StyleMap]) {
       const side = BORDER_SIDES.find((side) => prop === `border-${side}-color`);
       return side !== undefined && !styles.some((style) => drawsBorderSide(style, `border-${side}`));
     };
+    // Every state value the state leaves alone reads as the element's own resting value, so the CSS
+    // row shows what the line states and elements that start from different values never group (#1453).
     const resolved = props.map((prop) =>
-      resolveState && /(?:^|-)color$/.test(prop.prop)
+      resolveState
         ? { ...prop, before: resting(maps, target, 0, prop, pseudo), after: resting(maps, target, 1, prop, pseudo) }
         : prop,
     );

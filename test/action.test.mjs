@@ -316,6 +316,8 @@ test('production diff and report receipts pass through the exact Action merge pr
         after,
         '--out',
         'styleproof-report',
+        '--layout',
+        'legacy',
         '--expected-before-sha',
         'a'.repeat(40),
         '--expected-after-sha',
@@ -388,6 +390,8 @@ test('production diff and report receipts pass through the exact Action merge pr
         after,
         '--out',
         firstAdoptionReportDir,
+        '--layout',
+        'legacy',
         '--expected-before-sha',
         'a'.repeat(40),
         '--expected-after-sha',
@@ -1193,6 +1197,12 @@ test('action dogfood fixtures are asserted and deterministic unless the scenario
       );
       assert.equal(reportReceipt.sourceBinding.after.expected, headSha, fixture);
       assert.equal(reportReceipt.sourceBinding.status, 'bound', fixture);
+      if (fixture === 'changed') {
+        const { images } = reportReceipt.surfaces[0].regions[0];
+        assert.ok(images.before);
+        assert.ok(images.after);
+        assert.equal(images.composite, undefined);
+      }
       assert.equal(
         fs.existsSync(path.join(caseRoot, 'styleproof-report', 'styleproof-release-confidence.json')),
         false,
@@ -1244,7 +1254,7 @@ test('action dogfood fixtures are asserted and deterministic unless the scenario
   }
 });
 
-/** Run diff → report → merge → verdict exactly as the Action does, from `cwd`. */
+/** Run the Action's diff, merge and verdict with a legacy report from `cwd`. */
 function runActionPipeline({ cwd, beforeDir, afterDir, baseSha, headSha, certifyGate = false }) {
   const shaArguments = ['--expected-before-sha', baseSha, '--expected-after-sha', headSha];
   const diff = spawnSync(
@@ -1268,6 +1278,8 @@ function runActionPipeline({ cwd, beforeDir, afterDir, baseSha, headSha, certify
       afterDir,
       '--out',
       'styleproof-report',
+      '--layout',
+      'legacy',
       ...shaArguments,
     ],
     { cwd, encoding: 'utf8' },

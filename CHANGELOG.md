@@ -8,6 +8,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 - Selective remap (`styleproof-affected --base` and CI) re-captures every surface when a change reaches a conventional wrapper that is itself a declared surface entry, such as a `preview` surface on `pages/_app.tsx` or an SPA surface on `src/App.tsx`. Before, an edit to a `Nav.tsx` that `_app` imports re-captured only the preview, and other pages reused their old maps although the same Nav renders around them. When the wrapper check decides the verdict, the `reason` now names the changed file and the wrapper it reaches, and the wrapper's surface when it has one; a check that runs earlier (a changed CSS Module, an unbounded dynamic import) decides first, as before. The cost: an SPA whose surface entry is `App.tsx` re-captures every surface for any change reaching `App`. The reference lists the setups that can still reuse a stale map (#1520, #1521, #1522) (#1518).
+- Visual-first reports no longer group elements that start from (or end at) different values into one section. Two buttons with `1px` and `2px` resting top borders and a new `3px` hover rule were one section saying both change from `1px` to `3px`; each now has its own section with its own starting width. The same button at two widths, resting at `1px` narrow and `2px` wide, no longer reads as one change stating `2px` for both. The same applied to a state that sets any property other than a `*-color` one, such as `border-top-width`, `fill` or `box-shadow`. Show the CSS now shows the element's resting value for such a state row, as it already did for colours, instead of `(state does not change it)` or `(state no longer changes it)`. A `border-radius` row writes elliptical corners as horizontal `/` vertical radii (`1px / 2px`), as CSS does, so they no longer read like circular corners alternating `1px 2px` (#1453).
 - Selective remap (`styleproof-affected --base` and CI) recognises Next wrappers named with a custom `pageExtensions`, such as `pages/_app.page.tsx` or `app/layout.page.tsx`, by where Next looks for them: `_app` and `_document` in a `pages/` folder, `layout` and `template` in an `app/` folder, with any extra segments before a code or MDX extension. No Next config is read. Before, an edit to a component only such a wrapper imports re-captured no page, and renaming the wrapper away re-captured only the pages that import its new path, so other pages reused their old maps. Outside `pages/` and `app/`, files such as `styles/layout.css.ts` stay ordinary code; a vanilla-extract `layout.css.ts` inside `app/` now counts as a wrapper, so a change reaching it re-captures every surface (#1516).
 - Selective remap (`styleproof-affected --base` and CI) re-captures every surface when a conventional wrapper such as `app/shop/layout.tsx` is renamed away. Before, only its new path counted as changed, so a page the wrapper used to wrap without importing it (the cart page under `app/shop/`) could reuse its old map (#1457).
 - Visual-first reports show a change once when it renders the same on several pages (the same elements, change and evidence, apart from the page label and crop images), with an "On" line naming every page; the headline and PR comment count it once. Only the rendered report changes: `report.json` and the crops stay per page, the same as before. Each output with a budget keeps the folded version only when its budget cuts nothing; otherwise it is the unfolded one, so a report big enough to reach a budget does not fold in that output. `report.md` and `report.html` share the artifact budget and fold together or not at all; the PR comment has its own budget. A folded `report.md` comes with its unfolded twin, `report.unfolded.md`, for those fallbacks.
@@ -40,6 +41,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `styleproof-init --mode review-gate` or `--mode certify` no longer writes `blocking: 'advisory'` into a new `styleproof.config.ts`, so the announced gate holds (#1412).
 - Map-store checkout of a partial clone now uses the bounded, never-prompting git path, so a stall fails after `gitTimeoutMs` and can be retried as infra (#1410).
 - Crawl class coverage now keeps escaped CSS class names (`md:flex`, `w-1/2`) in the defined vocabulary and ignores dotted text inside attribute selectors (#1409).
+- **BREAKING:** Reports now use the visual-first layout by default. See Migration step 7.
 
 - Refs #1006: reach reports list acknowledged ranges with reasons and stale keys with pruning and replacement instructions; report JSON publishes both groups.
 
@@ -287,6 +289,24 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    cannot see. Move the affected block from that file to `styleproof.affected.json` in the same
    folder and commit it. `affected.selectiveRemap` may stay in the config. A `styleproof.config.json`
    keeps working.
+7. **The report defaults to the visual-first layout.** Use `layout: 'legacy'` in
+   the library or `styleproof-report --layout legacy` on the CLI to keep the
+   previous layout. The GitHub Action has no layout input and uses the CLI default.
+   Consumers of `styleproof-report` JSON: region crops
+   now live on `images.before` / `images.after` and `stateImages[state].before` /
+   `.after`; `composite`, `annotated` and `zoom` are gone and nothing is drawn on
+   the crops. A region whose crop a limit left out has `cropOmitted: 'budget'` or
+   `cropOmitted: 'max-crops'`; `visualEvidence: 'not-rendered'` now means only that
+   the element is not visible in the capture. Read highlight boxes from `where[]`
+   (`{ image, side, boxes }`, `boxes` as `[x, y, width, height]` in page pixels).
+   Expect one region per change section on each surface (elements that share a
+   label and the same change), not one per overlapping crop area, so counts can
+   differ. A section the rendered report shows once for several pages keeps one
+   region per page in report.json. For a forced
+   state that restyles another element, `paths` names the restyled element; the
+   driver is named in report.md. `zoomBelow` and `foldDetailsAt` are accepted and
+   ignored under the default layout. Tools that parse report.md should read
+   report.json instead.
 
 ### Changed
 

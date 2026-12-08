@@ -102,46 +102,31 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [Issue #1516](https://github.com/BenSheridanEdwards/StyleProof/issues/1516) (blocks 10.0.0): selective remap
-  recognises Next wrappers with a custom `pageExtensions` name (`pages/_app.page.tsx`, `app/layout.page.tsx`) by
-  where Next looks for them, reading no config, for both the bounded-reach check and renames.
-  [Pull request #1517](https://github.com/BenSheridanEdwards/StyleProof/pull/1517); round 1 review addressed.
-  The wrapper that is also a surface entry is [#1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518).
-- [Issue #1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518) (blocks 10.0.0): selective remap
-  counts a conventional wrapper that is also a surface entry, so a change reaching it re-captures every surface,
-  with a reason naming the wrapper. Branch `fix/remap-wrapper-entry-reach`. The reference's Known limits name
-  [#1520](https://github.com/BenSheridanEdwards/StyleProof/issues/1520),
-  [#1521](https://github.com/BenSheridanEdwards/StyleProof/issues/1521) and
-  [#1522](https://github.com/BenSheridanEdwards/StyleProof/issues/1522) (not blocking).
+- [Issue #1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (blocks 10.0.0): a grouped
+  visual-first section states one starting value when members start from different ones. Branch
+  `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own
+  resting value, so such members get their own sections and Show the CSS shows the resting value.
 - [Pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423): its independent review
   blocked merge on three renderer defects (a grouped crop can miss every changed element; #1440 fixed the case where members are spread apart, and #1466 and #1470 remain; the HTML drops
   structure and content images, fixed on main by #1441; report.json loses why a hidden element has no
   crop) plus CLI, test and doc fixes on the branch. Then the crop check.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
-- Gap 4 (one change = one section across pages): branch `fix/report-fold-across-pages`, a fresh design
-  after review round 5 of [#1509](https://github.com/BenSheridanEdwards/StyleProof/pull/1509): every page
-  renders as on main and only the rendered report folds identical sections, so report.json and the crops
-  stay main's. Follow-ups, not in it: [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512)
-  (the same change on different elements on two pages) and
-  [#1514](https://github.com/BenSheridanEdwards/StyleProof/issues/1514) (a section whose elements changed by
-  different amounts never folds across pages).
 - [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
-  different elements on two pages: branch `fix/report-fold-different-elements`, stacked on
-  `fix/report-fold-across-pages`. Folds sections one page would group (same selector label, change, size
-  and sentence apart from the elements) into one named for every kind of element, with every page's crops.
+  different elements on two pages: branch `fix/report-fold-different-elements`, built on #1519 and merged with
+  main. Folds sections one page would group (same selector label, change, size and sentence apart from the
+  elements) into one named for every kind of element, with every page's crops.
   Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
   Review round 2: the identical-only twin is offered only when uncut; a reference from main fc83df69c pins it.
-- Merge order for the report pull requests that touch the same renderer code: gap 4
-  (`fix/report-fold-across-pages`), then #1423; each rebased on the one before and reviewed again at the
-  rebased head.
+- Merge order for the report pull requests that touch the same renderer code: gap 4 merged as
+  [#1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519); #1423 is rebased onto main next and
+  reviewed again at the rebased head.
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
   tracked, inside the capture root, read under its own name and declared in plain data (flags,
   `styleproof.affected.json`, or `styleproof.config.json`, never a config that runs code); anything else
   captures every surface and says why in one line.
-  Also blocking, found by the independent reviews and reproduced on main: [#1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (a grouped section states
-  one starting value when members start from different ones), [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
+  Also blocking, found by the independent reviews and reproduced on main: [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
   one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
   out of the Before crop) and [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (renaming a
   conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps),
@@ -193,6 +178,26 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-07: merged [pull request #1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519):
+  the visual-first report folds a change section that renders the same on several pages into one, with an
+  "On" line naming every page; report.json and the crops stay one section per page, byte for byte
+  (gap 4; main fc83df69c). Follow-ups, not blocking:
+  [#1514](https://github.com/BenSheridanEdwards/StyleProof/issues/1514),
+  [#1523](https://github.com/BenSheridanEdwards/StyleProof/issues/1523),
+  [#1528](https://github.com/BenSheridanEdwards/StyleProof/issues/1528),
+  [#1529](https://github.com/BenSheridanEdwards/StyleProof/issues/1529). The same change on different
+  elements is [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0).
+- 2026-12-07: merged [pull request #1524](https://github.com/BenSheridanEdwards/StyleProof/pull/1524):
+  selective remap counts a conventional wrapper that is also a surface entry, so a change reaching it
+  re-captures every surface; when the wrapper check decides the verdict, the reason names the wrapper. The
+  reference's Known limits name [#1520](https://github.com/BenSheridanEdwards/StyleProof/issues/1520),
+  [#1521](https://github.com/BenSheridanEdwards/StyleProof/issues/1521) and
+  [#1522](https://github.com/BenSheridanEdwards/StyleProof/issues/1522) (not blocking)
+  ([#1518](https://github.com/BenSheridanEdwards/StyleProof/issues/1518); main 02b8ef456).
+- 2026-12-07: merged [pull request #1517](https://github.com/BenSheridanEdwards/StyleProof/pull/1517):
+  selective remap recognises Next wrappers named with a custom `pageExtensions` (`pages/_app.page.tsx`,
+  `app/layout.page.tsx`) by where Next looks for them, reading no config
+  ([#1516](https://github.com/BenSheridanEdwards/StyleProof/issues/1516); main 8b980f1e6).
 - 2026-12-07: merged [pull request #1510](https://github.com/BenSheridanEdwards/StyleProof/pull/1510):
   an import the graph could not resolve gives `all`, and the recipe passes `--ts-config`
   ([#1508](https://github.com/BenSheridanEdwards/StyleProof/issues/1508); main 829cb15bc).
