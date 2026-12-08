@@ -152,9 +152,9 @@ export type ReportOptions = {
   /** Legacy layout only: changed-element footprint (px) at or below which a magnified zoom crop is added
    *  (default 64; 0 disables). Visual-first ignores it. */
   zoomBelow?: number;
-  /** Max crop regions per surface (default 8). Style regions past it: visual-first keeps their sections and
-   *  marks their crops `cropOmitted: 'max-crops'`; legacy collapses them into one union crop. Content and
-   *  structure changes past it stay listed without a crop. */
+  /** Max crop regions per surface (default 8). With more style regions than this: visual-first keeps
+   *  every section and marks the crops past it `cropOmitted: 'max-crops'`; legacy collapses all of
+   *  them into one union crop. Content and structure changes past it stay listed without a crop. */
   maxCrops?: number;
   /** Whole-report crop ceilings (default 60 files / 900_000 bytes). Zero disables crops. */
   maxCropFiles?: number;

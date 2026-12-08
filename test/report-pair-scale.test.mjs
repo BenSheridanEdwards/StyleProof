@@ -144,6 +144,7 @@ test('the legacy layout writes one side-by-side composite crop per region, the s
     return outDir;
   });
   const crops = fs.readdirSync(path.join(reports[0], 'crops')).sort();
+  assert.deepEqual(fs.readdirSync(path.join(reports[1], 'crops')).sort(), crops);
   assert.ok(crops.some((name) => name.endsWith('-composite.png')));
   assert.ok(crops.every((name) => !/-(before|after)\.png$/.test(name)));
   for (const file of ['report.md', 'report.json', ...crops.map((name) => `crops/${name}`)]) {
