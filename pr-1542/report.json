@@ -105,20 +105,20 @@
     "version": 1,
     "before": {
       "algorithm": "sha256",
-      "digest": "1e82b6d102cc88b951de55a1ec77bfe0bfa6288be9f9e3e210440608d789f3fb",
+      "digest": "3153f382418b2e03d7b1579fda98cb9efed5db4accba5b28fe4b73fabe5decb4",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1525
+      "byteCount": 1578
     },
     "after": {
       "algorithm": "sha256",
-      "digest": "f806c2c874b84128c393216a51f5bda1d665c4d95a8e9b9c376e0a93ecd45434",
+      "digest": "fb6e0bdd259c2c8befb84e7bd6eaff268e06f6e7640d47905c7e1061108d414d",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1589
+      "byteCount": 1566
     }
   },
-  "actionTrustState": "DATA_RESIDUE_UNACKNOWLEDGED",
-  "reviewDigest": "e010c082e39f7be53cd2eb58b4ead66571e5f2f63c18399063687e2f3fb7d69e",
+  "actionTrustState": "INVENTORY_REMOVAL_UNACKNOWLEDGED",
+  "reviewDigest": "5987d4d7a10a16a5fc2dbb55356d47a74fa62e32b3589dacac3bb71c1004c4ee",
   "untrustedCapture": false
 }
