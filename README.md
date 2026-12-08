@@ -305,14 +305,16 @@ npx styleproof-init --upgrade
 npx styleproof-init --check
 ```
 
-`--upgrade` moves the generated workflows to `@v10`. Update any hand-written
+If you set StyleProof up with `--external-server` or `--server-command "<command>"`,
+pass the same option to both init commands. `--upgrade` moves the generated workflows to `@v10`. Update any hand-written
 `uses: BenSheridanEdwards/StyleProof@v9` or `styleproof-approve-reusable.yml@v9`
 pin to `@v10` too: the Action runs its own copy of StyleProof, so an `@v9` pin
 keeps the 9.x gate. The report now defaults to the visual-first layout;
 `styleproof-report --layout legacy` (or `layout: 'legacy'` in the library)
-keeps the previous one. Require the `StyleProof` status check in branch
-protection or a ruleset, re-tick open approvals, then re-capture the baseline
-once. See the migration list in the
+keeps the previous one. If you use review approval (review-gate, migration or
+`require-approval: true`), require the `StyleProof` status check (or your
+`status-context` name) in branch protection or a ruleset, and re-tick open
+approvals. Then re-capture the baseline once. See the migration list in the
 [10.0.0 changelog](CHANGELOG.md#1000---2026-12-08).
 
 ### Set up everything

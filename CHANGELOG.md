@@ -27,7 +27,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Breaking changes / migration
 
 1. **Upgrade the package and the Action together.** Install `styleproof@^10`, run
-   `npx styleproof-init --upgrade`, then `npx styleproof-init --check`. `--upgrade` moves the
+   `npx styleproof-init --upgrade`, then `npx styleproof-init --check`. If you set StyleProof up with
+   `--external-server` or `--server-command "<command>"`, pass the same option to both commands: init
+   reads the server mode from its flags, and without them it stops when it can't infer a server
+   from Next.js, Vite or a `start` or `preview` script. `--upgrade` moves the
    generated workflows to `@v10` and refreshes single and split scaffolds (#1266). Change any
    hand-written `uses: BenSheridanEdwards/StyleProof@v9` or `styleproof-approve-reusable.yml@v9`
    pin, and any copy of `example/styleproof-approve.yml`, in the same change: the Action runs its
@@ -121,8 +124,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     browser's own stylesheet in Change Reach (#1223); tighter generated-ID rules can show affected
     elements as moved once (#1154); renumbered `popup-XX` IDs follow the label guard (#1143, #1212);
     stored bases miss once when the colocated harness changed (#1135); and private branch storage
-    recaptures the base (#1145). Base and head must also come from the same StyleProof version:
-    `styleproof compare` refuses a 9.0.0 base with a 10.0.0 head (exit 2, "maps were captured with
+    recaptures the base (#1145). Base and head captured the same way (both from the spec, or both
+    ad hoc, see step 8) must also come from the same StyleProof version: `styleproof compare` refuses a 9.0.0 base with a 10.0.0 head (exit 2, "maps were captured with
     different capture compatibility contracts"), and 9.x cannot read a 10.0.0 capture's manifest, which
     adds `harnessHash`.
 
@@ -180,13 +183,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   cross-origin URL (including CDN host changes). Same-origin sources are recorded as
   path + query, so comparing hosts with the same image path and query does not fail.
   Capture also records referenced keyframe bodies; recommend `--pixels` for reached font-face changes.
-  See Migration step 5.
+  See Migration step 10.
 
 - **BREAKING:** When a side's served-CSS record is missing, old or unreadable, `reach` in report.json and
   the report API result now omits `counts`, and omits `rules` when none could be listed, instead of
   publishing zero counts that read as "no changed CSS". It keeps `ledger`, `complete: false` and the named
   gap with its fix. The report.md summary line says "not every changed rule could be listed" instead of
-  zero rule counts. The `styleproof-diff --json` gate receipt keeps its counts. See Migration step 4.
+  zero rule counts. The `styleproof-diff --json` gate receipt keeps its counts. See Migration step 9.
 - report.md, report.html and the PR comment say gate outcomes in plain words instead of trust-state codes or the `base-capture-failed=false` flag. The codes stay in report.json, commit statuses and Action outputs.
 
 - Document the #1330 rename-in-place limit when equal-length renames and shifts have indistinguishable captured positions; pairing behaviour is unchanged.
