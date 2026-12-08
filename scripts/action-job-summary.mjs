@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isImagePairRow, keepShownLabels, WHERE_LINE } from '../dist/report/section-meta.js';
+import { showsImageMarkup } from '../dist/report/inline-markup.js';
 
 // The job summary cannot show files under crops/. The report writes its crops in three
 // shapes, each on lines of their own:
@@ -64,4 +65,4 @@ for (let index = 0; index < lines.length; index++) {
   else emit(line);
 }
 // A folded section's "Shown on" label stays only over a page whose image the summary still shows (#1544).
-process.stdout.write(keepShownLabels(output, (line) => /<img\b|!\[/i.test(line)).join('\n'));
+process.stdout.write(keepShownLabels(output, showsImageMarkup).join('\n'));

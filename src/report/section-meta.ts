@@ -1,3 +1,4 @@
+import { literalLines } from './inline-markup.js';
 import type { SectionSubject } from './section-title.js';
 
 export type PairState = string;
@@ -123,17 +124,19 @@ export const isPageNoteLine = (line: string): boolean =>
  * everything that output removes: a "Shown on" label stays only over a group in which that output
  * still shows an image (`shows`). A group that shows none loses its label and stays where it is;
  * each of its notes becomes one line naming its page (pageNoteLine), so it never reads as another
- * page's, and a Where caption, which names its page, stays as it is. Every other line is as it is.
+ * page's, and a Where caption, which names its page, stays as it is. Every other line is as it is,
+ * and a fenced code block or raw HTML block is never read as a label or a group (#1568).
  */
 export function keepShownLabels(lines: string[], shows: (line: string) => boolean): string[] {
   const out: string[] = [];
+  const literal = literalLines(lines);
   for (let i = 0; i < lines.length;) {
-    const label = SHOWN_LINE.exec(lines[i]);
+    const label = literal[i] ? null : SHOWN_LINE.exec(lines[i]);
     if (!label) {
       out.push(lines[i++]);
       continue;
     }
-    const end = groupEnd(lines, i);
+    const end = groupEnd(lines, i, literal);
     const body = lines.slice(i + 1, end);
     if (body.some(shows)) for (const line of [lines[i], ...body]) out.push(line);
     else appendNotes(out, pageNotes(label[1], body));
@@ -142,11 +145,15 @@ export function keepShownLabels(lines: string[], shows: (line: string) => boolea
   return out;
 }
 
-/** Where the group labelled at line `i` ends: the next label, another page's note, or the section's CSS. */
-function groupEnd(lines: string[], i: number): number {
+/**
+ * Where the group labelled at line `i` ends: the next label, another page's note, the section's CSS,
+ * or a fenced code block or raw HTML block, which is shown as written.
+ */
+function groupEnd(lines: string[], i: number, literal: boolean[]): number {
   let end = i + 1;
-  while (end < lines.length && !SHOWN_LINE.test(lines[end]) && !isPageNoteLine(lines[end]) && !endsGroups(lines, end))
-    end++;
+  const ends = (at: number) =>
+    literal[at] || SHOWN_LINE.test(lines[at]) || isPageNoteLine(lines[at]) || endsGroups(lines, at);
+  while (end < lines.length && !ends(end)) end++;
   return end;
 }
 

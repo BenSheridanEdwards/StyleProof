@@ -17,6 +17,55 @@ export function codeSpanEnd(text: string, start: number, length: number): number
   return start;
 }
 
+/**
+ * Whether a line shows an image: an `<img>` tag or a Markdown image (`![`) outside the line's inline
+ * code spans and backslash escapes, read as rewriteInlineMarkup reads them, so a class name such as
+ * `` `span.![mask-type:luminance]` `` in a caption is text, not an image (#1568).
+ */
+export function showsImageMarkup(line: string): boolean {
+  const tokens = /\\[^\w\s]|`+|<img\b|!\[/gi;
+  for (let token = tokens.exec(line); token; token = tokens.exec(line)) {
+    if (token[0].startsWith('`')) tokens.lastIndex = codeSpanEnd(line, tokens.lastIndex, token[0].length);
+    else if (!token[0].startsWith('\\')) return true;
+  }
+  return false;
+}
+
+/** A fence opener's marker; a backtick run followed by another backtick is a code span, not a fence. */
+function fenceMarker(line: string): string | null {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match || (match[1][0] === '`' && match[2].includes('`'))) return null;
+  return match[1];
+}
+
+/** CommonMark HTML block type 1: it runs to the line holding its closing tag. */
+const RAW_OPEN = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i;
+
+/**
+ * Which lines Markdown shows as written: each line of a fenced code block or of a raw HTML block
+ * (`<pre>`, `<script>`, `<style>`, `<textarea>`), its opening and closing lines included (#1568).
+ * An unclosed block runs to the end.
+ */
+export function literalLines(lines: string[]): boolean[] {
+  let fence: string | null = null;
+  let raw: string | null = null;
+  return lines.map((line) => {
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      if (close?.[0] === fence[0] && close.length >= fence.length) fence = null;
+      return true;
+    }
+    if (raw) {
+      if (line.toLowerCase().includes(`</${raw}>`)) raw = null;
+      return true;
+    }
+    fence = fenceMarker(line);
+    raw = fence ? null : (RAW_OPEN.exec(line)?.[1].toLowerCase() ?? null);
+    if (raw && line.toLowerCase().includes(`</${raw}>`)) raw = null;
+    return Boolean(fence) || RAW_OPEN.test(line);
+  });
+}
+
 /** Walk inline report markup in source order. A complete tag or code span owns its contents. */
 export function rewriteInlineMarkup(
   text: string,

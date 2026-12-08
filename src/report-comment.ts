@@ -4,6 +4,7 @@ import {
   readBrackets,
   readParenDest,
   rewriteInlineMarkup,
+  showsImageMarkup,
 } from './report/inline-markup.js';
 import {
   COMPACT_SECTION_MARKER,
@@ -13,6 +14,7 @@ import {
   keepShownLabels,
   PAIR_ROW,
   SECTION_END,
+  SHOWN_LINE,
   STATE_LABEL,
   TEXT_SECTION_START,
   WHERE_LINE,
@@ -272,14 +274,16 @@ function filterKeptImages(
 }
 
 /** Omit the generated image pair rows and their state label in text-only mode. */
-function textOnlyLine(line: string, body: string[], i: number): string | null {
+function textOnlyLine(line: string, body: string[], i: number, firstLabel: number): string | null {
   // The table header, delimiter and an image-only row go; a row with text beside its images stays.
   if (PAIR_ROW.test(line) && (!line.startsWith('| <img ') || isImagePairRow(line))) return null;
   // The grouped-crop caption describes a crop that text-only mode does not show.
   if (/^<sub>Showing one changed /.test(line)) return null;
-  // A state label stays only when it heads a note, not a pair table.
+  // A state label stays only when it heads a note, not a pair table. In a folded section's page
+  // group, whose crops all go here, it stays: its page's notes then say the state (#1568).
   if (
     STATE_LABEL.test(line) &&
+    !(firstLabel >= 0 && firstLabel < i) &&
     body
       .slice(i + 1)
       .find((l) => l)
@@ -295,11 +299,12 @@ function mapSectionLines(
   imageBase: string,
   keepUnverified: boolean,
 ): Array<string | null> {
+  const firstLabel = lines.findIndex((line) => SHOWN_LINE.test(line));
   return lines.map((line, i) => {
     if (APPROVAL_BOX.test(line) || RULE_LINE.test(line)) return null;
     if (images && imageBase) return line;
     if (keepUnverified) return line;
-    return textOnlyLine(line, lines, i);
+    return textOnlyLine(line, lines, i, firstLabel);
   });
 }
 
@@ -314,11 +319,8 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const raw = [title, ...mapped.filter((l): l is string => l !== null)];
   const filtered = filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact);
   // A folded section's "Shown on" label stays only over a page whose image the comment still shows (#1544).
-  return finalizeBlock(keepShownLabels(images ? filtered : withoutDroppedMaps(raw, filtered), showsImageTag));
+  return finalizeBlock(keepShownLabels(images ? filtered : withoutDroppedMaps(raw, filtered), showsImageMarkup));
 }
-
-/** Whether a comment line shows an image: an `<img>` tag or a Markdown image. */
-const showsImageTag = (line: string): boolean => /<img\b|!\[/i.test(line);
 
 /** Re-strip comments and approval boxes after image tags have been removed, so fragments cannot join. */
 function finalizeBlock(lines: string[]): string[] {
