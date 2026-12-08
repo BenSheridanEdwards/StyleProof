@@ -1460,6 +1460,23 @@ stands for: every page of each group of pages that changed the same way and went
 into it, chrome or not, not only the page its crops come from. A page captured
 at two widths that changed the same way at both is named at both.
 
+In a folded section, each page's images stay together under the page they show
+(#1544). The "On" line comes right after the sentence, then each page's group in
+render order: a "Shown on" line with the page and width (`_Shown on pricing @
+1280_`), that page's Where maps, its crop pairs and their "Also in view"
+entries. A section folded from identical copies has one group, labelled with
+the page its images come from. A group gets "Shown on" only when it shows at
+least one image in that output. A page with no Where map keeps its label over
+the pairs it has. A page whose group shows no image keeps its notes in its
+place, each on one line that names the page and width, and the state it is
+about if any, then the note (`_On pricing @ 1280, while hovered: No :hover
+screenshot …_`), never under "Shown on". The PR comment applies the rule after
+everything it removes: without a verified image URL it shows no crop, so it has
+no label, and each Where caption and note names its page; with one, a group
+whose images it cannot show loses its label the same way. `report.md`,
+`report.html` and the PR comment with images give the same order and labels. A
+section from one page has no "Shown on" line and is laid out as before.
+
 The chrome tier only adds to the folds made without it. Both folds first run on
 the pages' own sections alone, exactly as they do when no chrome group forms;
 every section folded there stays folded with the same sections. Then sections

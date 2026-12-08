@@ -8,6 +8,7 @@ import { reportCommentSummary } from '../dist/report-comment.js';
 import { decodeSectionMeta } from '../dist/report/section-meta.js';
 import { makeMap, solidPng, rmTmp, tmpDirs, writeCapture } from './helpers.mjs';
 import { folderManifest } from './fold-elements-reference-fixture.mjs';
+import { mainLayoutManifest } from './fold-main-layout.mjs';
 import {
   CHOOSE_BUTTON,
   FOLD_CHROME_CAPTURES,
@@ -138,13 +139,15 @@ const section = (md, title) => {
   const end = lines.indexOf('<!-- styleproof-section-end -->', start);
   return lines.slice(start, end + 1);
 };
-/** A section's lines without its metadata (its id and crop names) and its "On" line with the blank line before it. */
+/**
+ * A section's lines without its metadata (its id and crop names), and its "On" line and the "Shown on"
+ * line of its images (#1544), each with the blank line before it.
+ */
+const pageLine = (line) => line?.startsWith('_On ') || line?.startsWith('_Shown on ');
 const withoutMetaOrOn = (lines) =>
   lines.filter(
     (line, i) =>
-      !line.startsWith('<!-- styleproof-section ') &&
-      !line.startsWith('_On ') &&
-      !(line === '' && lines[i + 1]?.startsWith('_On ')),
+      !line.startsWith('<!-- styleproof-section ') && !pageLine(line) && !(line === '' && pageLine(lines[i + 1])),
   );
 const chromeBanner = (span) => `## 🧱 Global chrome change — across ${span} captured surface base(s)`;
 
@@ -350,7 +353,13 @@ function reference(name) {
   const dirs = tmpDirs();
   try {
     const result = report({ ...FOLD_CHROME_CAPTURES[name](dirs.root), outDir: dirs.outDir, layout: 'visual-first' });
-    return { files: folderManifest(dirs.outDir), md: fs.readFileSync(result.reportMdPath, 'utf8') };
+    return {
+      files: folderManifest(dirs.outDir),
+      // Folded sections laid out as main laid them out before #1544 (page labels).
+      asMain: mainLayoutManifest(dirs.outDir),
+      md: fs.readFileSync(result.reportMdPath, 'utf8'),
+      html: fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8'),
+    };
   } finally {
     rmTmp(dirs.root);
   }
@@ -359,7 +368,7 @@ function reference(name) {
 test("a chrome section never stops a fold made without the chrome tier: every output is main's", () => {
   // Get started (home and about, chrome) repeats Subscribe's path (news), so it cannot join
   // Subscribe and Choose (pricing); they still fold, as on main, and Get started stays in the chrome tier.
-  const { files, md } = reference('four-pages');
+  const { asMain, md, html } = reference('four-pages');
   assert.deepEqual(headings(md).slice(1), [
     '## Changes',
     chromeBanner('2 of 4'),
@@ -369,7 +378,19 @@ test("a chrome section never stops a fold made without the chrome tier: every ou
   ]);
   assert.ok(md.includes('_On news @ 1280 and pricing @ 1280_'), md);
   assert.match(md, /^\*\*3 changes to review\*\* on 4 pages at 1280px wide: 4 elements\.$/m);
-  assert.deepEqual(files, mainFiles('four-pages'));
+  // Every output is main's, apart from the folded section's page labels and the order they bring (#1544).
+  assert.deepEqual(asMain, mainFiles('four-pages'));
+  // The report.html written to disk shows the folded section's groups: each page's label, then its Where map.
+  const card = html.slice(html.indexOf('<h2>Subscribe and Choose buttons</h2>'));
+  const groups = card.slice(0, card.indexOf('</section>')).split('<h3 class="page">Shown on ').slice(1);
+  assert.deepEqual(
+    groups.map((group) => [group.slice(0, group.indexOf('</h3>')), /aria-label="Where on ([^:"]+):/.exec(group)?.[1]]),
+    [
+      ['news @ 1280', 'news @ 1280'],
+      ['pricing @ 1280', 'pricing @ 1280'],
+    ],
+  );
+  assert.equal((card.match(/<div class="pair">/g) ?? []).length, 2 + 2, 'two crop pairs and two whole-page pairs');
 });
 
 test("with a chrome group and nothing to fold, every output is main's byte for byte", () => {

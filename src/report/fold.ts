@@ -7,6 +7,8 @@ import {
   encodeSectionMeta,
   isImagePairRow,
   isSectionMetaLine,
+  keepShownLabels,
+  shownLine,
   type SectionCopy,
   type SectionMeta,
 } from './section-meta.js';
@@ -24,13 +26,15 @@ import { presentationMaps, type RenderCtx } from './shared.js';
  * from the same findings (exact longhands and values, and which element's state changed which).
  * The one exception: an "Also in view" entry only the later copy has, naming a section of its own
  * page that stays shown, describes a crop no longer shown, so it does not keep the copies apart.
- * The kept copy gains an "On" line listing every page by its own section label.
+ * The kept copy gains an "On" line listing every page by its own section label, then a "Shown on"
+ * line naming the one page its Where maps and crop pairs show (#1544).
  *
  * Then the same change on different elements (#1512): sections on different pages whose elements
  * are all different, but whose change is the same (exact longhands and values, states, size
  * change, sentence apart from the elements, CSS, crop states and missing-crop reasons) fold into
- * the first, which keeps every page's crops, Where maps and "Also in view" entries and is named for
- * every kind of element (foldDifferentElements).
+ * the first, which keeps every page's crops, Where maps and "Also in view" entries, each page's
+ * together under a "Shown on" line naming that page, and is named for every kind of element
+ * (foldDifferentElements).
  *
  * Both run across the shared-chrome tier too (#1543), which only adds to the folds made without it:
  * both first run on the pages' own sections alone, exactly as with no chrome group. Then sections
@@ -58,7 +62,7 @@ type Copy = {
   shape: string;
   /** The "Also in view" entries after each pair (by the pair's position in the section). */
   alsoInView: Map<number, string[]>;
-  /** Where a kept copy's "On" line goes: its own "On" line (replaced) or its last Where map (after). */
+  /** Where a kept copy's "On" line goes: its own "On" line (replaced) or its first Where map (before). */
   onLine?: { at: number; replace: boolean };
   /** Its position in render order among every copy. */
   order: number;
@@ -124,13 +128,15 @@ function shapeOf(ctx: RenderCtx, lines: string[], info: SectionCopy, meta: Secti
   return { shape: shape.join('\n'), alsoInView };
 }
 
-/** Where a kept copy's "On" line goes: its own "On" line (replaced), else after its last Where map. */
+/**
+ * Where a kept copy's "On" line goes: its own "On" line (replaced), else before its first Where
+ * map, so the page label of its images follows it (#1544).
+ */
 function onLineSlot(lines: string[], heading: number, end: number, page: string): Copy['onLine'] {
   const own = lines.indexOf(`_On ${page}_`, heading);
   if (own >= 0 && own <= end) return { at: own, replace: true };
-  let where = -1;
-  for (let i = heading; i <= end; i++) if (WHERE_LINE.test(lines[i])) where = i;
-  return where >= 0 ? { at: where, replace: false } : undefined;
+  for (let i = heading; i <= end; i++) if (WHERE_LINE.test(lines[i])) return { at: i, replace: false };
+  return undefined;
 }
 
 function copyAt(ctx: RenderCtx, page: FoldPage, heading: number, byId: Map<string, SectionCopy>): Copy | undefined {
@@ -330,6 +336,24 @@ type Parts = { place: string[]; pairs: string[]; tail: string[] };
 
 const SHOW_CSS = '<summary>Show the CSS</summary>';
 
+/** Where a section's Show the CSS fold opens, from line `from`; its end line when it has none. */
+function cssAt(lines: string[], from: number, end: number): number {
+  let css = from;
+  while (css < end && !(lines[css] === '<details>' && lines[css + 1] === SHOW_CSS)) css++;
+  return css;
+}
+
+/** Whether a section's lines show an image: a Where map or a crop pair. */
+const showsImage = (lines: string[]): boolean => lines.some((line) => WHERE_LINE.test(line) || isImagePairRow(line));
+
+/**
+ * The label heading a page's group in a section folded across pages (#1544): the page its Where
+ * maps and crop pairs show. Every group that holds anything gets one here; keepShownLabels then
+ * keeps it only over a group that shows an image, and turns any other group's notes into lines
+ * that name its page.
+ */
+const pageLabel = (page: string, group: string[]): string[] => (group.some(Boolean) ? ['', shownLine(page)] : []);
+
 /** A copy split into its parts, or undefined when it is not laid out as a change section is. */
 function partsOf(copy: Copy): Parts | undefined {
   const lines = copy.page.block.full;
@@ -340,8 +364,7 @@ function partsOf(copy: Copy): Parts | undefined {
   let i = sentence + 1;
   for (; i + 1 < copy.end && lines[i] === '' && (WHERE_LINE.test(lines[i + 1]) || lines[i + 1] === own); i += 2)
     if (lines[i + 1] !== own) place.push('', lines[i + 1]);
-  let css = i;
-  while (css < copy.end && !(lines[css] === '<details>' && lines[css + 1] === SHOW_CSS)) css++;
+  const css = cssAt(lines, i, copy.end);
   const tail = css < copy.end && css > i && lines[css - 1] === '' ? css - 1 : css;
   return { place, pairs: lines.slice(i, tail), tail: lines.slice(tail, copy.end + 1) };
 }
@@ -603,16 +626,17 @@ function foldedSection({ units, title, who }: Group, names: Map<ReportBlock, Map
   const [kept] = units;
   const host = hostOf(units);
   const of = (unit: Unit, part: string[]) => part.map((line) => renamed(line, names.get(unit.copy.page.block)));
+  const groups = units.map((unit) => [...unit.parts.place, ...of(unit, unit.parts.pairs)]);
   return [
     ...host.copy.page.block.full.slice(host.copy.start, host.copy.heading),
     `### ${title}`,
     encodeSectionMeta(mergedMeta(units.map((unit) => unit.copy.meta))),
     '',
     kept.copy.info.change!.sentence.replace(/\0/g, (_, at: number) => (at === 0 ? capitalise(who) : who)),
-    ...units.flatMap((unit) => unit.parts.place),
     '',
     `_On ${andList(pagesInOrder(units.flatMap(copiesOf)))}_`,
-    ...units.flatMap((unit) => of(unit, unit.parts.pairs)),
+    // Each page's Where maps with its own crop pairs, under the label of that page (#1544).
+    ...groups.flatMap((group, i) => [...pageLabel(units[i].copy.info.page, group), ...group]),
     ...of(host, host.parts.tail),
   ];
 }
@@ -692,6 +716,15 @@ function foldGroup(
     else if (unit.copy.page.chrome) out.chrome.add(unit.copy);
   }
   out.sections += later.length;
+}
+
+/** In each folded block, a page's label stays only over a group that shows an image; another group's notes name its page (#1544). */
+function keepLabels(blocks: Iterable<ReportBlock>): void {
+  for (const block of blocks) {
+    const lines = keepShownLabels(block.full, (line) => showsImage([line]));
+    block.full.length = 0;
+    for (const line of lines) block.full.push(line);
+  }
 }
 
 /** Whether a block shows anything past its first `from` lines. */
@@ -950,7 +983,11 @@ export function foldAcrossPages(
     // Every page in render order: a page's section can keep chrome copies folded into it (#1543).
     const on = `_On ${andList(pagesInOrder([into, ...later]))}_`;
     const { at, replace } = into.onLine!;
-    editsOf(edits, into.page.block).lines.set(at, replace ? [on] : [into.page.block.full[at], '', on]);
+    const lines = into.page.block.full;
+    // Then the label of the page its Where maps and crop pairs show (#1544).
+    const group = lines.slice(replace ? at + 1 : at, cssAt(lines, at, into.end));
+    const head = [on, ...pageLabel(into.info.page, group)];
+    editsOf(edits, into.page.block).lines.set(at, replace ? head : [...head, '', lines[at]]);
     duplicateElements += duplicates(ctx, into, later);
     for (const copy of later) for (let i = copy.start; i <= copy.end; i++) editsOf(edits, copy.page.block).drop.add(i);
   }
@@ -972,6 +1009,7 @@ export function foldAcrossPages(
       )
     : { sections: 0, gaps: [], joined: [], chrome: new Set<Copy>() };
   applyEdits(edits);
+  keepLabels(edits.keys());
   // Copies folded into a chrome section still shown there: the chrome tier now covers their pages.
   const joined = [...byKept].flatMap(([into, later]) =>
     into.page.chrome && !different.chrome.has(into) ? later.flatMap(surfacesOf) : [],
