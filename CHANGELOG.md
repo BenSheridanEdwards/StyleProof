@@ -40,6 +40,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `styleproof-init --mode review-gate` or `--mode certify` no longer writes `blocking: 'advisory'` into a new `styleproof.config.ts`, so the announced gate holds (#1412).
 - Map-store checkout of a partial clone now uses the bounded, never-prompting git path, so a stall fails after `gitTimeoutMs` and can be retried as infra (#1410).
 - Crawl class coverage now keeps escaped CSS class names (`md:flex`, `w-1/2`) in the defined vocabulary and ignores dotted text inside attribute selectors (#1409).
+- **BREAKING:** Reports now use the visual-first layout by default. See Migration step 7.
 
 - Refs #1006: reach reports list acknowledged ranges with reasons and stale keys with pruning and replacement instructions; report JSON publishes both groups.
 
@@ -287,6 +288,24 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    cannot see. Move the affected block from that file to `styleproof.affected.json` in the same
    folder and commit it. `affected.selectiveRemap` may stay in the config. A `styleproof.config.json`
    keeps working.
+7. **The report defaults to the visual-first layout.** Use `layout: 'legacy'` in
+   the library or `styleproof-report --layout legacy` on the CLI to keep the
+   previous layout. The GitHub Action has no layout input and uses the CLI default.
+   Consumers of `styleproof-report` JSON: region crops
+   now live on `images.before` / `images.after` and `stateImages[state].before` /
+   `.after`; `composite`, `annotated` and `zoom` are gone and nothing is drawn on
+   the crops. A region whose crop a limit left out has `cropOmitted: 'budget'` or
+   `cropOmitted: 'max-crops'`; `visualEvidence: 'not-rendered'` now means only that
+   the element is not visible in the capture. Read highlight boxes from `where[]`
+   (`{ image, side, boxes }`, `boxes` as `[x, y, width, height]` in page pixels).
+   Expect one region per change section on each surface (elements that share a
+   label and the same change), not one per overlapping crop area, so counts can
+   differ. A section the rendered report shows once for several pages keeps one
+   region per page in report.json. For a forced
+   state that restyles another element, `paths` names the restyled element; the
+   driver is named in report.md. `zoomBelow` and `foldDetailsAt` are accepted and
+   ignored under the default layout. Tools that parse report.md should read
+   report.json instead.
 
 ### Changed
 
