@@ -353,10 +353,14 @@ type Block = { text: string; sep: string; section: boolean };
 
 const CROPS_NOTICE = 'The crops are in the full report.';
 
-/** Join blocks until `maxChars`, then close with what was left out. */
-function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string): { text: string; omitted: number } {
+/** Join blocks until `maxChars`, then close with what was left out; `cut` when not everything fit. */
+function cutToBudget(
+  blocks: Block[],
+  maxChars: number,
+  reportOmission: string,
+): { text: string; omitted: number; cut: boolean } {
   const full = blocks.map((block, i) => (i === 0 ? block.text : block.sep + block.text)).join('');
-  if (full.length + reportOmission.length <= maxChars) return { text: full + reportOmission, omitted: 0 };
+  if (full.length + reportOmission.length <= maxChars) return { text: full + reportOmission, omitted: 0, cut: false };
   let length = full.length;
   let omitted = 0;
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -364,9 +368,9 @@ function cutToBudget(blocks: Block[], maxChars: number, reportOmission: string):
     length -= block.text.length + (i === 0 ? 0 : block.sep.length);
     omitted += Number(block.section);
     const closing = moreLine(omitted) + reportOmission;
-    if (length + closing.length <= maxChars) return { text: full.slice(0, length) + closing, omitted };
+    if (length + closing.length <= maxChars) return { text: full.slice(0, length) + closing, omitted, cut: true };
   }
-  return { text: '', omitted };
+  return { text: '', omitted, cut: true };
 }
 
 /**
@@ -379,16 +383,27 @@ const moreLine = (left: number): string =>
     ? `\n\n_This comment reached GitHub's size limit. ${left} more ${left === 1 ? 'change is' : 'changes are'} listed in the full report: open it from the link at the end of this comment._`
     : "\n\n_This comment reached GitHub's size limit. The rest is in the full report: open it from the link at the end of this comment._";
 
-/** The comment's report content, inside `maxChars`. */
-export function reportCommentSummary(
-  markdown: string,
-  options: {
-    imageBase?: string;
-    /** Keep image lines as they are: the caller already made their sources resolvable (the README example). */
-    keepImages?: boolean;
-    maxChars?: number;
-  } = {},
-): string {
+type CommentOptions = {
+  imageBase?: string;
+  /** Keep image lines as they are: the caller already made their sources resolvable (the README example). */
+  keepImages?: boolean;
+  maxChars?: number;
+};
+
+/**
+ * The comment's report content, inside `maxChars`. When report.md is folded across pages (gap 4),
+ * pass the unfolded report (report.unfolded.md) as `unfolded`: the folded comment is kept only when
+ * `maxChars` cuts nothing from it; otherwise the comment is built from the unfolded report with the
+ * same budget, which is main's comment.
+ */
+export function reportCommentSummary(markdown: string, options: CommentOptions & { unfolded?: string } = {}): string {
+  const { unfolded, ...budget } = options;
+  const folded = commentFor(markdown, budget);
+  return unfolded === undefined || !folded.cut ? folded.text : commentFor(unfolded, budget).text;
+}
+
+/** The comment from one report.md, and whether `maxChars` cut anything from it. */
+function commentFor(markdown: string, options: CommentOptions): { text: string; cut: boolean } {
   const lines = markdown.split('\n');
   if (
     !lines.some(
@@ -399,7 +414,7 @@ export function reportCommentSummary(
     )
   ) {
     const headEnd = lines.findIndex((line) => line.startsWith('### '));
-    return headEnd > 0 ? lines.slice(0, headEnd).join('\n').trim() : '## 🗺️ StyleProof report';
+    return { text: headEnd > 0 ? lines.slice(0, headEnd).join('\n').trim() : '## 🗺️ StyleProof report', cut: false };
   }
   const imageBase = verifiedImageBase(options.imageBase);
   const keepImages = Boolean(options.keepImages);
@@ -422,8 +437,8 @@ export function reportCommentSummary(
   const maxChars = options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS;
   const plain = cutToBudget(withOpening(opening), maxChars, suffix);
   const dropsCrops = !images && changes.some(dropsCrop);
-  if (!dropsCrops) return plain.text;
-  // Say once where the crops are, but never at the cost of a change section.
+  if (!dropsCrops) return { text: plain.text, cut: plain.cut };
+  // Say once where the crops are, but never at the cost of a change section (a dropped notice is a cut).
   const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), maxChars, suffix);
-  return noticed.omitted <= plain.omitted ? noticed.text : plain.text;
+  return noticed.omitted <= plain.omitted ? { text: noticed.text, cut: noticed.cut } : { text: plain.text, cut: true };
 }

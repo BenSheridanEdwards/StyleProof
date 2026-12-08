@@ -3,8 +3,10 @@
 // the exact property changes, as markdown ready for a PR comment.
 // Exit 0 = no changes, 1 = report generated, 2 = usage error.
 import fs from 'node:fs';
+import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
-import { renderArtifactHtml } from '../dist/report/html.js';
+import { renderArtifactHtmlChecked } from '../dist/report/html.js';
+import { artifactPair, isRegularFile, UNFOLDED_REPORT_MD } from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 
@@ -36,6 +38,10 @@ const cli = defineCli({
     'include-content': {
       help: 'render the opt-in content layer: an advisory section of elements whose text changed, each with a before/after crop. Needs captures taken with captureText:true; never affects the check',
     },
+    layout: {
+      value: 'name',
+      help: "report layout: 'visual-first' (default) or 'legacy'",
+    },
   },
   notes: [
     'exit: 0 no changes, 1 report generated, 2 usage error.',
@@ -44,6 +50,10 @@ const cli = defineCli({
 });
 
 const { opts, args } = cli.parse();
+if (opts.layout !== undefined && opts.layout !== 'visual-first' && opts.layout !== 'legacy') {
+  console.error('--layout must be visual-first or legacy');
+  process.exit(2);
+}
 const inputs = resolveCompareInputs(NAME, {
   opts,
   args,
@@ -102,6 +112,7 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
     minHeight: numeric('min-height'),
     includeLayoutNoise: Boolean(opts['include-layout-noise']),
     includeContent,
+    layout: opts.layout,
     requireStateIdentity: inputs.requireStateIdentity,
     changeReach: inputs.changeReach,
     diagnostic: binding.status !== 'bound',
@@ -121,28 +132,42 @@ fs.writeFileSync(
 );
 // An unverified source binding is a diagnostic, never a certification.
 const sourceBindingFailed = sourceBinding.status !== 'bound';
+// A report folded across pages keeps its unfolded twin (report.unfolded.md) the same as main's report.md.
+const twinPath = path.join(path.dirname(result.reportMdPath), UNFOLDED_REPORT_MD);
+const reportFiles = [result.reportMdPath, ...(isRegularFile(twinPath) ? [twinPath] : [])];
 if (sourceBindingFailed) {
-  const markdown = fs.readFileSync(result.reportMdPath, 'utf8');
-  const relabeled = markdown.replace(
-    /✓ No reviewable computed-style changes/g,
-    '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
-  );
-  const labeled =
-    relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
-  fs.writeFileSync(result.reportMdPath, labeled);
+  for (const file of reportFiles) {
+    const markdown = fs.readFileSync(file, 'utf8');
+    const relabeled = markdown.replace(
+      /✓ No reviewable computed-style changes/g,
+      '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
+    );
+    const labeled =
+      relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
+    fs.writeFileSync(file, labeled);
+  }
 }
-// Bindings and diagnostic labels change sibling sizes; use their final bytes.
+// Bindings and diagnostic labels change sibling sizes; use their final bytes. report.md and
+// report.html share the artifact budget: a folded report.md stays only when its HTML is not cut;
+// otherwise report.md becomes the twin (main's, already labelled), the twin goes, and the HTML is its.
 
 try {
-  fs.writeFileSync(
-    result.reportHtmlPath,
-    renderArtifactHtml(fs.readFileSync(result.reportMdPath, 'utf8').replace(/\n$/, ''), {
+  const render = (markdown) => {
+    const rendered = renderArtifactHtmlChecked(markdown.replace(/\n$/, ''), {
       outDir: opts.out,
       htmlMaxBytes,
       maxBytes: maxArtifactBytes,
-      receiptBytes: fs.statSync(result.reportMdPath).size + fs.statSync(result.reportJsonPath).size,
-    }),
-  );
+      receiptBytes: Buffer.byteLength(markdown) + fs.statSync(result.reportJsonPath).size,
+    });
+    return { text: rendered.html, cut: rendered.cut };
+  };
+  const [markdown, twin] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
+  const pair = artifactPair(render, markdown, twin);
+  if (twin !== undefined && !pair.twin) {
+    fs.writeFileSync(result.reportMdPath, pair.markdown);
+    fs.rmSync(twinPath);
+  }
+  fs.writeFileSync(result.reportHtmlPath, pair.html);
 } catch (error) {
   console.error(`report-max-bytes: ${error.message}; increase the budget`);
   process.exit(2);

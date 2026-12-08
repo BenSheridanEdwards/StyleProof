@@ -88,6 +88,7 @@ import {
   cropGapLines,
 } from './report/headline.js';
 import { countShownChanges, groupBySignature, sectionSummary } from './report/regions.js';
+import { foldAcrossPages, type FoldResult } from './report/fold.js';
 import {
   assessReach,
   publishedReach,
@@ -132,8 +133,10 @@ export { MIGRATION_GALLERY_LABELS, type MigrationGallery } from './report/migrat
  */
 
 export type ReportOptions = {
-  /** @internal Not public API: not in the docs, the CLI or the Action */
+  /** Report layout. Defaults to 'visual-first'; choose 'legacy' for the previous crop and detail format. */
   layout?: ReportLayout;
+  /** @internal Tests only: `false` keeps every visual-first section on its own page, unfolded. */
+  foldPages?: boolean;
   beforeDir: string;
   afterDir: string;
   outDir: string;
@@ -230,6 +233,7 @@ export type ReportResult = {
 
 function buildContext(opts: ReportOptions, liveText: LiveTextAudit): RenderCtx {
   const { beforeDir, afterDir, outDir, imageBaseUrl = '' } = opts;
+  const layout = opts.layout === 'legacy' ? 'legacy' : 'visual-first';
   return {
     beforeDir,
     afterDir,
@@ -237,16 +241,16 @@ function buildContext(opts: ReportOptions, liveText: LiveTextAudit): RenderCtx {
     img: (rel) => (imageBaseUrl ? `${imageBaseUrl.replace(/\/$/, '')}/${rel}` : rel),
     load: createMapLoader(),
     liveText,
-    layout: opts.layout === 'visual-first' ? 'visual-first' : 'legacy',
-    ...(opts.layout === 'visual-first' ? { sections: createSectionRegistry() } : {}),
+    layout,
+    ...(layout !== 'legacy' ? { sections: createSectionRegistry() } : {}),
     padBy: opts.pad ?? 12,
     minWidth: opts.minWidth ?? 320,
     minHeight: opts.minHeight ?? 180,
     maxHeight: opts.maxHeight ?? 1600,
-    zoomBelow: opts.zoomBelow ?? 64,
+    zoomBelow: layout === 'legacy' ? (opts.zoomBelow ?? 64) : 0,
     maxCrops: opts.maxCrops ?? 8,
     crops: createCropBudget(opts.maxCropFiles ?? 60, opts.maxCropBytes ?? 900_000),
-    foldDetailsAt: opts.foldDetailsAt ?? 0,
+    foldDetailsAt: layout === 'legacy' ? (opts.foldDetailsAt ?? 0) : 0,
     includeNoise: opts.includeLayoutNoise === true,
     requireStateIdentity: opts.requireStateIdentity === true,
   };
@@ -597,42 +601,41 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
   const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
-  const headline = headlineParts(
-    {
-      ...(ctx.layout === 'visual-first'
-        ? sectionSummary(
-            ctx,
-            view.changeGroups,
-            reach && !reach.gaps.some((gap) => gap.kind === 'ledger') ? reach.rules.length : undefined,
-            surfaceKeyOf,
-            view.missing.map((p) => p.sd.surface),
-          )
-        : {}),
-      changeGroups: view.changeGroups,
-      missing: view.missing,
-      shown: view.shown,
-      changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
-      whatChanged: ctx.layout === 'visual-first' ? [] : digestLines(digest),
-      volatileCount: diff.volatile,
-      headOnlyVolatile: diff.headOnlyVolatile,
-      baseOnlyVolatile: diff.baseOnlyVolatile,
-      liveCandidateLabels: diff.volatile === 0 ? [] : collectLiveCandidateLabels(beforeDir, afterDir),
-      contentCount: content.contentCount,
-      globalChromeCount: content.globalChrome,
-      elevatedNavigableChromeAdds: elevation.chrome.count,
-      elevatedVisibleStructure: elevation.visible.count,
-      elevatedStructureDom: elevation.dom,
-      contentEvaluated: includeContent,
-      reportConsistency,
-      rawCounts: comparison.rawCounts,
-      baseline,
-      confidenceBlocked: confidence.counts.inaccessible > 0,
-      comparisonBlocked: comparison.blocksCertification,
-      reachBlocking: reach?.blocking ?? 0,
-      liveTextFreezeViolated: comparison.liveTextFreezeViolated,
-    },
-    ctx.layout === 'visual-first',
-  );
+  const headlineInput = (fold?: FoldResult) => ({
+    ...(ctx.layout === 'visual-first'
+      ? sectionSummary(
+          ctx,
+          view.changeGroups,
+          reach && !reach.gaps.some((gap) => gap.kind === 'ledger') ? reach.rules.length : undefined,
+          surfaceKeyOf,
+          view.missing.map((p) => p.sd.surface),
+          fold,
+        )
+      : {}),
+    changeGroups: view.changeGroups,
+    missing: view.missing,
+    shown: view.shown,
+    changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
+    whatChanged: ctx.layout === 'visual-first' ? [] : digestLines(digest),
+    volatileCount: diff.volatile,
+    headOnlyVolatile: diff.headOnlyVolatile,
+    baseOnlyVolatile: diff.baseOnlyVolatile,
+    liveCandidateLabels: diff.volatile === 0 ? [] : collectLiveCandidateLabels(beforeDir, afterDir),
+    contentCount: content.contentCount,
+    globalChromeCount: content.globalChrome,
+    elevatedNavigableChromeAdds: elevation.chrome.count,
+    elevatedVisibleStructure: elevation.visible.count,
+    elevatedStructureDom: elevation.dom,
+    contentEvaluated: includeContent,
+    reportConsistency,
+    rawCounts: comparison.rawCounts,
+    baseline,
+    confidenceBlocked: confidence.counts.inaccessible > 0,
+    comparisonBlocked: comparison.blocksCertification,
+    reachBlocking: reach?.blocking ?? 0,
+    liveTextFreezeViolated: comparison.liveTextFreezeViolated,
+  });
+  const headline = headlineParts(headlineInput(), ctx.layout === 'visual-first');
   const warnHeadline = ctx.layout === 'visual-first';
   const gateInHeadline = headline.lines.some((line) => line.includes('✗ **Reach gate**'));
   const reachStrip =
@@ -668,14 +671,6 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     surfaceKeyOf,
   });
 
-  if (ctx.layout === 'visual-first') {
-    const gaps = cropGapLines(ctx.cropGaps ?? [], {
-      maxCrops: ctx.maxCrops,
-      maxFiles: ctx.crops.maxFiles,
-      maxBytes: ctx.crops.maxBytes,
-    });
-    for (const [i, line] of gaps.entries()) md.lines.splice(gapIndex + i, 0, line);
-  }
   if (ctx.layout !== 'visual-first' && ctx.crops.omitted > 0) {
     md.append([
       '',
@@ -684,12 +679,9 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ]);
   }
 
-  if (ctx.crops.downscaled > 0) {
-    md.append([
-      '',
-      `_${ctx.crops.downscaled} crop(s) downscaled to fit the per-image byte limit; these images are smaller than 1:1._`,
-    ]);
-  }
+  const downscaledLines = (n: number) =>
+    n > 0 ? ['', `_${n} crop(s) downscaled to fit the per-image byte limit; these images are smaller than 1:1._`] : [];
+  const downscaledBlock = md.append(downscaledLines(ctx.crops.downscaled));
 
   // Evidence (failures/warnings only) collapses by default under the fold.
   const certIssues = certificationLines(
@@ -772,12 +764,13 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         ]
       : [];
 
-  if (ctx.sections) {
-    finishSections(ctx, md);
-    md.append([capturedComment(ctx, reach)]);
-  }
-  md.finish(
-    evidenceSection(
+  // The unfolded report.md, when report.md is folded: report.html and the PR comment fall back to it.
+  artifacts.unfoldedMd = finishMarkdown(ctx, md, {
+    fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
+    pages: changed.pages,
+    gapIndex,
+    captured: ctx.sections ? capturedComment(ctx, reach) : undefined,
+    evidence: evidenceSection(
       evidenceLines({
         certIssues,
         liveText,
@@ -788,8 +781,17 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         criticalObligations: opts.criticalObligations,
       }),
     ),
-    findingsNotice,
-  );
+    notices: findingsNotice,
+    downscaled: { block: downscaledBlock, lines: downscaledLines },
+    headline: {
+      opening,
+      folded: (f) =>
+        reportOpening(
+          headlineParts(headlineInput(f), true),
+          visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
+        ),
+    },
+  });
 
   const paths = writeReportArtifacts(artifacts, json);
   return {
@@ -812,6 +814,79 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ...(migrationGallery ? { migrationGallery } : {}),
     ...(reach ? { reach: publishedReach(reach) } : {}),
   };
+}
+
+/**
+ * Finish report.md: attach every section's final evidence, fold sections identical across pages
+ * (visual-first), insert the missing-crop line and lay everything out within the byte budget. A
+ * fold must never hide a page or change the unfolded report shows within the same budget: when the
+ * folded layout would, report.md is the unfolded one.
+ */
+function finishMarkdown(
+  ctx: RenderCtx,
+  md: ReportMarkdown,
+  a: {
+    fold: boolean;
+    pages: Parameters<typeof foldAcrossPages>[1];
+    gapIndex: number;
+    captured: string | undefined;
+    evidence: string[];
+    notices: string[];
+    downscaled: { block: ReturnType<ReportMarkdown['append']>; lines: (n: number) => string[] };
+    headline: { opening: string[]; folded: (fold: FoldResult) => string[] };
+  },
+): string[] | undefined {
+  if (ctx.sections) finishSections(ctx, md);
+  const layOut = (target: ReportMarkdown, gaps: Parameters<typeof cropGapLines>[0]) => {
+    if (ctx.layout === 'visual-first') {
+      const limits = { maxCrops: ctx.maxCrops, maxFiles: ctx.crops.maxFiles, maxBytes: ctx.crops.maxBytes };
+      for (const [i, line] of cropGapLines(gaps, limits).entries()) target.lines.splice(a.gapIndex + i, 0, line);
+    }
+    if (a.captured) target.append([a.captured]);
+    target.finish(a.evidence, a.notices);
+  };
+  const unfolded = a.fold ? md.clone() : undefined;
+  // Fold from the final rendered sections (whole-page evidence attached), then give every count the
+  // reader sees, the headline, the missing-crop line and the downscaled note, the sections left.
+  const fold = a.fold ? foldPagesInto(ctx, md, a.pages, a.headline) : undefined;
+  if (fold?.downscaled && a.downscaled.block)
+    a.downscaled.block.full = a.downscaled.lines(ctx.crops.downscaled - fold.downscaled);
+  // A folded section is one missing-crop entry naming every page it is on.
+  const gaps = (ctx.cropGaps ?? [])
+    .filter((gap) => !fold?.gaps.has(gap))
+    .map((gap) => {
+      const also = fold?.alsoOn.get(gap);
+      return also ? { ...gap, also } : gap;
+    });
+  layOut(md, gaps);
+  if (!unfolded || !fold?.sections) return undefined;
+  layOut(unfolded, ctx.cropGaps ?? []);
+  // Folded only when the byte budget cut nothing: then every change and page main shows is there.
+  if (!md.cut()) return unfolded.lines;
+  md.lines.length = 0;
+  for (const line of unfolded.lines) md.lines.push(line);
+  return undefined;
+}
+
+/**
+ * Fold change sections identical across pages (gap 4) in the rendered Markdown, then give the
+ * headline the folded count: the opening at md.lines[2…] is replaced line for line, only where it
+ * changed. Folding lowers the count, so the line never grows past the budget it was trimmed to.
+ */
+function foldPagesInto(
+  ctx: RenderCtx,
+  md: ReportMarkdown,
+  pages: Parameters<typeof foldAcrossPages>[1],
+  headline: { opening: string[]; folded: (fold: FoldResult) => string[] },
+): FoldResult {
+  const fold = foldAcrossPages(ctx, pages);
+  if (!fold.sections) return fold;
+  const next = headline.folded(fold);
+  if (next.length !== headline.opening.length) throw new Error('folded report opening changed shape');
+  headline.opening.forEach((line, i) => {
+    if (md.lines[2 + i] === line) md.lines[2 + i] = next[i];
+  });
+  return fold;
 }
 
 /** Generate the public report. Navigable Global chrome (#766) and visible paired-surface add/remove elevate; invisible structure and pure text stay advisory. */

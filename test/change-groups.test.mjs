@@ -808,3 +808,19 @@ test('cleanFindings keeps a new .cta:hover .icon colour even though the icon’s
     [icon],
   );
 });
+
+test('summarizeProps keeps elliptical corners apart from alternating circular ones (#1453)', () => {
+  const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map((c) => `border-${c}-radius`);
+  const radius = (before) =>
+    summarizePropsDirect(corners.map((prop, i) => ({ prop, before: before[i], after: '3px' })));
+  // `border-radius: 1px / 2px`: every corner is elliptical, 1px across and 2px down.
+  const elliptical = radius(['1px 2px', '1px 2px', '1px 2px', '1px 2px']);
+  // `border-radius: 1px 2px`: circular corners alternating 1px and 2px.
+  const alternating = radius(['1px', '2px', '1px', '2px']);
+  assert.deepEqual(elliptical, [{ prop: 'border-radius', before: '1px / 2px', after: '3px' }]);
+  assert.deepEqual(alternating, [{ prop: 'border-radius', before: '1px 2px', after: '3px' }]);
+  // Mixed corners: horizontal radii, then vertical, each folded like a box.
+  assert.deepEqual(radius(['4px 8px', '4px', '4px 8px', '4px']), [
+    { prop: 'border-radius', before: '4px / 8px 4px', after: '3px' },
+  ]);
+});

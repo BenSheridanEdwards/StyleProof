@@ -13,7 +13,7 @@ you meant. In review-gate mode, the `StyleProof` check stays red until a reviewe
 
 ## What a report looks like
 
-This is the comment StyleProof posts on a pull request. In this example the PR changed one button's padding and
+This example uses the legacy report layout. The PR changed one button's padding and
 background colour, and one link's hover, focus, and active colours. [What the report tells you](#what-the-report-tells-you)
 walks through it.
 

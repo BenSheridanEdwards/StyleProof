@@ -11,7 +11,7 @@ import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
 import { COMPACT_SECTION_MARKER, moreSectionsLine, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
-import { renderArtifactHtml } from './html.js';
+import { renderArtifactHtmlChecked } from './html.js';
 import type { DigestRow } from './digest.js';
 import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
@@ -206,7 +206,9 @@ const markdownByteLength = (lines: string[]): number => Buffer.byteLength(`${lin
 // What appending these lines adds to report.md.
 const addedBytes = (lines: string[]): number => (lines.length === 0 ? 0 : markdownByteLength(lines));
 
-type Block = { full: string[]; summary?: string };
+/** One queued Markdown block: its full lines, and the one-line summary that replaces them past the budget. */
+export type ReportBlock = { full: string[]; summary?: string };
+type Block = ReportBlock;
 
 /**
  * The report.md accumulator with its byte budget: GitHub refuses to render markdown
@@ -220,6 +222,8 @@ type Block = { full: string[]; summary?: string };
 export class ReportMarkdown {
   readonly lines: string[] = [];
   private readonly blocks: Block[] = [];
+  /** Whether the byte budget cut anything: a trimmed headline or a capped layout. */
+  private trimmed = false;
   constructor(
     private readonly maxBytes: number,
     private readonly visualFirst = false,
@@ -230,8 +234,11 @@ export class ReportMarkdown {
   }
 
   /** Queue lines kept in either layout while they fit: a heading or a closing note. */
-  append(lines: string[]): void {
-    if (lines.length > 0) this.blocks.push({ full: lines });
+  append(lines: string[]): Block | undefined {
+    if (!lines.length) return undefined;
+    const block = { full: lines };
+    this.blocks.push(block);
+    return block;
   }
 
   /** Queue full detail and the one-line summary that replaces it past the budget. */
@@ -242,19 +249,37 @@ export class ReportMarkdown {
     return block;
   }
 
+  /** A copy with the same lines and queued blocks (each block's lines copied), not yet laid out. */
+  clone(): ReportMarkdown {
+    const copy = new ReportMarkdown(this.maxBytes, this.visualFirst);
+    for (const line of this.lines) copy.lines.push(line);
+    for (const block of this.blocks) copy.blocks.push({ ...block, full: block.full.slice() });
+    copy.trimmed = this.trimmed;
+    return copy;
+  }
+
+  /** Whether the byte budget cut anything, once finish() has laid the report out. */
+  cut(): boolean {
+    return this.trimmed;
+  }
+
   mapQueued(rewrite: (line: string) => string): void {
     for (const block of this.blocks) block.full = block.full.map(rewrite);
   }
 
   /** Drop trailing lines until the headline itself fits the budget. */
   trimToBudget(): void {
-    while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) this.lines.pop();
+    while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) {
+      this.lines.pop();
+      this.trimmed = true;
+    }
   }
 
   /** Lay out the queued sections, then the tail (the Evidence block), inside the budget. */
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
     if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
+    this.trimmed = true;
     const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
     if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes)) + count)) {
@@ -330,8 +355,10 @@ export function renderChangedSections(
   groups: { chrome: ChangeGroup[]; rest: ChangeGroup[] },
   chromeSurfaceBases: number,
   totalSurfaceBases: number,
-): { totalFindings: number } {
+): { totalFindings: number; pages: Array<{ block: ReportBlock; surface: string }> } {
   const ordered = [...groups.chrome, ...groups.rest];
+  // Each page's change block outside the shared-chrome tier, in render order, for folding across pages.
+  const pages: Array<{ block: ReportBlock; surface: string }> = [];
   if (ordered.length > 0) out.md.append(['', '## Changes']);
   // The chrome banner rides on the first promoted group only.
   let banner =
@@ -350,9 +377,10 @@ export function renderChangedSections(
     totalFindings += rendered.findingCount;
     const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
     if (groups.chrome.includes(group)) banner = [];
-    out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));
+    const block = out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));
+    if (block && !groups.chrome.includes(group)) pages.push({ block, surface: group.rep.sd.surface });
   }
-  return { totalFindings };
+  return { totalFindings, pages };
 }
 
 const inRange = (v: unknown, lo: number, hi: number): v is number =>
@@ -415,6 +443,8 @@ export type ReportArtifacts = Pick<
   | 'criticalStates'
 > & {
   outDir: string;
+  /** The unfolded report.md when report.md is folded across pages (gap 4); otherwise absent. */
+  unfoldedMd?: string[];
   htmlMaxBytes?: number;
   deferHtml?: boolean;
   maxJsonBytes?: number;
@@ -544,27 +574,79 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
   };
 }
 
+/** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
+export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
+
+/** What is at `file` without following a symlink, or undefined when nothing is. */
+function entryAt(file: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** Whether a regular file is at `file`: a directory or symlink with the twin's name is never a twin. */
+export function isRegularFile(file: string): boolean {
+  return entryAt(file)?.isFile() ?? false;
+}
+
+/**
+ * The artifact's report.md and report.html (gap 4). They share the artifact budget, so they fold
+ * together or not at all: both folded only when the folded report.html's budget cuts nothing;
+ * otherwise, including when the folded build throws, the unfolded report.md (`unfolded`, main's)
+ * and its report.html, and no twin, so the artifact is exactly main's. `render` takes a whole
+ * report.md and counts it as the receipts, so they always are the report.md shipped beside it.
+ */
+export function artifactPair(
+  render: (markdown: string) => { text: string; cut: boolean },
+  markdown: string,
+  unfolded: string | undefined,
+): { markdown: string; html: string; twin: boolean } {
+  if (unfolded === undefined) return { markdown, html: render(markdown).text, twin: false };
+  try {
+    const folded = render(markdown);
+    if (!folded.cut) return { markdown, html: folded.text, twin: true };
+  } catch {
+    // The folded report.html could not fit its budget at all: main's pair decides.
+  }
+  return { markdown: unfolded, html: render(unfolded).text, twin: false };
+}
+
 /** Write the three siblings within one artifact budget. */
 export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(a).json) {
   const reportMdPath = path.join(a.outDir, 'report.md');
   const reportJsonPath = path.join(a.outDir, 'report.json');
   const reportHtmlPath = path.join(a.outDir, 'report.html');
-  const markdown = a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
   const serialized = JSON.stringify(json, null, 2);
-
-  fs.writeFileSync(reportMdPath, markdown);
-  fs.writeFileSync(reportJsonPath, serialized);
-
+  // Folded across pages, report.md has its unfolded twin for outputs with a budget of their own. A
+  // twin can be written only where no directory or link has its name: otherwise nothing folds.
+  const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
+  const twinFree = !entryAt(twinPath) || isRegularFile(twinPath);
+  const folded = a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
+  const unfolded = a.unfoldedMd ? `${a.unfoldedMd.join('\n')}\n` : undefined;
+  const markdown = unfolded !== undefined && !twinFree ? unfolded : folded;
+  const twin = twinFree ? unfolded : undefined;
+  let pair = { markdown, html: '', twin: twin !== undefined };
   if (!a.deferHtml) {
-    fs.writeFileSync(
-      reportHtmlPath,
-      renderArtifactHtml(a.md.join('\n'), {
+    const render = (text: string) => {
+      const rendered = renderArtifactHtmlChecked(text.replace(/\n$/, ''), {
         outDir: a.outDir,
         maxBytes: a.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
         htmlMaxBytes: a.htmlMaxBytes,
-        receiptBytes: Buffer.byteLength(markdown) + Buffer.byteLength(serialized) + 256,
-      }),
-    );
+        receiptBytes: Buffer.byteLength(text) + Buffer.byteLength(serialized) + 256,
+      });
+      return { text: rendered.html, cut: rendered.cut };
+    };
+    pair = artifactPair(render, markdown, twin);
   }
+
+  fs.writeFileSync(reportMdPath, pair.markdown);
+  fs.writeFileSync(reportJsonPath, serialized);
+  // A report with no twin removes a twin file an earlier report left; anything else is left alone.
+  if (pair.twin && twin !== undefined) fs.writeFileSync(twinPath, twin);
+  else if (isRegularFile(twinPath)) fs.rmSync(twinPath);
+  if (!a.deferHtml) fs.writeFileSync(reportHtmlPath, pair.html);
   return { reportMdPath, reportJsonPath, reportHtmlPath };
 }
