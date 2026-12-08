@@ -129,6 +129,7 @@ breaks. Ordered by what a user meets first.
   different elements on two pages: branch `fix/report-fold-different-elements`, stacked on
   `fix/report-fold-across-pages`. Folds sections one page would group (same selector label, change, size
   and sentence apart from the elements) into one named for every kind of element, with every page's crops.
+  Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
 - Merge order for the report pull requests that touch the same renderer code: gap 4
   (`fix/report-fold-across-pages`), then #1423; each rebased on the one before and reviewed again at the
   rebased head.
