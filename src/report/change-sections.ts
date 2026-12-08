@@ -701,22 +701,27 @@ function writtenShowsMembers(
   const written = rels.map((rel) => readPng(path.join(ctx.outDir, rel)));
   const cuts = cutWindows(ctx, frame.box, pngs);
   // An element on one side, scaled into that side's written image: its box and what it paints (#1466).
-  const at = (side: 0 | 1, p: string): MemberAt | undefined => {
+  // A member must show its own box. Another change touches the crop when its box or anything it
+  // paints does (`reaching`): a box outside the crop can still cast a shadow into it.
+  const place = (side: 0 | 1, p: string, reaching: boolean): MemberAt | undefined => {
     const [entry, png, cut] = [frame.maps[side].elements[p], written[side], cuts[side]];
     const rect = screenshotRectOf(entry);
     const box = rect && rectToBox(rect);
     if (!png || !visible(box)) return;
     // Project the box into the written image with the writer's halving factor per axis.
     const f = halvingFactor(cut.w, png.width);
-    const project = (b: Box) => {
+    const scaled = (b: Box): Box => {
       const [x, w] = projectSpan(b.x - cut.x, b.w, f);
       const [y, h] = projectSpan(b.y - cut.y, b.h, f);
-      return onCanvas({ x, y, w, h }, png, png);
+      return { x, y, w, h };
     };
+    const project = (b: Box) => onCanvas(scaled(b), png, png);
     const border = project(box);
-    const paints = painted ? paintedBoxes(frame.maps[side], p, box).map(project) : [];
-    return border ? { border, painted: paints.filter((b) => b !== null) } : undefined;
+    const paints = (painted ? paintedBoxes(frame.maps[side], p, box).map(project) : []).filter((b) => b !== null);
+    if (border) return { border, painted: paints };
+    return reaching && paints.length ? { border: scaled(box), painted: paints } : undefined;
   };
+  const at = (side: 0 | 1, p: string) => place(side, p, false);
   const [before, after] = written;
   if (!before || !after) return false;
   const oneOrigin =
@@ -727,7 +732,7 @@ function writtenShowsMembers(
   // Main's check compares boxes alone with nothing masked. What members paint counts only with what
   // other changes paint masked, as the frame picker masks it, so only a member's own pixels keep a pair.
   return paths.some((p) => {
-    const cover: [Box[], Box[]] = painted ? coverOf(at, p, others) : [[], []];
+    const cover: [Box[], Box[]] = painted ? coverOf(at, p, others, (side, o) => place(side, o, true)) : [[], []];
     return pairShowsMember(at(0, p) ?? null, at(1, p) ?? null, before, after, oneOrigin, cover);
   });
 }
@@ -908,16 +913,17 @@ function memberPlaces(maps: [StyleMap, StyleMap]): PlaceOf {
 
 /**
  * On each side, the boxes other changed elements paint over the member: they change pixels for it.
+ * Another element counts by everything it paints, its box or anything outside it, wherever its box is.
  * Each box is kept apart (its border box, its outline, each shadow), never their hull, so a shadow
  * offset past the member does not cover it (#1470).
  */
-function coverOf(at: PlaceOf, path: string, others: string[]): [Box[], Box[]] {
+function coverOf(at: PlaceOf, path: string, others: string[], theirsAt: PlaceOf = at): [Box[], Box[]] {
   const side = (index: 0 | 1) => {
     const mine = at(index, path);
     if (!mine || !visible(mine.border)) return [];
     const reaches = (box: Box) => paintsOf(mine).some((own) => intersects(own, box));
     return others.flatMap((other) => {
-      const theirs = !path.startsWith(`${other} > `) && at(index, other);
+      const theirs = !path.startsWith(`${other} > `) && theirsAt(index, other);
       return theirs ? paintsOf(theirs).filter(reaches) : [];
     });
   };

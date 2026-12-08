@@ -58,51 +58,82 @@ function numbersIn(value: string): number[] {
 /** The length of a vector. */
 const norm = (vector: number[]): number => Math.sqrt(vector.reduce((sum, n) => sum + n * n, 0));
 
+/** How a transform may scale lengths on screen: the least and the most, which bound every direction. */
+type Stretch = { least: number; most: number };
+
+/** The least and most a 2 × 2 linear map `[a, b, c, d]` stretches a length: its singular values. */
+function singular([a, b, c, d]: number[]): Stretch {
+  const sum = a * a + b * b + c * c + d * d;
+  const det = Math.abs(a * d - b * c);
+  const root = Math.sqrt(Math.max(0, sum * sum - 4 * det * det));
+  return { least: Math.sqrt(Math.max(0, sum - root) / 2), most: Math.sqrt((sum + root) / 2) };
+}
+
+/** Two stretches applied one after the other: the bounds multiply. */
+const compose = (l: Stretch, r: Stretch): Stretch => ({ least: l.least * r.least, most: l.most * r.most });
+
 /**
- * How one element's computed `transform`, `scale` and `rotate` map a shadow's offset: null when they
- * keep it (none, or a pure translate), else the most they stretch a length, which may also turn or
- * flip it.
+ * How one element's computed `transform`, `scale` and `rotate` scale lengths on screen: null when they
+ * keep every length and direction (none, or a pure translate), else the least and most they stretch
+ * one. CSS applies them together, so their bounds multiply: `scale: 2` with `transform: scale(2)` is
+ * 4×. On screen only the part mapping x and y to x and y counts: a matrix3d's a, b, e and f entries.
  */
-function ownStretch(value: (prop: string) => string | undefined): number | null {
-  const transform = value('transform') ?? 'none';
+function ownStretch(value: (prop: string) => string | undefined): Stretch | null {
+  const parts = [transformStretch(value('transform') ?? 'none'), scaleStretch(value('scale') ?? 'none')];
+  const all = parts.concat(rotateStretch(value('rotate') ?? 'none'));
+  if (all.every((part) => part === null)) return null;
+  return all.reduce<Stretch>((sum, part) => (part ? compose(sum, part) : sum), { least: 1, most: 1 });
+}
+
+/** A computed `transform`'s stretch on screen, or null for none or a pure translate. */
+function transformStretch(transform: string): Stretch | null {
   const m = numbersIn(transform);
   // matrix(a, b, c, d, tx, ty) and matrix3d's 16 values: the columns that turn or stretch. A
   // matrix3d whose 3 × 3 part is the identity and has no perspective, as translateZ(1px) gives,
   // is a pure translate.
   const is3d = transform.startsWith('matrix3d');
-  const columns = is3d
-    ? [m.slice(0, 3), m.slice(4, 7), m.slice(8, 11)]
-    : transform.startsWith('matrix')
-      ? [m.slice(0, 2), m.slice(2, 4)]
-      : [];
+  if (!is3d && !transform.startsWith('matrix')) return null;
+  const columns = is3d ? [m.slice(0, 3), m.slice(4, 7), m.slice(8, 11)] : [m.slice(0, 2), m.slice(2, 4)];
   const flat = !is3d || [m[3], m[7], m[11]].every((n) => n === 0);
-  const identity = flat && columns.every((column, at) => column.every((n, i) => n === (i === at ? 1 : 0)));
-  const scale = numbersIn(value('scale') ?? 'none');
-  const rotate = value('rotate') ?? 'none';
-  if (identity && scale.every((n) => n === 1) && (rotate === 'none' || numbersIn(rotate).every((n) => n === 0)))
-    return null;
-  // CSS applies `scale`, `rotate` and `transform` together, so their stretches multiply: `scale: 2`
-  // with `transform: scale(2)` is 4×. Each is at least 1, so the product bounds the stretch.
-  const stretch = columns.reduce((most, column) => Math.max(most, norm(column)), 1);
-  return stretch * scale.reduce((most, n) => Math.max(most, Math.abs(n)), 1);
+  if (flat && columns.every((column, at) => column.every((n, i) => n === (i === at ? 1 : 0)))) return null;
+  return singular(is3d ? [m[0], m[1], m[4], m[5]] : m.slice(0, 4));
+}
+
+/** A computed `scale`'s stretch on screen (its x and y factors), or null when it keeps lengths. */
+function scaleStretch(scale: string): Stretch | null {
+  const [sx = 1, sy = sx] = numbersIn(scale);
+  if (sx === 1 && sy === 1) return null;
+  return { least: Math.min(Math.abs(sx), Math.abs(sy)), most: Math.max(Math.abs(sx), Math.abs(sy)) };
 }
 
 /**
- * How the element's own transform and its ancestors' map its shadows: `{ turned: false }` when they
- * keep each shadow's offset, else how much they may stretch it. A flip (`scaleX(-1)`), a rotation
- * or a mirrored ancestor can point the offset anywhere, so its direction is not trusted (#1466).
+ * A computed `rotate`'s stretch on screen, or null for none or 0. A turn about the z axis keeps
+ * lengths; one about another axis can foreshorten them to nothing.
  */
-function turnOf(map: StyleMap, path: string): { turned: boolean; stretch: number } {
+function rotateStretch(rotate: string): Stretch | null {
+  const angle = numbersIn(rotate);
+  if (rotate === 'none' || angle.every((n) => n === 0)) return null;
+  const flat = angle.length <= 1 || /^z\b/.test(rotate) || (angle[0] === 0 && angle[1] === 0);
+  return { least: flat ? 1 : 0, most: 1 };
+}
+
+/**
+ * How the element's own transform and its ancestors' map what it paints: `{ turned: false }` when they
+ * keep each length and direction, else the least and most they may stretch a length. A flip
+ * (`scaleX(-1)`), a rotation or a mirrored ancestor can point a shadow's offset anywhere, so its
+ * direction is not trusted (#1466).
+ */
+function turnOf(map: StyleMap, path: string): { turned: boolean } & Stretch {
   const parts = path.split(' > ');
-  let [turned, stretch] = [false, 1];
+  let [turned, stretch] = [false, { least: 1, most: 1 }];
   for (let end = parts.length; end > 0; end--) {
     const entry = map.elements[parts.slice(0, end).join(' > ')];
     if (!entry) continue;
     const own = ownStretch((prop) => entry.style[prop] ?? map.defaults[entry.tag]?.[prop]);
     if (own === null) continue;
-    [turned, stretch] = [true, stretch * own];
+    [turned, stretch] = [true, compose(stretch, own)];
   }
-  return { turned, stretch };
+  return { turned, ...stretch };
 }
 
 /**
@@ -110,7 +141,7 @@ function turnOf(map: StyleMap, path: string): { turned: boolean; stretch: number
  * Under a transform that may turn the offset, the box grows by the whole offset, blur and spread on
  * every side, stretched as the transform stretches lengths.
  */
-function shadowBox(border: Box, shadow: string, turn: { turned: boolean; stretch: number }): Box | null {
+function shadowBox(border: Box, shadow: string, turn: { turned: boolean } & Stretch): Box | null {
   // A shadow that paints nothing on this side gives no box, so it masks nothing.
   if (invisible(shadow)) return null;
   const words = outsideParentheses(shadow).trim().split(/\s+/);
@@ -118,7 +149,7 @@ function shadowBox(border: Box, shadow: string, turn: { turned: boolean; stretch
   if (words.includes('inset') || lengths.length < 2) return null;
   const [x, y, blur = 0, spread = 0] = lengths;
   const reach = Math.max(0, blur) + spread;
-  if (turn.turned) return grown(border, Math.ceil(turn.stretch * (norm([x, y]) + reach)));
+  if (turn.turned) return grown(border, Math.ceil(turn.most * (norm([x, y]) + reach)));
   return grown({ ...border, x: border.x + x, y: border.y + y }, Math.ceil(reach));
 }
 
@@ -170,13 +201,17 @@ export function paintedBoxes(map: StyleMap, path: string, border: Box): Box[] {
   const outline = outlineReach(value);
   const shadow = value('box-shadow');
   const paints = outline.reach > 0 || (shadow && shadow !== 'none');
-  const turn = paints ? turnOf(map, path) : { turned: false, stretch: 1 };
+  const turn = paints ? turnOf(map, path) : { turned: false, least: 1, most: 1 };
   // An outer shadow is not drawn under its own element: it paints its box less the border box.
   const shadows = shadow && shadow !== 'none' ? topLevelParts(shadow).map((part) => shadowBox(border, part, turn)) : [];
   const shades = shadows.flatMap((box) => (box ? minus(box, border) : []));
   // An outline paints a ring: from `outline-offset` out to its width past that, never the gap inside.
-  const outer = outline.reach > 0 ? grown(border, Math.ceil(turn.stretch * outline.reach)) : null;
-  const ring = outer ? minus(outer, grown(border, Math.floor(turn.stretch * outline.offset))) : [];
+  // Under a transform, the band runs from the nearest the ring can paint to the farthest: each edge
+  // at its distance times the least and the most the transform stretches a length.
+  const farthest = (length: number) => Math.max(length * turn.least, length * turn.most);
+  const nearest = (length: number) => Math.min(length * turn.least, length * turn.most);
+  const outer = outline.reach > 0 ? grown(border, Math.ceil(farthest(outline.reach))) : null;
+  const ring = outer ? minus(outer, grown(border, Math.floor(nearest(outline.offset)))) : [];
   return ring.concat(shades);
 }
 

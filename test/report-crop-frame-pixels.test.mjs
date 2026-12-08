@@ -85,6 +85,14 @@ const STYLES = {
     'outline-offset': index ? '-2px' : '2px',
     'outline-color': `rgb(${red}, 0, 0)`,
   }),
+  // A 2px outline 8px out under scale(.5): on screen, 1px wide and 4px out.
+  'half-scaled-outline': (red) => ({
+    'outline-style': 'solid',
+    'outline-width': '2px',
+    'outline-offset': '8px',
+    'outline-color': `rgb(${red}, 0, 0)`,
+    transform: 'matrix(0.5, 0, 0, 0.5, 0, 0)',
+  }),
   'shadow-sibling': (red) => ({
     'background-color': `rgb(${red}, 0, 0)`,
     'box-shadow': 'rgb(0, 0, 0) 0px 6px 0px 0px',
@@ -117,6 +125,7 @@ function cardReport(t, paint) {
       if (paint === 'outline') fill(png, grow(box, 6), [red, index, 0], within(grow(box, 2)));
       if (paint.startsWith('scaled-outline')) fill(png, grow(box, 12), [red, index, 0], within(grow(box, 8)));
       if (paint === 'double-scaled-outline') fill(png, grow(box, 20), [red, index, 0], within(grow(box, 16)));
+      if (paint === 'half-scaled-outline') fill(png, grow(box, 5), [red, index, 0], within(grow(box, 4)));
       if (paint === 'box-shadow') fill(png, grow(box, 6), [red, index, 0], within(box));
       if (['far-shadow-colour', 'moving-far-shadow'].includes(paint))
         fill(png, [box[0], box[1] + 2000, box[2], box[3]], [red, index, 0]);
@@ -771,7 +780,7 @@ test("a badge's outline ring masks only the ring, not the gap inside it where th
  * Each casts an unchanged sharp shadow 40px right, at x=200 to 240, and a separately changed 20 × 4
  * badge is drawn over part of that shadow, at x=210. The dividers show no change of their own.
  */
-function badgeOnShadowPairReport(t) {
+function badgeOnShadowPairReport(t, above = false) {
   const badges = [`body > i:nth-child(3)`, `${SECTION} > i:nth-child(2)`];
   const sides = [30, 150].map((red) => {
     const png = noisePng(2400);
@@ -782,9 +791,21 @@ function badgeOnShadowPairReport(t) {
         rect: [0, y, 200, 4],
         style: { color: `rgb(${red}, 0, 0)`, 'box-shadow': 'rgb(0, 0, 0) 40px 0px 0px 0px' },
       };
-      elements[badges[index]] = { tag: 'i', rect: [210, y, 20, 4], style: { 'background-color': `rgb(0, 0, ${red})` } };
       fill(png, [0, y, 200, 4], [90, 90, 90]);
       fill(png, [200, y, 40, 4], [0, 0, 0]);
+      if (above) {
+        // A badge 10px above the divider, unchanged itself, casting a sharp shadow 10px down whose
+        // colour changes: it lands on the divider's shadow, from the divider's top row.
+        elements[badges[index]] = {
+          tag: 'i',
+          rect: [210, y - 10, 20, 6],
+          style: { 'background-color': 'rgb(0, 0, 60)', 'box-shadow': `rgb(0, 0, ${red}) 0px 10px 0px 0px` },
+        };
+        fill(png, [210, y, 20, 6], [0, 0, red]);
+        fill(png, [210, y - 10, 20, 6], [0, 0, 60]);
+        continue;
+      }
+      elements[badges[index]] = { tag: 'i', rect: [210, y, 20, 4], style: { 'background-color': `rgb(0, 0, ${red})` } };
       fill(png, [210, y, 20, 4], [0, 0, red]);
     }
     return { map: makeMap({ elements }), png };
@@ -818,4 +839,22 @@ test("a downscaled moved pair is not kept on a badge's change drawn over a divid
   const report = badgeOnShadowPairReport(t);
   assert.deepEqual(report.size, { w: 80, h: 400 });
   assert.deepEqual(report.changedRows, [396, 397]);
+});
+
+test('a badge above the moved crop casts a changed shadow into it: masked, so the pair is not kept on it', (t) => {
+  // The first badge, at y=90 to 96, lies above the moved crop, which starts at y=100; its shadow lands
+  // on the first divider's own shadow from y=100. The dividers change nothing visible, so main drops
+  // the moved pair and writes its own crop from y=110, halved to 80 × 400: only the second badge's
+  // shadow differs, on rows 396 and 397. Kept, the moved pair would differ on row 0 too.
+  const report = badgeOnShadowPairReport(t, true);
+  assert.deepEqual(report.size, { w: 80, h: 400 });
+  assert.deepEqual(report.changedRows, [396, 397]);
+});
+
+test('a card under scale(.5) whose only change is the outline colour shows its whole ring', (t) => {
+  // Stored as transform matrix(0.5, 0, 0, 0.5, 0, 0): a 2px outline 8px out paints 4 to 5px outside
+  // the 100 × 40 box on screen, nearer than 8px, so the ring is looked for from 4px out, not 8.
+  const report = cardReport(t, 'half-scaled-outline');
+  assert.deepEqual(report.pixels(0), [110 * 50 - 108 * 48, 110 * 50 - 108 * 48]);
+  assert.match(report.markdown, /Showing one changed card/);
 });
