@@ -121,7 +121,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     browser's own stylesheet in Change Reach (#1223); tighter generated-ID rules can show affected
     elements as moved once (#1154); renumbered `popup-XX` IDs follow the label guard (#1143, #1212);
     stored bases miss once when the colocated harness changed (#1135); and private branch storage
-    recaptures the base (#1145).
+    recaptures the base (#1145). Base and head must also come from the same StyleProof version:
+    `styleproof compare` refuses a 9.0.0 base with a 10.0.0 head (exit 2, "maps were captured with
+    different capture compatibility contracts"), and 9.x cannot read a 10.0.0 capture's manifest, which
+    adds `harnessHash`.
 
 ### Changes since 9.0.0
 
