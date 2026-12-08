@@ -1309,6 +1309,12 @@ test('styleproof-report on the default layout never echoes an untrusted baseline
     /<strong>1 surface failed to capture on the base:<\/strong> <code>capture-[0-9a-f]{12}<\/code> at /,
   );
   for (const text of [md, html, json]) assert.doesNotMatch(text, /PRIVATE-BASELINE-FAILURE-MARKER|pwned|<script> /i);
+  // report.json keeps the failure, under the same sanitised name the human reports show.
+  const shown = md.match(/`(capture-[0-9a-f]{12})`/)[1];
+  assert.ok(html.includes(`<code>${shown}</code>`));
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.baselineFailures.length, 1);
+  assert.equal(parsed.baselineFailures[0].key, shown);
   rmTmp(root);
 });
 

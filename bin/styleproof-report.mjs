@@ -25,7 +25,7 @@ const cli = defineCli({
     'html-max-bytes': { value: 'bytes', help: 'self-contained HTML byte ceiling (default: 2000000)' },
     'max-crops': {
       value: 'n',
-      help: "max crop regions per surface (default: 8). Visual-first keeps the extra sections and marks their crops cropOmitted: 'max-crops'; legacy collapses them",
+      help: "max crop regions per surface (default: 8). Style regions past it: visual-first keeps their sections and marks their crops cropOmitted: 'max-crops'; legacy collapses them. Content and structure changes past it stay listed without a crop",
     },
     'max-crop-files': { value: 'n', help: 'whole-report crop file ceiling (default: 60)' },
     'max-crop-bytes': { value: 'bytes', help: 'whole-report crop byte ceiling (default: 900000)' },
