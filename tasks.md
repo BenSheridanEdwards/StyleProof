@@ -102,6 +102,8 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1539](https://github.com/BenSheridanEdwards/StyleProof/issues/1539), a crop file linked outside the output folder
+  is written through: branch `fix/report-crop-entries` writes every crop and Where map with `writeEntry`.
 - [Issue #1453](https://github.com/BenSheridanEdwards/StyleProof/issues/1453) (blocks 10.0.0): a grouped
   visual-first section states one starting value when members start from different ones. Branch
   `fix/report-group-distinct-before`: every value a state leaves alone reads as each member's own

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PNG } from 'pngjs';
 import type { Rect } from '../capture.js';
 import { fillRect, type RGB } from '../png-util.js';
+import { writeEntry } from './entry.js';
 import { type Box } from './geometry.js';
 
 /** A crop plus the document-space origin it was taken from. */
@@ -51,7 +52,7 @@ export function encodePng(png: PNG): Buffer {
 }
 
 export function writePng(file: string, png: PNG): void {
-  fs.writeFileSync(file, encodePng(png));
+  writeEntry(file, encodePng(png));
 }
 
 export function readPng(file: string): PNG | null {
