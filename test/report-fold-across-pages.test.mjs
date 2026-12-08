@@ -24,6 +24,7 @@ import { sha256 } from '../dist/node-util.js';
 import { makeMap, pairFixture, solidPng, rmTmp, writeCapture } from './helpers.mjs';
 import { stampCertifyingFixture } from './certifying-fixture.mjs';
 import { writeFoldReferenceCaptures } from './fold-reference-fixture.mjs';
+import { mainLayout } from './fold-main-layout.mjs';
 
 /**
  * Gap 4: a change identical on several pages shows as one section. Every page renders as without
@@ -418,7 +419,8 @@ test('unfolding each folded section per page gives back the unfolded sections', 
     try {
       const { folded, unfolded } = both(fixture);
       assert.notEqual(folded.md, unfolded.md, 'the fixture folds');
-      assertUnfoldsToMain(folded.md, unfolded.md);
+      // Unfolded from main's layout: the page labels (#1544) are checked in report-fold-page-labels.
+      assertUnfoldsToMain(mainLayout(folded.md), unfolded.md);
     } finally {
       rmTmp(fixture.root);
     }

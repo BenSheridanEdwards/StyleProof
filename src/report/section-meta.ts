@@ -92,6 +92,85 @@ export const isSectionMetaLine = (line: string): boolean => line.startsWith(PREF
 export const WHERE_LINE = /^(<img [^<>]*>)<br><sub>([^<>]*)<\/sub>$/;
 export const PAIR_ROW = /^\| (?:Before \| After|--- \| ---|<img [^|]*\| <img [^|]*) \|$/;
 export const STATE_LABEL = /^\*\*While [^*]+\*\*$/;
+/**
+ * In a section folded across pages, the label heading each image group: the page and width its
+ * Where maps and crop pairs show (#1544). A section from one page has none.
+ */
+export const shownLine = (page: string): string => `_Shown on ${page}_`;
+export const SHOWN_LINE = /^_Shown on (.+)_$/;
+const SHOW_CSS_SUMMARY = '<summary>Show the CSS</summary>';
+/** Whether line `i` ends a section's image groups: its Show the CSS fold, its end, or a heading. */
+const endsGroups = (lines: string[], i: number): boolean =>
+  (lines[i] === '<details>' && lines[i + 1] === SHOW_CSS_SUMMARY) ||
+  lines[i] === SECTION_END ||
+  lines[i].startsWith('#');
+
+/**
+ * A page's note in a section folded across pages when that page's group shows no image (#1544):
+ * one line naming the page and width, and the state the note is about if a state label heads it,
+ * then the note: `_On pricing @ 1280: No :hover screenshot …_`. Never under a "Shown on" label.
+ */
+export const pageNoteLine = (page: string, note: string, state = ''): string => {
+  const words = note.length > 1 && note.startsWith('_') && note.endsWith('_') ? note.slice(1, -1) : note;
+  return `_On ${page}${state ? `, ${state}` : ''}: ${words}_`;
+};
+/** Whether a line is a page's note (pageNoteLine), not a section's "On" line, which has no colon. */
+export const isPageNoteLine = (line: string): boolean =>
+  line.startsWith('_On ') && line.endsWith('_') && line.includes(': ');
+
+/**
+ * The rule for a section folded across pages (#1544), applied to one output's own lines after
+ * everything that output removes: a "Shown on" label stays only over a group in which that output
+ * still shows an image (`shows`). A group that shows none loses its label and stays where it is;
+ * each of its notes becomes one line naming its page (pageNoteLine), so it never reads as another
+ * page's, and a Where caption, which names its page, stays as it is. Every other line is as it is.
+ */
+export function keepShownLabels(lines: string[], shows: (line: string) => boolean): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length;) {
+    const label = SHOWN_LINE.exec(lines[i]);
+    if (!label) {
+      out.push(lines[i++]);
+      continue;
+    }
+    const end = groupEnd(lines, i);
+    const body = lines.slice(i + 1, end);
+    if (body.some(shows)) for (const line of [lines[i], ...body]) out.push(line);
+    else appendNotes(out, pageNotes(label[1], body));
+    i = end;
+  }
+  return out;
+}
+
+/** Where the group labelled at line `i` ends: the next label, another page's note, or the section's CSS. */
+function groupEnd(lines: string[], i: number): number {
+  let end = i + 1;
+  while (end < lines.length && !SHOWN_LINE.test(lines[end]) && !isPageNoteLine(lines[end]) && !endsGroups(lines, end))
+    end++;
+  return end;
+}
+
+/** A group's notes in place of the group: its label goes with no second blank line left behind. */
+function appendNotes(out: string[], notes: string[]): void {
+  for (const line of notes) if (line || out.at(-1) !== '') out.push(line);
+}
+
+/**
+ * A group that shows no image, as its page's notes: a state label folds into the notes it heads, a
+ * Where caption (which names its page) stays, and a crop table left with no image goes.
+ */
+function pageNotes(page: string, body: string[]): string[] {
+  let state = '';
+  return body.flatMap((line) => {
+    const text = line.trim();
+    if (STATE_LABEL.test(text)) {
+      state = text.slice(2, -2).toLowerCase();
+      return [];
+    }
+    if (text.startsWith('|')) return [];
+    return !text || text.startsWith('<sub>Where: ') ? [text] : [pageNoteLine(page, text, state)];
+  });
+}
 /** The report's before/after image row: each of its two cells is one `<img>` tag and nothing else. */
 export const isImagePairRow = (line: string): boolean =>
   line.startsWith('| <img ') &&
