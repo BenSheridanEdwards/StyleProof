@@ -213,6 +213,17 @@ breaks. Ordered by what a user meets first.
   when npm has the version but no tag exists) with
   [#1562](https://github.com/BenSheridanEdwards/StyleProof/issues/1562) (narrow the npm-wait comment and assert
   each step's exact `if:`).
+- [#1585](https://github.com/BenSheridanEdwards/StyleProof/issues/1585): publish to npm with trusted
+  publishing (OIDC), because npm stops direct publishing with 2FA-bypass tokens around January 2027.
+  `release.yml` installs npm 11.21.3, publishes with OIDC first and keeps `NPM_TOKEN` as the fallback
+  ([pull request #1588](https://github.com/BenSheridanEdwards/StyleProof/pull/1588)). The trusted publisher
+  is registered on npmjs.com just before the next release pull request merges, since npm expires one with
+  no publish within 2 days.
+  Follow-up: after the first release whose log says "published by GitHub Actions", remove
+  `NODE_AUTH_TOKEN` and the fallback from the publish step, delete the `NPM_TOKEN` repository secret and
+  revoke the token. That also closes two points from the #1588 independent review: the token then no longer
+  reaches `npm install` and `npm view` in the step (finding 2), and a protected environment can limit
+  `workflow_dispatch`, which can run `release.yml` from any branch (finding 11).
 - [#1555](https://github.com/BenSheridanEdwards/StyleProof/issues/1555): a crawl coverage-gap failure ends with
   a misleading "unrecorded failure class (e.g. nondeterminism)" line (found in the 10.0.0 release check; not
   blocking).
