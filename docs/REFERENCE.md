@@ -1464,6 +1464,10 @@ group of different elements holds it and no "Also in view" entry of any fold
 then names a section folded away. A chrome section joins a group of different
 elements only when the group stays valid with it (no element path or page in
 two of its sections, every title clear); otherwise the group folds without it.
+A chrome section that renders the same as a section in such a group (the same
+elements, change and evidence) folds into that section as its identical copy:
+the group keeps its title and sections, and its "On" line adds the chrome pages
+in render order.
 
 Each output with a budget keeps the most folded version its budget cuts nothing
 from: both folds, then identical sections only, then the unfolded one, the same

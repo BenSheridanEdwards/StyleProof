@@ -431,3 +431,43 @@ test('a fold made without the chrome tier joins a chrome section whole, its page
     rmTmp(dirs.root);
   }
 });
+
+test('a chrome section identical to a member of a different-elements fold joins it as that member', () => {
+  // The four-page case with news's button also "Get started": the same path, change and crop as the
+  // chrome tier's. Without the chrome tier, news's and pricing's buttons fold; the chrome section
+  // folds into news's as its identical copy, so the group keeps its title and adds the chrome pages.
+  const dirs = tmpDirs();
+  writePages(dirs.root, ['about', 'home', 'news', 'pricing'], (page, head) => {
+    if (page === 'pricing') return { [CHOOSE_BUTTON]: pageButton('Choose', [220, 500], head) };
+    return {
+      [SHARED_BUTTON]: pageButton('Get started', [20, 500], head),
+      ...(page === 'news' ? { 'body > aside > a:nth-child(1)': pageLink('feed', 'Feed', [20, 100], head, RED) } : {}),
+    };
+  });
+  try {
+    const { folded, unfolded } = both(dirs);
+    assert.deepEqual(headings(unfolded.md).slice(1), [
+      '## Changes',
+      chromeBanner('2 of 4'),
+      '### Get started button',
+      '### Feed link',
+      '### Get started button',
+      '### Choose button',
+    ]);
+    // The only chrome section left the chrome tier, so the banner goes.
+    assert.deepEqual(headings(folded.md).slice(1), [
+      '## Changes',
+      '### Feed link',
+      '### Get started and Choose buttons',
+    ]);
+    const lines = section(folded.md, 'Get started and Choose buttons');
+    assert.ok(lines.includes('_On about @ 1280, home @ 1280, news @ 1280 and pricing @ 1280_'), lines.join('\n'));
+    assert.deepEqual(decodeSectionMeta(lines[1]).paths, [SHARED_BUTTON, CHOOSE_BUTTON]);
+    // The button change counts once, and the shared button's element once.
+    assert.match(unfolded.md, /^\*\*4 changes to review\*\* on 4 pages at 1280px wide: 4 elements\.$/m);
+    assert.match(folded.md, /^\*\*2 changes to review\*\* on 4 pages at 1280px wide: 3 elements\.$/m);
+    assert.equal(folded.unfoldedMd, unfolded.md);
+  } finally {
+    rmTmp(dirs.root);
+  }
+});
