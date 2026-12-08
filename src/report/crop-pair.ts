@@ -2,7 +2,7 @@ import { escapeHtmlAttribute } from '../code-span.js';
 import type { PNG } from 'pngjs';
 import type { Rect } from '../capture.js';
 import { pad, unionRects, type Box } from './geometry.js';
-import { annotateCrop, compositePair, cropPng, cropStem, zoomCrop, type Crop } from './png.js';
+import { annotateCrop, compositePair, cropPng, cropStem, cutRect, zoomCrop, type Crop } from './png.js';
 import { cropBudgetNote, cropBudgetOpen, writeBudgetedPair, writeBudgetedPng } from './crop-budget.js';
 import type { RenderCtx } from './shared.js';
 
@@ -105,17 +105,33 @@ function zoomOverlay(ctx: RenderCtx, spec: CropPairSpec, images: CropImages): st
   return ['', `![zoomed ${left} ◀ │ ▶ ${right}](${ctx.img(rel)})`, '', `<sub>🔬 ${captions.zoom(zoom.factor)}</sub>`];
 }
 
-function cropPairPixels(ctx: RenderCtx, { box, pngA, pngB, sideBoxes }: CropPairSpec): [Crop, Crop] {
+type CutSpec = Pick<CropPairSpec, 'box' | 'sideBoxes' | 'pngA' | 'pngB'>;
+
+/** Each side's frame and crop size, as the pair cuts them. */
+function pairCuts(ctx: RenderCtx, { box, pngA, pngB, sideBoxes }: CutSpec): [PNG, Box, number, number][] {
   if (sideBoxes) {
-    const cropSide = (png: PNG, frame: Box) => {
-      const { w, h } = cropWindow(ctx, frame, png, png);
-      return cropPng(png, frame, w, h);
-    };
-    return [cropSide(pngA, sideBoxes[0]), cropSide(pngB, sideBoxes[1])];
+    return ([pngA, pngB] as const).map((png, side): [PNG, Box, number, number] => {
+      const { w, h } = cropWindow(ctx, sideBoxes[side], png, png);
+      return [png, sideBoxes[side], w, h];
+    });
   }
   const { aligned, inCommon, w, h } = cropWindow(ctx, box, pngA, pngB);
   const frame = inCommon ? aligned : box;
-  return [cropPng(pngA, frame, w, h), cropPng(pngB, frame, w, h)];
+  return [
+    [pngA, frame, w, h],
+    [pngB, frame, w, h],
+  ];
+}
+
+/** The page rectangle each side's crop holds, as written. */
+export function writtenRects(ctx: RenderCtx, spec: CutSpec): [Box, Box] {
+  const [before, after] = pairCuts(ctx, spec).map(([png, frame, w, h]) => cutRect(png, frame, w, h));
+  return [before, after];
+}
+
+function cropPairPixels(ctx: RenderCtx, spec: CropPairSpec): [Crop, Crop] {
+  const [before, after] = pairCuts(ctx, spec).map(([png, frame, w, h]) => cropPng(png, frame, w, h));
+  return [before, after];
 }
 
 /**

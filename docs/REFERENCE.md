@@ -2282,6 +2282,8 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 
 A grouped crop that shows every member uses more of the crop budget than one member's crop, so a report near the budget may omit a later crop (the report says so); raise `--max-crop-bytes` (`maxCropBytes`) to show it.
 
+Known limits of the one-member frame: a member's outline or outer shadow counts toward its frame, but two unusual setups can still hide it, giving the whole group's crop instead. A mirrored sibling (`scaleX(-1)`) with a large offset shadow can mask an outline change on the side its shadow does not reach (#1547), and an outline under a 3D `rotate` property with an axis (`rotate: x 60deg`) is searched where an unrotated one would paint (#1548).
+
 `styleproof-report` exits `0` when there are no changes, `1` when a report was generated, and `2` on a usage error.
 
 `styleproof-capture` (`styleproof crawl`) — see the bullet above and [Match a design pixel-for-pixel](#match-a-design-pixel-for-pixel).
