@@ -414,7 +414,10 @@ function byChange(units: Unit[]): Unit[][] {
   const byKey = new Map<string, Unit[]>();
   for (const unit of units) {
     const key = changeKey(unit);
-    if (key !== undefined) byKey.set(key, [...(byKey.get(key) ?? []), unit]);
+    if (key === undefined) continue;
+    const list = byKey.get(key);
+    if (list) list.push(unit);
+    else byKey.set(key, [unit]);
   }
   return [...byKey.values()];
 }
