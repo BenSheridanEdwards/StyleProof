@@ -105,6 +105,13 @@ breaks. Ordered by what a user meets first.
 - [#1539](https://github.com/BenSheridanEdwards/StyleProof/issues/1539), a crop file linked outside the output folder
   is written through: branch `fix/report-crop-entries` writes every crop and Where map with `writeEntry`.
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
+- [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
+  different elements on two pages: branch `fix/report-fold-different-elements`, built on #1519 and merged with
+  main. Folds sections one page would group (same selector label, change, size and sentence apart from the
+  elements) into one named for every kind of element, with every page's crops.
+  Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
+  Review round 2: the identical-only twin is offered only when uncut; a reference from main fc83df69c pins it.
+  Review round 3: the identical-only twin replaces its entry (never written through a hard link).
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is

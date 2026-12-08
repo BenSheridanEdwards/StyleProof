@@ -392,14 +392,22 @@ type CommentOptions = {
 
 /**
  * The comment's report content, inside `maxChars`. When report.md is folded across pages (gap 4),
- * pass the unfolded report (report.unfolded.md) as `unfolded`: the folded comment is kept only when
- * `maxChars` cuts nothing from it; otherwise the comment is built from the unfolded report with the
- * same budget, which is main's comment.
+ * pass the unfolded report (report.unfolded.md) as `unfolded`, and, when it also folds the same
+ * change on different elements (#1512), the identical-only one (report.identical-folded.md) as
+ * `identical`: the comment is built from the first of report.md and `identical` that `maxChars`
+ * cuts nothing from; otherwise from the unfolded report with the same budget, which is main's comment.
  */
-export function reportCommentSummary(markdown: string, options: CommentOptions & { unfolded?: string } = {}): string {
-  const { unfolded, ...budget } = options;
-  const folded = commentFor(markdown, budget);
-  return unfolded === undefined || !folded.cut ? folded.text : commentFor(unfolded, budget).text;
+export function reportCommentSummary(
+  markdown: string,
+  options: CommentOptions & { unfolded?: string; identical?: string } = {},
+): string {
+  const { unfolded, identical, ...budget } = options;
+  if (unfolded === undefined) return commentFor(markdown, budget).text;
+  for (const version of identical === undefined ? [markdown] : [markdown, identical]) {
+    const folded = commentFor(version, budget);
+    if (!folded.cut) return folded.text;
+  }
+  return commentFor(unfolded, budget).text;
 }
 
 /** The comment from one report.md, and whether `maxChars` cut anything from it. */

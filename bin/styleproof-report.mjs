@@ -6,7 +6,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
 import { renderArtifactHtmlChecked } from '../dist/report/html.js';
-import { artifactHtml, isRegularFile, replaceFile, UNFOLDED_REPORT_MD, writeEntry } from '../dist/report/sections.js';
+import {
+  artifactHtml,
+  IDENTICAL_FOLDED_REPORT_MD,
+  isRegularFile,
+  replaceFile,
+  UNFOLDED_REPORT_MD,
+  writeEntry,
+} from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 
@@ -132,9 +139,13 @@ fs.writeFileSync(
 );
 // An unverified source binding is a diagnostic, never a certification.
 const sourceBindingFailed = sourceBinding.status !== 'bound';
-// A report folded across pages keeps its unfolded twin (report.unfolded.md) the same as main's report.md.
+// A report folded across pages keeps its unfolded twin (report.unfolded.md) the same as main's
+// report.md, and its identical-only twin (report.identical-folded.md) the same as that version.
 const twinPath = path.join(path.dirname(result.reportMdPath), UNFOLDED_REPORT_MD);
-const reportFiles = [result.reportMdPath, ...(isRegularFile(twinPath) ? [twinPath] : [])];
+const identicalPath = path.join(path.dirname(result.reportMdPath), IDENTICAL_FOLDED_REPORT_MD);
+const hasTwin = isRegularFile(twinPath);
+const hasIdentical = hasTwin && isRegularFile(identicalPath);
+const reportFiles = [result.reportMdPath, ...(hasTwin ? [twinPath] : []), ...(hasIdentical ? [identicalPath] : [])];
 if (sourceBindingFailed) {
   for (const file of reportFiles) {
     const markdown = fs.readFileSync(file, 'utf8');
@@ -144,14 +155,15 @@ if (sourceBindingFailed) {
     );
     const labeled =
       relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
-    // report.md is written as main writes it; the twin's entry is replaced, never written through.
-    if (file === twinPath) replaceFile(file, labeled);
+    // report.md is written as main writes it; a twin's entry is replaced, never written through.
+    if (file !== result.reportMdPath) replaceFile(file, labeled);
     else fs.writeFileSync(file, labeled);
   }
 }
 // Bindings and diagnostic labels change sibling sizes; use their final bytes. report.md and
 // report.html share the artifact budget: a folded report.md stays only when its HTML is not cut;
-// otherwise report.md becomes the twin (main's, already labelled) before its HTML is rendered.
+// otherwise report.md becomes the identical-only twin when its HTML is not cut, else the unfolded
+// twin (main's, already labelled), before its HTML is rendered; a twin report.md no longer needs goes.
 
 try {
   const render = (markdown) => {
@@ -163,12 +175,13 @@ try {
     });
     return { text: rendered.html, cut: rendered.cut };
   };
-  const [markdown, twin] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
+  const [markdown, twin, identical] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
   const html = artifactHtml(
     render,
-    { md: result.reportMdPath, twin: twinPath, html: result.reportHtmlPath },
+    { md: result.reportMdPath, twin: twinPath, identical: identicalPath, html: result.reportHtmlPath },
     markdown,
     twin,
+    identical,
   );
   writeEntry(result.reportHtmlPath, html);
 } catch (error) {
