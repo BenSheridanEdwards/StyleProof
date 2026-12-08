@@ -95,26 +95,79 @@ function isAutoMarginEchoEvidence(f: Finding, p: PropChange): boolean {
   return f.kind === 'state' && f.autoMarginEchoDropped === true && STATE_STRIP.has(p.prop);
 }
 
+const PX_LENGTH = /(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)px/gi;
+
+/**
+ * True when `after` is `before` with every px length multiplied by one of `fontScales` and
+ * nothing else changed: a `rem` or `em` length (alone, or as its own `calc()`/`clamp()` term)
+ * that followed a font-size change, since the computed value resolves those units to px.
+ */
+function scaledByFontSize(before: string, after: string, fontScales: number[]): boolean {
+  const lengths = (value: string) => [...value.matchAll(PX_LENGTH)].map((match) => Number(match[1]));
+  if (before.replace(PX_LENGTH, 'L') !== after.replace(PX_LENGTH, 'L')) return false;
+  const [from, to] = [lengths(before), lengths(after)];
+  return (
+    from.length > 0 &&
+    fontScales.some((scale) =>
+      from.every((length, i) => Math.abs(length * scale - to[i]!) <= Math.max(0.05, Math.abs(to[i]!) * 1e-4)),
+    )
+  );
+}
+
 /**
  * The size/position longhands among `props` that the element's own CSS changed. Each side's
  * computed value is its CSS Typed OM value, or the used value when the capture recorded none
  * (it records only values that differ). A reflow moves the used pixels of an `auto`, `%` or
  * `50% 50%` box but never its computed value; an authored `240px` → `260px` changes both.
- * A side without Typed OM values (a legacy capture) proves nothing, so nothing is returned.
+ * A change that only scales with a font size (`fontScales`: the root's and the element's
+ * after/before font-size ratios that moved) is a `rem`/`em` length following a font-size change
+ * elsewhere, so it is not the element's own either. A side without Typed OM values (a legacy
+ * capture) proves nothing, so nothing is returned.
  */
 export function ownBoxProps(
   props: PropChange[],
   computedBefore: Record<string, string> | undefined,
   computedAfter: Record<string, string> | undefined,
+  fontScales: number[] = [],
 ): string[] {
   if (!computedBefore || !computedAfter) return [];
   return props
-    .filter(
-      (p) =>
-        DERIVED_PROPS.has(p.prop) &&
-        !styleValuesEqual(computedBefore[p.prop] ?? p.before, computedAfter[p.prop] ?? p.after),
-    )
+    .filter((p) => {
+      if (!DERIVED_PROPS.has(p.prop)) return false;
+      const [before, after] = [computedBefore[p.prop] ?? p.before, computedAfter[p.prop] ?? p.after];
+      return !styleValuesEqual(before, after) && !scaledByFontSize(before, after, fontScales);
+    })
     .map((p) => p.prop);
+}
+
+/** A style finding with only `own` as its own-box rows; with none, the key is gone. */
+function withOwnBox(f: StyleFinding, own: string[]): StyleFinding {
+  const out: StyleFinding = { ...f, ownBoxProps: own };
+  if (!own.length) delete out.ownBoxProps;
+  return out;
+}
+
+/**
+ * The report's own-box tags, kept only where the certifier's findings tag the same row with the
+ * same values. The report also pairs elements by geometry, across keys the certifier keeps apart;
+ * the review digest hashes the certifier's findings, so a row promoted from such a pair would
+ * show more than an approval binds. Untagged, that row folds as before.
+ */
+export function keepCertifiedOwnBox(presented: Finding[], certified: Finding[]): Finding[] {
+  const rowKey = (f: StyleFinding, prop: string) => {
+    const row = f.props.find((p) => p.prop === prop);
+    return JSON.stringify([f.path, prop, row?.before, row?.after]);
+  };
+  const proven = new Set(
+    certified.flatMap((f) =>
+      f.kind === 'style' && f.pseudo === null ? (f.ownBoxProps ?? []).map((prop) => rowKey(f, prop)) : [],
+    ),
+  );
+  return presented.map((f) => {
+    if (f.kind !== 'style' || !f.ownBoxProps) return f;
+    const own = f.ownBoxProps.filter((prop) => proven.has(rowKey(f, prop)));
+    return own.length === f.ownBoxProps.length ? f : withOwnBox(f, own);
+  });
 }
 
 /**
@@ -301,7 +354,8 @@ const LIVE_TEXT_REFLOW_PROPS = new Set(
  * Drop age-driven geometry so declared live/age text is not a style finding.
  * The rule: a base-layer style finding on a live path of THIS surface, or one
  * of its ancestors, is dropped only when EVERY changed prop is a size-type
- * longhand in {@link LIVE_TEXT_REFLOW_PROPS}. Anything else — an offset, a
+ * longhand in {@link LIVE_TEXT_REFLOW_PROPS} that the element's own CSS did not
+ * change ({@link ownBoxProps}). Anything else — an authored size, an offset, a
  * colour, a state delta, a pseudo layer, or the same path on another surface —
  * stays, because text length cannot explain it.
  */
@@ -318,7 +372,7 @@ export function dropDeclaredLiveTextGeometry(
       f.kind !== 'style' ||
       f.pseudo !== null ||
       !isLiveTextGeometryPath(f.path, livePaths) ||
-      !f.props.every((p) => LIVE_TEXT_REFLOW_PROPS.has(p.prop)),
+      !f.props.every((p) => LIVE_TEXT_REFLOW_PROPS.has(p.prop) && !f.ownBoxProps?.includes(p.prop)),
   );
 }
 

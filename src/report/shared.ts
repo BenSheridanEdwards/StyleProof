@@ -59,6 +59,8 @@ export type RenderCtx = {
   liveText: LiveTextAudit;
   includeNoise: boolean;
   requireStateIdentity: boolean;
+  /** The certifier compares structure (migration): its findings are same-path, unlike the report's diff. */
+  migration?: boolean;
 };
 
 /** The current surface's decoded screenshots, per render ctx: rendering visits one surface at a time. */

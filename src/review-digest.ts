@@ -37,7 +37,7 @@ function reviewFinding(finding: Finding): unknown {
         pseudo: finding.pseudo,
         props,
         contentLengthSignal: finding.contentLengthSignal,
-        ownBoxProps: finding.ownBoxProps,
+        ownBoxProps: finding.ownBoxProps && [...finding.ownBoxProps].sort(),
       }
     : {
         ...common,

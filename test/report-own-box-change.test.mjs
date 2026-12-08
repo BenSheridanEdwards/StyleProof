@@ -2,24 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { generateStructuralStyleMapReportForTesting as report } from '../dist/report.js';
-import { reportCommentSummary } from '../dist/report-comment.js';
 import { foldedGeometryFindings } from '../dist/report/markdown.js';
 import { cleanFindingsForDisplay, derivedLonghandCount, isGeometryOnlyGroup } from '../dist/findings-clean.js';
 import { diffStyleMaps } from '../dist/diff.js';
-import { MAP_MANIFEST } from '../dist/map-store.js';
 import { reviewDiffDigest } from '../dist/review-digest.js';
-import {
-  fixtureCommitSha,
-  fixtureCompatibilityKey,
-  mkTmp,
-  rmTmp,
-  solidPng,
-  spawnSyncBounded as spawnSync,
-  writeCapture,
-} from './helpers.mjs';
+import { mkTmp, rmTmp } from './helpers.mjs';
+import { compare, reportFor, sectionOf } from './own-box-harness.mjs';
 import { CARD, WRAP, scene, writeOwnBoxReferenceCaptures } from './own-box-reference-fixture.mjs';
 
 /**
@@ -30,70 +20,18 @@ import { CARD, WRAP, scene, writeOwnBoxReferenceCaptures } from './own-box-refer
  * OM values proves nothing, so it folds as main does.
  */
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const DIFF = path.join(here, '..', 'bin', 'styleproof-diff.mjs');
 const PURPLE = 'rgb(124, 58, 237)';
 
-/** report.md, report.html and the PR comment for base → head scenes on `index@768`. */
-function run(t, base, head, edit = (map) => map) {
-  const root = mkTmp();
-  t.after(() => rmTmp(root));
-  const dirs = { beforeDir: path.join(root, 'before'), afterDir: path.join(root, 'after') };
-  // `edit` reshapes both maps, for example a capture with no Typed OM values for one element.
-  writeCapture(dirs.beforeDir, 'index@768', edit(scene(base)), solidPng(768, 600, [200, 200, 200]));
-  writeCapture(dirs.afterDir, 'index@768', edit(scene(head)), solidPng(768, 600, [220, 220, 220]));
-  const outDir = path.join(root, 'out');
-  const result = report({ ...dirs, outDir, layout: 'visual-first' });
-  const md = fs.readFileSync(result.reportMdPath, 'utf8');
-  return {
-    ...dirs,
-    md,
-    html: fs.readFileSync(path.join(outDir, 'report.html'), 'utf8'),
-    comment: reportCommentSummary(md),
-  };
-}
-
-/** A section's lines in an output, from its heading to the next heading. */
-function sectionOf(text, title) {
-  const lines = text.split('\n');
-  const from = lines.indexOf(`### ${title}`);
-  if (from < 0) return undefined;
-  const next = lines.findIndex((line, i) => i > from && line.startsWith('#'));
-  return lines.slice(from, next < 0 ? lines.length : next).join('\n');
-}
+/** report.md, report.html and the PR comment for base → head scenes on `index@768`; `edit`
+ *  reshapes both maps, for example a capture with no Typed OM values for one element. */
+const run = (t, base, head, edit = (map) => map) => reportFor(t, edit(scene(base)), edit(scene(head)));
 
 /** compare's lines for the Card, ending with `row`. */
 const cardRow = (row) =>
   new RegExp(`^ {2}body > main > div:nth-child\\(1\\) {2}\\(\\.card\\)\\n(?: {4}.+\\n)* {4}${row}$`, 'm');
 
-/** `styleproof compare` (the diff CLI) over a fixture's base and head, with a manifest on each side. */
-function compare({ beforeDir, afterDir }) {
-  for (const [dir, sha] of [
-    [beforeDir, 'base-sha'],
-    [afterDir, 'head-sha'],
-  ])
-    fs.writeFileSync(
-      path.join(dir, MAP_MANIFEST),
-      JSON.stringify({
-        version: 1,
-        packageVersion: 'test',
-        sha: fixtureCommitSha(sha),
-        dirty: false,
-        spec: 'e2e/styleproof.spec.ts',
-        specHash: '1'.repeat(64),
-        platform: process.platform,
-        arch: process.arch,
-        nodeMajor: process.versions.node.split('.')[0],
-        screenshots: true,
-        har: false,
-        compatibilityKey: fixtureCompatibilityKey('same-env-key'),
-        createdAt: '2026-01-01T00:00:00.000Z',
-      }),
-    );
-  const r = spawnSync(process.execPath, [DIFF, beforeDir, afterDir], { encoding: 'utf8', cwd: here });
-  assert.equal(r.status, 1, r.stderr);
-  return r.stdout;
-}
+/** `styleproof compare`'s stdout for a run. */
+const compareOut = (out) => compare(out).stdout;
 
 /** The Card's section in report.md, report.html's section list and the PR comment. */
 function assertCardSection(out, sentence) {
@@ -121,7 +59,7 @@ test('#1569 an own width change gets a section in report.md, report.html and the
   );
   assert.doesNotMatch(sectionOf(out.md, 'Card'), /size\/position only/);
   assert.ok(sectionOf(out.md, 'Go button'), 'the other change keeps its section');
-  const stdout = compare(out);
+  const stdout = compareOut(out);
   assert.match(stdout, cardRow('width: 240px → 260px'));
   assert.doesNotMatch(stdout, /derived longhand/);
 });
@@ -129,7 +67,7 @@ test('#1569 an own width change gets a section in report.md, report.html and the
 test('#1569 an own height change gets a section, and compare names it', (t) => {
   const out = run(t, {}, { cardHeight: 60, buttonColor: PURPLE });
   assertCardSection(out, /`height` from `40px` to `60px`/);
-  const stdout = compare(out);
+  const stdout = compareOut(out);
   assert.match(stdout, cardRow('height: 40px → 60px'));
   // The wrap's `auto` height grew with the Card: a knock-on, never named.
   assert.doesNotMatch(stdout, /main\.wrap/);
@@ -139,7 +77,7 @@ test('#1569 an own height change gets a section, and compare names it', (t) => {
 test('#1569 neighbour: an own padding change keeps its section', (t) => {
   const out = run(t, {}, { cardPadding: 12, buttonColor: PURPLE });
   assertCardSection(out, /The card \(Card\) changes padding from `8px` to `12px`/);
-  assert.match(compare(out), cardRow('padding: 8px → 12px'));
+  assert.match(compareOut(out), cardRow('padding: 8px → 12px'));
 });
 
 test('#1569 neighbour: a knock-on resize stays folded, with or without Typed OM values', (t) => {
@@ -148,12 +86,12 @@ test('#1569 neighbour: a knock-on resize stays folded, with or without Typed OM 
   const typed = run(t, {}, { copyLines: 2, buttonColor: PURPLE });
   assert.equal(sectionOf(typed.md, 'Wrap'), undefined);
   assert.doesNotMatch(typed.md, /main\.wrap|Folded size\/position rows/);
-  assert.doesNotMatch(compare(typed), /main\.wrap/);
+  assert.doesNotMatch(compareOut(typed), /main\.wrap/);
   // Without Typed OM values nothing proves an own change: the wrap's rows fold, as on main.
   const legacy = run(t, { typedOm: false }, { typedOm: false, copyLines: 2, buttonColor: PURPLE });
   assert.equal(sectionOf(legacy.md, 'Wrap'), undefined);
   assert.match(legacy.md, /### Folded size\/position rows outside the crops[\s\S]*`main\.wrap`/);
-  const stdout = compare(legacy);
+  const stdout = compareOut(legacy);
   assert.match(stdout, /\(\+\d+ derived longhands?\)/);
   assert.doesNotMatch(stdout, /main\.wrap/);
 });
@@ -172,7 +110,7 @@ test('#1569 mixed: an own width change and its knock-on parent, both present', (
     sectionOf(out.md, 'Folded size/position rows outside the crops'),
     /\(\+\d+ size\/position rows? folded\)[\s\S]*\*\*Wrap\*\* `main\.wrap`/,
   );
-  const stdout = compare(out);
+  const stdout = compareOut(out);
   assert.match(stdout, cardRow('width: 240px → 260px'));
   assert.match(stdout, /\(\+\d+ derived longhands?\)/);
   assert.doesNotMatch(stdout, /main\.wrap/);

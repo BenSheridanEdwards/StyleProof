@@ -15,6 +15,7 @@ import { structureChangeIdentity, type ElevatedVisibleStructure } from './visibl
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
 import {
   diffStyleMapDirs,
+  diffStyleMaps,
   auditLiveTextDirs,
   presentationDiffStyleMaps,
   summarizeComparability,
@@ -47,7 +48,7 @@ import {
   countChangedSurfaceScope,
   type ComparisonTruth,
 } from './change-groups.js';
-import { dropDeclaredLiveTextGeometry } from './findings-clean.js';
+import { dropDeclaredLiveTextGeometry, keepCertifiedOwnBox } from './findings-clean.js';
 import {
   collectLiveCandidateLabels,
   createMapLoader,
@@ -260,6 +261,7 @@ function buildContext(opts: ReportOptions, liveText: LiveTextAudit): RenderCtx {
     foldDetailsAt: layout === 'legacy' ? (opts.foldDetailsAt ?? 0) : 0,
     includeNoise: opts.includeLayoutNoise === true,
     requireStateIdentity: opts.requireStateIdentity === true,
+    migration: opts.migration === true,
   };
 }
 
@@ -311,7 +313,13 @@ function prepareReportSurfaces(
       if (sd.missing) return { sd, findings: sd.findings };
       if (blocked(sd)) return { sd, findings: [] };
       const [before, after] = [ctx.load(ctx.beforeDir, sd.surface), ctx.load(ctx.afterDir, sd.surface)];
-      const corresponded = presentationDiffStyleMaps(before, after, { includeStructure });
+      // The digest hashes the certifier's findings: in migration it compares same paths, structure included.
+      const certified =
+        ctx.migration && !includeStructure ? diffStyleMaps(before, after, { includeStructure: true }) : sd.findings;
+      const corresponded = keepCertifiedOwnBox(
+        presentationDiffStyleMaps(before, after, { includeStructure }),
+        certified,
+      );
       const focused = ctx.includeNoise ? corresponded : cleanFindingsForDisplay(corresponded);
       const findings = dropDeclaredLiveTextGeometry(focused, ctx.liveText, sd.surface);
       const raw = dropDeclaredLiveTextGeometry(corresponded, ctx.liveText, sd.surface);

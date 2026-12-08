@@ -321,10 +321,23 @@ function contentLengthSignal(ea: Element, eb: Element) {
   return ea.ownTextLength !== eb.ownTextLength ? ('changed' as const) : undefined;
 }
 
+/** An element's computed font size in px: its own captured value, else its tag's default. */
+function fontSizePx(map: StyleMap, element: Element | undefined): number {
+  return element ? parseFloat(element.style['font-size'] ?? map.defaults[element.tag]?.['font-size'] ?? '') : NaN;
+}
+
+/** The after/before font-size ratios that moved: the root's (`rem`) and the element's own (`em`). */
+function fontScales(a: StyleMap, b: StyleMap, ea: Element, eb: Element): number[] {
+  return [
+    fontSizePx(b, b.elements.html) / fontSizePx(a, a.elements.html),
+    fontSizePx(b, eb) / fontSizePx(a, ea),
+  ].filter((scale) => Number.isFinite(scale) && scale > 0 && scale !== 1);
+}
+
 /** The base layer's own-text and own-box signals; a pseudo layer carries neither. */
-function baseLayerSignals(props: PropChange[], ea: Element, eb: Element) {
+function baseLayerSignals(props: PropChange[], [a, b]: [StyleMap, StyleMap], ea: Element, eb: Element) {
   const signal = contentLengthSignal(ea, eb);
-  const ownBox = ownBoxProps(props, ea.computedValueStyle, eb.computedValueStyle);
+  const ownBox = ownBoxProps(props, ea.computedValueStyle, eb.computedValueStyle, fontScales(a, b, ea, eb));
   return {
     ...(signal ? { contentLengthSignal: signal } : {}),
     ...(ownBox.length ? { ownBoxProps: ownBox } : {}),
@@ -389,7 +402,7 @@ function pairedFindings(p: string, a: StyleMap, b: StyleMap, ea: Element, eb: El
       cls: ea.cls,
       pseudo,
       props,
-      ...(pseudo === null ? baseLayerSignals(props, ea, eb) : {}),
+      ...(pseudo === null ? baseLayerSignals(props, [a, b], ea, eb) : {}),
     });
   }
   return findings;

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -152,7 +153,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     outDir: path.join(work, 'out'),
     layout: 'visual-first',
   });
-  for (const file of [result.reportMdPath, result.reportJsonPath, path.join(work, 'out', 'report.html')])
-    fs.copyFileSync(file, path.join(out, path.basename(file)));
+  // A fresh file in `out`, renamed over the destination: a link already there is replaced, never followed.
+  for (const file of [result.reportMdPath, result.reportJsonPath, path.join(work, 'out', 'report.html')]) {
+    const fresh = path.join(out, `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
+    fs.copyFileSync(file, fresh, fs.constants.COPYFILE_EXCL);
+    fs.renameSync(fresh, path.join(out, path.basename(file)));
+  }
   fs.rmSync(work, { recursive: true, force: true });
 }
