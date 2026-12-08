@@ -306,7 +306,8 @@ npx styleproof-init --check
 ```
 
 If you set StyleProof up with `--external-server` or `--server-command "<command>"`,
-pass the same option to both init commands. `--upgrade` moves the generated workflows to `@v10`. Update any hand-written
+pass the same option to both init commands; without it, init stops or rewrites your
+setup to a server it infers. `--upgrade` moves the generated workflows to `@v10`. Update any hand-written
 `uses: BenSheridanEdwards/StyleProof@v9` or `styleproof-approve-reusable.yml@v9`
 pin to `@v10` too: the Action runs its own copy of StyleProof, so an `@v9` pin
 keeps the 9.x gate. The report now defaults to the visual-first layout;

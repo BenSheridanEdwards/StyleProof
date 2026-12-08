@@ -91,7 +91,9 @@ breaks. Ordered by what a user meets first.
   report; if a gate file changes, `enforcement-approval` is signed off as `BenSheridanEdwards` on the
   release head (ADR 0008; the Chief of Staff gives it for Ben only when the change keeps or tightens a check). After publishing:
   install `styleproof@10.0.0` from npm in a fresh folder and rerun this audit. Prepared on branch
-  `release/v10.0.0`.
+  `release/v10.0.0`. After the release, its own gate-file pull request:
+  [#1551](https://github.com/BenSheridanEdwards/StyleProof/issues/1551) (two gate-file comments still pin the
+  `@v9` Action, including the copyable usage example in `styleproof-approve-reusable.yml`).
 - File the follow-up issues: QA3-02, QA3-03, RV5-06, RV5-08, QA11-01; the
   [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
   `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
