@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import { generateStyleMapReport } from '../dist/report.js';
-import { halvingFactor, projectSpan } from '../dist/report/change-sections.js';
+import { halvingFactor, pairShowsMember, projectSpan } from '../dist/report/change-sections.js';
 import { makeMap, memoryReportFixture, solidPng } from './helpers.mjs';
 
 // #1455: a grouped crop is cut to 1,600px around its context box. When that cut leaves a changed
@@ -284,4 +284,24 @@ test('a member is found in a halved crop at the writer’s scale, through its la
   assert.deepEqual(projectSpan(5, 4, 2), [2, 3]);
   assert.deepEqual(projectSpan(4, 4, 2), [2, 2]);
   assert.deepEqual(projectSpan(0, 1, 4), [0, 1]);
+});
+
+test('two identical written crops never count as showing a member that moved', () => {
+  // Round 5's case: halving averaged a striped divider into the background on both sides, so the
+  // written crops are identical, while the divider's footprint moved from row 48 to row 52.
+  const png = new PNG({ width: 4, height: 64 });
+  for (let row = 0; row < 64; row++)
+    for (let x = 0; x < 4; x++) png.data.set(row < 50 ? [40, 40, 40, 255] : [90, 90, 90, 255], (row * 4 + x) * 4);
+  const [left, right] = [
+    { x: 0, y: 48, w: 4, h: 2 },
+    { x: 0, y: 52, w: 4, h: 2 },
+  ];
+  const copy = PNG.sync.read(PNG.sync.write(png));
+  assert.equal(pairShowsMember(left, right, png, copy, true), false);
+  // A change at the member's place on either side still counts.
+  copy.data.set([200, 0, 0, 255], (53 * 4 + 1) * 4);
+  assert.equal(pairShowsMember(left, right, png, copy, true), true);
+  copy.data.set([90, 90, 90, 255], (53 * 4 + 1) * 4);
+  copy.data.set([200, 0, 0, 255], (48 * 4 + 2) * 4);
+  assert.equal(pairShowsMember(left, right, png, copy, true), true);
 });

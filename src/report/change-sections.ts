@@ -677,12 +677,31 @@ function writtenShowsMembers(
   };
   const [before, after] = written;
   if (!before || !after) return false;
-  return paths.some((p) => {
-    const [left, right] = [at(0, p), at(1, p)];
-    if (left && right) return changedBetween(left, right, before, after);
-    const only = left ?? right;
-    return Boolean(only && changedPixels(only, before, after));
-  });
+  const oneOrigin =
+    cuts[0].x === cuts[1].x &&
+    cuts[0].y === cuts[1].y &&
+    before.width === after.width &&
+    before.height === after.height;
+  return paths.some((p) => pairShowsMember(at(0, p), at(1, p), before, after, oneOrigin));
+}
+
+/**
+ * Whether a written pair shows a member's change, from its footprint on each side. With one crop
+ * origin on both sides, only a difference at the same place counts, in either footprint: a member
+ * that moved is compared where it was and where it is, never its old pixels against its new ones,
+ * which two identical images can still differ at. With different origins, as `changedBetween`.
+ */
+export function pairShowsMember(
+  left: Box | null,
+  right: Box | null,
+  before: PNG,
+  after: PNG,
+  oneOrigin: boolean,
+): boolean {
+  if (oneOrigin) return [left, right].some((box) => box !== null && changedPixels(box, before, after));
+  if (left && right) return changedBetween(left, right, before, after);
+  const only = left ?? right;
+  return Boolean(only && changedPixels(only, before, after));
 }
 
 /** Keep a moved pair when it was written and, if downscaled, still shows a member's change. */
