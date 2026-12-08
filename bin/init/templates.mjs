@@ -119,6 +119,11 @@ defineStyleMapCapture({
   // sibling insert does not invent positional style diffs. Set false to opt out
   // (privacy / huge live text surfaces); library default is also true (#772).
   captureText: true,
+  // Change Reach (#934): records which served CSS rules each capture matched, so the
+  // summary counts the changed CSS rules and the report names a changed rule that no
+  // captured state matched. It changes no verdict unless styleproof.config.ts sets
+  // changeReach: 'gate'. Set false to opt out; the summary then has no rule count.
+  captureReach: true,
   dir: process.env.STYLEMAP_DIR,
 });
 `;
@@ -145,6 +150,11 @@ defineCrawlCapture({
   // sibling insert does not invent positional style diffs. Set false to opt out
   // (privacy / huge live text surfaces); library default is also true (#772).
   captureText: true,
+  // Change Reach (#934): records which served CSS rules each capture matched, so the
+  // summary counts the changed CSS rules and the report names a changed rule that no
+  // captured state matched. It changes no verdict unless styleproof.config.ts sets
+  // changeReach: 'gate'. Set false to opt out; the summary then has no rule count.
+  captureReach: true,
   ignore: [], // e.g. ['.live-feed', '.ad-slot'] for nondeterministic regions
   // Same fixture or seed on base and head? Declare it to make the pair certifiable:
   // https://github.com/BenSheridanEdwards/StyleProof/blob/main/docs/product-state-comparability.md

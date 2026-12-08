@@ -347,6 +347,14 @@ application explicitly:
 styleproof setup --project-dir apps/web
 ```
 
+The scaffolded spec turns on Change Reach collection (`captureReach: true`), so
+the first report's summary counts the changed CSS rules, for example `… 12
+elements, 3 changed CSS rules.` It changes no verdict unless
+`styleproof.config.ts` sets `changeReach: 'gate'`. To turn it off, set
+`captureReach: false` in the spec. A spec scaffolded before this release is
+yours: `styleproof-init --upgrade` leaves it as it is, so add
+`captureReach: true` to it yourself to get the count.
+
 `--project-dir` changes where dependencies are installed and all setup commands
 run. `--dir` remains the capture-spec path inside that project, for example
 `--project-dir apps/web --dir e2e/styleproof.custom.spec.ts`.

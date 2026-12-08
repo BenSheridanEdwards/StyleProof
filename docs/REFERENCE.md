@@ -1596,7 +1596,7 @@ Like the content layer it is **advisory**: never fed to the certification diff o
 
 ## Optional: served-rule ledger (Change Reach, opt-in)
 
-Change Reach ([#934](https://github.com/BenSheridanEdwards/StyleProof/issues/934)) names changed served CSS rules that no captured state matched on compared elements. Off by default, opt in with `captureReach`:
+Change Reach ([#934](https://github.com/BenSheridanEdwards/StyleProof/issues/934)) names changed served CSS rules that no captured state matched on compared elements, and gives the summary its changed-CSS-rules count. The library default is off; the spec `styleproof setup` and `styleproof-init` write turns it on with `captureReach: true` ([#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565)). Set `captureReach: false` there to turn it off; the summary then has no rule count. `styleproof-init --upgrade` and `--check` never change a spec, so a spec scaffolded before this release keeps reach off until you add `captureReach: true`. It costs little capture time (about 3% in a three-page app: 15.3s against 14.9s) and adds about 23 bytes per served rule to a gzipped map. To opt in by hand:
 
 ```ts
 defineStyleMapCapture({ surfaces: SURFACES, dir: process.env.STYLEMAP_DIR, captureReach: true });
