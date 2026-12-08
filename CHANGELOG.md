@@ -8,6 +8,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## [Unreleased]
 
 - The usage comment in `styleproof-approve-reusable.yml` names the `@v10` workflow, as the generated caller and `example/styleproof-approve.yml` already do; copying it no longer pins the 9.x approve workflow (#1551).
+- The release workflow waits up to 10 minutes for npm to show a new version (10.0.0 took about 4), so a publish npm accepted no longer fails the release before its tag and GitHub Release; and a rerun now repairs a major alias (`@v10`) left behind or missing, moving only the alias and never back from a newer release (#1554, #1552).
 
 ## [10.0.0] - 2026-12-08
 
