@@ -27,12 +27,13 @@ function outsideParentheses(value: string): string {
 }
 
 /**
- * Whether a computed shadow's colour paints nothing: its alpha is 0. Chromium stores `transparent`,
- * `#0000` and `rgb(0 0 0 / 0%)` as `rgba(0, 0, 0, 0)`, and keeps `/ 0` in `color(…)` or `oklch(…)`.
+ * Whether a computed colour, or a shadow holding one, paints nothing: its alpha is 0. Chromium
+ * stores `transparent`, `#0000`, `rgb(0 0 0 / 0%)` and a `currentcolor` that resolves to one of them
+ * as `rgba(0, 0, 0, 0)`, and keeps `/ 0` in `color(…)` or `oklch(…)`.
  */
-function invisible(shadow: string): boolean {
-  const colour = /[a-z-]+\(([^)]*)\)/i.exec(shadow)?.[1];
-  if (colour === undefined) return /\btransparent\b/.test(shadow);
+function invisible(text: string): boolean {
+  const colour = /[a-z-]+\(([^)]*)\)/i.exec(text)?.[1];
+  if (colour === undefined) return /\btransparent\b/.test(text);
   const channels = colour.split(',');
   const alpha = colour.includes('/') ? colour.split('/')[1] : channels.length === 4 ? channels[3] : undefined;
   return alpha !== undefined && Number.parseFloat(alpha) === 0;
@@ -122,6 +123,19 @@ function shadowBox(border: Box, shadow: string, turn: { turned: boolean; stretch
 }
 
 /**
+ * How far an element's outline reaches past its border box, in CSS pixels, or 0 when it paints
+ * nothing on this side: style `none` or `hidden`, width 0, or a colour whose alpha is 0. A box that
+ * paints nothing gives no painted box, so it is neither counted nor masked; one that paints on
+ * only one side gives a box on that side, which counts there (#1466).
+ */
+function outlineReach(value: (prop: string) => string | undefined): number {
+  const style = value('outline-style') ?? 'none';
+  const width = Number.parseFloat(value('outline-width') ?? '') || 0;
+  if (style === 'none' || style === 'hidden' || width <= 0 || invisible(value('outline-color') ?? '')) return 0;
+  return width + (Number.parseFloat(value('outline-offset') ?? '') || 0);
+}
+
+/**
  * The boxes an element paints outside its border box, from its captured styles: its outline
  * (`outline-width` + `outline-offset` out) and each outer `box-shadow`, each its own box (#1466).
  * A shadow offset away from the element leaves the gap between them unpainted. The border box is
@@ -132,11 +146,7 @@ export function paintedBoxes(map: StyleMap, path: string, border: Box): Box[] {
   const entry = map.elements[path];
   if (!entry) return [];
   const value = (prop: string) => entry.style[prop] ?? map.defaults[entry.tag]?.[prop];
-  const style = value('outline-style');
-  const outline =
-    style && style !== 'none'
-      ? (Number.parseFloat(value('outline-width') ?? '') || 0) + (Number.parseFloat(value('outline-offset') ?? '') || 0)
-      : 0;
+  const outline = outlineReach(value);
   const shadow = value('box-shadow');
   const paints = outline > 0 || (shadow && shadow !== 'none');
   const turn = paints ? turnOf(map, path) : { turned: false, stretch: 1 };

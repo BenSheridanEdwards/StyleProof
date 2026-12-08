@@ -648,3 +648,107 @@ test('scale: 2 with transform: scale(2) stretches the outline 4×: the whole rin
   assert.deepEqual(report.pixels(0), [140 * 80 - 132 * 72, 140 * 80 - 132 * 72]);
   assert.match(report.markdown, /Showing one changed card/);
 });
+
+const CLEAR = 'rgba(0, 0, 0, 0)';
+/**
+ * A tall group of two 20 × 20 members at x=44, y=80 and y=3,010, whose ring (a 2px outline 2px out)
+ * has the colours `ring` gives for base and head. With `badge`, a changed 16 × 16 badge sits over
+ * each member's middle, with a 2px outline 4px out in the colours `badge` gives: that outline's box
+ * runs from x=40 to 68, over the whole ring. `rgba(0, 0, 0, 0)` is what Chromium stores for
+ * `transparent`; a transparent outline paints nothing. `badgeOutline` sets the badge outline's
+ * width and offset, in px.
+ */
+function badgeOutlineReport(t, { ring, badge, badgeOutline = [2, 4] }) {
+  const member = (index) => `body > b:nth-child(${2 * index + 1})`;
+  const mark = (index) => `body > i:nth-child(${2 * index + 2})`;
+  const rgb = (colour) => (colour === CLEAR ? null : colour.match(/\d+/g).slice(0, 3).map(Number));
+  const outline = (colour, offset, width = 2) => ({
+    'outline-style': 'solid',
+    'outline-width': `${width}px`,
+    'outline-offset': `${offset}px`,
+    'outline-color': colour,
+  });
+  const sides = [0, 1].map((side) => {
+    const png = PNG.sync.read(solidPng(WIDTH, HEIGHT));
+    const elements = {};
+    for (const [index, y] of [80, 3010].entries()) {
+      const [box, badgeBox] = [
+        [44, y, 20, 20],
+        [46, y + 2, 16, 16],
+      ];
+      elements[member(index)] = { tag: 'b', rect: box, style: outline(ring[side], 2) };
+      fill(png, box, [60, 60, 60]);
+      const ringPaint = rgb(ring[side]);
+      if (ringPaint) fill(png, grow(box, 4), [ringPaint[0], index, 0], within(grow(box, 2)));
+      if (!badge) continue;
+      const blue = side ? 150 : 30;
+      elements[mark(index)] = {
+        tag: 'i',
+        rect: badgeBox,
+        style: { 'background-color': `rgb(0, 0, ${blue})`, ...outline(badge[side], badgeOutline[1], badgeOutline[0]) },
+      };
+      fill(png, badgeBox, [0, 0, blue]);
+      const badgePaint = rgb(badge[side]);
+      const [width, offset] = badgeOutline;
+      if (badgePaint && width > 0)
+        fill(png, grow(badgeBox, width + offset), badgePaint, within(grow(badgeBox, offset)));
+    }
+    return { map: makeMap({ elements }), png };
+  });
+  const fixture = memoryReportFixture(
+    t,
+    'marks@320',
+    sides.map((side) => side.map),
+    sides.map((side) => PNG.sync.write(side.png)),
+  );
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  const group = regions.find((region) => region.paths.includes(member(0)));
+  // Each side's first-member ring pixels, in that side's ring colour, in the members' crops.
+  const rings = () =>
+    ['before', 'after'].map((side, at) => {
+      const paint = rgb(ring[at]);
+      if (!paint) return 0;
+      const { data } = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
+      return data.filter((v, i) => i % 4 === 0 && v === paint[0] && data[i + 1] === 0 && data[i + 2] === 0).length;
+    });
+  return { size: group.size, rings };
+}
+
+const RING = 28 * 28 - 24 * 24;
+
+test("a badge's transparent outline over a member's changed ring masks nothing", (t) => {
+  // The badge's outline, stored rgba(0, 0, 0, 0), paints nothing on either side, so the ring's
+  // changed pixels are the member's own and the first member is framed with its whole ring.
+  const report = badgeOutlineReport(t, { ring: ['rgb(30, 0, 0)', 'rgb(150, 0, 0)'], badge: [CLEAR, CLEAR] });
+  assert.deepEqual(report.size, { w: WIDTH, h: 180 });
+  assert.deepEqual(report.rings(), [RING, RING]);
+});
+
+test('a ring transparent in base and visible in head still counts: the member is framed', (t) => {
+  // The member's own outline paints nothing on base and its whole ring on head.
+  const report = badgeOutlineReport(t, { ring: [CLEAR, 'rgb(150, 0, 0)'] });
+  assert.deepEqual(report.size, { w: WIDTH, h: 180 });
+  assert.deepEqual(report.rings(), [0, RING]);
+});
+
+test("a badge's outline transparent in base and visible in head still masks the ring on head", (t) => {
+  // On head the badge's outline paints over the whole ring, so the ring's change is not the
+  // member's own to show: no member is framed, and the pair keeps the group frame.
+  const report = badgeOutlineReport(t, {
+    ring: ['rgb(30, 0, 0)', 'rgb(150, 0, 0)'],
+    badge: [CLEAR, 'rgb(0, 200, 0)'],
+  });
+  assert.deepEqual(report.size, { w: WIDTH, h: 1600 });
+});
+
+test("a badge's outline 0px wide paints nothing, however far its offset reaches", (t) => {
+  // Stored as outline-width 0px with a visible colour; 6px out, its box would cover the whole ring.
+  const report = badgeOutlineReport(t, {
+    ring: ['rgb(30, 0, 0)', 'rgb(150, 0, 0)'],
+    badge: ['rgb(0, 200, 0)', 'rgb(0, 200, 0)'],
+    badgeOutline: [0, 6],
+  });
+  assert.deepEqual(report.size, { w: WIDTH, h: 180 });
+  assert.deepEqual(report.rings(), [RING, RING]);
+});
