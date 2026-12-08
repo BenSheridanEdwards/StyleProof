@@ -215,13 +215,25 @@ So a release is just a version bump in a normal PR:
 The publish step is **idempotent and fail-closed**: it skips publication only when
 that exact version already exists on npm, then verifies the registry before continuing.
 If the publish fails or npm does not confirm the version, the workflow stops before
-creating a tag or GitHub Release. It publishes with npm **trusted publishing** (OIDC):
-the `styleproof` package's trusted publisher on npmjs.com is this repository's
-`release.yml`, with no environment, and the job installs npm 11.21.3, which trusted
-publishing needs. The repository `NPM_TOKEN` secret stays as the fallback until the first
-release has published through trusted publishing; the publish step's notice says which
-credential published ("through trusted publishing (OIDC)", or "keep NPM_TOKEN"). Do not
-create the tag or move the major alias by hand.
+creating a tag or GitHub Release. It publishes with npm **trusted publishing** (OIDC)
+first, and the step installs npm 11.21.3, which trusted publishing needs. The trusted
+publisher is set on npmjs.com under the `styleproof` package's Settings → Trusted
+publishing → GitHub Actions:
+
+| Field                | Value                               |
+| -------------------- | ----------------------------------- |
+| Organization or user | `BenSheridanEdwards`                |
+| Repository           | `StyleProof`                        |
+| Workflow filename    | `release.yml`                       |
+| Environment name     | none (leave empty)                  |
+| Allowed actions      | publish directly with `npm publish` |
+
+npm expires a new trusted publisher that has no successful publish within 2 days, so
+register it just before merging a version bump. The repository `NPM_TOKEN` secret stays
+as the fallback until the first release has published through trusted publishing. The
+step's notice says who published the version: "published by GitHub Actions" means
+trusted publishing; a person's npm name means the token. Do not create the tag or move
+the major alias by hand.
 
 `dist/` is git-ignored on purpose; it ships via the npm `files` array (built at publish
 time), not via git — don't commit it. A manual `npm publish` works too but ships

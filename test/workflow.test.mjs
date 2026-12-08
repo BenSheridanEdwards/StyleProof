@@ -745,66 +745,34 @@ test('publish reads npm every 10 s until a 10-minute deadline by the clock (#155
   }
 });
 
-test('a pinned npm 11 is installed, with no credential, before publishing (#1585)', (t) => {
+test('publish runs a pinned npm 11 for trusted publishing and says who published (#1585)', (t) => {
   const sandbox = releaseSandbox(t);
   const sha = sandbox.commit('10.0.2');
-  const result = sandbox.run('Install npm for trusted publishing', { sha, outputs: { version: '10.0.2' } });
+  sandbox.set('published', '10.0.2');
+  sandbox.set('visible-at', 1010);
+  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(sandbox.lines('installs'), ['install -g npm@11.21.3 --ignore-scripts --no-audit --no-fund']);
-  const step = releaseStep('Install npm for trusted publishing');
-  assert.equal(step.if, "steps.check.outputs.released == 'true'");
-  assert.deepEqual(step.env, { NPM_CONFIG_USERCONFIG: '/dev/null' }, 'the install reads no .npmrc and gets no token');
+  assert.deepEqual(sandbox.lines('publishes'), ['published']);
+  assert.deepEqual(sandbox.lines('publish-auth'), ['token=test-token'], 'the token stays as the fallback');
+  assert.match(result.stdout, /::notice::styleproof@10\.0\.2 was published by GitHub Actions\./);
+  const step = releaseStep('Publish to npm');
+  assert.match(step.run, /npm install -g npm@11\.21\.3 --ignore-scripts/);
   assert.ok(
-    release.indexOf('- name: Install npm for trusted publishing') < release.indexOf('- name: Publish to npm'),
+    step.run.indexOf('npm install -g npm@') < step.run.indexOf('npm publish'),
     'npm 11 is in place before publishing',
   );
-  assert.doesNotMatch(releaseStep('Publish to npm').run, /npm install -g/);
   assert.match(release, /^permissions:\n(?: {2}.*\n)*? {2}id-token: write$/m);
 });
 
-test('an npm older than trusted publishing needs stops the release before publishing (#1585)', (t) => {
+test('publish refuses an npm older than trusted publishing needs, before publishing (#1585)', (t) => {
   const sandbox = releaseSandbox(t);
   const sha = sandbox.commit('10.0.2');
   sandbox.set('npm-version', '10.9.2');
-  const result = sandbox.run('Install npm for trusted publishing', { sha, outputs: { version: '10.0.2' } });
+  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /::error::npm 10\.9\.2 is older than 11\.5\.1/);
-});
-
-test('publish says when trusted publishing published, with the token kept as the fallback (#1585)', (t) => {
-  const sandbox = releaseSandbox(t);
-  const sha = sandbox.commit('10.0.2');
-  sandbox.set('published', '10.0.2');
-  sandbox.set('visible-at', 1010);
-  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(sandbox.lines('publishes'), ['published']);
-  assert.deepEqual(sandbox.lines('publish-auth'), ['token=test-token'], 'the token stays as the fallback');
-  assert.match(result.stdout, /::notice::styleproof@10\.0\.2 was published through trusted publishing \(OIDC\)\./);
-});
-
-test('publish says to keep NPM_TOKEN when the token published (#1585)', (t) => {
-  const sandbox = releaseSandbox(t);
-  const sha = sandbox.commit('10.0.2');
-  sandbox.set('published', '10.0.2');
-  sandbox.set('visible-at', 1010);
-  sandbox.set('publisher', 'release-bot');
-  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(
-    result.stdout,
-    /::notice::styleproof@10\.0\.2 was published by release-bot, not through trusted publishing: keep NPM_TOKEN\./,
-  );
-});
-
-test('a rerun says the version was published before this run (#1585)', (t) => {
-  const sandbox = releaseSandbox(t);
-  const sha = sandbox.commit('10.0.2');
-  sandbox.set('published', '10.0.2');
-  const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' } });
-  assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(sandbox.lines('publishes'), []);
-  assert.match(result.stdout, /was published before this run through trusted publishing \(OIDC\)\./);
 });
 
 test('publish without NPM_TOKEN goes on with trusted publishing only (#1585)', (t) => {
@@ -812,6 +780,7 @@ test('publish without NPM_TOKEN goes on with trusted publishing only (#1585)', (
   const sha = sandbox.commit('10.0.2');
   sandbox.set('published', '10.0.2');
   sandbox.set('visible-at', 1010);
+  sandbox.set('publisher', 'GitHub Actions');
   const result = sandbox.run('Publish to npm', { sha, outputs: { version: '10.0.2' }, env: { NODE_AUTH_TOKEN: '' } });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /::notice::NPM_TOKEN is not set — publishing with trusted publishing \(OIDC\) only\./);

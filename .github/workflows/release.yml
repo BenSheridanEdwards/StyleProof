@@ -202,37 +202,27 @@ jobs:
         if: steps.check.outputs.released == 'true'
         run: pnpm run test:e2e
 
-      # Trusted publishing needs npm >= 11.5.1 and Node >= 22.14; Node 22 bundles
-      # an older npm, so install a pinned npm 11 first. No credential here: the
-      # .npmrc is not read, so the publish token never reaches this install.
-      - name: Install npm for trusted publishing
-        if: steps.check.outputs.released == 'true'
-        env:
-          NPM_CONFIG_USERCONFIG: /dev/null
-        run: |
-          npm install -g npm@11.21.3 --ignore-scripts --no-audit --no-fund
-          NPM_VERSION="$(npm --version)"
-          if [ "$(printf '%s\n' 11.5.1 "$NPM_VERSION" | sort -V | head -n1)" != "11.5.1" ]; then
-            echo "::error::npm ${NPM_VERSION} is older than 11.5.1, which trusted publishing needs."
-            exit 1
-          fi
-
       # Idempotent but strict: skip publish when the version is already present,
       # fail before tagging if the publish fails, then verify the registry.
-      # id-token: write (above) lets npm exchange the job's OIDC token; npm tries
-      # it first and falls back to NODE_AUTH_TOKEN. Provenance is attached either way.
+      # Trusted publishing needs npm >= 11.5.1 and Node >= 22.14; Node 22 bundles
+      # an older npm, so the step runs a pinned npm 11. id-token: write (above)
+      # lets npm exchange the job's OIDC token; provenance is attached either way.
       - name: Publish to npm
         if: steps.check.outputs.released == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           VERSION="${{ steps.check.outputs.version }}"
-          ALREADY=""
+          npm install -g npm@11.21.3 --ignore-scripts --no-audit --no-fund
+          NPM_VERSION="$(npm --version)"
+          if [ "$(printf '%s\n' 11.5.1 "$NPM_VERSION" | sort -V | head -n1)" != "11.5.1" ]; then
+            echo "::error::npm ${NPM_VERSION} is older than 11.5.1, which trusted publishing needs."
+            exit 1
+          fi
           if [ -z "${NODE_AUTH_TOKEN}" ]; then
             echo "::notice::NPM_TOKEN is not set — publishing with trusted publishing (OIDC) only."
           fi
           if npm view "styleproof@${VERSION}" version >/dev/null 2>&1; then
-            ALREADY="before this run "
             echo "::notice::styleproof@${VERSION} is already on npm — verifying."
           else
             # --ignore-scripts: prepublishOnly re-runs the ENTIRE validation
@@ -264,14 +254,10 @@ jobs:
             exit 1
           fi
           # Say which credential published, so the first OIDC release is visible
-          # before the token is removed: npm records a trusted publish as
-          # "GitHub Actions", a token publish as the token's owner.
+          # before the token is removed: a trusted publish is recorded as GitHub
+          # Actions, a token publish as the token's owner.
           PUBLISHER="$(npm view --prefer-online "styleproof@${VERSION}" _npmUser.name 2>/dev/null || true)"
-          if [ "$PUBLISHER" = "GitHub Actions" ]; then
-            echo "::notice::styleproof@${VERSION} was published ${ALREADY}through trusted publishing (OIDC)."
-          else
-            echo "::notice::styleproof@${VERSION} was published ${ALREADY}by ${PUBLISHER:-<unknown>}, not through trusted publishing: keep NPM_TOKEN."
-          fi
+          echo "::notice::styleproof@${VERSION} was published by ${PUBLISHER:-<unknown>}."
           echo "::notice::Verified styleproof@${VERSION} on npm."
 
       # Pushes authenticate through a credential helper that reads GH_TOKEN from
