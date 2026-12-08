@@ -22,18 +22,24 @@ breaks. Ordered by what a user meets first.
 1. **9.0.0 is what users install.** Fixed bugs still reach users, e.g. `styleproof setup --mode review-gate`
    writes `blocking: 'advisory'` (reproduced on 9.0.0; issue #1412, fixed on `main` by pull request #1425).
    Fix: release 10.0.0.
+   Status: open until 10.0.0 publishes; prepared on branch `release/v10.0.0`.
 2. **The report users get is the legacy layout** ("What the report contains"). On `main`, visual-first
    is an internal library option; the CLI rejects `--layout` and the Action posts the legacy report.
    Fix: [pull request #1423](https://github.com/BenSheridanEdwards/StyleProof/pull/1423).
+   Status: closed by #1423 (main ca2da3340); #1538 documents the default.
 3. **Visual-first summary contradicts itself** ("Summary first"). The headline says `9 changes to review`,
    the next line says `2 distinct changes (20 computed-style difference(s) …)`.
+   Status: closed by #1438 (main e72d8f3ca).
 4. **One change gets one section per page** ("One change = one section"). When a change is identical on
    two pages but the pages' other findings differ, it repeats once per page: here the logo and nav-link
    changes each get two sections, and the primary-button change is split into "Get started button" and
    "Choose buttons". The headline counts the sections (9), not the changes.
+   Status: closed by #1519 for the same elements (main fc83df69c) and #1537 for different elements
+   (main 0b14f698d); #1545 (#1543) extends the fold to the chrome tier.
 5. **Phantom border-colour finding** ("Actionable", "`currentColor` followers"). A link with no border
    reports `border-color` as its own change and the sentence says "changes border colour"; it only
    follows `color`.
+   Status: closed by #1439 (main 147887125).
 6. **Visual-first section defects** ("Clean evidence", "CSS behind Show the CSS"): state sections show
    both the legacy "Show all N property changes" table and "Show the CSS"; one section has two
    "Show the CSS" toggles; the HTML label reads "Beforewhile hovered"; "Also in view" gives the two
@@ -41,6 +47,8 @@ breaks. Ordered by what a user meets first.
    "1 of 2 Get started buttons" when the page has one.
    Also: the "Choose buttons" section lists the identical padding and background-colour rows twice under
    one "Show the CSS"; a fix for the duplicate tables and toggles must cover this case too.
+   Status: closed by #1437 (caption; main 5c5e70db4), #1442 (names and counts; main 34085478d) and
+   #1506 (one "Show the CSS" toggle per section, each row once; #1454; main e02935849).
 7. **The PR comment drops some sections** ("The PR comment carries every change section", ADR 0011).
    Sections for an added or removed element and for a removed page are left out of the comment even
    far below its character budget; the comment parser keeps only marked change sections and new
@@ -52,19 +60,27 @@ breaks. Ordered by what a user meets first.
    an omission notice and a count, never a bare headline; and the report must name a recovery path for
    capped reports, because the Action does not publish the diff output: rerun
    `styleproof compare <beforeDir> <afterDir> --json <file>` on the original captures.
+   Status: mostly closed by #1456 (main 5b8e90dbc): the comment carries every section, the contract
+   describes each layout, and the job summary drops crop images it cannot show; #1472 says where the
+   crops are without an image host. Still open: no report names the recovery path for a capped report.
 8. **README and demo show the legacy report.** `docs/demo/**`, `docs/readme/live-report/**` and the
    README sample need regenerating after gap 2.
+   Status: closed by #1538 (#1532; main 9ad52b3ff).
 9. **Summary has no changed-CSS-rule count** ("Summary first … and changed CSS rules"). The count needs
    `captureReach: true`, which `styleproof setup` does not turn on, so a fresh setup never shows it.
    Turning it on is not enough yet: on the audit app, `captureReach: true` fails the self-check on every
    surface ("served CSS reach evidence changed or is missing") on every run, and the capture is discarded.
+   Status: the self-check is fixed by #1443 (main 133b07e45). Still open: setup does not turn
+   `captureReach` on (In progress).
 10. **Setup does not help an adopter declare product state** ("Product-state warning"). The warning is
     right when identity is unproven, but the generated crawl spec has no `productState` placeholder or
     pointer, so a new adopter's paired captures stay unproven until they find
     `docs/product-state-comparability.md` themselves.
+    Status: closed by #1444 (main 1ad7eb1b1).
 11. **Review-gate approval is unproven on a hosted run** ("Two modes"). This repository's live dogfood
     runs in advisory mode, and no recorded run shows a reviewer's tick turning the `StyleProof` status
     green. Needs a consumer repository run with `require-approval: true`.
+    Status: open.
 
 ## Queued
 
@@ -74,7 +90,8 @@ breaks. Ordered by what a user meets first.
   head installs in a fresh project outside the repository and passes a real capture, compare and
   report; if a gate file changes, `enforcement-approval` is signed off as `BenSheridanEdwards` on the
   release head (ADR 0008; the Chief of Staff gives it for Ben only when the change keeps or tightens a check). After publishing:
-  install `styleproof@10.0.0` from npm in a fresh folder and rerun this audit.
+  install `styleproof@10.0.0` from npm in a fresh folder and rerun this audit. Prepared on branch
+  `release/v10.0.0`.
 - File the follow-up issues: QA3-02, QA3-03, RV5-06, RV5-08, QA11-01; the
   [pull request #1317](https://github.com/BenSheridanEdwards/StyleProof/pull/1317) nits and the missing
   `--version` flag (`styleproof --version` still exits 2); visual-first QA15-02 and QA15-03; the `png.ts`
@@ -96,35 +113,24 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [Issue #1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532) and gap 8: branch
-  `fix/report-default-layout-docs`. CLI help and `ReportOptions` comments describe the visual-first
-  default; the two legacy-vs-legacy tests are legacy checks; the partial-baseline facts are asserted on
-  the default layout. Gap 8: the `layout: 'legacy'` pins are gone from `scripts/demo-report.mjs` and
-  `scripts/live-readme-report.mjs`; the README sample is built with `reportCommentSummary`, with
-  `<img src="crops/…">` and `(crops/…)` paths rewritten; `docs/demo/**` and `docs/readme/live-report/**`
-  are regenerated on the visual-first layout; the tests that read them now check visual-first output.
+- [Pull request #1545](https://github.com/BenSheridanEdwards/StyleProof/pull/1545) (blocks 10.0.0):
+  folds the same change across the chrome tier and pages' own sections
+  ([#1543](https://github.com/BenSheridanEdwards/StyleProof/issues/1543)); merges before the release. Follow-up from its
+  review, not blocking: [#1546](https://github.com/BenSheridanEdwards/StyleProof/issues/1546) (the Global chrome
+  banner counts change groups, not the chrome sections it shows).
 - Gap 9, follow-up: turning `captureReach` on in setup, now that #1443 has merged.
-- [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512) (blocks 10.0.0), the same change on
-  different elements on two pages: branch `fix/report-fold-different-elements`, built on #1519 and merged with
-  main. Folds sections one page would group (same selector label, change, size and sentence apart from the
-  elements) into one named for every kind of element, with every page's crops.
-  Review round 1: each budgeted output now falls back to the identical-only fold before the unfolded one.
-  Review round 2: the identical-only twin is offered only when uncut; a reference from main fc83df69c pins it.
-  Review round 3: the identical-only twin replaces its entry (never written through a hard link).
 - Selective remap follow-up, not blocking: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511)
   (a project that imports a bundler virtual module can never get a scoped verdict).
   Standing selective-remap rule (from #1484 and #1495): a verdict is scoped only when every input is
   tracked, inside the capture root, read under its own name and declared in plain data (flags,
   `styleproof.affected.json`, or `styleproof.config.json`, never a config that runs code); anything else
   captures every surface and says why in one line.
-  Also blocking, found by the independent reviews and reproduced on main: [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (two "Show the CSS" disclosures for
-  one element; fixed by the gap 6 branch), [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (a grouped crop widened for context can cut a member
-  out of the Before crop) and [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (renaming a
-  conventional wrapper loses the pages it wrapped, so selective remap can reuse their stale maps),
-  [#1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466) (a grouped crop misses a change painted
-  outside the border box, such as an outline or box-shadow) and
-  [#1470](https://github.com/BenSheridanEdwards/StyleProof/issues/1470) (a grouped crop falls back to an empty
-  frame when every member is partly overlapped by another change).
+  The 10.0.0 blockers the independent reviews found are fixed:
+  [#1454](https://github.com/BenSheridanEdwards/StyleProof/issues/1454) (#1506),
+  [#1455](https://github.com/BenSheridanEdwards/StyleProof/issues/1455) (#1527),
+  [#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457) (#1515),
+  [#1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466) and
+  [#1470](https://github.com/BenSheridanEdwards/StyleProof/issues/1470) (#1542).
 - Follow-ups found by the independent reviews, reproduced on main, not blocking: [#1448](https://github.com/BenSheridanEdwards/StyleProof/issues/1448) (a section
   grouped across widths names one width's label), [#1449](https://github.com/BenSheridanEdwards/StyleProof/issues/1449) ("Also in view" names elements with opacity 0),
   [#1450](https://github.com/BenSheridanEdwards/StyleProof/issues/1450) (a recipe on a closed page outside a capture does not say the page is closed) and [#1451](https://github.com/BenSheridanEdwards/StyleProof/issues/1451) (a
@@ -169,6 +175,31 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-08: merged [pull request #1542](https://github.com/BenSheridanEdwards/StyleProof/pull/1542):
+  a grouped visual-first member too tall for one crop is framed by what it paints outside its box (an
+  outline or a box-shadow, as a ring or strips), and a member another change partly covers counts by its own
+  pixels; every frame main made is kept, byte for byte
+  ([#1466](https://github.com/BenSheridanEdwards/StyleProof/issues/1466),
+  [#1470](https://github.com/BenSheridanEdwards/StyleProof/issues/1470); main 682a6e96e). Follow-ups, not blocking:
+  [#1547](https://github.com/BenSheridanEdwards/StyleProof/issues/1547) (a mirrored sibling's turned-shadow mask can
+  hide a neighbour's outline change) and [#1548](https://github.com/BenSheridanEdwards/StyleProof/issues/1548) (an
+  outline under a 3D rotate is searched in the wrong place).
+- 2026-12-08: merged [pull request #1538](https://github.com/BenSheridanEdwards/StyleProof/pull/1538):
+  CLI help and `ReportOptions` comments describe the visual-first default, and the README example and the demo
+  are regenerated on it (gap 8; [#1532](https://github.com/BenSheridanEdwards/StyleProof/issues/1532); main
+  9ad52b3ff). Follow-up, not blocking: [#1541](https://github.com/BenSheridanEdwards/StyleProof/issues/1541) (the
+  README example is Prettier-padded, so not byte for byte the generator's output).
+- 2026-12-08: merged [pull request #1540](https://github.com/BenSheridanEdwards/StyleProof/pull/1540):
+  each crop and Where-map file is replaced as its own entry, and a `crops` entry linked to a folder elsewhere is
+  replaced by a real folder, so a report never writes through a link
+  ([#1539](https://github.com/BenSheridanEdwards/StyleProof/issues/1539); main 2de619f32).
+- 2026-12-08: merged [pull request #1537](https://github.com/BenSheridanEdwards/StyleProof/pull/1537):
+  the same change on different elements on several pages shows once, named for every kind of element, with
+  every page's crops (gap 4; [#1512](https://github.com/BenSheridanEdwards/StyleProof/issues/1512); main 0b14f698d).
+  Follow-ups, not blocking: [#1544](https://github.com/BenSheridanEdwards/StyleProof/issues/1544) (a folded section
+  puts the Where maps apart from their pairs, with no page label) and
+  [#1549](https://github.com/BenSheridanEdwards/StyleProof/issues/1549) (one member whose title cannot be combined
+  stops a whole different-elements fold).
 - 2026-12-08: merged [pull request #1527](https://github.com/BenSheridanEdwards/StyleProof/pull/1527):
   a grouped crop cut around its context moves to hold every member on both sides (#1455; main a7bcf9c63).
   Follow-ups, not blocking: [#1534](https://github.com/BenSheridanEdwards/StyleProof/issues/1534) (screenshots of
@@ -187,6 +218,13 @@ breaks. Ordered by what a user meets first.
 - 2026-12-08: merged [pull request #1525](https://github.com/BenSheridanEdwards/StyleProof/pull/1525):
   a grouped visual-first section whose members start from different values no longer states one starting
   value (#1453). Follow-up, not blocking: [#1530](https://github.com/BenSheridanEdwards/StyleProof/issues/1530).
+- 2026-12-07: merged [pull request #1515](https://github.com/BenSheridanEdwards/StyleProof/pull/1515):
+  renaming a conventional wrapper counts its old path as changed, so selective remap re-captures the pages it
+  wrapped ([#1457](https://github.com/BenSheridanEdwards/StyleProof/issues/1457); main 7d795f58a).
+- 2026-12-07: merged [pull request #1513](https://github.com/BenSheridanEdwards/StyleProof/pull/1513):
+  selective remap says a virtual module re-captures every surface, and a test covers the built-in exemption
+  (follow-ups to #1510; main 25fa73cb2). A project importing a virtual module still never gets a scoped
+  verdict: [#1511](https://github.com/BenSheridanEdwards/StyleProof/issues/1511).
 - 2026-12-07: merged [pull request #1519](https://github.com/BenSheridanEdwards/StyleProof/pull/1519):
   the visual-first report folds a change section that renders the same on several pages into one, with an
   "On" line naming every page; report.json and the crops stay one section per page, byte for byte
