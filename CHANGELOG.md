@@ -7,6 +7,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- The usage comment in `styleproof-approve-reusable.yml` names the `@v10` workflow, as the generated caller and `example/styleproof-approve.yml` already do; copying it no longer pins the 9.x approve workflow (#1551).
+
 ## [10.0.0] - 2026-12-08
 
 > **StyleProof 10.0.0: the visual-first report, and the status check as the review gate**
