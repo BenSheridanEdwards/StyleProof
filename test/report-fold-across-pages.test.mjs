@@ -1397,6 +1397,32 @@ test('a failed report.html removes an earlier report.html link, not its target',
   }
 });
 
+test('report files replace their entries, never written through an earlier link', () => {
+  const reference = (name) => fs.readFileSync(new URL(`./fixtures/fold-main-reference/${name}`, import.meta.url));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-links-'));
+  try {
+    const captures = writeFoldReferenceCaptures(root);
+    const outDir = path.join(root, 'out');
+    fs.mkdirSync(outDir, { recursive: true });
+    // report.json links to report.html: a failed render that removes report.html keeps this run's JSON.
+    fs.writeFileSync(path.join(outDir, 'report.html'), 'earlier\n');
+    fs.symlinkSync('report.html', path.join(outDir, 'report.json'));
+    // report.md is hard-linked to another file, which keeps its own content.
+    const other = path.join(root, 'other.md');
+    fs.writeFileSync(other, 'other\n');
+    fs.linkSync(other, path.join(outDir, 'report.md'));
+    assert.throws(
+      () => report({ ...captures, outDir, layout: 'visual-first', htmlMaxBytes: 1 }),
+      /HTML byte budget cannot fit report text/,
+    );
+    assert.ok(fs.readFileSync(path.join(outDir, 'report.json')).equals(reference('report.json')));
+    assert.ok(fs.readFileSync(path.join(outDir, 'report.md')).equals(reference('report.md')));
+    assert.equal(fs.readFileSync(other, 'utf8'), 'other\n');
+  } finally {
+    rmTmp(root);
+  }
+});
+
 test('replaceFile removes its temporary file when the replace fails', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'replace-file-'));
   try {

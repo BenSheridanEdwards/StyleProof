@@ -616,6 +616,16 @@ export function replaceFile(file: string, content: string): void {
 }
 
 /**
+ * Write `file` as its own entry: an earlier link with its name (a symlink, or a file hard-linked
+ * elsewhere) is unlinked first, so nothing is written through it. Anything else is written as main.
+ */
+export function writeEntry(file: string, content: string): void {
+  const earlier = entryAt(file);
+  if (earlier && (earlier.isSymbolicLink() || (earlier.isFile() && earlier.nlink > 1))) fs.unlinkSync(file);
+  fs.writeFileSync(file, content);
+}
+
+/**
  * report.html for the report.md already on disk (gap 4). report.md and report.html share the
  * artifact budget, so they fold together or not at all. With a twin (`twin`, main's report.md),
  * the folded HTML is kept only when its budget cuts nothing. Otherwise, including when it throws,
@@ -665,9 +675,11 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
   const markdown =
     unfolded !== undefined && twin === undefined ? unfolded : a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
 
-  fs.writeFileSync(reportMdPath, markdown);
-  fs.writeFileSync(reportJsonPath, serialized);
-  // The twin replaces the entry (never written through it); a report with no twin unlinks a stale
+  // Each file replaces its entry, never written through a link an earlier folder left: a later
+  // fallback or cleanup then changes only this run's files.
+  writeEntry(reportMdPath, markdown);
+  writeEntry(reportJsonPath, serialized);
+  // The twin replaces the entry too; a report with no twin unlinks a stale
   // twin file an earlier report left, and leaves anything else with its name alone.
   if (twin !== undefined) replaceFile(twinPath, twin);
   else if (isRegularFile(twinPath)) fs.unlinkSync(twinPath);
@@ -682,7 +694,7 @@ export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(
       });
       return { text: rendered.html, cut: rendered.cut };
     };
-    fs.writeFileSync(
+    writeEntry(
       reportHtmlPath,
       artifactHtml(render, { md: reportMdPath, twin: twinPath, html: reportHtmlPath }, markdown, twin),
     );

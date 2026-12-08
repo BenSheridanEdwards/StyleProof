@@ -877,7 +877,7 @@ runs:
         import { pathToFileURL } from 'node:url';
 
         const { renderReportHtmlChecked, renderArtifactHtmlChecked } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
-        const { artifactHtml, isRegularFile } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
+        const { artifactHtml, isRegularFile, writeEntry } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
         const dir = 'styleproof-report';
         const markdown = fs.readFileSync(`${dir}/report.md`, 'utf8');
         // report.md and report.html share this budget: a report folded across pages stays folded only
@@ -904,7 +904,7 @@ runs:
           throw new Error(`report-max-bytes: ${error.message}; increase the budget`);
         }
 
-        fs.writeFileSync(`${dir}/report.html`, html);
+        writeEntry(`${dir}/report.html`, html);
         NODE
 
     - id: publish
