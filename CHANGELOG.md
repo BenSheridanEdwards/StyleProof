@@ -26,11 +26,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Breaking changes / migration
 
-1. **Upgrade the package and the Action together.** Install `styleproof@^10`, run
-   `npx styleproof-init --upgrade`, then `npx styleproof-init --check`. Pass both commands every
+1. **Upgrade the package and the Action together.** Install `styleproof@^10` with your
+   project's package manager (npm in a pnpm or yarn project adds a second lockfile, and init then
+   stops with "multiple package-manager lockfiles found"), run `npx styleproof-init --upgrade`, then
+   `npx styleproof-init --check`. Pass both commands every
    init option that only the generated workflow records, since a local run can't read it from there:
-   `--dir <spec path>` if your spec is not at `e2e/styleproof.spec.ts` and `styleproof.config` does not
-   set `spec`, and `--external-server` or `--server-command "<command>"` if you set StyleProof up with
+   `--dir <spec path>` whenever init would otherwise resolve a different spec (it takes `--dir`, then
+   `spec` from a `styleproof.config` it can load, then `e2e/styleproof.spec.ts`), and `--external-server` or `--server-command "<command>"` if you set StyleProof up with
    one. Without `--dir`, `--upgrade` points the workflow at the default spec path and `--check` passes,
    so CI looks for the wrong spec. Without the server option, init stops when it can't infer a server
    from Next.js, Vite or a `start` or `preview` script, and where it can, it rewrites your setup to the
@@ -39,7 +41,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    hand-written `uses: BenSheridanEdwards/StyleProof@v9` or `styleproof-approve-reusable.yml@v9`
    pin, and any copy of `example/styleproof-approve.yml`, in the same change: the Action runs its
    own copy of StyleProof, so an `@v9` pin keeps the 9.x gate, and the approve workflow must move
-   with the Action or re-runs after a tick lose the approval (#1262).
+   with the Action or re-runs after a tick lose the approval (#1262). With the split workflow, the trusted `workflow_run` report job runs from your default branch, so it
+   stays on `@v9` until the upgrade merges, and 9.x refuses a 10.0.0 capture's manifest, which adds
+   `harnessHash`: move the default branch's report workflow to `@v10` first, as
+   [docs/consumer-pin-bump.md](docs/consumer-pin-bump.md) describes ("`workflow_run` consumers:
+   main-first Action bump").
 2. **The report defaults to the visual-first layout.** Use `layout: 'legacy'` in
    the library or `styleproof-report --layout legacy` on the CLI to keep the
    previous layout. The GitHub Action has no layout input and uses the CLI default.
@@ -70,6 +76,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
    branch protection, including free private plans, no longer get a red job for
    unapproved changes. Config `blocking: true` and `blocking: false` remain
    accepted but no longer affect the job conclusion; `'advisory'` keeps its meaning.
+   A review-gate setup made with 9.0.0 has `blocking: 'advisory'` in its config, because 9.0.0 wrote
+   it for every mode, and `--upgrade` keeps your config: remove that line, or the run stays advisory
+   and does not wait for approval.
    Capture/setup failures and evidence gates still fail the job.
 4. **Re-tick open approvals (#1145, #1262).** Approvals recorded before upgrading do not carry
    forward to a re-run; tick again once. The approve workflow needs `actions: read`.
@@ -131,7 +140,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     recaptures the base (#1145). Base and head captured the same way (both from the spec, or both
     ad hoc, see step 8) must also come from the same StyleProof version: `styleproof compare` refuses a 9.0.0 base with a 10.0.0 head (exit 2, "maps were captured with
     different capture compatibility contracts"), and 9.x cannot read a 10.0.0 capture's manifest, which
-    adds `harnessHash`.
+    adds `harnessHash`. With branch storage, pull-request captures are no longer published to the
+    `styleproof-maps` branch by the single workflow either: its PR capture now always runs with
+    `--no-upload`, and only the default-branch `publish-base` job writes maps.
 
 ### Changes since 9.0.0
 
