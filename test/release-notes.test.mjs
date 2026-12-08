@@ -187,11 +187,11 @@ test('sentence keys preserve later sentences and ignore wrapping and PR referenc
   ]);
 });
 
-test('release bullets are unique within and across Unreleased and 9.0.0', () => {
+test('release bullets are unique within and across Unreleased, 10.0.0 and 9.0.0', () => {
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
   const unreleased = changelog.split('## [Unreleased]')[1].split('\n## ')[0];
-  const released = extractReleaseNotes(changelog, '9.0.0').body;
-  const keys = [...bulletKeys(unreleased), ...bulletKeys(released)];
+  const released = ['10.0.0', '9.0.0'].map((version) => extractReleaseNotes(changelog, version).body);
+  const keys = [unreleased, ...released].flatMap(bulletKeys);
   const duplicates = keys.filter((key, index) => keys.indexOf(key) !== index);
   assert.deepEqual(duplicates, [], 'duplicate release sentences (including PR-reference variants)');
 });

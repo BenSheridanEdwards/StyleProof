@@ -294,6 +294,27 @@ and acknowledgement files. Hash-route fragments stay verbatim: if your app
 treats `#/settings` and `#/settings/` as aliases, render one canonical link or
 use `defineCrawlCapture`'s `match` option to select one form.
 
+### Upgrading to 10.0.0
+
+Upgrade the npm package and the report Action to major 10 together, then
+refresh and verify the generated workflows:
+
+```bash
+npm install --save-dev styleproof@^10
+npx styleproof-init --upgrade
+npx styleproof-init --check
+```
+
+`--upgrade` moves the generated workflows to `@v10`. Update any hand-written
+`uses: BenSheridanEdwards/StyleProof@v9` or `styleproof-approve-reusable.yml@v9`
+pin to `@v10` too: the Action runs its own copy of StyleProof, so an `@v9` pin
+keeps the 9.x gate. The report now defaults to the visual-first layout;
+`styleproof-report --layout legacy` (or `layout: 'legacy'` in the library)
+keeps the previous one. Require the `StyleProof` status check in branch
+protection or a ruleset, re-tick open approvals, then re-capture the baseline
+once. See the migration list in the
+[10.0.0 changelog](CHANGELOG.md#1000---2026-12-08).
+
 ### Set up everything
 
 ```bash
