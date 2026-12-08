@@ -1,5 +1,5 @@
 import type { PNG } from 'pngjs';
-import type { ElementEntry, StyleMap } from '../capture.js';
+import type { StyleMap } from '../capture.js';
 import type { Box } from './geometry.js';
 
 /** Top-level comma-separated parts of a computed value, keeping commas inside `rgb(…)`. */
@@ -21,14 +21,66 @@ function grown(box: Box, by: number): Box | null {
   return out.w > 0 && out.h > 0 ? out : null;
 }
 
-/** The box one outer computed shadow (`rgb(…) 2px 4px 6px 0px`) paints; an inset shadow paints inside. */
-function shadowBox(border: Box, shadow: string): Box | null {
+/** The numbers in a computed value such as `matrix(-1, 0, 0, 1, 0, 0)` or `-1 1`. */
+const numbersIn = (value: string): number[] => (value.match(/-?[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
+
+/** The length of a vector. */
+const norm = (vector: number[]): number => Math.sqrt(vector.reduce((sum, n) => sum + n * n, 0));
+
+/**
+ * How one element's computed `transform`, `scale` and `rotate` map a shadow's offset: null when they
+ * keep it (none, or a pure translate), else the most they stretch a length, which may also turn or
+ * flip it.
+ */
+function ownStretch(value: (prop: string) => string | undefined): number | null {
+  const transform = value('transform') ?? 'none';
+  const m = numbersIn(transform);
+  // matrix(a, b, c, d, tx, ty) and matrix3d's 16 values: the columns that turn or stretch.
+  const columns = transform.startsWith('matrix3d')
+    ? [m.slice(0, 3), m.slice(4, 7), m.slice(8, 11)]
+    : transform.startsWith('matrix')
+      ? [m.slice(0, 2), m.slice(2, 4)]
+      : [];
+  const identity = columns.every((column, at) => column.every((n, i) => n === (i === at ? 1 : 0)));
+  const scale = numbersIn(value('scale') ?? 'none');
+  const rotate = value('rotate') ?? 'none';
+  if (identity && scale.every((n) => n === 1) && (rotate === 'none' || numbersIn(rotate).every((n) => n === 0)))
+    return null;
+  const stretch = columns.reduce((most, column) => Math.max(most, norm(column)), 1);
+  return scale.reduce((most, n) => Math.max(most, Math.abs(n)), stretch);
+}
+
+/**
+ * How the element's own transform and its ancestors' map its shadows: `{ turned: false }` when they
+ * keep each shadow's offset, else how much they may stretch it. A flip (`scaleX(-1)`), a rotation
+ * or a mirrored ancestor can point the offset anywhere, so its direction is not trusted (#1466).
+ */
+function turnOf(map: StyleMap, path: string): { turned: boolean; stretch: number } {
+  const parts = path.split(' > ');
+  let [turned, stretch] = [false, 1];
+  for (let end = parts.length; end > 0; end--) {
+    const entry = map.elements[parts.slice(0, end).join(' > ')];
+    if (!entry) continue;
+    const own = ownStretch((prop) => entry.style[prop] ?? map.defaults[entry.tag]?.[prop]);
+    if (own === null) continue;
+    [turned, stretch] = [true, stretch * own];
+  }
+  return { turned, stretch };
+}
+
+/**
+ * The box one outer computed shadow (`rgb(…) 2px 4px 6px 0px`) paints; an inset shadow paints inside.
+ * Under a transform that may turn the offset, the box grows by the whole offset, blur and spread on
+ * every side, stretched as the transform stretches lengths.
+ */
+function shadowBox(border: Box, shadow: string, turn: { turned: boolean; stretch: number }): Box | null {
   const words = shadow.trim().split(/\s+/);
   const lengths = words.filter((word) => /^-?[\d.]+(?:e-?\d+)?px$/.test(word)).map(Number.parseFloat);
   if (words.includes('inset') || lengths.length < 2) return null;
   const [x, y, blur = 0, spread = 0] = lengths;
-  const reach = Math.ceil(Math.max(0, blur) + spread);
-  return grown({ ...border, x: border.x + x, y: border.y + y }, reach);
+  const reach = Math.max(0, blur) + spread;
+  if (turn.turned) return grown(border, Math.ceil(turn.stretch * (norm([x, y]) + reach)));
+  return grown({ ...border, x: border.x + x, y: border.y + y }, Math.ceil(reach));
 }
 
 /**
@@ -36,7 +88,8 @@ function shadowBox(border: Box, shadow: string): Box | null {
  * (`outline-width` + `outline-offset` out) and each outer `box-shadow`, each its own box (#1466).
  * A shadow offset away from the element leaves the gap between them unpainted.
  */
-export function paintedBoxes(map: StyleMap, entry: ElementEntry | undefined, border: Box): Box[] {
+export function paintedBoxes(map: StyleMap, path: string, border: Box): Box[] {
+  const entry = map.elements[path];
   if (!entry) return [];
   const value = (prop: string) => entry.style[prop] ?? map.defaults[entry.tag]?.[prop];
   const style = value('outline-style');
@@ -45,7 +98,8 @@ export function paintedBoxes(map: StyleMap, entry: ElementEntry | undefined, bor
       ? (Number.parseFloat(value('outline-width') ?? '') || 0) + (Number.parseFloat(value('outline-offset') ?? '') || 0)
       : 0;
   const shadow = value('box-shadow');
-  const shadows = shadow && shadow !== 'none' ? topLevelParts(shadow).map((part) => shadowBox(border, part)) : [];
+  const turn = shadow && shadow !== 'none' ? turnOf(map, path) : { turned: false, stretch: 1 };
+  const shadows = shadow && shadow !== 'none' ? topLevelParts(shadow).map((part) => shadowBox(border, part, turn)) : [];
   return [outline > 0 ? grown(border, Math.ceil(outline)) : null].concat(shadows).filter((box) => box !== null);
 }
 

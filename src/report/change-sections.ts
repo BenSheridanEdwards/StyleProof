@@ -714,7 +714,7 @@ function writtenShowsMembers(
       return onCanvas({ x, y, w, h }, png, png);
     };
     const border = project(box);
-    const painted = paintedBoxes(frame.maps[side], entry, box).map(project);
+    const painted = paintedBoxes(frame.maps[side], p, box).map(project);
     return border && { border, painted: painted.filter((b) => b !== null) };
   };
   const [before, after] = written;
@@ -888,7 +888,7 @@ function memberPlaces(maps: [StyleMap, StyleMap]): PlaceOf {
     if (places[side].has(path)) return places[side].get(path);
     const location = screenshotRectOf(maps[side].elements[path]);
     const border = location && rectToBox(location);
-    const place = border && { border, painted: paintedBoxes(maps[side], maps[side].elements[path], border) };
+    const place = border && { border, painted: paintedBoxes(maps[side], path, border) };
     places[side].set(path, place);
     return place;
   };
@@ -912,16 +912,30 @@ function coverOf(at: PlaceOf, path: string, others: string[]): [Box[], Box[]] {
   return [side(0), side(1)];
 }
 
+/** Whether another changed element's border box overlaps the member's on a side, as main decides it. */
+function overlapped(at: PlaceOf, path: string, others: string[]): boolean {
+  return others.some(
+    (other) =>
+      !path.startsWith(`${other} > `) &&
+      ([0, 1] as const).some((side) => {
+        const [mine, theirs] = [at(side, path), at(side, other)];
+        return !!mine && !!theirs && visible(mine.border) && intersects(mine.border, theirs.border);
+      }),
+  );
+}
+
 /**
- * The first of `paths` that a crop can frame. A member no other change paints over comes first; a
- * partly covered one counts by its own pixels outside what covers it (#1470).
+ * The first of `paths` that a crop can frame. A member whose box no other change overlaps comes
+ * first, in main's order: what members paint outside their boxes never reorders them. A partly
+ * covered one counts by its own pixels outside what covers it (#1470). Either way, the pixels other
+ * changes paint, outlines and shadows too, are masked when counting the member's own.
  */
 function firstMemberFrame(ctx: RenderCtx, paths: string[], at: PlaceOf, others: string[], pngs: [PNG, PNG]) {
   const covered: [string, [Box[], Box[]]][] = [];
   const frame = (path: string, cover: [Box[], Box[]]) => memberFrame(ctx, [at(0, path), at(1, path)], cover, pngs);
   for (const path of paths) {
     const cover = coverOf(at, path, others);
-    if (cover[0].length + cover[1].length) {
+    if (overlapped(at, path, others)) {
       covered.push([path, cover]);
       continue;
     }

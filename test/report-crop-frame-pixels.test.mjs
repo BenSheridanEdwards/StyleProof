@@ -56,7 +56,13 @@ const STYLES = {
     'box-shadow': 'rgb(0, 0, 0) 0px 60px 0px 0px',
   }),
   'moving-far-shadow': (red) => ({ 'box-shadow': `rgb(${red}, 0, 0) 0px 2000px 0px 0px` }),
+  'shadow-sibling': (red) => ({
+    'background-color': `rgb(${red}, 0, 0)`,
+    'box-shadow': 'rgb(0, 0, 0) 0px 6px 0px 0px',
+  }),
 };
+/** A separately changed strip 2px below the first card, inside its shadow but clear of its box. */
+const BELOW = 'body > aside:nth-child(3)';
 /** A 12px-wide changed sibling at x=2 beside each card, casting a sharp shadow 160px to its right. */
 const sibling = (index) => `body > aside:nth-child(${index + 3})`;
 const siblingBox = ([, y, , h]) => [2, y, 12, h];
@@ -84,9 +90,15 @@ function cardReport(t, paint) {
       if (['far-shadow-colour', 'moving-far-shadow'].includes(paint))
         fill(png, [box[0], box[1] + 2000, box[2], box[3]], [red, index, 0]);
       if (paint === 'near-shadow') fill(png, [box[0], box[1] + 60, box[2], box[3]], [0, 0, 0]);
+      if (paint === 'shadow-sibling') fill(png, [box[0], box[1] + 40, box[2], 6], [0, 0, 0]);
       // The card's own body: unchanged when only its outline or shadow changes, changed otherwise;
       // the moving card is transparent.
       if (paint !== 'moving-far-shadow') fill(png, box, 'background-color' in style ? [red, index, 0] : [60, 60, 60]);
+      if (paint === 'shadow-sibling' && index === 0) {
+        const strip = [box[0], box[1] + box[3] + 2, box[2], 10];
+        elements[BELOW] = { tag: 'aside', rect: strip, style: { 'background-color': `rgb(0, 0, ${red})` } };
+        fill(png, strip, [0, 0, red]);
+      }
       if (paint === 'offset-sibling') {
         elements[sibling(index)] = {
           tag: 'aside',
@@ -339,4 +351,79 @@ test('a downscaled moved pair whose dividers change only their shadow is kept, b
   assert.doesNotMatch(report.markdown, /Showing one changed/);
   // The 40 shadow columns, written 4 to 1, differ on each divider's row; nothing else does.
   assert.deepEqual([report.changedIn([0, 0]), report.changedIn([399, 399]), report.changedIn([0, 399])], [10, 10, 20]);
+});
+
+test('an unchanged shadow over a changed sibling does not move the frame off the first card', (t) => {
+  // The first card's boxes and the strip 2px below it do not meet, so main frames the first card;
+  // its unchanged 6px shadow reaching the strip must not put it behind the second card. The crop is
+  // main's: 320 × 180 from y=10, the whole first card on both sides.
+  const report = cardReport(t, 'shadow-sibling');
+  assert.deepEqual(report.pixels(0), [100 * 40, 100 * 40]);
+  for (const [at, side] of ['before', 'after'].entries()) {
+    const [crop, source] = [report.crop(side), report.sides[at].png];
+    assert.deepEqual([crop.width, crop.height], [WIDTH, 180]);
+    const rows = source.data.subarray(10 * WIDTH * 4, (10 + 180) * WIDTH * 4);
+    assert.ok(crop.data.equals(rows), `${side} crop is rows 10 to 190 of its screenshot`);
+  }
+});
+
+/**
+ * A tall group of two 16px icons at x=80, y=80 and y=3,010, whose only change is the colour of a
+ * sharp shadow 24px to the right. Each icon is mirrored, by its own `transform: scaleX(-1)` (the
+ * `matrix(-1, 0, 0, 1, 0, 0)` Chromium computes) or by a mirrored wrapper (`via: 'wrapper'`), so
+ * the shadow paints 24px to the left, at x=56 to 72.
+ */
+function mirroredIconReport(t, via = 'own') {
+  const MIRROR = { transform: 'matrix(-1, 0, 0, 1, 0, 0)' };
+  const icon = (index) =>
+    via === 'wrapper' ? `body > span:nth-child(${index + 1}) > i:nth-child(1)` : `body > i:nth-child(${index + 1})`;
+  const sides = [30, 150].map((red) => {
+    const png = PNG.sync.read(solidPng(WIDTH, HEIGHT));
+    const elements = {};
+    for (const [index, y] of [80, 3010].entries()) {
+      const box = [80, y, 16, 16];
+      if (via === 'wrapper')
+        elements[`body > span:nth-child(${index + 1})`] = { tag: 'span', rect: box, style: MIRROR };
+      elements[icon(index)] = {
+        tag: 'i',
+        rect: box,
+        style: { ...(via === 'own' ? MIRROR : {}), 'box-shadow': `rgb(${red}, 0, 0) 24px 0px 0px 0px` },
+      };
+      fill(png, [56, y, 16, 16], [red, index, 0]);
+      fill(png, box, [60, 60, 60]);
+    }
+    return { map: makeMap({ elements }), png, red };
+  });
+  const fixture = memoryReportFixture(
+    t,
+    'icons@320',
+    sides.map((side) => side.map),
+    sides.map((side) => PNG.sync.write(side.png)),
+  );
+  const result = generateStyleMapReport({ ...fixture, layout: 'visual-first' });
+  const { regions } = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0];
+  const group = regions.find((region) => region.paths.includes(icon(0)));
+  const shadow = (index) =>
+    ['before', 'after'].map((side, at) => {
+      const { data } = PNG.sync.read(fs.readFileSync(path.join(fixture.outDir, group.images[side])));
+      return data.filter((v, i) => i % 4 === 0 && v === sides[at].red && data[i + 1] === index && data[i + 2] === 0)
+        .length;
+    });
+  return { paths: group.paths, shadow, markdown: fs.readFileSync(result.reportMdPath, 'utf8') };
+}
+
+test("a mirrored icon's changed shadow is found where it paints, on the icon's other side", (t) => {
+  // The map gives a 24px right offset; the mirror paints it 24px left. The pair frames the first
+  // icon with its whole 16 × 16 shadow, changed, on both sides.
+  const report = mirroredIconReport(t);
+  assert.equal(report.paths.length, 2);
+  assert.deepEqual(report.shadow(0), [256, 256]);
+  assert.match(report.markdown, /Showing one changed/);
+});
+
+test('an icon in a mirrored wrapper has its changed shadow found where it paints', (t) => {
+  const report = mirroredIconReport(t, 'wrapper');
+  assert.equal(report.paths.length, 2);
+  assert.deepEqual(report.shadow(0), [256, 256]);
+  assert.match(report.markdown, /Showing one changed/);
 });
