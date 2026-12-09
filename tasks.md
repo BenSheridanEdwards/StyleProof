@@ -199,7 +199,8 @@ breaks. Ordered by what a user meets first.
 - [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), first part: with
   `report-storage: branch`, the PR comment on a private repository shows the before and after crops and the
   Where map, as on a public one. Artifact storage and the default are unchanged; the default setup is the rest
-  of gap 1. Proved on a real pull request in a private test repository. T3 thread:
+  of gap 1. Proved on a real pull request in a private test repository
+  ([pull request #1595](https://github.com/BenSheridanEdwards/StyleProof/pull/1595)). T3 thread:
   [Gap 1: crops in the PR comment on private repositories](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:3b863605-6656-4de6-ba2d-1ae862b2f591).
 - Report follow-ups, in order: [#1568](https://github.com/BenSheridanEdwards/StyleProof/issues/1568) (from
   the #1561 review: a literal `![` in a code span is read as an image, so a "Shown on" label can stay over a
