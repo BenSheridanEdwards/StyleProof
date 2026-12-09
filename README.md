@@ -149,8 +149,9 @@ Reports cap crops at 60 files and 900,000 bytes across all surfaces. Crops over 
 
 Every report viewer needs an authenticated GitHub session, because artifact downloads are never anonymous.
 `report-storage: branch` opts into the `styleproof-reports` orphan branch for an in-browser rendered report, with
-anonymous access on public repositories only. PR reports use `pr-<n>/`; runs without a resolved PR use
-`run-<run_id>/`. Branch sweeps prune closed PR reports and dated run reports oldest first, protecting open PRs
+anonymous access on public repositories only. With branch storage the PR comment shows each change's before and
+after crops and Where map, on private repositories too, to anyone who can read the repository. PR reports use
+`pr-<n>/`; runs without a resolved PR use `run-<run_id>/`. Branch sweeps prune closed PR reports and dated run reports oldest first, protecting open PRs
 and folders whose age is unknown. If publication or receipt verification fails, StyleProof posts no delivery claim for that run.
 
 ## Why
