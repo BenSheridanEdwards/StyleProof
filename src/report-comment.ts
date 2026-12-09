@@ -26,7 +26,7 @@ import {
  * marker, approval box, link and receipts around it.
  *
  * Images are embedded only behind `imageBase`, a verified absolute URL for the published
- * report directory (the commit-bound branch-storage URL on a public repository). Without
+ * report directory (the commit-bound branch-storage URL, public or private). Without
  * one, the comment carries the same sections as text and the full report holds the images.
  */
 

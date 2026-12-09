@@ -38,7 +38,7 @@ When clean-run publication is skipped, the comment has no report link, artifact 
 
 Artifact uploads also emit a `::notice` annotation on the run naming the storage mode, the expiry bound, and the `report-storage: branch` remediation, so an adopter whose effective mode flipped on an Action upgrade learns it from the run rather than from a changed comment link.
 
-The visual-first comment carries every change section or row from `report.md` in report order, including any summaries and omission count retained by a compact report. It includes crops when a verified public image host is available. Without one, it drops the report's before/after crop tables, keeps each Where caption as text, and says once that the crops are in the full report; that line is left out if it would cost a change section. The report content has a 50,000-character budget. When it would exceed that limit, the comment keeps the sections that fit in order and closes with a count of the remaining sections and a pointer to the full report.
+The visual-first comment carries every change section or row from `report.md` in report order, including any summaries and omission count retained by a compact report. In branch mode it includes the crops on public and private repositories alike, as commit-bound `https://github.com/<owner>/<repo>/blob/<publication-sha>/pr-<number>/crops/<file>?raw=1` addresses. In artifact mode there is no image host, so it drops the report's before/after crop tables, keeps each Where caption as text, and says once that the crops are in the full report; that line is left out if it would cost a change section. The report content has a 50,000-character budget. When it would exceed that limit, the comment keeps the sections that fit in order and closes with a count of the remaining sections and a pointer to the full report.
 
 The legacy comment carries the opening report summary. Per-element tables and crops are available in the full report.
 
@@ -46,7 +46,7 @@ The legacy comment carries the opening report summary. Per-element tables and cr
 
 Public and private repositories use the same linked-comment shape.
 
-- Branch mode: public viewers open the GitHub blob URL directly; private viewers need repository access and an authenticated GitHub session. Crops use relative paths inside the committed report.
+- Branch mode: public viewers open the GitHub blob URL directly; private viewers need repository access and an authenticated GitHub session. Crops use relative paths inside the committed report. The comment's crops use the same commit-bound `github.com` blob addresses, which GitHub leaves as `github.com` addresses rather than proxying them, so the reader's browser fetches them with the reader's own GitHub session: on a private repository only people who can read the repository see them.
 - Artifact mode: viewers follow the artifact entry or run page, download the report, and open `report.html` for the rendered page — GitHub always authenticates artifact downloads, so the link works identically for public and private repositories, and images travel inside the HTML.
 
 StyleProof does not route private images through anonymous `raw.githubusercontent.com` or GitHub Camo fetches.
