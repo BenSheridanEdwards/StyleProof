@@ -203,25 +203,6 @@ breaks. Ordered by what a user meets first.
   local run without commit SHAs opens with (the Action passes the SHAs, so a pull request never shows it).
   Seen on a real report from a small Vite app (one button's colour and padding)
   ([pull request #1598](https://github.com/BenSheridanEdwards/StyleProof/pull/1598)).
-- Release 10.1.0, a minor: everything under `[Unreleased]` since 10.0.0, so a project on `styleproof@^10`
-  and the `@v10` Action gets the advisory pass for a spec with no `expected` page list (#1596), crops in the
-  PR comment on private repositories (#1592), `captureReach` on in a fresh setup (#1565), the folded-page
-  image labels (#1544, #1568) and the release workflow fixes (#1554, #1552, #1585). Branch
-  `release/v10.1.0` ([pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)); merging
-  publishes through `release.yml`. T3 thread:
-  [Release what is on main after the fresh install fix](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:f3b7a8be-6522-44b8-bc5f-6dcbb53fc410).
-- A fresh default install must not go red on its first ordinary pull request: in advisory mode, a spec with
-  no `expected` page list (the default crawl scaffold) passes with one plain line naming the pages to declare,
-  instead of failing with `CERTIFICATION_FAILED`. Every other mode and every second problem fail as before.
-  Proved on a real pull request in a private test repository
-  ([pull request #1596](https://github.com/BenSheridanEdwards/StyleProof/pull/1596)). T3 thread:
-  [Fresh install: first pull request must not go red (advisory)](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:60bd4545-9bb9-4a28-af41-f1225ea4acbe).
-- [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), first part: with
-  `report-storage: branch`, the PR comment on a private repository shows the before and after crops and the
-  Where map, as on a public one. Artifact storage and the default are unchanged; the default setup is the rest
-  of gap 1. Proved on a real pull request in a private test repository
-  ([pull request #1595](https://github.com/BenSheridanEdwards/StyleProof/pull/1595)). T3 thread:
-  [Gap 1: crops in the PR comment on private repositories](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:3b863605-6656-4de6-ba2d-1ae862b2f591).
 - Report follow-ups, in order: [#1568](https://github.com/BenSheridanEdwards/StyleProof/issues/1568) (from
   the #1561 review: a literal `![` in a code span is read as an image, so a "Shown on" label can stay over a
   group with no image in the text-only comment or the job summary, and two smaller cases),
@@ -309,6 +290,17 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-10: released 10.1.0: merged [pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)
+  (main 727a794da). npm published it with the `NPM_TOKEN` fallback, not trusted publishing: npm names a person
+  as its publisher, not GitHub Actions. The #1585 follow-up in In progress still stands.
+- 2026-12-10: merged [pull request #1596](https://github.com/BenSheridanEdwards/StyleProof/pull/1596): with
+  `mode: advisory`, a spec with no `expected` page list (the default crawl scaffold) passes with one plain
+  line naming the pages to declare, instead of failing with `CERTIFICATION_FAILED`; every other mode and every
+  second problem fail as before (main 6173f7319; in 10.1.0).
+- 2026-12-09: merged [pull request #1595](https://github.com/BenSheridanEdwards/StyleProof/pull/1595): with
+  `report-storage: branch`, the PR comment on a private repository shows the before and after crops and the
+  Where map, as on a public one ([#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592), first
+  part; main 96485b46e; in 10.1.0). The rest of gap 1, the default setup, stays open under #1592.
 - 2026-12-08: merged [pull request #1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561): in a
   section folded across pages, each page's Where map and pairs sit under "Shown on <page> @ <width>", and a
   group gets that label only while it shows an image in that output, in report.md, report.html, the PR comment

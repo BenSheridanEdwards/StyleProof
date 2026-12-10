@@ -19,7 +19,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 > plain line which pages to declare. A fresh setup turns `captureReach` on, so the first report
 > counts the changed CSS rules. With `report-storage: branch`, the PR comment on a private
 > repository shows the crops. A section folded across pages says which page each image shows, and
-> the release workflow publishes to npm with trusted publishing. Install `styleproof@^10`; workflows
+> the release workflow tries to publish to npm with trusted publishing first and falls back to the `NPM_TOKEN` secret. Install `styleproof@^10`; workflows
 > on `@v10` get this release once the alias moves. As at every release, the package version is part
 > of the capture compatibility key, so a baseline captured by 10.0.0 is not compared with a 10.1.0
 > capture: CI re-captures the base once, and a local compare needs both maps from one version.
