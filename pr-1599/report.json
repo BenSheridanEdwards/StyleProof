@@ -11,7 +11,7 @@
     "state": 0
   },
   "reviewableCounts": {
-    "dom": 0,
+    "dom": 1,
     "style": 0,
     "state": 0
   },
@@ -22,7 +22,7 @@
       "state": 0
     },
     "reviewableCounts": {
-      "dom": 0,
+      "dom": 1,
       "style": 0,
       "state": 0
     },
@@ -30,7 +30,7 @@
     "removedSurfaces": 0,
     "rawChangedSurfaces": 0,
     "reviewableChangedSurfaces": 0,
-    "hasReviewableEvidence": false,
+    "hasReviewableEvidence": true,
     "rawOnlyNoReviewable": false,
     "contentGeometryUncertain": false,
     "liveTextFreezeViolated": false,
@@ -65,20 +65,21 @@
   "baselineFailures": [],
   "partialBaseline": false,
   "content": {
-    "evaluated": false,
-    "changes": 0,
-    "advisory": true
+    "evaluated": true,
+    "changes": 1,
+    "advisory": true,
+    "elevatedVisibleStructure": 1
   },
   "surfaces": [],
   "confidence": {
     "counts": {
       "inaccessible": 0,
-      "unproven-determinism": 1,
+      "unproven-determinism": 0,
       "excluded-with-reason": 0,
       "unknown": 0,
-      "captured": 0
+      "captured": 1
     },
-    "completeness": "limited"
+    "completeness": "complete"
   },
   "legacyPairs": {
     "armed": true,
@@ -96,8 +97,8 @@
       "result": "matched"
     },
     "after": {
-      "expected": "533489dffa7e8653804c23a96c0f516cee833d73",
-      "observed": "533489dffa7e8653804c23a96c0f516cee833d73",
+      "expected": "66be0323e9f0d587cb9470be9ff9ab6e1819801f",
+      "observed": "66be0323e9f0d587cb9470be9ff9ab6e1819801f",
       "result": "matched"
     }
   },
@@ -105,21 +106,21 @@
     "version": 1,
     "before": {
       "algorithm": "sha256",
-      "digest": "ab5ba8fe2f6d7d32cbe55bcc74efc598e4eb5b4cfbe547fb4a5756f54051f55b",
+      "digest": "84df0d565a4414c8e1b80f85b106cba17be6107e7b355df44340b8dc99e8a643",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1639
+      "byteCount": 1526
     },
     "after": {
       "algorithm": "sha256",
-      "digest": "7c278da1fc6a614ab3f401ff9e065ab0f25e918bde0bb4f10817bab232caa838",
+      "digest": "54524b3903c64d360a11416482ae9f7c400750417b66d9b911146150d4d83a2b",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1639
+      "byteCount": 1556
     }
   },
-  "actionTrustState": "CERTIFICATION_FAILED",
-  "reviewDigest": "4079ca67b9c27384e10fe84ad34b78fca70abbfdbaa236d5479b5ef09e02c323",
+  "actionTrustState": "STYLE_REVIEW_REQUIRED",
+  "reviewDigest": "c6ca5c11dd1660c28e21acacae6575404501f96f72dbbf4318a9e854f3013db1",
   "certifiesFully": false,
   "pageListUndeclared": false,
   "untrustedCapture": false
