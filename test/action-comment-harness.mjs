@@ -30,9 +30,12 @@ export function commentStepExpressions() {
  * new input cannot slip past the matrix unnoticed.
  *
  * @param {{ reportDir: string, mode: 'review-gate' | 'certify' | 'migration' | 'advisory', trustState: string,
- *   failOnDiff?: boolean, requireApproval?: boolean, repositoryPrivate?: boolean, storage?: 'branch' | 'artifact',
- *   includeContent?: boolean, contentChanges?: number, baseCaptureFailed?: boolean, untrusted?: boolean,
- *   blocking?: 'true' | 'false' | 'advisory', changed?: boolean, approved?: boolean, upload?: boolean }} options
+ *   failOnDiff?: boolean, requireApproval?: boolean, repositoryPrivate?: boolean,
+ *   storage?: 'branch' | 'artifact' | 'release', includeContent?: boolean, contentChanges?: number,
+ *   baseCaptureFailed?: boolean, untrusted?: boolean, blocking?: 'true' | 'false' | 'advisory', changed?: boolean,
+ *   approved?: boolean, upload?: boolean, releaseApi?: { repos?: object, git?: object, pulls?: object },
+ *   workdir?: string }} options `releaseApi` adds the release, tag and pull-request list calls release
+ *   storage makes; `workdir` is the directory the step runs in (its `styleproof-report/crops`).
  */
 export async function runActionComment({
   reportDir,
@@ -50,6 +53,8 @@ export async function runActionComment({
   changed = trustState !== 'NO_REVIEWABLE_STYLE_CHANGES',
   approved = false,
   upload = true,
+  releaseApi = {},
+  workdir,
 }) {
   const repository = { owner: 'BenSheridanEdwards', repo: 'StyleProof' };
   const sha = 'a'.repeat(40);
@@ -105,10 +110,14 @@ export async function runActionComment({
   const github = {
     paginate: async (route, params) => (await route({ ...params, page: 1 })).data,
     rest: {
-      pulls: { get: async () => ({ data: { head: { sha: 'c'.repeat(40) } } }) },
+      pulls: { get: async () => ({ data: { head: { sha: 'c'.repeat(40) } } }), ...releaseApi.pulls },
+      git: { ...releaseApi.git },
       // An already-approved re-run: the commit carries a valid approval receipt for this digest,
       // the runtime input readReviewApproval reads (src/review-approval.ts).
-      repos: { listCommitStatusesForRef: async () => ({ data: approved ? [APPROVAL_STATUS] : [] }) },
+      repos: {
+        listCommitStatusesForRef: async () => ({ data: approved ? [APPROVAL_STATUS] : [] }),
+        ...releaseApi.repos,
+      },
       actions: {
         getWorkflowRun: async () => ({
           data: {
@@ -150,10 +159,13 @@ export async function runActionComment({
   const context = { repo: repository, payload: { repository: { private: repositoryPrivate, default_branch: 'main' } } };
   const previousEnvironment = Object.fromEntries(Object.keys(environment).map((name) => [name, process.env[name]]));
   const previous = process.env.GITHUB_ACTION_PATH;
+  const previousDirectory = process.cwd();
   process.env.GITHUB_ACTION_PATH = root;
+  if (workdir) process.chdir(workdir);
   try {
     await new AsyncFunction('require', 'github', 'context', 'core', script)(requireForScript, github, context, core);
   } finally {
+    process.chdir(previousDirectory);
     for (const [name, value] of Object.entries(previousEnvironment)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

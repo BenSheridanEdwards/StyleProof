@@ -378,6 +378,105 @@ test('styleproof-init: split + artifact storage keeps the fork-safe layout with 
   }
 });
 
+test('styleproof-init: split + release storage gives only the trusted report stage contents: write (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, [...SPLIT, '--storage', 'release', '--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    const capture = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(capture, /# styleproof-scaffold: workflow=split storage=release gate=advisory/);
+    assert.match(capture, /--no-upload --no-store/);
+    // The untrusted capture stays read-only; the trusted stage stores the comment's images.
+    assert.doesNotMatch(capture, /contents:\s*write/);
+    const report = readFile(root, '.github/workflows/styleproof-report.yml');
+    assert.match(report, /report-storage: release/);
+    assert.match(report, /^ {2}contents: write # keep the before and after images the comment shows/m);
+    assert.doesNotMatch(report, /report-branch|styleproof-reports/);
+    assert.match(res.stdout, /The comment shows each change's before and after/);
+    // Split keeps the token away from pull request code, so there is nothing to warn about.
+    assert.doesNotMatch(res.stdout, /runs your pull requests' code/);
+    assert.doesNotMatch(res.stdout, /nothing enters git history/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: one-job release storage is opt-in and says where its write token goes (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, ['--storage', 'release', '--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    const workflow = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=release gate=advisory/);
+    assert.match(workflow, /report-storage: release/);
+    assert.match(
+      workflow,
+      /^ {6}contents: write # keep the before and after images the comment shows on the "StyleProof report images" pre-release$/m,
+    );
+    assert.equal(workflow.match(/contents:/g).length, 1);
+    assert.match(res.stdout, /^ {2}Reports upload as bounded-retention workflow artifacts\.$/m);
+    assert.doesNotMatch(res.stdout, /nothing enters git history/);
+    assert.match(res.stdout, /The comment shows each change's before and after/);
+    assert.match(
+      res.stdout,
+      /Its contents: write token is in the job that runs your pull requests' code; --workflow split keeps it in the report stage, which never runs that code\./,
+    );
+
+    // A workflow its owner took over (no StyleProof marker) is not described as release storage.
+    const owned = path.join(root, '.github/workflows/styleproof.yml');
+    fs.writeFileSync(owned, workflow.replace('# StyleProof CI workflow', '# Our CI workflow'));
+    const rerun = runInit(root, ['--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(rerun.status, 0, rerun.stdout + rerun.stderr);
+    assert.doesNotMatch(rerun.stdout, /The comment shows each change's before and after|runs your pull requests' code/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: a no-flag install keeps artifact storage and says nothing enters git history (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, ['--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Reports upload as bounded-retention workflow artifacts — nothing enters git history\./);
+    assert.doesNotMatch(res.stdout, /pre-release|runs your pull requests' code/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: an existing artifact install keeps artifact storage until its owner asks (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, ['--storage', 'artifact', ...dir]).status, 0);
+    const marked = readFile(root, '.github/workflows/styleproof.yml');
+    // An install from before the scaffold marker is an artifact install too.
+    fs.writeFileSync(
+      path.join(root, '.github/workflows/styleproof.yml'),
+      marked.replace(/^# styleproof-scaffold:[^\n]*\n/m, ''),
+    );
+    for (const command of [['--check'], ['--upgrade']]) {
+      const result = runInit(root, [...command, ...dir]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
+    const upgraded = readFile(root, '.github/workflows/styleproof.yml');
+    assert.equal(upgraded, marked);
+    assert.match(upgraded, /report-storage: artifact/);
+    assert.doesNotMatch(upgraded, /contents:\s*write/);
+
+    const moved = runInit(root, ['--upgrade', '--storage', 'release', ...dir]);
+    assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+    const workflow = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=release gate=advisory/);
+    assert.match(workflow, /report-storage: release/);
+    assert.match(workflow, /contents: write # keep the before and after images/);
+    assert.equal(runInit(root, ['--check', ...dir]).status, 0);
+  } finally {
+    rmTmp(root);
+  }
+});
+
 test('styleproof-init: --mode certify emits a blocking gate without an approval workflow', () => {
   const root = mkTmp();
   try {
