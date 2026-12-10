@@ -4,6 +4,7 @@ import type { Rect } from '../capture.js';
 import { pad, unionRects, type Box } from './geometry.js';
 import { annotateCrop, compositePair, cropPng, cropStem, cutRect, zoomCrop, type Crop } from './png.js';
 import { cropBudgetNote, cropBudgetOpen, writeBudgetedPair, writeBudgetedPng } from './crop-budget.js';
+import { snapWindow } from './crop-snap.js';
 import type { RenderCtx } from './shared.js';
 
 /** Relative paths of the images written for one crop region (the report.json sidecar). */
@@ -68,9 +69,14 @@ function cleanPair(ctx: RenderCtx, spec: CropPairSpec, before: PNG, after: PNG, 
   const [a, b] = written;
   const size: PairSize = { w: b.width, h: b.height };
   if (a.width !== b.width || a.height !== b.height) size.base = { w: a.width, h: a.height };
+  // A crop narrower than the cell is shown at its own width: GitHub would stretch it, and blur it (#1593).
+  const shownWidth: Record<string, number> = {
+    Before: Math.min(PAIR_CELL_W, a.width),
+    After: Math.min(PAIR_CELL_W, b.width),
+  };
   const image = (rel: string, side: string) =>
     // The alt is an HTML attribute, where Markdown's `\|` is not unescaped: write the plain `|`.
-    `<img src="${escapeCellAttribute(ctx.img(rel))}" width="340" alt="${escapeCellAttribute(`${side}: ${(spec.what ?? 'the changed element').replace(/\\\|/g, '|')}`)}">`;
+    `<img src="${escapeCellAttribute(ctx.img(rel))}" width="${shownWidth[side]}" alt="${escapeCellAttribute(`${side}: ${(spec.what ?? 'the changed element').replace(/\\\|/g, '|')}`)}">`;
   const md = [
     '',
     '| Before | After |',
@@ -81,6 +87,8 @@ function cleanPair(ctx: RenderCtx, spec: CropPairSpec, before: PNG, after: PNG, 
   return { md, images: { before: beforeRel, after: afterRel }, size };
 }
 
+/** The widest a before or after crop is shown in the Markdown pair. */
+const PAIR_CELL_W = 340;
 const MAX_CROP_W = 1280;
 const MAX_CROP_AREA = 1_024_000;
 
@@ -197,6 +205,22 @@ export function renderCropPair(
   return { md, images };
 }
 
+/** Snapped windows already worked out for a pair of screenshots: a section asks for the same one many times. */
+const snapped = new WeakMap<PNG, WeakMap<PNG, Map<string, Box>>>();
+
+/** The window with its edges moved off the neighbouring content (#1593), once per pair of screenshots. */
+function snappedWindow(ctx: RenderCtx, window: Box, keep: Box, pngA: PNG, pngB: PNG): Box {
+  const byB = snapped.get(pngA) ?? snapped.set(pngA, new WeakMap()).get(pngA)!;
+  const known = byB.get(pngB) ?? byB.set(pngB, new Map()).get(pngB)!;
+  const key = [window.x, window.y, window.w, window.h, keep.x, keep.y, keep.w, keep.h, ctx.maxHeight].join();
+  const hit = known.get(key);
+  if (hit) return hit;
+  const limits = { maxW: MAX_CROP_W, maxH: ctx.maxHeight, maxArea: MAX_CROP_AREA };
+  const out = snapWindow(window, keep, pngA === pngB ? [pngA] : [pngA, pngB], limits);
+  known.set(key, out);
+  return out;
+}
+
 /** Shared crop geometry for section context and rendered pairs. */
 export function cropWindow(ctx: RenderCtx, box: Box, pngA: PNG, pngB: PNG) {
   const w = Math.min(Math.max(ctx.minWidth, box.w), MAX_CROP_W);
@@ -216,5 +240,9 @@ export function cropWindow(ctx: RenderCtx, box: Box, pngA: PNG, pngB: PNG) {
     w,
     h,
   };
-  return { aligned, inCommon, w, h };
+  // The visual-first pair is the evidence a reviewer reads, so its window is moved off the content
+  // next to the change. The result is a window both sides cut exactly: it lies on the shared canvas.
+  if (ctx.layout !== 'visual-first' || !inCommon) return { aligned, inCommon, w, h };
+  const snap = snappedWindow(ctx, aligned, box, pngA, pngB);
+  return { aligned: snap, inCommon, w: snap.w, h: snap.h };
 }

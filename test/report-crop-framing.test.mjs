@@ -610,16 +610,18 @@ test('a small changed element is cropped on its enclosing card, pixel for pixel'
   });
   const region = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0].regions[0];
   // The card, padded 12px: 424 × 166, grown to the 180px minimum around its centre → origin (12, 144).
+  // This capture has no plain background, so the crop's left edge moves 12px out to the page's own
+  // edge, the one place in reach where it cuts through nothing (#1593): 436 × 180 from (0, 144).
   for (const [side, source] of [
     ['before', sources[0]],
     ['after', sources[1]],
   ]) {
     const crop = PNG.sync.read(fs.readFileSync(path.join(out, region.images[side])));
-    assert.deepEqual([crop.width, crop.height], [424, 180], `${side} crop frames the whole card`);
+    assert.deepEqual([crop.width, crop.height], [436, 180], `${side} crop frames the whole card`);
     for (let y = 0; y < crop.height; y++) {
       for (let x = 0; x < crop.width; x++) {
         const a = (y * crop.width + x) * 4;
-        const b = ((y + 144) * source.width + x + 12) * 4;
+        const b = ((y + 144) * source.width + x) * 4;
         assert.deepEqual(crop.data.subarray(a, a + 4), source.data.subarray(b, b + 4), `${side} pixel ${x},${y}`);
       }
     }
@@ -658,5 +660,6 @@ test('an element as large as the crop window keeps its own frame', (t) => {
   });
   const region = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0].regions[0];
   const crop = PNG.sync.read(fs.readFileSync(path.join(out, region.images.after)));
-  assert.deepEqual([crop.width, crop.height], [424, 324]);
+  // The card with its padding, and 12px more to the page's left edge (no plain background in reach).
+  assert.deepEqual([crop.width, crop.height], [436, 324]);
 });

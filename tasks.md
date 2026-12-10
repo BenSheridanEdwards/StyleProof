@@ -196,6 +196,12 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1593](https://github.com/BenSheridanEdwards/StyleProof/issues/1593) (gap 2): the before and after crops
+  are readable. A crop's edges move to plain background so it does not cut through the text or component next
+  to the change, `report.html` shows a crop at its captured size (it was stretched and blurred), and the Where
+  map is a labelled block of its own, not a column beside After. Crops stay unedited captures; verdicts and
+  `report.json` fields are unchanged. Limit: over a photo or gradient there is no plain line, so that edge
+  stays where it was. Stacked on the #1594 branch. Seen on a real report from a small Vite app.
 - [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
   words what the product-state warning and a change shared by every page mean for the reviewer, instead of
   "Product-state identity is unproven", "Global chrome change" and "surface base". Wording only: verdicts,

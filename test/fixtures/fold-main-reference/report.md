@@ -17,7 +17,7 @@ The Save button changes text colour from black to red.
 
 | Before | After |
 | --- | --- |
-| <img src="crops/home-1280-1-before.png" width="340" alt="Before: the save button"> | <img src="crops/home-1280-1-after.png" width="340" alt="After: the save button"> |
+| <img src="crops/home-1280-1-before.png" width="320" alt="Before: the save button"> | <img src="crops/home-1280-1-after.png" width="320" alt="After: the save button"> |
 
 <details>
 <summary>Show the CSS</summary>
@@ -38,7 +38,7 @@ The heading changes text size from `16px` to `20px`.
 
 | Before | After |
 | --- | --- |
-| <img src="crops/home-1280-2-before.png" width="340" alt="Before: the heading"> | <img src="crops/home-1280-2-after.png" width="340" alt="After: the heading"> |
+| <img src="crops/home-1280-2-before.png" width="324" alt="Before: the heading"> | <img src="crops/home-1280-2-after.png" width="324" alt="After: the heading"> |
 
 <details>
 <summary>Show the CSS</summary>
@@ -59,7 +59,7 @@ The Save button changes text colour from black to red.
 
 | Before | After |
 | --- | --- |
-| <img src="crops/pricing-1280-3-before.png" width="340" alt="Before: the save button"> | <img src="crops/pricing-1280-3-after.png" width="340" alt="After: the save button"> |
+| <img src="crops/pricing-1280-3-before.png" width="320" alt="Before: the save button"> | <img src="crops/pricing-1280-3-after.png" width="320" alt="After: the save button"> |
 
 <details>
 <summary>Show the CSS</summary>
@@ -80,7 +80,7 @@ The paragraph changes text size from `16px` to `20px`.
 
 | Before | After |
 | --- | --- |
-| <img src="crops/pricing-1280-4-before.png" width="340" alt="Before: the paragraph"> | <img src="crops/pricing-1280-4-after.png" width="340" alt="After: the paragraph"> |
+| <img src="crops/pricing-1280-4-before.png" width="324" alt="Before: the paragraph"> | <img src="crops/pricing-1280-4-after.png" width="324" alt="After: the paragraph"> |
 
 <details>
 <summary>Show the CSS</summary>
