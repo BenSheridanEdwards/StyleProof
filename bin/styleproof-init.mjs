@@ -53,7 +53,7 @@ const cli = defineCli({
     },
     storage: {
       value: 'mode',
-      help: "release (default for a new install): maps live and die in the job, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project. artifact: as release, but the comment carries no images (the earlier default; --upgrade keeps it). branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
+      help: "artifact (default): maps live and die in the job. release: as artifact, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project; it needs contents: write, which --workflow single gives to the job that runs the pull request's code, so prefer --workflow split. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
     },
     mode: {
       value: 'gate',
@@ -217,13 +217,8 @@ function inferScaffold() {
   }
   return {
     workflow: hasMarker(REPORT_PATH, MARKERS.report) ? 'split' : 'single',
-    // A hook from before 8.0.0 still marks a pre-v7 branch-storage scaffold. An install from
-    // before the marker keeps artifact storage; only a new install gets release storage.
-    storage: findStyleProofHooks().some((hook) => hook.kind === 'generated')
-      ? 'branch'
-      : hasMarker(CI_PATH, MARKERS.ci) || hasMarker(REPORT_PATH, MARKERS.report)
-        ? 'artifact'
-        : 'release',
+    // A hook from before 8.0.0 still marks a pre-v7 branch-storage scaffold.
+    storage: findStyleProofHooks().some((hook) => hook.kind === 'generated') ? 'branch' : 'artifact',
     gate: hasMarker(APPROVE_PATH, MARKERS.approve) ? 'review-gate' : 'advisory',
   };
 }
@@ -604,12 +599,22 @@ if (scaffold.storage === 'branch') {
   console.log(`  publish-base publishes each commit pushed to '${scaffold.branch}' to styleproof-maps;`);
   console.log('  to use another default branch, edit branch= in the workflow marker and run --upgrade.');
   console.log('  Reports publish to the styleproof-reports branch — the comment links a rendered report.');
-} else {
+} else if (scaffold.storage === 'artifact') {
   console.log('  Reports upload as bounded-retention workflow artifacts — nothing enters git history.');
-  if (scaffold.storage === 'release')
+} else {
+  console.log('  Reports upload as bounded-retention workflow artifacts.');
+  // Only about a workflow this run wrote or found current, never an owner-managed one.
+  const actionFile = scaffold.workflow === 'split' ? REPORT_PATH : CI_PATH;
+  const entry = machineOwnedFiles().find((owned) => owned.file === actionFile);
+  if (touched.includes(actionFile) || (entry && ownedFileState(entry) === 'current')) {
     console.log(
       '  The comment shows each change\'s before and after, kept on one "StyleProof report images" pre-release.',
     );
+    if (scaffold.workflow === 'single')
+      console.log(
+        "  Its contents: write token is in the job that runs your pull requests' code; --workflow split keeps it in the report stage, which never runs that code.",
+      );
+  }
 }
 console.log(`  Gate mode: ${scaffold.gate} — ${GATE_NOTE[scaffold.gate]}`);
 console.log('');

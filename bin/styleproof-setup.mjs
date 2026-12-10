@@ -29,7 +29,7 @@ const cli = defineCli({
     },
     storage: {
       value: 'mode',
-      help: 'release (default) | artifact | branch — no map-store branch (release also shows the before and after in the PR comment), or the styleproof-maps cache that CI publishes',
+      help: 'artifact (default) | release | branch — no map-store branch (release also shows the before and after in the PR comment; prefer it with --workflow split), or the styleproof-maps cache that CI publishes',
     },
     mode: { value: 'gate', help: 'advisory (default) | certify | review-gate' },
     'skip-install': { help: 'do not add StyleProof and Playwright to the project' },
