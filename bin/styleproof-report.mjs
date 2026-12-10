@@ -52,6 +52,9 @@ const cli = defineCli({
       value: 'name',
       help: "report layout: 'visual-first' (default) or 'legacy'",
     },
+    'allow-unasserted-completeness': {
+      help: "advisory mode (the Action passes it when mode is 'advisory'): when the spec declares no `expected` page list, open the report with one plain line naming the pages to declare, and record them in report.json as pageList",
+    },
   },
   notes: [
     'exit: 0 no changes, 1 report generated, 2 usage error.',
@@ -132,6 +135,7 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
     criticalObligations: inputs.criticalObligations,
     criticalStatesArmed: inputs.criticalStatesArmed,
     coverageExclusions: inputs.criticalStatesArmed ? Object.keys(coverageExclusions(inputs.afterDir)) : [],
+    allowUnassertedCompleteness: Boolean(opts['allow-unasserted-completeness']),
   }),
 }));
 

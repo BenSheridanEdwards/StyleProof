@@ -302,13 +302,14 @@ export const captureSurface = withSurfaceRecipeScope(async function (
 
 /**
  * Emit a test that records the coverage ledger so the GATE can state its completeness
- * basis. `expected: null` records that the spec declared no registry.
+ * basis. `expected: null` records that the spec declared no registry; `discovery` marks a crawl.
  */
 export function writeCoverageLedgerTest(
   settings: Settings,
   expected: string[] | null,
   exclude: Record<string, string>,
   captureSurfaces: ReadonlyArray<{ key: string; metadata?: CaptureMetadata }>,
+  discovery?: 'crawl',
 ): void {
   test('styleproof coverage ledger', () => {
     fs.mkdirSync(settings.outDir, { recursive: true });
@@ -325,6 +326,7 @@ export function writeCoverageLedgerTest(
       exclude,
       determinism,
       dataResidue: settings.dataResidue,
+      ...(discovery ? { discovery } : {}),
     };
     fs.writeFileSync(path.join(settings.outDir, COVERAGE_LEDGER), JSON.stringify(ledger, null, 2));
   });

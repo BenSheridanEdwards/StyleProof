@@ -39,6 +39,7 @@ import {
   type DeclaredCriticalObligations,
 } from './critical-obligations.js';
 import { resolveBundleConfidence, summarizeConfidence, type ConfidenceSummary } from './confidence-ledger.js';
+import { formatUndeclaredPageListBlock, formatUndeclaredPageListLine, readUndeclaredPageList } from './page-list.js';
 import {
   assessComparisonTruth,
   classifyChrome,
@@ -199,6 +200,11 @@ export type ReportOptions = {
   gateMode?: 'certify' | 'review-gate' | 'migration' | 'advisory';
   /** Change Reach is advisory by default; gate holds non-reached J1 rules and J1 ledger gaps. */
   changeReach?: ChangeReachLevel;
+  /**
+   * Advisory mode: when the head spec declares no `expected` page list, open the report with one
+   * plain line naming the pages to declare, and record them in report.json (`pageList`).
+   */
+  allowUnassertedCompleteness?: boolean;
 };
 
 export type ReportComparison = ComparisonTruth & ComparabilitySummary;
@@ -601,6 +607,13 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // Confidence is resolved once and shared with report.json so badge and JSON can never disagree.
   const confidenceLedger = resolveBundleConfidence(afterDir);
   const confidence = summarizeConfidence(confidenceLedger);
+  const pageList = opts.allowUnassertedCompleteness ? readUndeclaredPageList(afterDir, beforeDir) : null;
+  const pageListBlockLines = (list: NonNullable<typeof pageList>): string[] => {
+    const block = formatUndeclaredPageListBlock(list);
+    return block.length ? ['', ...block] : [];
+  };
+  const openingWarnings = (warnings: string[]): string[] =>
+    pageList ? [...warnings, `⚠ ${formatUndeclaredPageListLine(pageList)}`, ''] : warnings;
   const baselineProvenance = readBaselineProvenance(beforeDir);
   const digest = buildDigest(
     ctx,
@@ -657,8 +670,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   md.lines.push('## 🗺️ StyleProof report', '');
   const opening =
     ctx.layout === 'visual-first'
-      ? reportOpening(headline, visualFirstProductStateWarningLines(comparison, gates.legacyPairs))
-      : [...productStateWarningLines(comparison, gates.legacyPairs), ...headline.lines];
+      ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
+      : [...openingWarnings(productStateWarningLines(comparison, gates.legacyPairs)), ...headline.lines];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));
   if (ctx.layout !== 'visual-first') stateCoverageLines(ctx).forEach((appended) => md.lines.push(appended));
@@ -792,21 +805,23 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         criticalObligations: opts.criticalObligations,
       }),
     ),
-    notices: findingsNotice,
+    // Every page key when the opening line is too long to list them (it says they are below).
+    notices: [...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
     downscaled: { block: downscaledBlock, lines: downscaledLines },
     headline: {
       opening,
       folded: (f) =>
         reportOpening(
           headlineParts(headlineInput(f), true),
-          visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
+          openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)),
         ),
     },
   });
   artifacts.unfoldedMd = fallbacks.unfolded;
   artifacts.identicalMd = fallbacks.identical;
 
-  const paths = writeReportArtifacts(artifacts, json);
+  // Advisory mode with no `expected` page list declared: the pages to declare (additive, small).
+  const paths = writeReportArtifacts(artifacts, pageList ? Object.assign({}, json, { pageList }) : json);
   return {
     changedSurfaces: view.prepared.length - view.missing.length,
     newSurfaces: oneSided.greenfieldNewSurfaces,

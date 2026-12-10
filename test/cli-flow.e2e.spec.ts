@@ -1157,6 +1157,8 @@ defineStyleMapCapture({
       }
     }
     expect(files.includes('styleproof-coverage.json'), 'ledger written').toBe(true);
+    const ledger = JSON.parse(fs.readFileSync(path.join(mapsDir, 'styleproof-coverage.json'), 'utf8'));
+    expect(ledger.discovery, 'declared surfaces are not a crawl').toBeUndefined();
     expect(files.includes('styleproof-manifest.json'), 'manifest written').toBe(true);
   } finally {
     fs.rmSync(app, { recursive: true, force: true });
@@ -1291,6 +1293,8 @@ test('zero-config: init on a multi-page app crawls and captures every page — n
     expect(ledger.expected, 'crawl records completeness as not-asserted').toBe(null);
     // Determinism proven: this is a recording run (no replay) → selfCheck on → self-checked.
     expect(ledger.determinism, 'a recording run records determinism as self-checked').toBe('self-checked');
+    // The crawl marks itself, so advisory mode can say the pages came from the site's own links.
+    expect(ledger.discovery, 'a crawl records how it found its pages').toBe('crawl');
   } finally {
     fs.rmSync(app, { recursive: true, force: true });
   }
