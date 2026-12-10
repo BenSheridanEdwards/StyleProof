@@ -182,6 +182,8 @@ const releaseComment = (t, fake, options = {}) => {
     trustState: 'STYLE_REVIEW_REQUIRED',
     storage: 'release',
     releaseApi: fake.github.rest,
+    event: options.event,
+    warnings: options.warnings,
   });
 };
 
@@ -295,9 +297,53 @@ test('release storage: an existing pre-release with a read-only token says what 
   assert.match(releaseImagesFallbackLine('read-only'), /`contents: write`/);
 });
 
+const READ_ONLY = { createCommit: httpError(403, 'Resource not accessible by integration') };
+const pullRequestRun = (headRepository, actor = 'contributor') => ({
+  eventName: 'pull_request',
+  actor,
+  payload: { pull_request: { head: { repo: headRepository === null ? null : { full_name: headRepository } } } },
+});
+const SPLIT_FIX = 'Run `styleproof-init --upgrade --workflow split` to show them here.';
+
+for (const [cause, event] of [
+  ['a fork pull request', pullRequestRun('someone/StyleProof')],
+  ['a deleted fork', pullRequestRun(null)],
+  ['a Dependabot pull request', pullRequestRun(repository, 'dependabot[bot]')],
+]) {
+  test(`release storage: ${cause}'s read-only token names the split layout, not a permission`, async (t) => {
+    const warnings = [];
+    const body = await releaseComment(t, fakeGitHub({ failures: READ_ONLY }), { event, warnings });
+    const line = releaseImagesFallbackLine('read-only', { readOnlyRun: true });
+    assert.equal(body.split(line).length - 1, 1, body);
+    assert.match(
+      line,
+      /a fork or Dependabot pull request's workflow a read-only token, whatever the workflow asks for/,
+    );
+    assert.ok(line.includes(SPLIT_FIX), line);
+    assert.doesNotMatch(body, /contents: write/);
+    // The run cannot post the comment, so the job output carries the same line.
+    assert.ok(warnings.includes(line), warnings.join('\n'));
+  });
+}
+
+for (const [cause, event] of [
+  ['a same-repository pull request', pullRequestRun(repository)],
+  ['a workflow_run report stage for a fork', { ...pullRequestRun('someone/StyleProof'), eventName: 'workflow_run' }],
+  ["a person's push to a Dependabot branch", pullRequestRun(repository, 'maintainer')],
+]) {
+  test(`release storage: ${cause}'s read-only token still asks for contents: write`, async (t) => {
+    const body = await releaseComment(t, fakeGitHub({ failures: READ_ONLY }), { event });
+    assert.ok(body.includes(releaseImagesFallbackLine('read-only')), body);
+    assert.doesNotMatch(body, /--workflow split/);
+  });
+}
+
 test('release storage: each fallback line is plain and names the one fix', () => {
-  const lines = ['read-only', 'blocked', 'failed'].map(releaseImagesFallbackLine);
-  assert.equal(new Set(lines).size, 3);
+  const lines = [
+    ...['read-only', 'blocked', 'failed'].map((reason) => releaseImagesFallbackLine(reason)),
+    releaseImagesFallbackLine('read-only', { readOnlyRun: true }),
+  ];
+  assert.equal(new Set(lines).size, 4);
   for (const line of lines) {
     assert.match(line, /^_StyleProof could not add the before and after images to this comment: [^\n]+\._$/);
     assert.doesNotMatch(line, /asset|crop|storage|imageBase|artifact|octokit|\b4\d\d\b/i);
@@ -305,6 +351,7 @@ test('release storage: each fallback line is plain and names the one fix', () =>
   assert.match(lines[0], /Give the StyleProof workflow `contents: write` permission/);
   assert.match(lines[1], /Allow the `styleproof-images` tag and its release/);
   assert.match(lines[2], /Re-run the workflow/);
+  assert.match(lines[3], /Run `styleproof-init --upgrade --workflow split`/);
 });
 
 for (const storage of ['artifact', 'branch']) {

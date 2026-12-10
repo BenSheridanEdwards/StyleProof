@@ -123,11 +123,32 @@ export function classifyReleaseImagesFailure(error: unknown): ReleaseImagesFailu
   return status === 403 && !/rate limit/i.test(detail) ? 'read-only' : 'failed';
 }
 
+/** What github-script's `context` tells about the run, as far as the token goes. */
+export type RunEvent = {
+  eventName?: string;
+  /** The user whose privileges the run has; a re-run keeps the first run's actor. */
+  actor?: string;
+  payload?: { pull_request?: { head?: { repo?: { full_name?: string } | null } } };
+};
+
+/**
+ * Whether GitHub gives this run a read-only token whatever the workflow asks for: a
+ * `pull_request` run for a fork's pull request, or one Dependabot triggered.
+ */
+export function readOnlyPullRequestRun(run: RunEvent, repository: string): boolean {
+  if (run.eventName !== 'pull_request') return false;
+  if (run.actor === 'dependabot[bot]') return true;
+  // A deleted fork leaves no head repository: the run is still a fork's.
+  return run.payload?.pull_request?.head?.repo?.full_name !== repository;
+}
+
 /** One plain line for the comment when the images could not be attached. */
-export function releaseImagesFallbackLine(reason: ReleaseImagesFailure): string {
+export function releaseImagesFallbackLine(reason: ReleaseImagesFailure, { readOnlyRun = false } = {}): string {
   const lead = 'StyleProof could not add the before and after images to this comment';
   const line = {
-    'read-only': `${lead}: this workflow may only read the repository. Give the StyleProof workflow \`contents: write\` permission to show them here.`,
+    'read-only': readOnlyRun
+      ? `${lead}: GitHub gives a fork or Dependabot pull request's workflow a read-only token, whatever the workflow asks for. Run \`styleproof-init --upgrade --workflow split\` to show them here.`
+      : `${lead}: this workflow may only read the repository. Give the StyleProof workflow \`contents: write\` permission to show them here.`,
     blocked: `${lead}: a rule on this repository stopped it saving them as the “${RELEASE_IMAGES_TITLE}” pre-release. Allow the \`${RELEASE_IMAGES_TAG}\` tag and its release to show them here.`,
     failed: `${lead}: GitHub did not accept the upload. Re-run the workflow to show them here.`,
   }[reason];
