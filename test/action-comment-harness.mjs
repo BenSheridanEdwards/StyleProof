@@ -34,8 +34,11 @@ export function commentStepExpressions() {
  *   storage?: 'branch' | 'artifact' | 'release', includeContent?: boolean, contentChanges?: number,
  *   baseCaptureFailed?: boolean, untrusted?: boolean, blocking?: 'true' | 'false' | 'advisory', changed?: boolean,
  *   approved?: boolean, upload?: boolean, releaseApi?: { repos?: object, git?: object, pulls?: object },
- *   workdir?: string }} options `releaseApi` adds the release, tag and pull-request list calls release
- *   storage makes; `workdir` is the directory the step runs in (its `styleproof-report/crops`).
+ *   workdir?: string, event?: { eventName?: string, actor?: string, payload?: object },
+ *   warnings?: string[] }} options
+ *   `releaseApi` adds the release, tag and pull-request list calls release storage makes; `workdir` is
+ *   the directory the step runs in (its `styleproof-report/crops`); `event` is the run's github-script
+ *   context (event name, actor, pull request payload); `warnings` collects the step's warnings.
  */
 export async function runActionComment({
   reportDir,
@@ -55,6 +58,8 @@ export async function runActionComment({
   upload = true,
   releaseApi = {},
   workdir,
+  event = {},
+  warnings = [],
 }) {
   const repository = { owner: 'BenSheridanEdwards', repo: 'StyleProof' };
   const sha = 'a'.repeat(40);
@@ -155,8 +160,13 @@ export async function runActionComment({
           readFileSync: (file) => fs.readFileSync(files[file], 'utf8'),
         }
       : nativeRequire(specifier);
-  const core = { setOutput: () => {}, info: () => {}, warning: () => {} };
-  const context = { repo: repository, payload: { repository: { private: repositoryPrivate, default_branch: 'main' } } };
+  const core = { setOutput: () => {}, info: () => {}, warning: (line) => warnings.push(line) };
+  const context = {
+    repo: repository,
+    eventName: event.eventName,
+    actor: event.actor,
+    payload: { repository: { private: repositoryPrivate, default_branch: 'main' }, ...event.payload },
+  };
   const previousEnvironment = Object.fromEntries(Object.keys(environment).map((name) => [name, process.env[name]]));
   const previous = process.env.GITHUB_ACTION_PATH;
   const previousDirectory = process.cwd();

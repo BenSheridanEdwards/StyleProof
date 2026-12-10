@@ -1111,7 +1111,7 @@ runs:
           // saying why; the job never fails for it.
           let imagesNote = null;
           if (upload && reportStorage === 'release') {
-            const { attachReleaseImages, releaseImageBase, releaseImagesFallbackLine } =
+            const { attachReleaseImages, readOnlyPullRequestRun, releaseImageBase, releaseImagesFallbackLine } =
               await import(`${process.env.GITHUB_ACTION_PATH}/dist/release-images.js`);
             const run = { prNumber, runId, runAttempt, marker };
             const imageBase = releaseImageBase({ ...run, repository });
@@ -1120,8 +1120,11 @@ runs:
               ...run, github, repo: context.repo, comment: withImages, imageBase,
               cropsDir: 'styleproof-report/crops', log: (line) => core.warning(line),
             });
-            if ('reason' in attached) imagesNote = releaseImagesFallbackLine(attached.reason);
-            else summary = withImages;
+            if ('reason' in attached) {
+              // A fork's or Dependabot's run cannot post the comment either, so the job output says it too.
+              imagesNote = releaseImagesFallbackLine(attached.reason, { readOnlyRun: readOnlyPullRequestRun(context, repository) });
+              core.warning(imagesNote);
+            } else summary = withImages;
           }
 
           const requireApproval = (process.env.STYLEPROOF_REQUIRE_APPROVAL || '').toLowerCase() === 'true';
