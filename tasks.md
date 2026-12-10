@@ -203,6 +203,14 @@ breaks. Ordered by what a user meets first.
   local run without commit SHAs opens with (the Action passes the SHAs, so a pull request never shows it).
   Seen on a real report from a small Vite app (one button's colour and padding)
   ([pull request #1598](https://github.com/BenSheridanEdwards/StyleProof/pull/1598)).
+- [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), second part: opt-in
+  `report-storage: release` (`styleproof-init --storage release`) shows the before and after crops and the Where
+  map in the comment: the full report stays a workflow artifact and the images the comment shows are kept on one
+  shared pre-release, created and cleaned up by StyleProof; when they cannot be stored, the comment is the artifact
+  one plus one line saying why. The default stays `artifact`, because in the one-job layout release storage puts a
+  `contents: write` token in the job that runs pull request code; making images the default waits for a layout
+  where that job holds no write token. Proved on a real pull request in a private test repository ([pull request #1600](https://github.com/BenSheridanEdwards/StyleProof/pull/1600)). T3 thread:
+  [Fresh install shows before and after images in the comment](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:4d8b171b-a68d-4488-a2f8-353a5c2fdcb9).
 - Report follow-ups, in order: [#1568](https://github.com/BenSheridanEdwards/StyleProof/issues/1568) (from
   the #1561 review: a literal `![` in a code span is read as an image, so a "Shown on" label can stay over a
   group with no image in the text-only comment or the job summary, and two smaller cases),

@@ -423,7 +423,7 @@ ${PM.setup}
 
 const captureStep = ({ scaffold }) => {
   // PR capture never receives a write token; only publish-base uploads cached maps.
-  const flags = ['--no-upload', scaffold.storage === 'artifact' ? '--no-store' : ''].filter(Boolean).join(' ');
+  const flags = ['--no-upload', scaffold.storage === 'branch' ? '' : '--no-store'].filter(Boolean).join(' ');
   return `          BASE_SHA="\${{ github.event.pull_request.base.sha }}"
           HEAD_SHA="\${{ github.event.pull_request.head.sha }}"
           PATH="$PWD/node_modules/.bin:$PATH" node node_modules/styleproof/bin/styleproof-ci.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --spec-ref-if-missing "$HEAD_SHA" --base-dir "\${{ runner.temp }}/styleproof-maps"${flags ? ` ${flags}` : ''}`;
@@ -433,7 +433,8 @@ const gateInput = ({ scaffold }) =>
   scaffold.gate === 'review-gate' ? 'require-approval: true' : `mode: ${scaffold.gate}`;
 
 // The Action's report-storage input follows the maps' storage axis: artifact keeps
-// the report out of git history; branch publishes it to the styleproof-reports branch.
+// the report out of git history; release does too, and keeps the images the comment
+// shows on one shared pre-release; branch publishes it to the styleproof-reports branch.
 const actionStep = (ctx, failedOutput, captureOutcome = 'steps.maps.outcome') => `      - if: always()
         uses: BenSheridanEdwards/StyleProof@v10
         with:
@@ -445,10 +446,14 @@ const actionStep = (ctx, failedOutput, captureOutcome = 'steps.maps.outcome') =>
           ${gateInput(ctx)}`;
 
 const isBranch = ({ scaffold }) => scaffold.storage === 'branch';
+const RELEASE_PERMISSION =
+  'contents: write # keep the before and after images the comment shows on the "StyleProof report images" pre-release';
 const reportPermission = (ctx) =>
   isBranch(ctx)
     ? 'contents: write # publish report files to the styleproof-reports branch'
-    : 'contents: read # report uploads as a workflow artifact — nothing is written to git';
+    : ctx.scaffold.storage === 'release'
+      ? RELEASE_PERMISSION
+      : 'contents: read # report uploads as a workflow artifact — nothing is written to git';
 // Branch storage needs close-pruning, a scheduled sweep, and the default-branch
 // publisher; artifact storage needs none of them.
 const onPullRequest = (ctx) => `on:
@@ -617,7 +622,9 @@ export const reportWorkflow = (ctx) => `name: StyleProof report
 ${scaffoldMarkerLine(ctx.scaffold)}
 # Trusted default-branch stage:
 # - runs only after the untrusted capture workflow completes;
-# - holds write permissions for comment/status publication${isBranch(ctx) ? ' and the report branch' : ''};
+# - holds write permissions for comment/status publication${
+  isBranch(ctx) ? ' and the report branch' : ctx.scaffold.storage === 'release' ? ' and the comment images' : ''
+};
 # - NEVER checks out or installs PR-controlled code;
 # - resolves PR identity only from the trusted workflow_run event / GitHub API;
 # - treats a fork PR's maps as untrusted: its StyleProof status is never set green
@@ -628,7 +635,7 @@ on:
     types: [completed]
 
 permissions:
-  contents: ${isBranch(ctx) ? 'write' : 'read'}
+  ${ctx.scaffold.storage === 'release' ? RELEASE_PERMISSION : `contents: ${isBranch(ctx) ? 'write' : 'read'}`}
   pull-requests: write
   statuses: write
   actions: read

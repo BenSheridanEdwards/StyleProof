@@ -35,10 +35,14 @@ inputs:
     description: >-
       Where the rendered report is stored: 'artifact' (default) uploads it as a
       workflow artifact on this run — nothing is written to the repository's git
-      history and GitHub expires it after report-retention-days; 'branch'
-      publishes it to the report-branch orphan branch so the PR comment links a
-      rendered in-browser report (durable, but the report lives in git history
-      until pruned).
+      history and GitHub expires it after report-retention-days; 'release'
+      uploads it the same way and also stores the images the PR comment shows
+      on one shared 'StyleProof report images' pre-release, so the comment shows
+      each change's before and after (needs contents: write; without it the
+      comment falls back to artifact's and says why); 'branch' publishes it to
+      the report-branch orphan branch so the PR comment links a rendered
+      in-browser report (durable, but the report lives in git history until
+      pruned).
     default: 'artifact'
   report-upload:
     description: 'When to publish a report: on-change skips trusted clean runs without included content changes; always publishes every defined verdict, including clean runs.'
@@ -108,7 +112,7 @@ outputs:
   report-url:
     description: >-
       Report receipt for this run: the verified blob URL when report-storage is
-      branch, the artifact entry when artifact. Empty when publication produced
+      branch, the artifact entry when artifact or release. Empty when publication produced
       no receipt — no publication receipt, no delivery claim.
     value: ${{ steps.publish.outputs.url || steps.report-artifact.outputs.artifact-url }}
   trust-state:
@@ -421,7 +425,7 @@ runs:
         set -euo pipefail
         rm -rf styleproof-report
         report_budget_arguments=()
-        if [ "$REPORT_STORAGE" = artifact ]; then
+        if [ "$REPORT_STORAGE" != branch ]; then
           report_budget_arguments+=(--report-max-bytes "$REPORT_MAX_BYTES")
         fi
         report_content_arguments=()
@@ -814,8 +818,8 @@ runs:
         esac
         node -e 'const n = Number(process.env.REPORT_MAX_BYTES); if (!Number.isSafeInteger(n) || n <= 0) { console.error("report-max-bytes must be a positive integer"); process.exit(2); }' || exit 2
         case "$REPORT_STORAGE" in
-          artifact|branch) ;;
-          *) echo "report-storage must be artifact or branch" >&2; exit 2 ;;
+          artifact|branch|release) ;;
+          *) echo "report-storage must be artifact, branch or release" >&2; exit 2 ;;
         esac
         # Retention is validated in both modes (#690): it is rendered into the
         # comment, and 0 selects the repository default, which this contract does
@@ -829,7 +833,7 @@ runs:
           echo "report-retention-days must be at least 1 day (0 selects the repository default, unbounded by this contract)" >&2
           exit 2
         fi
-        if [ "$REPORT_STORAGE" = 'artifact' ]; then
+        if [ "$REPORT_STORAGE" != 'branch' ]; then
           # The artifact name follows comment-marker (#692-followup): the
           # default marker yields styleproof-report-pr-<n> — the exact name the
           # approval workflow resolves — while a distinct marker gets a
@@ -845,7 +849,7 @@ runs:
           # Disclose the mode where the change would otherwise be silent (#709):
           # an adopter who pinned the Action major without report-storage flips
           # from durable branch reports to expiring artifacts on upgrade.
-          if [ "${REPORT_UPLOAD:-false}" = 'true' ]; then
+          if [ "$REPORT_STORAGE" = 'artifact' ] && [ "${REPORT_UPLOAD:-false}" = 'true' ]; then
             echo "::notice title=StyleProof report storage::report-storage is 'artifact' — the report uploads as a workflow artifact that expires after ${REPORT_RETENTION_DAYS} days. Set report-storage: branch for a durable in-browser report."
           fi
         fi
@@ -858,7 +862,7 @@ runs:
     # appends to report.md; bind it BEFORE the upload so the artifact carries it
     # (#696). Identical marker text to bin/styleproof-publish-report.mjs.
     - name: Bind the run receipt into the report
-      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage == 'artifact'
+      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage != 'branch'
       shell: bash
       run: |
         set -euo pipefail
@@ -975,7 +979,7 @@ runs:
           --run-attempt '${{ github.run_attempt }}'
 
     - id: report-artifact
-      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage == 'artifact' && steps.review-pending.outputs.stale-delivery != 'true'
+      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage != 'branch' && steps.review-pending.outputs.stale-delivery != 'true'
       uses: actions/upload-artifact@v6
       with:
         name: ${{ steps.validate.outputs.artifact-name }}
@@ -1048,7 +1052,9 @@ runs:
           // readback recomputes it over the downloaded zip, so anything malformed
           // here must fail the comment instead of shipping an unverifiable marker.
           const artifactDigest = '${{ steps.report-artifact.outputs.artifact-digest }}'.replace(/^sha256:/, '');
-          if (upload && reportStorage === 'artifact' && !/^[0-9a-f]{64}$/.test(artifactDigest)) {
+          // Release storage uploads the report artifact exactly as artifact storage does.
+          const artifactReport = reportStorage !== 'branch';
+          if (upload && artifactReport && !/^[0-9a-f]{64}$/.test(artifactDigest)) {
             throw new Error('upload-artifact produced no well-formed artifact-digest — refusing to publish an unverifiable report link');
           }
           const repository = `${context.repo.owner}/${context.repo.repo}`;
@@ -1088,7 +1094,25 @@ runs:
           // With the different-elements fold, the identical-only twin is tried before the unfolded one.
           const identicalPath = 'styleproof-report/report.identical-folded.md';
           const identical = unfolded !== undefined && isRegularFile(identicalPath) ? fs.readFileSync(identicalPath, 'utf8') : undefined;
-          const summary = fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase: delivery.imageBase ?? undefined, unfolded, identical }) : '## 🗺️ StyleProof report';
+          const summaryWith = (imageBase) => fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase, unfolded, identical }) : '## 🗺️ StyleProof report';
+          let summary = summaryWith(delivery.imageBase ?? undefined);
+          // Release storage (#1592): upload exactly the images this comment shows to the project's
+          // shared images pre-release. If that fails, the comment is artifact storage's plus one line
+          // saying why; the job never fails for it.
+          let imagesNote = null;
+          if (upload && reportStorage === 'release') {
+            const { attachReleaseImages, releaseImageBase, releaseImagesFallbackLine } =
+              await import(`${process.env.GITHUB_ACTION_PATH}/dist/release-images.js`);
+            const run = { prNumber, runId, runAttempt, marker };
+            const imageBase = releaseImageBase({ ...run, repository });
+            const withImages = summaryWith(imageBase);
+            const attached = await attachReleaseImages({
+              ...run, github, repo: context.repo, comment: withImages, imageBase,
+              cropsDir: 'styleproof-report/crops', log: (line) => core.warning(line),
+            });
+            if ('reason' in attached) imagesNote = releaseImagesFallbackLine(attached.reason);
+            else summary = withImages;
+          }
 
           const requireApproval = (process.env.STYLEPROOF_REQUIRE_APPROVAL || '').toLowerCase() === 'true';
           const mode = process.env.STYLEPROOF_MODE;
@@ -1206,16 +1230,16 @@ runs:
                   : advisoryGuidance),
               ...(headSha ? [`<!-- styleproof-sha:${headSha} -->`] : []),
               formatRunAttemptReceiptMarker({ runId, runAttempt }),
-              ...(upload && reportStorage === 'artifact' ? [`<!-- styleproof-artifact-digest:sha256:${artifactDigest} -->`] : []),
+              ...(upload && artifactReport ? [`<!-- styleproof-artifact-digest:sha256:${artifactDigest} -->`] : []),
               // Reviewer-visible expiry disclosure (#709): the artifact link is
               // bounded — name the bound where the download link lands.
-              ...(upload && reportStorage === 'artifact' ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
+              ...(upload && artifactReport ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
             ];
 
             const shownSummary = pageListFooter && footer[1] === pageListFooter
               ? withoutOpeningLine(summary, `⚠ ${pageListLine}`)
               : summary;
-            const body = [marker, shownSummary, ...box, '', link, '', ...footer].join('\n');
+            const body = [marker, shownSummary, ...(imagesNote ? ['', imagesNote] : []), ...box, '', link, '', ...footer].join('\n');
             return { body, ticked: approved && box.length > 0, approvable: box.length > 0, guidance: footer[1] };
           };
           const { readReviewApproval } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/review-approval.js`);
@@ -1274,6 +1298,31 @@ runs:
           if (publication.rendered.ticked && !approvalStable) {
             core.warning('StyleProof: comment approval re-check limit reached — fresh sign-off required.');
             core.setOutput('approval-limit-reached', 'true');
+          }
+
+    # Release storage: once the comment shows this run's images, remove this pull request's older
+    # ones it no longer shows (a newer run's are left to that run) and every image of a pull
+    # request that is no longer open. Cleanup never fails the job.
+    - name: Remove images no comment shows
+      if: "!cancelled() && inputs.report-storage == 'release' && steps.context.outputs.pr-number != ''"
+      continue-on-error: true
+      uses: actions/github-script@v9
+      env:
+        STYLEPROOF_COMMENT_MARKER: ${{ inputs.comment-marker }}
+        STYLEPROOF_PR_NUMBER: ${{ steps.context.outputs.pr-number }}
+      with:
+        github-token: ${{ inputs.github-token }}
+        retries: 3
+        script: |
+          const { pruneReleaseImages } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/release-images.js`);
+          try {
+            await pruneReleaseImages({
+              github, repo: context.repo, prNumber: Number(process.env.STYLEPROOF_PR_NUMBER),
+              runId: String(context.runId), runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+              marker: process.env.STYLEPROOF_COMMENT_MARKER, log: (line) => core.info(line),
+            });
+          } catch (error) {
+            core.warning(`StyleProof: older comment images were not removed — ${error.message}`);
           }
 
     # Review-gate and migration modes: drive a commit status the approve workflow
