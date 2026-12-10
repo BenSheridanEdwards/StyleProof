@@ -25,8 +25,9 @@ import {
  * line, Where, the CSS on demand), as the approved design shows it. The Action adds the
  * marker, approval box, link and receipts around it.
  *
- * Images are embedded only behind `imageBase`, a verified absolute URL for the published
- * report directory (the commit-bound branch-storage URL, public or private). Without
+ * Images are embedded only behind `imageBase`, a verified absolute URL: the published report
+ * directory (the commit-bound branch-storage URL, public or private), or the name prefix of
+ * this run's images on the project's StyleProof images release (release storage). Without
  * one, the comment carries the same sections as text and the full report holds the images.
  */
 
@@ -44,6 +45,9 @@ const HEAD_END = /^(?:## |<details>)/;
 const NEW_SURFACE_MARKER = '<!-- styleproof-new -->';
 /** Commit-bound blob directory on a public or private repository: owner/repo/blob/<40-hex-sha>/optional/dirs/. */
 const IMAGE_BASE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/(?:[\w.-]+\/)*$/;
+/** One run's image-name prefix on the release storage's images release (`src/release-images.ts`). */
+const RELEASE_IMAGE_BASE =
+  /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/styleproof-images\/pr-\d+-run-\d+-\d+-[0-9a-f]{8}-$/;
 /** Crop files are stems plus an extension; `..` and slashes are never allowed. */
 const CROP_FILE = /^[A-Za-z0-9._-]+$/;
 const RULE_LINE = /^\s*---+\s*$/;
@@ -109,7 +113,7 @@ function parse(lines: string[]): { top: string[]; sections: Section[] } {
 
 function verifiedImageBase(raw: string | undefined): string {
   if (!raw || raw.split('/').some((s) => s === '.' || s === '..')) return '';
-  return IMAGE_BASE.test(raw) ? raw : '';
+  return IMAGE_BASE.test(raw) || RELEASE_IMAGE_BASE.test(raw) ? raw : '';
 }
 
 const isSafeCrop = (file: string): boolean => CROP_FILE.test(file) && !file.includes('..');
@@ -155,12 +159,17 @@ function withoutHtmlComments(lines: string[]): string[] {
   return outsideCodeSpans(text, '<!', (start) => ({ kept: '&lt;!', end: start + 2 })).split('\n');
 }
 
-/** Only the rebaser's own crop URL: imageBase + crops/<safe-file>?raw=1. */
+/** A crop's address: imageBase + crops/<file>?raw=1 on the report branch, imageBase + <file> on the release. */
+function cropUrl(imageBase: string, file: string): string {
+  return RELEASE_IMAGE_BASE.test(imageBase) ? `${imageBase}${file}` : `${imageBase}crops/${file}?raw=1`;
+}
+
+/** Only the rebaser's own crop URL (`cropUrl`). */
 function srcAllowed(value: string, imageBase: string): boolean {
   if (!imageBase || UNSAFE_SRC.test(value) || /[\\%]/.test(value)) return false;
-  const prefix = `${imageBase}crops/`;
-  if (!value.startsWith(prefix) || !value.endsWith('?raw=1')) return false;
-  return isSafeCrop(value.slice(prefix.length, -'?raw=1'.length));
+  const [prefix, suffix] = RELEASE_IMAGE_BASE.test(imageBase) ? [imageBase, ''] : [`${imageBase}crops/`, '?raw=1'];
+  if (!value.startsWith(prefix) || !value.endsWith(suffix)) return false;
+  return isSafeCrop(value.slice(prefix.length, value.length - suffix.length));
 }
 
 function rewriteTag(tag: string, imageBase: string): string {
@@ -174,7 +183,7 @@ function rewriteTag(tag: string, imageBase: string): string {
   const value = src[2];
   const file = value.startsWith('crops/') ? value.slice(6) : '';
   if (!imageBase || !isSafeCrop(file)) return srcAllowed(value, imageBase) ? tag : ' ';
-  return tag.slice(0, src.index) + ` src="${imageBase}crops/${file}?raw=1"` + tag.slice(src.index + src[0].length);
+  return tag.slice(0, src.index) + ` src="${cropUrl(imageBase, file)}"` + tag.slice(src.index + src[0].length);
 }
 
 /** One markdown image at `start` (`![`). Keep it only when the dest is an allowed crop URL. */
@@ -188,7 +197,7 @@ function rewriteMarkdownImage(text: string, start: number, imageBase: string, al
   }
   const file = dest.url.startsWith('crops/') ? dest.url.slice(6) : '';
   if (imageBase && allowTiles && isSafeCrop(file)) {
-    return { kept: `${text.slice(start, altEnd)}(${imageBase}crops/${file}?raw=1)`, end: dest.end };
+    return { kept: `${text.slice(start, altEnd)}(${cropUrl(imageBase, file)})`, end: dest.end };
   }
   return { kept: srcAllowed(dest.url, imageBase) ? text.slice(start, dest.end) : ' ', end: dest.end };
 }
@@ -202,7 +211,7 @@ function rewriteCropLink(text: string, start: number, imageBase: string) {
   const file = dest.url.slice(6);
   const kept =
     imageBase && isSafeCrop(file)
-      ? `${text.slice(start, labelEnd)}(${imageBase}crops/${file}?raw=1)`
+      ? `${text.slice(start, labelEnd)}(${cropUrl(imageBase, file)})`
       : text.slice(start + 1, labelEnd - 1);
   return { kept, end: dest.end };
 }

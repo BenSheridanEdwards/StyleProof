@@ -143,6 +143,17 @@ print, or forced-colors captures; see [media environments](docs/REFERENCE.md#med
 Reports publish as workflow artifacts by default. The comment links the artifact on the run, and nothing is written to
 repository git history. Images travel inside the self-contained HTML.
 
+A new install from `styleproof-init` uses `report-storage: release`, so the comment itself shows each change's before
+and after crops and Where map. The full report still uploads as a workflow artifact. Only the images the comment shows
+are kept, on one shared pre-release of the project named **StyleProof report images** (tag `styleproof-images`, on an
+empty commit that is on no branch, never marked latest). On a private repository GitHub serves them only to a signed-in
+reader who can read the repository. The generated workflow asks for `contents: write` for this. A new run on a pull
+request removes its older images once the comment shows the new ones, and runs remove the images of closed pull
+requests. If the images cannot be stored (a read-only token, a tag or release rule, a failed upload), the comment is the
+artifact one plus a line saying why and what fixes it; the job never fails for it. Deleting the pre-release is safe: it
+only removes images from older comments. The Action's own default stays `artifact`; `styleproof-init --upgrade` keeps an
+existing install's storage, and `styleproof-init --upgrade --storage release` moves it.
+
 Report artifacts contain only `report.html`, `report.md` and `report.json`. Open HTML offline for embedded images. Set `report-max-bytes` (default `2000000`) to cap their combined size; HTML gets what Markdown (400 KB cap) and JSON (450 KB findings cap) leave. For pre-existing receipts that exhaust the combined budget, the library, CLI and Action retain them and apply the cap to HTML when the remaining bytes cannot hold report text; HTML explicitly announces this combined-budget overrun. Crops may be downscaled to fit the 300 KB per-image limit. Full findings remain in the original diff input, which is not included in the report artifact; preserve that input separately. Omissions are named; capped JSON adds `findingsBudget` and positive per-surface `findingsOmitted` counts. Local reports support `--report-max-bytes` and `--html-max-bytes`. Branch storage keeps crop files.
 
 Reports cap crops at 60 files and 900,000 bytes across all surfaces. Crops over 300 KB are downscaled, then omitted if they still exceed the per-file cap. Local reports support `--max-crop-files` and `--max-crop-bytes` (`0` disables crops); omissions are named, and every change remains listed and counted.

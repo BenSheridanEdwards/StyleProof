@@ -30,7 +30,7 @@ const NAME = 'styleproof-init';
 const DEFAULT_SPEC_PATH = 'e2e/styleproof.spec.ts';
 const AXES = {
   workflow: ['single', 'split'],
-  storage: ['artifact', 'branch'],
+  storage: ['artifact', 'branch', 'release'],
   gate: ['advisory', 'certify', 'review-gate'],
 };
 
@@ -53,7 +53,7 @@ const cli = defineCli({
     },
     storage: {
       value: 'mode',
-      help: 'artifact (default): maps live and die in the job. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI',
+      help: "release (default for a new install): maps live and die in the job, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project. artifact: as release, but the comment carries no images (the earlier default; --upgrade keeps it). branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
     },
     mode: {
       value: 'gate',
@@ -205,7 +205,7 @@ const MARKERS = {
 const hasMarker = (file, marker) => Boolean(readRegularTextFile(file)?.includes(marker));
 const BRANCH_NAME = '[A-Za-z0-9._/-]+';
 const SCAFFOLD_MARKER_RE = new RegExp(
-  `^# styleproof-scaffold: workflow=(single|split) storage=(artifact|branch) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
+  `^# styleproof-scaffold: workflow=(single|split) storage=(artifact|branch|release) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
   'm',
 );
 const stripScaffoldMarker = (text) => text?.replace(/^# styleproof-scaffold:[^\n]*\n/m, '');
@@ -217,8 +217,13 @@ function inferScaffold() {
   }
   return {
     workflow: hasMarker(REPORT_PATH, MARKERS.report) ? 'split' : 'single',
-    // A hook from before 8.0.0 still marks a pre-v7 branch-storage scaffold.
-    storage: findStyleProofHooks().some((hook) => hook.kind === 'generated') ? 'branch' : 'artifact',
+    // A hook from before 8.0.0 still marks a pre-v7 branch-storage scaffold. An install from
+    // before the marker keeps artifact storage; only a new install gets release storage.
+    storage: findStyleProofHooks().some((hook) => hook.kind === 'generated')
+      ? 'branch'
+      : hasMarker(CI_PATH, MARKERS.ci) || hasMarker(REPORT_PATH, MARKERS.report)
+        ? 'artifact'
+        : 'release',
     gate: hasMarker(APPROVE_PATH, MARKERS.approve) ? 'review-gate' : 'advisory',
   };
 }
@@ -601,6 +606,10 @@ if (scaffold.storage === 'branch') {
   console.log('  Reports publish to the styleproof-reports branch — the comment links a rendered report.');
 } else {
   console.log('  Reports upload as bounded-retention workflow artifacts — nothing enters git history.');
+  if (scaffold.storage === 'release')
+    console.log(
+      '  The comment shows each change\'s before and after, kept on one "StyleProof report images" pre-release.',
+    );
 }
 console.log(`  Gate mode: ${scaffold.gate} — ${GATE_NOTE[scaffold.gate]}`);
 console.log('');

@@ -1093,9 +1093,11 @@ test('composite action binds the uploaded artifact digest into the comment (#702
   assert.ok(commentStep, 'action.yml should include a PR comment step');
   assert.match(
     commentStep[0],
-    /\.\.\.\(upload && reportStorage === 'artifact' \? \[`<!-- styleproof-artifact-digest:sha256:\$\{artifactDigest\} -->`\] : \[\]\)/,
+    /\.\.\.\(upload && artifactReport \? \[`<!-- styleproof-artifact-digest:sha256:\$\{artifactDigest\} -->`\] : \[\]\)/,
     'artifact mode must emit the upload digest as a comment marker; branch mode must not',
   );
+  // Release storage uploads the same report artifact, so its comment binds the same digest.
+  assert.match(commentStep[0], /const artifactReport = reportStorage !== 'branch';/);
   assert.match(
     commentStep[0],
     /!\/\^\[0-9a-f\]\{64\}\$\/\.test\(artifactDigest\)/,

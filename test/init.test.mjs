@@ -303,7 +303,7 @@ test('styleproof-init: default scaffold is one workflow, no map-store branch, ad
 
     // The scaffold marker records the axes so --check/--upgrade rebuild the
     // exact file this mode emits.
-    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=artifact gate=advisory/);
+    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=release gate=advisory/);
 
     // One job: in-job capture with no map-store branch, then the Action diffs
     // and publishes in place. Advisory mode never blocks the PR.
@@ -318,13 +318,17 @@ test('styleproof-init: default scaffold is one workflow, no map-store branch, ad
     assert.doesNotMatch(workflow, /BRANCH: styleproof-maps|sparse-checkout|git push/);
     assert.doesNotMatch(workflow, /upload-artifact/);
 
-    // Report storage is the workflow artifact, not a branch (#587): no report
-    // branch, no close-prune or sweep jobs, no closed/schedule triggers, and the
-    // job never needs contents: write — evidence stays out of git history.
-    assert.match(workflow, /report-storage: artifact/);
+    // A new install keeps the report as a workflow artifact, not a branch (#587): no
+    // report branch, no close-prune or sweep jobs, no closed/schedule triggers. The
+    // images the comment shows go on the project's images pre-release (#1592), which is
+    // the one thing contents: write is asked for, and the line says so.
+    assert.match(workflow, /report-storage: release/);
     assert.doesNotMatch(workflow, /report-storage: branch|report-branch/);
-    assert.match(workflow, /contents: read/);
-    assert.doesNotMatch(workflow, /contents:\s*write/);
+    assert.match(
+      workflow,
+      /^ {6}contents: write # keep the before and after images the comment shows on the "StyleProof report images" pre-release$/m,
+    );
+    assert.equal(workflow.match(/contents:/g).length, 1);
     assert.match(workflow, /types: \[opened, synchronize, reopened\]/);
     assert.doesNotMatch(workflow, /schedule:|prune:|report-sweep:|prune-reports|prune-maps|styleproof-reports/);
 
@@ -350,7 +354,7 @@ test('styleproof-init: default scaffold is one workflow, no map-store branch, ad
 test('styleproof-init: split + artifact storage keeps the fork-safe layout with no evidence branches', () => {
   const root = mkTmp();
   try {
-    const res = runInit(root, [...SPLIT, '--dir', 'e2e/styleproof.spec.ts']);
+    const res = runInit(root, [...SPLIT, '--storage', 'artifact', '--dir', 'e2e/styleproof.spec.ts']);
     assert.equal(res.status, 0, res.stderr);
 
     // The fork-safe layout is unchanged: untrusted capture stays read-only and
@@ -373,6 +377,58 @@ test('styleproof-init: split + artifact storage keeps the fork-safe layout with 
     // --check honours the marker: the emitted pair compares current.
     const checked = runInit(root, [...SPLIT, '--check', '--dir', 'e2e/styleproof.spec.ts']);
     assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: split + release storage gives only the trusted report stage contents: write (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, [...SPLIT, '--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    const capture = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(capture, /# styleproof-scaffold: workflow=split storage=release gate=advisory/);
+    assert.match(capture, /--no-upload --no-store/);
+    // The untrusted capture stays read-only; the trusted stage stores the comment's images.
+    assert.doesNotMatch(capture, /contents:\s*write/);
+    const report = readFile(root, '.github/workflows/styleproof-report.yml');
+    assert.match(report, /report-storage: release/);
+    assert.match(report, /^ {2}contents: write # keep the before and after images the comment shows/m);
+    assert.doesNotMatch(report, /report-branch|styleproof-reports/);
+    assert.match(res.stdout, /The comment shows each change's before and after/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: an existing artifact install keeps artifact storage until its owner asks (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, ['--storage', 'artifact', ...dir]).status, 0);
+    const marked = readFile(root, '.github/workflows/styleproof.yml');
+    // An install from before the scaffold marker is an artifact install too.
+    fs.writeFileSync(
+      path.join(root, '.github/workflows/styleproof.yml'),
+      marked.replace(/^# styleproof-scaffold:[^\n]*\n/m, ''),
+    );
+    for (const command of [['--check'], ['--upgrade']]) {
+      const result = runInit(root, [...command, ...dir]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
+    const upgraded = readFile(root, '.github/workflows/styleproof.yml');
+    assert.equal(upgraded, marked);
+    assert.match(upgraded, /report-storage: artifact/);
+    assert.doesNotMatch(upgraded, /contents:\s*write/);
+
+    const moved = runInit(root, ['--upgrade', '--storage', 'release', ...dir]);
+    assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+    const workflow = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=release gate=advisory/);
+    assert.match(workflow, /report-storage: release/);
+    assert.match(workflow, /contents: write # keep the before and after images/);
+    assert.equal(runInit(root, ['--check', ...dir]).status, 0);
   } finally {
     rmTmp(root);
   }
@@ -487,14 +543,14 @@ for (const { args, file, marker, gate, hint } of [
   {
     args: REVIEW,
     file: 'styleproof-approve.yml',
-    marker: 'workflow=single storage=artifact gate=review-gate',
+    marker: 'workflow=single storage=release gate=review-gate',
     gate: 'review-gate',
     hint: /switch with styleproof-init --upgrade --mode certify \(or --mode review-gate\)/,
   },
   {
     args: SPLIT,
     file: 'styleproof-report.yml',
-    marker: 'workflow=split storage=artifact gate=advisory',
+    marker: 'workflow=split storage=release gate=advisory',
     gate: 'advisory',
     hint: /switch with styleproof-init --upgrade --workflow split/,
   },
