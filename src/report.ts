@@ -39,7 +39,7 @@ import {
   type DeclaredCriticalObligations,
 } from './critical-obligations.js';
 import { resolveBundleConfidence, summarizeConfidence, type ConfidenceSummary } from './confidence-ledger.js';
-import { formatUndeclaredPageListLine, readUndeclaredPageList } from './page-list.js';
+import { formatUndeclaredPageListBlock, formatUndeclaredPageListLine, readUndeclaredPageList } from './page-list.js';
 import {
   assessComparisonTruth,
   classifyChrome,
@@ -607,7 +607,11 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // Confidence is resolved once and shared with report.json so badge and JSON can never disagree.
   const confidenceLedger = resolveBundleConfidence(afterDir);
   const confidence = summarizeConfidence(confidenceLedger);
-  const pageList = opts.allowUnassertedCompleteness ? readUndeclaredPageList(afterDir) : null;
+  const pageList = opts.allowUnassertedCompleteness ? readUndeclaredPageList(afterDir, beforeDir) : null;
+  const pageListBlockLines = (list: NonNullable<typeof pageList>): string[] => {
+    const block = formatUndeclaredPageListBlock(list);
+    return block.length ? ['', ...block] : [];
+  };
   const openingWarnings = (warnings: string[]): string[] =>
     pageList ? [...warnings, `⚠ ${formatUndeclaredPageListLine(pageList)}`, ''] : warnings;
   const baselineProvenance = readBaselineProvenance(beforeDir);
@@ -801,7 +805,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         criticalObligations: opts.criticalObligations,
       }),
     ),
-    notices: findingsNotice,
+    // Every page key when the opening line is too long to list them (it says they are below).
+    notices: [...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
     downscaled: { block: downscaledBlock, lines: downscaledLines },
     headline: {
       opening,

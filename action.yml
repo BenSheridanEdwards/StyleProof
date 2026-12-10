@@ -87,11 +87,11 @@ inputs:
       signal quality). Evidence gates still fail the job in every mode: a
       partial or degraded baseline, unacknowledged navigable removals, and
       unapprovable certification failures (CERTIFICATION_FAILED,
-      DATA_RESIDUE_UNACKNOWLEDGED). One exception, advisory mode only: when the
-      spec declares no `expected` page list (a crawl, say) and nothing else
-      stops certification, the job passes and the report, comment and status
-      say in one plain line which pages to declare; report.json keeps
-      certifiesFully false. A fork PR's untrusted capture keeps the
+      DATA_RESIDUE_UNACKNOWLEDGED). One exception, `mode: advisory` only: when
+      the spec declares no `expected` page list (a crawl, say) and nothing else
+      stops certification, the job passes and the comment, run summary and
+      status (and the report, when one is published) say in plain words which
+      pages to declare; report.json keeps certifiesFully false. A fork PR's untrusted capture keeps the
       status pending until a maintainer approves, even in advisory mode. In
       migration mode the report gallery shows Changed styles, New surfaces, and
       New/removed elements sections.
@@ -1105,13 +1105,18 @@ runs:
           const trustState = '${{ steps.verdict.outputs.state }}';
           // Advisory mode, when no `expected` page list (and nothing else) stops certification: the
           // footer is the report's one plain line, so the summary above does not repeat it.
-          const { formatUndeclaredPageListLine } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          const { formatUndeclaredPageListBlock, formatUndeclaredPageListLine } =
+            await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
           // The trusted verdict step writes `pageListUndeclared` into report.json; generated output never sets it.
           const verdictReport = fs.existsSync('styleproof-report/report.json')
             ? JSON.parse(fs.readFileSync('styleproof-report/report.json', 'utf8'))
             : {};
-          const pageListLine = verdictReport.pageListUndeclared === true
-            ? formatUndeclaredPageListLine(verdictReport.pageList ?? { declared: false, found: 'captured', pages: [], spec: null })
+          const pageList = verdictReport.pageList ?? { declared: false, found: 'captured', pages: [], removed: [], spec: null };
+          const pageListLine = verdictReport.pageListUndeclared === true ? formatUndeclaredPageListLine(pageList) : null;
+          // Past the listed count, every key goes in a folded block under the line, so nothing points at an unpublished file.
+          const pageListBlock = pageListLine ? formatUndeclaredPageListBlock(pageList) : [];
+          const pageListFooter = pageListLine
+            ? [`_${pageListLine}_`, ...(pageListBlock.length ? ['', ...pageListBlock] : [])].join('\n')
             : null;
           const withoutOpeningLine = (text, line) => {
             const lines = text.split('\n');
@@ -1191,7 +1196,7 @@ runs:
                 : certifyGate
                 ? certifyGuidance
                 : advisoryMode
-                ? (pageListLine ? `_${pageListLine}_` : advisoryGuidance)
+                ? (pageListFooter ?? advisoryGuidance)
                 : useReviewGate
                   ? !changed
                     ? cleanGuidance
@@ -1207,7 +1212,7 @@ runs:
               ...(upload && reportStorage === 'artifact' ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
             ];
 
-            const shownSummary = pageListLine && footer[1] === `_${pageListLine}_`
+            const shownSummary = pageListFooter && footer[1] === pageListFooter
               ? withoutOpeningLine(summary, `⚠ ${pageListLine}`)
               : summary;
             const body = [marker, shownSummary, ...box, '', link, '', ...footer].join('\n');
@@ -1335,7 +1340,7 @@ runs:
           // Advisory mode, no `expected` page list and nothing else: say so in a plain sentence.
           const { formatUndeclaredPageListStatus } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
           const pageListStatus = reportJson.pageListUndeclared === true
-            ? formatUndeclaredPageListStatus(reportJson.pageList ?? { declared: false, found: 'captured', pages: [], spec: null })
+            ? formatUndeclaredPageListStatus(reportJson.pageList ?? { declared: false, found: 'captured', pages: [], removed: [], spec: null })
             : null;
           if (certify && context.eventName === 'workflow_run') {
             const { captureRunSuperseded } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/comment-supersession.js`);

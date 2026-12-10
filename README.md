@@ -530,12 +530,13 @@ Action jobs reaching the approval gate (review-gate, advisory, migration, requir
 require `actions: read` to verify the issue-comment approval run.
 
 The scaffold's default gate is **advisory** — the evidence posts on every PR
-without blocking. Evidence gates still fail an advisory job, with one exception:
-a spec with no `expected` page list (the default crawl scaffold declares none).
-When nothing else stops certification, an advisory run passes and the report,
-the comment and the `StyleProof` status say in one plain line which pages it
-compared and the `expected: [...]` to add to the spec; `report.json` keeps
-`certifiesFully: false`. These are the two gate modes you opt into:
+without blocking. Evidence gates still fail an advisory job, with one exception for
+`mode: advisory`: a spec with no `expected` page list (the default crawl scaffold
+declares none). When nothing else stops certification, the run passes; the
+comment, the run summary, the report when one is published, and the `StyleProof`
+status say in plain words which pages it compared, that without the list it cannot
+tell whether those are all of the pages, and the `expected: [...]` to add to the
+spec; `report.json` keeps `certifiesFully: false`. These are the two gate modes you opt into:
 
 **Review-gate mode** (`require-approval: true`) is for normal feature work:
 every visual change is reported with evidence, the `StyleProof` status stays red
@@ -592,7 +593,7 @@ report leads with their verdicts:
   `✗ coverage INCOMPLETE` (blocks — a registered surface wasn't captured, even
   on an empty diff), or `✗ completeness NOT asserted` (no registry / filtered
   capture — blocks certification unless `--allow-unasserted` diagnostic mode).
-  In advisory mode only, the Action passes `--allow-unasserted-completeness`: a
+  With `mode: advisory` only, the Action passes `--allow-unasserted-completeness`: a
   missing `expected` list on its own is flagged in one plain line, not failed,
   and never certifies (`certifiesFully: false`). With any other gap the run
   fails as in every other mode.

@@ -32,7 +32,7 @@ export function commentStepExpressions() {
  * @param {{ reportDir: string, mode: 'review-gate' | 'certify' | 'migration' | 'advisory', trustState: string,
  *   failOnDiff?: boolean, requireApproval?: boolean, repositoryPrivate?: boolean, storage?: 'branch' | 'artifact',
  *   includeContent?: boolean, contentChanges?: number, baseCaptureFailed?: boolean, untrusted?: boolean,
- *   blocking?: 'true' | 'false' | 'advisory', changed?: boolean, approved?: boolean }} options
+ *   blocking?: 'true' | 'false' | 'advisory', changed?: boolean, approved?: boolean, upload?: boolean }} options
  */
 export async function runActionComment({
   reportDir,
@@ -49,6 +49,7 @@ export async function runActionComment({
   blocking = 'true',
   changed = trustState !== 'NO_REVIEWABLE_STYLE_CHANGES',
   approved = false,
+  upload = true,
 }) {
   const repository = { owner: 'BenSheridanEdwards', repo: 'StyleProof' };
   const sha = 'a'.repeat(40);
@@ -62,7 +63,7 @@ export async function runActionComment({
     ['github.run_attempt', '1'],
     ['steps.publish.outputs.url || steps.report-artifact.outputs.artifact-url', url],
     ['steps.report-artifact.outputs.artifact-digest', 'd'.repeat(64)],
-    ['steps.delivery.outputs.upload', 'true'],
+    ['steps.delivery.outputs.upload', String(upload)],
     ['steps.publish.outputs.sha', sha],
     ['inputs.report-storage', storage],
     ['inputs.report-retention-days', '30'],

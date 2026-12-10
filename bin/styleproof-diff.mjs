@@ -20,7 +20,12 @@ import { honestBaselineCompareAttribution, readMapManifest, MAP_MANIFEST } from 
 import { applyLegacyPairReceipts, auditLegacyPairs } from '../dist/legacy-pairs.js';
 import { applyCriticalObligationReceipts, auditCriticalObligations } from '../dist/critical-obligations.js';
 import { AUDIT_FILE_NAME, createAudit } from '../dist/audit.js';
-import { formatUndeclaredPageListLine, readUndeclaredPageList } from '../dist/page-list.js';
+import {
+  formatUndeclaredPageListBlock,
+  formatUndeclaredPageListKeys,
+  formatUndeclaredPageListLine,
+  readUndeclaredPageList,
+} from '../dist/page-list.js';
 import { defineCli, errorMessage, exitWhenDrained, fail, number } from './cli.mjs';
 import { compareFlags, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 import { readCompareEvidence } from './diff/read.mjs';
@@ -118,7 +123,7 @@ const read = withCaptureDirs(NAME, inputs, () => {
     surfacePaths: evidence.surfacePaths,
     surfaceKeyOf: evidence.surfaceKeyOf,
   });
-  const pageList = allowUnassertedCompleteness ? readUndeclaredPageList(inputs.afterDir) : null;
+  const pageList = allowUnassertedCompleteness ? readUndeclaredPageList(inputs.afterDir, inputs.beforeDir) : null;
   return { ...evidence, elevation, pageList };
 });
 const {
@@ -218,7 +223,10 @@ const residueFails = printResidueAudit(residueAudit);
 function printUndeclaredPageList() {
   printSection(
     '⚠ completeness NOT asserted — advisory (--allow-unasserted-completeness): not failed, but this run does NOT certify fully.' +
-      (pageList ? `\n  ${formatUndeclaredPageListLine(pageList)}` : ''),
+      (pageList ? `\n  ${formatUndeclaredPageListLine(pageList)}` : '') +
+      (pageList && formatUndeclaredPageListBlock(pageList).length
+        ? `\n  All ${pageList.pages.length} page keys: ${formatUndeclaredPageListKeys(pageList)}`
+        : ''),
   );
   return false;
 }
