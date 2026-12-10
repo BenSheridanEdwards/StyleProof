@@ -196,6 +196,11 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- A fresh default install must not go red on its first ordinary pull request: in advisory mode, a spec with
+  no `expected` page list (the default crawl scaffold) passes with one plain line naming the pages to declare,
+  instead of failing with `CERTIFICATION_FAILED`. Every other mode and every second problem fail as before.
+  Proved on a real pull request in a private test repository. T3 thread:
+  [Fresh install: first pull request must not go red (advisory)](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:60bd4545-9bb9-4a28-af41-f1225ea4acbe).
 - [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), first part: with
   `report-storage: branch`, the PR comment on a private repository shows the before and after crops and the
   Where map, as on a public one. Artifact storage and the default are unchanged; the default setup is the rest

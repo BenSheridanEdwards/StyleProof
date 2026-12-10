@@ -530,7 +530,12 @@ Action jobs reaching the approval gate (review-gate, advisory, migration, requir
 require `actions: read` to verify the issue-comment approval run.
 
 The scaffold's default gate is **advisory** — the evidence posts on every PR
-without blocking. These are the two gate modes you opt into:
+without blocking. Evidence gates still fail an advisory job, with one exception:
+a spec with no `expected` page list (the default crawl scaffold declares none).
+When nothing else stops certification, an advisory run passes and the report,
+the comment and the `StyleProof` status say in one plain line which pages it
+compared and the `expected: [...]` to add to the spec; `report.json` keeps
+`certifiesFully: false`. These are the two gate modes you opt into:
 
 **Review-gate mode** (`require-approval: true`) is for normal feature work:
 every visual change is reported with evidence, the `StyleProof` status stays red
@@ -546,7 +551,8 @@ changes await approval. Require the **StyleProof** status check (or your
 Repositories without branch protection, including free private plans, no longer
 get a red job for unapproved changes. Config `blocking: true` and `false` remain
 accepted and no longer affect the job conclusion; `blocking: 'advisory'` keeps
-its advisory meaning. Capture/setup failures and evidence gates still fail the job.
+its advisory meaning. Capture/setup failures and evidence gates still fail the job,
+including a spec with no `expected` page list.
 
 In both the reusable and example approval workflows, re-running an approve run
 by anyone other than the original ticker is refused;
@@ -586,6 +592,10 @@ report leads with their verdicts:
   `✗ coverage INCOMPLETE` (blocks — a registered surface wasn't captured, even
   on an empty diff), or `✗ completeness NOT asserted` (no registry / filtered
   capture — blocks certification unless `--allow-unasserted` diagnostic mode).
+  In advisory mode only, the Action passes `--allow-unasserted-completeness`: a
+  missing `expected` list on its own is flagged in one plain line, not failed,
+  and never certifies (`certifiesFully: false`). With any other gap the run
+  fails as in every other mode.
 - **Determinism** — the ledger records how each capture proved itself
   (`self-checked` / `replayed`); a green from an `unproven` **or unknown**
   capture blocks — including a `replayed` run where any surface had no replay

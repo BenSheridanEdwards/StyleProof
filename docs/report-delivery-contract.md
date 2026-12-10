@@ -46,7 +46,7 @@ The legacy comment carries the opening report summary. Per-element tables and cr
 
 Public and private repositories use the same linked-comment shape.
 
-- Branch mode: public viewers open the GitHub blob URL directly; private viewers need repository access and an authenticated GitHub session. Crops use relative paths inside the committed report. The comment's crops use the same commit-bound `github.com` blob addresses, which GitHub leaves as `github.com` addresses rather than proxying them, so the reader's browser fetches them with the reader's own GitHub session: on a private repository only people who can read the repository see them.
+- Branch mode: public viewers open the GitHub blob URL directly; private viewers need repository access and an authenticated GitHub session. Crops use relative paths inside the committed report. The comment's crops use the same commit-bound `github.com` blob addresses, which GitHub leaves as `github.com` addresses rather than proxying them. GitHub serves those addresses only to a signed-in reader who can read the repository, so on a private repository no one else sees them.
 - Artifact mode: viewers follow the artifact entry or run page, download the report, and open `report.html` for the rendered page — GitHub always authenticates artifact downloads, so the link works identically for public and private repositories, and images travel inside the HTML.
 
 StyleProof does not route private images through anonymous `raw.githubusercontent.com` or GitHub Camo fetches.

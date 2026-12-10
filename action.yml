@@ -87,7 +87,11 @@ inputs:
       signal quality). Evidence gates still fail the job in every mode: a
       partial or degraded baseline, unacknowledged navigable removals, and
       unapprovable certification failures (CERTIFICATION_FAILED,
-      DATA_RESIDUE_UNACKNOWLEDGED). A fork PR's untrusted capture keeps the
+      DATA_RESIDUE_UNACKNOWLEDGED). One exception, advisory mode only: when the
+      spec declares no `expected` page list (a crawl, say) and nothing else
+      stops certification, the job passes and the report, comment and status
+      say in one plain line which pages to declare; report.json keeps
+      certifiesFully false. A fork PR's untrusted capture keeps the
       status pending until a maintainer approves, even in advisory mode. In
       migration mode the report gallery shows Changed styles, New surfaces, and
       New/removed elements sections.
@@ -364,11 +368,15 @@ runs:
           *) echo "require-state-identity must be true or false" >&2; exit 2 ;;
         esac
         migration_arguments=()
+        advisory_arguments=()
+        # Advisory only: a spec with no `expected` page list is flagged in plain words, not failed.
+        # Every other gate, and every other mode, keeps failing on it.
         case "$STYLEPROOF_MODE" in
           certify|review-gate|advisory) ;;
           migration) migration_arguments+=(--migration) ;;
           *) echo "mode must be certify, review-gate, migration, or advisory" >&2; exit 2 ;;
         esac
+        if [ "$STYLEPROOF_MODE" = advisory ]; then advisory_arguments+=(--allow-unasserted-completeness); fi
         if [ -z "$STYLEPROOF_EXPECTED_BASE_SHA" ] || [ -z "$STYLEPROOF_EXPECTED_HEAD_SHA" ]; then
           echo "StyleProof: trusted base/head SHA context is required for certification" >&2
           exit 2
@@ -378,7 +386,7 @@ runs:
           --expected-after-sha "$STYLEPROOF_EXPECTED_HEAD_SHA"
         )
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} | tee styleproof-diff.txt
+        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt
         code=${PIPESTATUS[0]}
         set -e
         if [ "$code" -eq 2 ]; then echo "styleproof-diff usage/capture error" >&2; exit 2; fi
@@ -420,6 +428,7 @@ runs:
         state_identity_arguments=()
         trusted_sha_arguments=()
         migration_arguments=()
+        advisory_arguments=()
         if [ -z "$STYLEPROOF_EXPECTED_BASE_SHA" ] || [ -z "$STYLEPROOF_EXPECTED_HEAD_SHA" ]; then
           echo "trusted base/head SHA context is required for report generation" >&2
           exit 2
@@ -441,8 +450,9 @@ runs:
           migration) migration_arguments+=(--migration) ;;
           *) echo "mode must be certify, review-gate, migration, or advisory" >&2; exit 2 ;;
         esac
+        if [ "$STYLEPROOF_MODE" = advisory ]; then advisory_arguments+=(--allow-unasserted-completeness); fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"}
+        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"}
         report_exit_code=$?
         set -e
         if [ "$report_exit_code" -ne 0 ] && [ "$report_exit_code" -ne 1 ]; then
@@ -659,6 +669,10 @@ runs:
         if (!isDeepStrictEqual(reachGateReceipt(generated), reachGateReceipt(diff))) {
           throw new Error('StyleProof reach receipts disagree with the validated diff');
         }
+        // Advisory mode: the report's plain page-list line must name the pages the diff recorded.
+        if (!isDeepStrictEqual(generated.pageList ?? null, diff.pageList ?? null)) {
+          throw new Error('StyleProof page-list receipts disagree with the validated diff');
+        }
         diff.reportConsistency = generated.reportConsistency;
         diff.confidence = generated.confidence;
         fs.writeFileSync('styleproof-diff.json', `${JSON.stringify(diff, null, 2)}\n`);
@@ -694,6 +708,7 @@ runs:
         STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
         STYLEPROOF_CERTIFY_GATE: ${{ inputs.mode == 'certify' && inputs.fail-on-diff == 'true' && inputs.require-approval != 'true' }}
         STYLEPROOF_UNTRUSTED_CAPTURE: ${{ steps.context.outputs.untrusted-capture }}
+        STYLEPROOF_ADVISORY_MODE: ${{ inputs.mode == 'advisory' }}
       with:
         script: |
           const fs = require('fs');
@@ -705,8 +720,10 @@ runs:
             baseCaptureFailed: (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true',
             changed: '${{ steps.diff.outputs.changed }}' === 'true',
             certifyGate: process.env.STYLEPROOF_CERTIFY_GATE === 'true',
+            // Advisory mode only: no `expected` page list, and nothing else, is flagged instead of failed.
+            allowUnassertedCompleteness: process.env.STYLEPROOF_ADVISORY_MODE === 'true',
           });
-          const { state, reviewableChanged, dataResidueKeys } = verdict;
+          const { state, reviewableChanged, dataResidueKeys, pageListUndeclared } = verdict;
           const reviewDigest = reviewDiffDigest(diff, state);
           diff.actionTrustState = state;
           diff.reviewDigest = reviewDigest;
@@ -715,6 +732,10 @@ runs:
           const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
           report.actionTrustState = state;
           report.reviewDigest = reviewDigest;
+          // The diff's own answer, so a green advisory run never reads as full certification.
+          report.certifiesFully = diff.certifiesFully === true;
+          // Advisory mode: no `expected` page list was the only gap. The comment and status read it here.
+          report.pageListUndeclared = pageListUndeclared;
           // Always written by this trusted step (never inherited from generated output):
           // the approve workflow lets a maintainer sign off a clean verdict only when set.
           report.untrustedCapture = process.env.STYLEPROOF_UNTRUSTED_CAPTURE === 'true';
@@ -723,7 +744,8 @@ runs:
           core.setOutput('state', state);
           core.setOutput('reviewable-changed', reviewableChanged ? 'true' : 'false');
           core.setOutput('data-residue-keys', JSON.stringify(dataResidueKeys));
-          core.info(`StyleProof trust state: ${state}`);
+          core.setOutput('page-list-undeclared', pageListUndeclared ? 'true' : 'false');
+          core.info(`StyleProof trust state: ${state}${pageListUndeclared ? ' (no page list declared; does not certify fully)' : ''}`);
 
     # Is THIS commit's diff already signed off? This early read is diagnostic:
     # comment and status writes revalidate independently. Its outputs describe
@@ -1081,6 +1103,23 @@ runs:
           const useReviewGate = !advisoryMode && (requireApproval || mode === 'review-gate' || migrationMode);
           const statusContext = process.env.STYLEPROOF_STATUS_CONTEXT;
           const trustState = '${{ steps.verdict.outputs.state }}';
+          // Advisory mode, when no `expected` page list (and nothing else) stops certification: the
+          // footer is the report's one plain line, so the summary above does not repeat it.
+          const { formatUndeclaredPageListLine } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          // The trusted verdict step writes `pageListUndeclared` into report.json; generated output never sets it.
+          const verdictReport = fs.existsSync('styleproof-report/report.json')
+            ? JSON.parse(fs.readFileSync('styleproof-report/report.json', 'utf8'))
+            : {};
+          const pageListLine = verdictReport.pageListUndeclared === true
+            ? formatUndeclaredPageListLine(verdictReport.pageList ?? { declared: false, found: 'captured', pages: [], spec: null })
+            : null;
+          const withoutOpeningLine = (text, line) => {
+            const lines = text.split('\n');
+            const at = lines.indexOf(line);
+            if (at < 0) return text;
+            lines.splice(at, lines[at + 1] === '' ? 2 : 1);
+            return lines.join('\n');
+          };
           // Bind approval to this exact commit so a post-report push can't inherit green.
           const headSha = '${{ steps.context.outputs.head-sha }}';
 
@@ -1152,7 +1191,7 @@ runs:
                 : certifyGate
                 ? certifyGuidance
                 : advisoryMode
-                ? advisoryGuidance
+                ? (pageListLine ? `_${pageListLine}_` : advisoryGuidance)
                 : useReviewGate
                   ? !changed
                     ? cleanGuidance
@@ -1168,7 +1207,10 @@ runs:
               ...(upload && reportStorage === 'artifact' ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
             ];
 
-            const body = [marker, summary, ...box, '', link, '', ...footer].join('\n');
+            const shownSummary = pageListLine && footer[1] === `_${pageListLine}_`
+              ? withoutOpeningLine(summary, `⚠ ${pageListLine}`)
+              : summary;
+            const body = [marker, shownSummary, ...box, '', link, '', ...footer].join('\n');
             return { body, ticked: approved && box.length > 0, approvable: box.length > 0, guidance: footer[1] };
           };
           const { readReviewApproval } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/review-approval.js`);
@@ -1290,6 +1332,11 @@ runs:
             : {};
           const baselineFailures = parseBaselineFailureReceipts(reportJson.baselineFailures);
           const baseCaptureFailed = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true';
+          // Advisory mode, no `expected` page list and nothing else: say so in a plain sentence.
+          const { formatUndeclaredPageListStatus } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          const pageListStatus = reportJson.pageListUndeclared === true
+            ? formatUndeclaredPageListStatus(reportJson.pageList ?? { declared: false, found: 'captured', pages: [], spec: null })
+            : null;
           if (certify && context.eventName === 'workflow_run') {
             const { captureRunSuperseded } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/comment-supersession.js`);
             const superseded = await captureRunSuperseded({ github, repo: context.repo, workflowRun: context.payload.workflow_run });
@@ -1393,7 +1440,9 @@ runs:
               ? UNTRUSTED_CAPTURE_STATUS_DESCRIPTION
               : untrustedCapture && decision.state === 'success'
                 ? approval.description
-                : descriptions[trustState] || `StyleProof trust failure: ${trustState}`,
+                : pageListStatus && decision.state === 'success'
+                  ? pageListStatus
+                  : descriptions[trustState] || `StyleProof trust failure: ${trustState}`,
             // The approve workflow binds a tick to this target_url, so every approvable
             // pending/red status carries it.
             ...((changed || decision.awaitingMaintainer) && !approved && url ? { target_url: url } : {}),

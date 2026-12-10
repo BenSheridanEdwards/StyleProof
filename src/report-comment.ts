@@ -42,7 +42,7 @@ const APPROVAL_BOX = /^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+)+\[[ xX]\]/;
 const HEAD_END = /^(?:## |<details>)/;
 /** Must match the hidden marker `src/report/sections.ts` writes on a new-surface heading. */
 const NEW_SURFACE_MARKER = '<!-- styleproof-new -->';
-/** Commit-bound public blob directory: owner/repo/blob/<40-hex-sha>/optional/dirs/. */
+/** Commit-bound blob directory on a public or private repository: owner/repo/blob/<40-hex-sha>/optional/dirs/. */
 const IMAGE_BASE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/(?:[\w.-]+\/)*$/;
 /** Crop files are stems plus an extension; `..` and slashes are never allowed. */
 const CROP_FILE = /^[A-Za-z0-9._-]+$/;
