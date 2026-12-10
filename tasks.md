@@ -201,7 +201,7 @@ breaks. Ordered by what a user meets first.
   `report-storage: release`: the full report stays a workflow artifact and the images the comment shows are kept
   on one shared pre-release, created and cleaned up by StyleProof; when they cannot be stored, the comment is the
   artifact one plus one line saying why. Existing installs keep their storage. Proved on a real pull request in a
-  private test repository. T3 thread:
+  private test repository ([pull request #1600](https://github.com/BenSheridanEdwards/StyleProof/pull/1600)). T3 thread:
   [Fresh install shows before and after images in the comment](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:4d8b171b-a68d-4488-a2f8-353a5c2fdcb9).
 - Release 10.1.0, a minor: everything under `[Unreleased]` since 10.0.0, so a project on `styleproof@^10`
   and the `@v10` Action gets the advisory pass for a spec with no `expected` page list (#1596), crops in the
