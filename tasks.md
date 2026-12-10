@@ -200,7 +200,8 @@ breaks. Ordered by what a user meets first.
   and the `@v10` Action gets the advisory pass for a spec with no `expected` page list (#1596), crops in the
   PR comment on private repositories (#1592), `captureReach` on in a fresh setup (#1565), the folded-page
   image labels (#1544, #1568) and the release workflow fixes (#1554, #1552, #1585). Branch
-  `release/v10.1.0`; merging publishes through `release.yml`. T3 thread:
+  `release/v10.1.0` ([pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)); merging
+  publishes through `release.yml`. T3 thread:
   [Release what is on main after the fresh install fix](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:f3b7a8be-6522-44b8-bc5f-6dcbb53fc410).
 - A fresh default install must not go red on its first ordinary pull request: in advisory mode, a spec with
   no `expected` page list (the default crawl scaffold) passes with one plain line naming the pages to declare,
