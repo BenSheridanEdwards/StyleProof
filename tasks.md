@@ -201,7 +201,8 @@ breaks. Ordered by what a user meets first.
   "Product-state identity is unproven", "Global chrome change" and "surface base". Wording only: verdicts,
   counts, `report.json` and the CLI output are unchanged. Not changed: the `UNVERIFIED DIAGNOSTIC` line a
   local run without commit SHAs opens with (the Action passes the SHAs, so a pull request never shows it).
-  Seen on a real report from a small Vite app (one button's colour and padding).
+  Seen on a real report from a small Vite app (one button's colour and padding)
+  ([pull request #1598](https://github.com/BenSheridanEdwards/StyleProof/pull/1598)).
 - A fresh default install must not go red on its first ordinary pull request: in advisory mode, a spec with
   no `expected` page list (the default crawl scaffold) passes with one plain line naming the pages to declare,
   instead of failing with `CERTIFICATION_FAILED`. Every other mode and every second problem fail as before.
