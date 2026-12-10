@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseRunAttemptReceiptMarker } from './comment-supersession.js';
 
 export const RELEASE_IMAGES_TAG = 'styleproof-images';
 export const RELEASE_IMAGES_TITLE = 'StyleProof report images';
@@ -323,6 +324,14 @@ export async function attachReleaseImages(
   }
 }
 
+type RunKey = { runId: number; runAttempt: number };
+
+/** Whether run attempt `a` came before `b` (or is `b`, unless `strictly`). */
+function atOrBefore(a: RunKey, b: RunKey, strictly = false): boolean {
+  if (a.runId !== b.runId) return a.runId < b.runId;
+  return strictly ? a.runAttempt < b.runAttempt : a.runAttempt <= b.runAttempt;
+}
+
 export type PruneReleaseImagesOptions = RunIdentity & {
   github: ReleaseImagesGitHub;
   repo: Repo;
@@ -331,8 +340,11 @@ export type PruneReleaseImagesOptions = RunIdentity & {
 
 /**
  * After the comment is written: remove this pull request's images from this run and earlier ones
- * that the live comment no longer shows (a newer run's images are left for that run), and every
- * image of a pull request that is no longer open.
+ * that the live comment no longer shows, and every image of a pull request that is no longer
+ * open. This pull request's images go only when the live comment carries this run attempt's
+ * receipt or a later one; a newer run's images are left for that run. One run cannot see an older
+ * run whose comment write lands after this cleanup; that comment shows missing images until the
+ * pull request's next run.
  */
 export async function pruneReleaseImages(options: PruneReleaseImagesOptions): Promise<{ removed: number }> {
   const { github, repo, prNumber, marker } = options;
@@ -349,15 +361,21 @@ export async function pruneReleaseImages(options: PruneReleaseImagesOptions): Pr
   const live = comments.find((comment) => comment.body?.includes(marker) && comment.user?.type === 'Bot');
   const shown = referencedNames(live?.body ?? '');
   const instance = instanceOf(marker);
-  const runId = Number(options.runId);
-  const runAttempt = Number(options.runAttempt);
+  const thisRun = { runId: Number(options.runId), runAttempt: Number(options.runAttempt) };
+  // The fetched comment proves what is live only when it was written by this run attempt or a
+  // later one. An older receipt is a read from before this run's write landed, or a write that
+  // never landed: this pull request's images then stay, and a later run removes them.
+  const receipt = parseRunAttemptReceiptMarker(live?.body ?? '');
+  const liveIsCurrent =
+    receipt !== null &&
+    !atOrBefore({ runId: Number(receipt.runId), runAttempt: Number(receipt.runAttempt) }, thisRun, true);
   const open = await openPullRequests(github, repo);
   const removable = assets.filter((asset) => {
     const parsed = parseName(asset.name);
     if (!parsed) return false;
     if (!open.has(parsed.prNumber)) return true;
-    if (parsed.prNumber !== prNumber || parsed.instance !== instance || shown.has(asset.name)) return false;
-    return parsed.runId < runId || (parsed.runId === runId && parsed.runAttempt <= runAttempt);
+    if (!liveIsCurrent || parsed.prNumber !== prNumber || parsed.instance !== instance) return false;
+    return !shown.has(asset.name) && atOrBefore(parsed, thisRun);
   });
   await deleteAssets(github, repo, removable);
   if (removable.length) options.log?.(`StyleProof: removed ${removable.length} image(s) no comment shows.`);

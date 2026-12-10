@@ -78,13 +78,15 @@ function reportDirectory(t, { crops = [...SHOWN, 'shop-1-unused.png'], notPng = 
 }
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+/** The run receipt the comment step writes into every comment body. */
+const receipt = (runId, runAttempt = '1') => `<!-- styleproof-run-id:${runId} run-attempt:${runAttempt} -->`;
 
 /** GitHub's release, tag and pull-request calls over one shared state. */
-function fakeGitHub({ release = false, assets = [], open = [42], comments = [], failures = {} } = {}) {
+function fakeGitHub({ release = false, tag = release, assets = [], open = [42], comments = [], failures = {} } = {}) {
   let clock = 0;
   const state = {
     release: release ? { id: 1 } : null,
-    tag: release,
+    tag,
     commits: [],
     refs: [],
     releases: [],
@@ -247,12 +249,14 @@ test('release storage: two runs that create the pre-release at once both end wit
   }
 
   // Each then removes only its own older images: both comments keep working.
-  const comment = (base) => [{ body: `${MARKER}\n<img src="${base}shop-1-before.png">`, user: { type: 'Bot' } }];
+  const comment = (base, identity) => [
+    { body: `${MARKER}\n<img src="${base}shop-1-before.png">\n${receipt(identity.runId)}`, user: { type: 'Bot' } },
+  ];
   for (const [identity, base] of [
     [run, BASE],
     [other, otherBase],
   ]) {
-    fake.github.rest.issues.listComments = async () => ({ data: comment(base) });
+    fake.github.rest.issues.listComments = async () => ({ data: comment(base, identity) });
     await pruneReleaseImages({ ...identity, github: fake.github, repo });
   }
   for (const prefix of [PREFIX, releaseImagePrefix(other)]) {
@@ -438,7 +442,10 @@ test('release storage: a new run removes its pull request’s older images only 
     ...assetsOf(5, 100, 2),
     { name: 'logo.png' },
   ];
-  const liveComment = { body: `${MARKER}\n<img src="${BASE}shop-1-before.png">`, user: { type: 'Bot' } };
+  const liveComment = {
+    body: `${MARKER}\n<img src="${BASE}shop-1-before.png">\n${receipt('9001')}`,
+    user: { type: 'Bot' },
+  };
   // A person quoting an old image is not the live comment.
   const quote = { body: `${MARKER} ${DOWNLOAD}${name('8000', 'old.png')}`, user: { type: 'User' } };
   const fake = fakeGitHub({ release: true, assets, open: [7, 42], comments: [quote, liveComment] });
@@ -452,6 +459,117 @@ test('release storage: a new run removes its pull request’s older images only 
   const later = fakeGitHub({ release: true, assets, open: [7, 42], comments: [liveComment] });
   await runPruneStep(later, { runId: '9600' });
   assert.ok(later.state.assets.some((asset) => asset.name === name('9001', 'shop-1-before.png')));
+});
+
+const ownName = (runId, file, runAttempt = '1') =>
+  `${releaseImagePrefix({ prNumber: 42, runId, runAttempt, marker: MARKER })}${file}`;
+const liveAt = (runId, files, runAttempt = '1') => ({
+  body: [
+    MARKER,
+    ...files.map((file) => `<img src="${DOWNLOAD}${ownName(runId, file, runAttempt)}">`),
+    receipt(runId, runAttempt),
+  ].join('\n'),
+  user: { type: 'Bot' },
+});
+const names = (fake) => fake.state.assets.map((asset) => asset.name).sort();
+
+test('release storage: a comment read from before this run’s write keeps this run’s images (stale read)', async () => {
+  // This run (9001) uploaded and wrote its comment, but the list still returns run 8000's body.
+  const assets = [
+    { name: ownName('8000', 'a.png') },
+    { name: ownName('8000', 'b.png') },
+    { name: ownName('9001', 'a.png') },
+  ];
+  const fake = fakeGitHub({ release: true, assets, comments: [liveAt('8000', ['a.png'])] });
+  assert.deepEqual(await runPruneStep(fake), []);
+  assert.deepEqual(fake.state.deleted, []);
+  assert.deepEqual(names(fake), assets.map((asset) => asset.name).sort());
+});
+
+test('release storage: when an older run’s comment overtook this one, this run’s images stay', async () => {
+  // Run 9001 wrote after run 9500; run 9500's cleanup reads 9001's comment.
+  const assets = [{ name: ownName('9001', 'a.png') }, { name: ownName('9500', 'a.png') }];
+  const fake = fakeGitHub({ release: true, assets, comments: [liveAt('9001', ['a.png'])] });
+  await runPruneStep(fake, { runId: '9500' });
+  assert.deepEqual(fake.state.deleted, []);
+  // Its own later cleanup, reading its own comment, leaves the newer run's images for that run.
+  await runPruneStep(fake, { runId: '9001' });
+  assert.deepEqual(fake.state.deleted, []);
+});
+
+test('release storage: when a newer run owns the comment, this run’s unshown images go', async () => {
+  const assets = [
+    { name: ownName('9001', 'a.png') },
+    { name: ownName('9500', 'a.png') },
+    { name: ownName('9500', 'not-yet-shown.png') },
+  ];
+  const fake = fakeGitHub({ release: true, assets, comments: [liveAt('9500', ['a.png'])] });
+  await runPruneStep(fake, { runId: '9001' });
+  assert.deepEqual(fake.state.deleted, [ownName('9001', 'a.png')]);
+});
+
+test('release storage: cleanup leaves a later attempt of the same run alone', async () => {
+  const assets = [{ name: ownName('9001', 'a.png', '2') }, { name: ownName('9001', 'b.png', '2') }];
+  const fake = fakeGitHub({ release: true, assets, comments: [liveAt('9001', ['a.png'], '2')] });
+  await runPruneStep(fake, { runId: '9001', runAttempt: '1' });
+  assert.deepEqual(fake.state.deleted, []);
+});
+
+test('release storage: an image another run already removed does not stop cleanup', async () => {
+  const fake = fakeGitHub({ release: true, open: [42], assets: assetsOf(5, 100, 2) });
+  const remove = fake.github.rest.repos.deleteReleaseAsset;
+  let first = true;
+  fake.github.rest.repos.deleteReleaseAsset = async (parameters) => {
+    await remove(parameters);
+    if (!first) return {};
+    first = false;
+    throw httpError(404, 'Not Found');
+  };
+  assert.deepEqual(await runPruneStep(fake), []);
+  assert.equal(fake.state.assets.length, 0);
+});
+
+test('release storage: a deleted release whose tag is still there is made again on that tag', async (t) => {
+  const { reportDir } = reportDirectory(t);
+  // What the release notes' "Deleting it is safe" leaves behind: the tag without its release.
+  const fake = fakeGitHub({ release: false, tag: true });
+  assert.deepEqual(await attach(fake.github, { cropsDir: path.join(reportDir, 'crops') }), { attached: 3 });
+  assert.equal(fake.state.refs.length, 0);
+  assert.equal(fake.state.releases.length, 1);
+  assert.equal(fake.state.releases[0].tag_name, 'styleproof-images');
+  assert.equal(fake.state.uploads.length, 3);
+});
+
+test('release storage: a symlinked crop is refused before any GitHub call', async (t) => {
+  const { reportDir } = reportDirectory(t);
+  const crop = path.join(reportDir, 'crops', 'shop-1-before.png');
+  fs.renameSync(crop, path.join(reportDir, 'real.png'));
+  fs.symlinkSync(path.join(reportDir, 'real.png'), crop);
+  const fake = fakeGitHub({ release: true });
+  assert.deepEqual(await attach(fake.github, { cropsDir: path.join(reportDir, 'crops') }), { reason: 'failed' });
+  assert.equal(fake.state.calls, 0);
+});
+
+test('release storage: an image base from another run is refused before any GitHub call', async (t) => {
+  const { reportDir } = reportDirectory(t);
+  const fake = fakeGitHub({ release: true });
+  const imageBase = releaseImageBase({ ...run, runId: '9002', repository });
+  assert.deepEqual(await attach(fake.github, { imageBase, cropsDir: path.join(reportDir, 'crops') }), {
+    reason: 'failed',
+  });
+  assert.equal(fake.state.calls, 0);
+});
+
+test('release storage: a rate-limit refusal is not read as a read-only token', async (t) => {
+  const { reportDir } = reportDirectory(t);
+  for (const message of ['You have exceeded a secondary rate limit', 'API rate limit exceeded for installation']) {
+    const fake = fakeGitHub({ release: true, failures: { uploadReleaseAsset: httpError(403, message) } });
+    assert.deepEqual(
+      await attach(fake.github, { cropsDir: path.join(reportDir, 'crops') }),
+      { reason: 'failed' },
+      message,
+    );
+  }
 });
 
 test('release storage: cleanup with no release, or a failing API, only warns', async () => {
