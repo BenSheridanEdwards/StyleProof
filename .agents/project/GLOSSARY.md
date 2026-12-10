@@ -33,7 +33,9 @@ Domain terms as StyleProof uses them. Definitions are drawn from the README and
 - **Global chrome change** — a group spanning multiple surface bases whose affected
   paths changed on every surface base that renders them, promoted to one report
   callout instead of repeating per surface. Nav, header or footer wording is
-  qualified by evidence of those tags in every affected path.
+  qualified by evidence of those tags in every affected path. The report itself
+  does not use this term or "surface base": it heads the callout **The same change
+  on all N captured pages** (#1594).
 - **Review-gate mode** — the Action posts a status that stays red until
   intentional changes are approved. **Certification mode** fails CI on any diff.
 - **Dogfood** — running StyleProof (or the Action) against the repo's own

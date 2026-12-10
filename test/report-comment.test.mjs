@@ -774,7 +774,8 @@ test('compact comments keep the retained summaries and report omission count', (
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'red' } } } },
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'blue' } } } },
   ]);
-  const markdown = mixedReport(t, { maxReportBytes: 850 }, undefined, extra);
+  // 850 bytes, and 183 for the plain product-state warning that opens the report (#1594).
+  const markdown = mixedReport(t, { maxReportBytes: 1033 }, undefined, extra);
   // Read each line up to its first HTML comment, where the section markers sit.
   const retained = markdown
     .split('\n')

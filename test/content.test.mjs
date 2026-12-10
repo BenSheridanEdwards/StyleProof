@@ -952,10 +952,11 @@ test('an image-free visual-first report fits the smallest byte cap main fits', (
     'home@500',
     makeMap({ elements: { body, 'body > button': { ...button, text: 'Submit' } } }),
   );
-  // main writes this report in 1,056 bytes; the layout tags exist only for images.
-  vfReport(dirs, { zoomBelow: 0, htmlMaxBytes: 1100 });
+  // This report is 1,239 bytes: the 1,056 main wrote, and 183 for the plain product-state warning (#1594).
+  // The layout tags exist only for images.
+  vfReport(dirs, { zoomBelow: 0, htmlMaxBytes: 1283 });
   const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
-  assert.ok(Buffer.byteLength(html) <= 1100, `${Buffer.byteLength(html)} bytes`);
+  assert.ok(Buffer.byteLength(html) <= 1283, `${Buffer.byteLength(html)} bytes`);
   assert.match(html, /Save.*Submit/);
 });
 
@@ -1121,8 +1122,8 @@ test('visual-first Global chrome uses clean pairs and shorter intro', () => {
   writeCapture(dirs.beforeDir, 'chrome-two@500', before, solidPng(500, 240, [255, 0, 0]));
   writeCapture(dirs.afterDir, 'chrome-two@500', after, solidPng(500, 240, [0, 0, 255]));
   const md = fs.readFileSync(vfReport(dirs).reportMdPath, 'utf8');
-  assert.match(md, /Global chrome/);
-  assert.match(md, /wherever its container renders/);
+  assert.match(md, /added or removed on every page that shows its container/);
+  assert.match(md, /listed once here, not once per page/);
   assert.match(md, /\| <img /);
   assert.match(md, /Where/);
   rmTmp(dirs.root);

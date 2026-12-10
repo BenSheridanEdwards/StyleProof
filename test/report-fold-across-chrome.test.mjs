@@ -149,7 +149,7 @@ const withoutMetaOrOn = (lines) =>
     (line, i) =>
       !line.startsWith('<!-- styleproof-section ') && !pageLine(line) && !(line === '' && pageLine(lines[i + 1])),
   );
-const chromeBanner = (span) => `## 🧱 Global chrome change — across ${span} captured surface base(s)`;
+const chromeBanner = (span) => `## The same change on ${span} captured pages`;
 
 test('the same change on a shared template and on another page is one section per change', () => {
   const fixture = threePages();
@@ -202,7 +202,7 @@ test('the same change on a shared template and on another page is one section pe
     );
     // report.html and the PR comment are built from the same folded Markdown.
     assert.equal((folded.html.match(/<section class="change"/g) ?? []).length, 3);
-    assert.match(folded.html, /<h2>🧱 Global chrome change — across all 3 captured surface base\(s\)<\/h2>/);
+    assert.match(folded.html, /<h2>The same change on all 3 captured pages<\/h2>/);
     assert.equal(
       (folded.html.match(/<p class="page">On about @ 1280, home @ 1280 and pricing @ 1280<\/p>/g) ?? []).length,
       3,
@@ -293,8 +293,8 @@ test('when every chrome section folds out of the chrome tier, the chrome banner 
       '### Choose buttons',
     ]);
     assert.deepEqual(headings(folded.md).slice(1), ['## Changes', '### Get started and Choose buttons']);
-    assert.ok(!folded.md.includes('🧱'), folded.md);
-    assert.ok(!folded.html.includes('Global chrome'), folded.html);
+    assert.ok(!/The same changes? on/.test(folded.md), folded.md);
+    assert.ok(!/The same changes? on/.test(folded.html), folded.html);
     assert.ok(section(folded.md, 'Get started and Choose buttons').includes(ALL_PAGES), folded.md);
     assert.match(folded.md, /^\*\*1 change to review\*\*/m);
     assert.equal(folded.unfoldedMd, unfolded.md);
@@ -320,16 +320,16 @@ test('two chrome groups with the same change on different elements fold inside t
     const { folded, unfolded } = both(dirs);
     assert.deepEqual(headings(unfolded.md).slice(1), [
       '## Changes',
-      '## 🧱 Global chrome changes — across all 4 captured surface base(s)',
+      '## The same changes on all 4 captured pages',
       '### Get started button',
       '### Sign up button',
     ]);
     assert.deepEqual(headings(folded.md).slice(1), [
       '## Changes',
-      '## 🧱 Global chrome change — across all 4 captured surface base(s)',
+      '## The same change on all 4 captured pages',
       '### Get started and Sign up buttons',
     ]);
-    assert.ok(folded.md.includes('\n_1 change(s): the affected element changed'), folded.md);
+    assert.ok(folded.md.includes('\n_This change is the same on every captured page'), folded.md);
     assert.ok(
       section(folded.md, 'Get started and Sign up buttons').includes(
         '_On about @ 1280, home @ 1280, blog @ 1280 and docs @ 1280_',
@@ -521,7 +521,7 @@ test('sections keep joining until nothing changes: two chrome groups and a group
     const { folded, unfolded } = both(dirs);
     assert.deepEqual(headings(unfolded.md).slice(1), [
       '## Changes',
-      '## 🧱 Global chrome changes — across 4 of 6 captured surface base(s)',
+      '## The same changes on 4 of 6 captured pages',
       '### Get started button',
       '### Help link',
       '### Get started button',
@@ -532,7 +532,7 @@ test('sections keep joining until nothing changes: two chrome groups and a group
     ]);
     assert.deepEqual(headings(folded.md).slice(1), [
       '## Changes',
-      '## 🧱 Global chrome changes — across 4 of 6 captured surface base(s)',
+      '## The same changes on 4 of 6 captured pages',
       '### Help link',
       '### Docs link',
       '### Feed link',
@@ -603,7 +603,7 @@ test('a fold without a chrome group names every width of a page whose widths cha
       writeCapture(dir, key, makeMap({ elements: elements(key, head) }), solidPng(400, 800));
   try {
     const { folded, unfolded } = both(dirs);
-    assert.ok(!unfolded.md.includes('🧱'), unfolded.md);
+    assert.ok(!/The same changes? on/.test(unfolded.md), unfolded.md);
     assert.deepEqual(headings(folded.md).slice(1), ['## Changes', '### Acme link', '### Choose button']);
     const lines = section(folded.md, 'Acme link');
     assert.ok(lines.includes('_On home @ 360, home @ 601 and pricing @ 601_'), lines.join('\n'));

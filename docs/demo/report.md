@@ -2,7 +2,7 @@
 
 **4 changes to review** on `home` and `pricing` at 900px wide: 3 elements.
 
-⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare; declare `productState` on both sides.
+⚠ StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change below could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.
 
 
 🆕 **1 new surface** with no baseline to compare: `pricing @ 900`. Review it before it becomes part of the baseline.

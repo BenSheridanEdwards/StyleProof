@@ -417,7 +417,7 @@ test('a folded section in the chrome block and one in the change list both label
   // buttons. The Acme link folds inside the chrome block, the buttons outside it (#1543).
   withFixture('chrome', (fixture) => {
     const { folded, unfolded } = both(fixture);
-    const banner = (span) => `## 🧱 Global chrome change — across ${span} captured surface base(s)`;
+    const banner = (span) => `## The same change on ${span} captured pages`;
     assert.ok(headings(unfolded.md).includes(banner('2 of 3')), unfolded.md);
     assert.deepEqual(headings(folded.md).slice(-4), [
       '## Changes',

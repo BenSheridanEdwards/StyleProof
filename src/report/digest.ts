@@ -93,7 +93,7 @@ function rowLine(row: DigestRow): string {
   const surface = codeValue(formatSurfaceList([safeKey(row.surface)]));
   if (row.status !== 'changed') return `- ${surface} — ${ONE_SIDED_TEXT[row.status]}`;
   const where = row.chrome
-    ? `${surface} · 🧱 global chrome, changed on every surface base that renders it`
+    ? `${surface} · the same change on every captured page that shows the element`
     : row.otherSurfaces
       ? `${surface} +${row.otherSurfaces} more surface(s)`
       : surface;

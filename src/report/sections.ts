@@ -162,15 +162,16 @@ function renderOneSided(
 
 /** The shared-chrome banner (#193), emitted once above the promoted groups. */
 function chromeCalloutLines(nChrome: number, chromeBases: number, totalBases: number, landmark: boolean): string[] {
+  const one = nChrome === 1;
   return [
     '',
     '---',
     '',
-    `## 🧱 Global chrome ${nChrome === 1 ? 'change' : 'changes'} — across ${chromeSpanLabel(chromeBases, totalBases)} captured surface base(s)`,
+    `## ${one ? 'The same change' : 'The same changes'} on ${chromeSpanLabel(chromeBases, totalBases)} captured pages`,
     '',
-    `_${nChrome} change(s): the affected element changed on every surface base that renders it` +
-      `${landmark ? ' (inside a nav, header or footer)' : ''}, so it reads as ONE global change, not a ` +
-      `per-view one. The detail is folded beneath — review it once._`,
+    `_${one ? 'This change is' : `These ${nChrome} changes are each`} the same on every captured page that shows the element` +
+      `${landmark ? ` (${one ? 'it sits' : 'they sit'} in a nav, header or footer)` : ''}, so ` +
+      `${one ? 'it is' : 'each is'} shown once here, not once per page._`,
   ];
 }
 

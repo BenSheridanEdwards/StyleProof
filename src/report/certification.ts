@@ -340,7 +340,7 @@ export function visualFirstProductStateWarningLines(
   if (comparison.status === 'comparable' || comparison.status === 'not-required') return [];
   if (!comparison.blocksCertification && undeclared === 0)
     return [
-      '⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare; declare `productState` on both sides.',
+      '⚠ StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change below could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.',
       '',
     ];
   const { incomparable, requiredUnproven, globalRequiredUnproven, unproven } = comparison.counts;

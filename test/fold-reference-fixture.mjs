@@ -7,7 +7,8 @@ import { makeMap, solidPng, writeCapture } from './helpers.mjs';
  * The fold tests' independent reference (gap 4): two pages, home and pricing at 1280px, whose Save
  * button changes the same way, each with a change of its own. `test/fixtures/fold-main-reference`
  * holds main's own report.md, report.html and report.json for it, generated once with a build of
- * main 7d795f58a by `node test/fold-reference-fixture.mjs <styleproof-root> <out>`.
+ * main 7d795f58a by `node test/fold-reference-fixture.mjs <styleproof-root> <out>`, and again with
+ * the report's plain wording (#1594) applied to that build (`src/report/certification.ts`, `sections.ts`).
  */
 export function writeFoldReferenceCaptures(root) {
   const beforeDir = path.join(root, 'before');

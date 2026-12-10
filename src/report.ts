@@ -502,7 +502,7 @@ function renderReportBody(
   );
   md.detail(
     content.renderChromeMd(),
-    `- ${content.globalChrome} global chrome element change(s) on every surface base that renders its container`,
+    `- ${content.globalChrome} element(s) added or removed on every page that shows the container`,
   );
   if (migrationGallery) {
     const g = migrationGallery;

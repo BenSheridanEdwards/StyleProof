@@ -1391,8 +1391,8 @@ until both sides are re-captured.
 
 An element added (or removed) identically — same path, same class — on every
 captured surface base that renders its container (a new link in a persistent
-sidebar nav) is not repeated once per surface. It is listed once in a **🧱 Global
-chrome** section above the content list, with one crop from the widest capture
+sidebar nav) is not repeated once per surface. It is listed once in a section headed
+**N element(s) added or removed on every page that shows its container**, above the content list, with one crop from the widest capture
 and the surfaces it appeared on, and the headline names it. `report.json`
 records it in `content.globalChrome`; `content.changes` counts each such entry
 once. **Navigable** Global chrome additions elevate to reviewable (`STYLE_REVIEW_REQUIRED`) in certify/review-gate (#766). **Visible** per-surface (and non-navigable chrome) element additions/removals also elevate to reviewable. Invisible/zero-size structure, retags, and pure text stay advisory.

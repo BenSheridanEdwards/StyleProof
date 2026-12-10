@@ -63,7 +63,7 @@ for (const landmark of ['main', 'nav', 'header', 'footer', 'navigation']) {
       const result = generateContentReport({ beforeDir, afterDir, outDir, includeContent: true });
       const md = fs.readFileSync(result.reportMdPath, 'utf8');
 
-      assert.match(md, /added or removed identically on every captured surface base/);
+      assert.match(md, /added or removed in the same way on every captured page/);
 
       if (['nav', 'header', 'footer'].includes(landmark)) {
         assert.match(md, /inside a nav, header or footer/);
@@ -92,8 +92,10 @@ test('#1150 different restyles on every hosting base do not claim identical chan
   try {
     const result = generateStyleMapReport({ beforeDir, afterDir, outDir });
     const md = fs.readFileSync(result.reportMdPath, 'utf8');
-    const banner = md.slice(md.indexOf('## 🧱 Global chrome'));
-    const digest = md.split('\n').find((line) => line.startsWith('- ') && line.includes('global chrome'));
+    const banner = md.slice(md.indexOf('## The same change on'));
+    const digest = md
+      .split('\n')
+      .find((line) => line.startsWith('- ') && line.includes('the same change on every captured page'));
     stampCertifyingFixture(beforeDir, '1'.repeat(40));
     stampCertifyingFixture(afterDir, '2'.repeat(40));
 
@@ -103,16 +105,16 @@ test('#1150 different restyles on every hosting base do not claim identical chan
 
     assert.equal(cli.status, 1, cli.stderr);
 
-    for (const [surface, text] of [
-      ['banner', banner],
-      ['digest', digest],
-      ['CLI', cli.stdout],
+    for (const [surface, text, wording] of [
+      ['banner', banner, /the same on every captured page that shows the element/],
+      ['digest', digest, /the same change on every captured page that shows the element/],
+      ['CLI', cli.stdout, /changed on every surface base that renders it/],
     ]) {
-      assert.match(text, /changed on every surface base that renders it/, surface);
+      assert.match(text, wording, surface);
       assert.doesNotMatch(text, /identically/, surface);
     }
 
-    assert.match(md, /across 2 of 3 captured surface base/);
+    assert.match(md, /on 2 of 3 captured pages/);
     assert.match(cli.stdout, /home@1280: 1 element/);
   } finally {
     rmTmp(root);

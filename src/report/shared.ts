@@ -35,6 +35,9 @@ export function createMapLoader(): MapLoader {
   };
 }
 
+/** Where a change shared by every page is counted when it has no crop, as the report words it. */
+export const EVERY_PAGE = 'every page';
+
 /** Dirs, dimensions and loaders threaded through every render helper. */
 /** @internal Not public API: not in the docs, the CLI or the Action */
 export type ReportLayout = 'legacy' | 'visual-first';

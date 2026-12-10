@@ -10,7 +10,7 @@ import {
   type SurfaceCaptureFailure,
 } from '../map-store.js';
 import { formatChangedSurfaceScope, formatSurfaceList, safeKey, surfaceBase } from '../change-groups.js';
-import type { ChangeGroup, PreparedSurface, ReportConsistency } from './shared.js';
+import { EVERY_PAGE, type ChangeGroup, type PreparedSurface, type ReportConsistency } from './shared.js';
 import { codeValue, escapeInlineMarkdown } from '../code-span.js';
 
 /** Everything the headline prose between the certification block and the detail needs. */
@@ -356,11 +356,11 @@ function chromeNoteLines(input: HeadlineInput, structureSaid: boolean): string[]
   if (chrome <= 0 || structureSaid) return [];
   const gating = (input.elevatedNavigableChromeAdds ?? 0) > 0 || (input.elevatedVisibleStructure ?? 0) > 0;
   const verdictNote = !gating
-    ? " DOM structure does not change this check's verdict."
+    ? ' Added and removed elements do not change the result of this check.'
     : ' Visible additions/removals need review.';
   return [
     '',
-    `🧱 **${chrome === 1 ? '1 global chrome element' : `${chrome} global chrome elements`}** added or removed on every surface base that renders its container, listed once under Global chrome below.${verdictNote}`,
+    `🧱 **${chrome === 1 ? '1 element' : `${chrome} elements`}** added or removed on every page that shows ${chrome === 1 ? 'its' : 'their'} container, listed once below.${verdictNote}`,
   ];
 }
 
@@ -392,7 +392,7 @@ function contentNoteLines(input: HeadlineInput, visualFirst = false, structureSa
         : `DOM structure does not change this check's verdict.`;
     md.push(
       '',
-      `🧱 **${chrome} global chrome element change(s)** — added or removed on every surface base that renders its container; listed once under Global chrome below. ${verdictNote}`,
+      `🧱 **${chrome} element(s) added or removed on every page** that shows the container; listed once below. ${verdictNote}`,
     );
   }
   if (structureElevated > 0 && chrome === 0) {
@@ -416,9 +416,9 @@ import { sizeLimitName } from './crop-budget.js';
 import { andList } from './change-line.js';
 /** One change missing crops, where; `also`: the other pages a section folded across pages is on. */
 type CropGap = { reason: 'budget' | 'size' | 'max-crops'; where: string; also?: string[] };
-const where = (key: string): string => (key === 'Global chrome' ? key : `\`${formatSurfaceList([key])}\``);
+const where = (key: string): string => (key === EVERY_PAGE ? key : `\`${formatSurfaceList([key])}\``);
 
-/** "2 on `home @ 1280`, 1 on `about @ 1280` and `faq @ 1280`, 1 on Global chrome", in first-seen order. */
+/** "2 on `home @ 1280`, 1 on `about @ 1280` and `faq @ 1280`, 1 on every page", in first-seen order. */
 function countsByPlace(gaps: CropGap[]): string {
   const counts = new Map<string, { places: string[]; n: number }>();
   for (const gap of gaps) {
