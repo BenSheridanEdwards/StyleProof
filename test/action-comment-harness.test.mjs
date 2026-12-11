@@ -33,6 +33,7 @@ PINNED['steps.context.outputs.untrusted-capture'] = 'public branch-storage revie
 PINNED['steps.diff.outputs.changed'] = 'public branch-storage review-gate smoke default';
 PINNED['steps.report.outputs.content-changes'] = 'public branch-storage review-gate smoke default';
 PINNED['steps.verdict.outputs.state'] = 'public branch-storage review-gate smoke default';
+PINNED['steps.policy.outputs.note'] = 'empty unless a settings snapshot was refused (policy-snapshot tests vary it)';
 const VARIED = [];
 
 test('the harness varies or pins every input the comment step reads', () => {
