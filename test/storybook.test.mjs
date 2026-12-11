@@ -158,6 +158,30 @@ test('a story id with non-ASCII letters or an emoji is a capture key as Storyboo
   );
 });
 
+test('U+3000 and U+00A0, which Storybook keeps in ids, are accepted; ASCII space, tab and newline are not', () => {
+  for (const id of ['a\u3000b--c', 'a\u00a0b--c'])
+    withBuild({ v: 5, entries: { [id]: story(id, 'T', 'N') } }, (cwd) =>
+      assert.deepEqual(
+        storybookSurfaces({ cwd }).surfaces.map((s) => s.key),
+        [id],
+      ),
+    );
+  for (const [id, reason] of [
+    ['a b--c', 'contains whitespace'],
+    ['a\tb--c', 'contains a control character'],
+    ['a\nb--c', 'contains a control character'],
+  ])
+    withBuild({ v: 5, entries: { [id]: story(id, 'T', 'N') } }, (cwd) =>
+      assert.throws(() => storybookSurfaces({ cwd }), new RegExp(`cannot name a capture file: it ${reason}`)),
+    );
+});
+
+test('the style blocks are cut from the original string, whatever letters stand before them', () => {
+  // `İ` lower-cases to two code units; positions taken from a lower-cased copy would shift.
+  assert.deepEqual(styleBlocks('İİİ<style>abc{}</style>'), ['abc{}']);
+  assert.deepEqual(styleBlocks('İ<STYLE>x{}</STYLE>İ<style >y{}</style>'), ['x{}', 'y{}']);
+});
+
 test('an id that is unsafe as a file name or URL part fails, says why, and names both ways out', () => {
   const unsafe = [
     ['a/b--c', 'contains a path separator'],
@@ -312,6 +336,7 @@ test("the recorded Storybook builds list their stories, and Storybook's frame CS
           'example-card--expanded',
           'example-dialog--open',
           'größe-кнопка--default',
+          'grüße-кнопка--default',
           '🎨-foundations-café--default',
         ],
         version,

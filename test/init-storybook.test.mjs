@@ -159,6 +159,53 @@ test('--storybook on an install whose capture file crawls the app refuses, write
   }
 });
 
+test('plain --upgrade and --check keep a Storybook install a Storybook install', () => {
+  const root = project();
+  try {
+    assert.equal(init(root, ['--storybook', '--base-url', 'http://127.0.0.1:6006']).status, 0);
+    const workflow = read(root, '.github/workflows/styleproof.yml');
+    const upgraded = init(root, ['--upgrade']);
+    assert.equal(upgraded.status, 0, upgraded.stderr);
+    assert.equal(
+      read(root, '.github/workflows/styleproof.yml'),
+      workflow,
+      'the workflow still builds and serves the Storybook',
+    );
+    assert.match(workflow, /STYLEPROOF_SERVER_MODE: custom/);
+    assert.equal(
+      Buffer.from(workflow.match(/STYLEPROOF_SERVER_COMMAND_B64: (\S+)/)[1], 'base64').toString('utf8'),
+      'npx storybook build --output-dir storybook-static && npx styleproof serve storybook-static --port 6006',
+    );
+    assert.equal(init(root, ['--check']).status, 0);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('plain --upgrade on a Storybook install whose workflow records no Storybook command stops and writes nothing', () => {
+  const root = project();
+  try {
+    assert.equal(init(root, ['--storybook']).status, 0);
+    const file = path.join(root, '.github/workflows/styleproof.yml');
+    fs.writeFileSync(
+      file,
+      fs.readFileSync(file, 'utf8').replace('STYLEPROOF_SERVER_MODE: custom', 'STYLEPROOF_SERVER_MODE: infer'),
+    );
+    const before = written(root);
+    const res = init(root, ['--upgrade']);
+    assert.equal(res.status, 2);
+    assert.equal(
+      res.stderr,
+      'styleproof-init: e2e/styleproof.spec.ts is a Storybook capture file, but .github/workflows/styleproof.yml records ' +
+        'no Storybook server command, so nothing was written.\n' +
+        'Next: rerun with --storybook (and the --base-url you installed with), or with --server-command.\n',
+    );
+    assert.deepEqual(written(root), before);
+  } finally {
+    rmTmp(root);
+  }
+});
+
 test('styleproof setup --storybook passes the flag to the scaffold and its check', () => {
   const root = project();
   try {

@@ -79,24 +79,21 @@ function storybookFrameCss(staticDir: string, shown: string): string[] {
 
 /** The trimmed text of each `<style …>…</style>` block, found in one forward pass (no backtracking). */
 export function styleBlocks(html: string): string[] {
-  const lower = html.toLowerCase();
+  // Case-insensitive patterns on the original string: lower-casing it first can change its length
+  // (`İ` becomes two code units), which would shift every position found after it.
+  const open = /<style(?=[\s/>])/gi;
+  const close = /<\/style>/gi;
   const blocks: string[] = [];
-  let at = 0;
-  for (;;) {
-    const open = lower.indexOf('<style', at);
-    if (open === -1) return blocks;
-    const after = lower[open + 6];
-    if (after !== '>' && after !== '/' && !/\s/.test(after ?? '')) {
-      at = open + 6;
-      continue;
-    }
-    const start = lower.indexOf('>', open + 6);
+  for (let found = open.exec(html); found; found = open.exec(html)) {
+    const start = html.indexOf('>', found.index + 6);
     if (start === -1) return blocks;
-    const end = lower.indexOf('</style>', start + 1);
-    if (end === -1) return blocks;
-    blocks.push(html.slice(start + 1, end).trim());
-    at = end + 8;
+    close.lastIndex = start + 1;
+    const end = close.exec(html);
+    if (!end) return blocks;
+    blocks.push(html.slice(start + 1, end.index).trim());
+    open.lastIndex = end.index + end[0].length;
   }
+  return blocks;
 }
 
 /**
@@ -177,7 +174,8 @@ export function unsafeStoryIdReason(id: string): string | undefined {
   if (id === '.' || id === '..' || id.includes('..')) return "contains '..' or is a dot name";
   const isControl = (code: number) => code < 0x20 || (code >= 0x7f && code <= 0x9f); // NUL included
   if ([...id].some((character) => isControl(character.codePointAt(0) ?? 0))) return 'contains a control character';
-  if (/\s/.test(id)) return 'contains whitespace';
+  // ASCII whitespace only: Storybook keeps U+3000 and U+00A0 in ids, and a file name holds them.
+  if (/[ \t\n\v\f\r]/.test(id)) return 'contains whitespace';
   if (id.startsWith('-') || id.startsWith('.')) return 'starts with a hyphen or a dot';
   if (id.endsWith('.')) return 'ends with a dot';
   if (/[<>:"|?*]/.test(id)) return 'contains a character file systems do not allow (< > : " | ? *)';

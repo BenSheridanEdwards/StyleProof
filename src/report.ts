@@ -2,6 +2,7 @@ import { createSectionRegistry } from './report/section-meta.js';
 import { finishSections } from './report/change-sections.js';
 import type { ReportBlock } from './report/sections.js';
 import { capturedComment } from './report/captured.js';
+import { assertDistinctSurfaceStems } from './report/png.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { foldedGeometryFindings } from './report/markdown.js';
@@ -560,6 +561,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // Base first, head second: current capture metadata wins when a surface's product key changed.
   const surfaceKeyOf = mergeSurfaceKeyLookup(beforeDir, afterDir);
   const diff = diffStyleMapDirs(beforeDir, afterDir, { includeStructure });
+  assertDistinctSurfaceStems(diff.surfaces.map((surface) => surface.surface));
   const gates = auditGates(opts, diff.comparability);
   const liveText = auditLiveTextDirs(beforeDir, afterDir);
   const ctx = buildContext(opts, liveText);

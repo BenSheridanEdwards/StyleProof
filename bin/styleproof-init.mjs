@@ -161,6 +161,27 @@ if (existingSpec !== undefined && !existingSpec.includes('storybookSurfaces') &&
       `Next: rerun with --storybook --force to replace ${specPath} and playwright.styleproof.config.ts, ` +
       'then run styleproof-init --upgrade --storybook to update the workflow.',
   );
+// A Storybook install stays one: --upgrade or --check without --storybook keeps the server command
+// its workflow records instead of inferring the app's. When the workflow records none, stop.
+if (
+  (opts.upgrade || opts.check) &&
+  !storybook &&
+  serverCommand === undefined &&
+  !externalServer &&
+  readRegularTextFile(specPath)?.includes('storybookSurfaces')
+) {
+  const workflow = readRegularTextFile('.github/workflows/styleproof.yml') ?? '';
+  const mode = /^\s*STYLEPROOF_SERVER_MODE: (\S+)\s*$/m.exec(workflow)?.[1];
+  const encoded = /^\s*STYLEPROOF_SERVER_COMMAND_B64: (\S+)\s*$/m.exec(workflow)?.[1];
+  if (mode === 'external') externalServer = true;
+  else if (mode === 'custom' && encoded) serverCommand = Buffer.from(encoded, 'base64').toString('utf8');
+  else
+    fail(
+      NAME,
+      `${specPath} is a Storybook capture file, but .github/workflows/styleproof.yml records no Storybook server command, so nothing was written.\n` +
+        'Next: rerun with --storybook (and the --base-url you installed with), or with --server-command.',
+    );
+}
 let PM;
 try {
   PM = PACKAGE_MANAGERS[detectPackageManager(process.cwd(), { allowMissingManifest: true })];

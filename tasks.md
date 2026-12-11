@@ -207,7 +207,10 @@ breaks. Ordered by what a user meets first.
   review: non-ASCII story ids are captured (only ids unsafe as a file name fail, excluded ids are never
   checked), `widths: []` fails, `--storybook` on an existing app install refuses instead of half-switching,
   `styleproof serve` answers read errors, a pre-8.5 build fails at the start, and the recorded builds carry
-  a licence notice.
+  a licence notice. After the merge review: two surfaces with different keys never share report image files
+  (a key the old file name would change gains a SHA-256 mark; ordinary keys keep their names), a plain
+  `--upgrade` keeps a Storybook install's server command, U+3000 and U+00A0 ids are accepted, and the
+  `<style>` scan works on the original text.
 
 - [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
   words what the product-state warning and a change shared by every page mean for the reviewer, instead of

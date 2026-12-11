@@ -6,6 +6,7 @@ import path from 'node:path';
 import { defineStyleMapCapture, diffStyleMapDirs, generateStyleMapReport, loadStyleMap } from '../dist/index.js';
 import { storybookSurfaces } from '../dist/storybook.js';
 import { captureSurface } from '../dist/runner/surface-capture.js';
+import { cropStem } from '../dist/report/png.js';
 import { resolveSettings } from '../dist/runner/settings.js';
 // @ts-expect-error -- untyped bin module: the static server the generated server command runs.
 import { serveStatic } from '../bin/styleproof-serve.mjs';
@@ -94,6 +95,7 @@ const PASSING = [
   'example-dialog--open',
   // Storybook keeps non-ASCII letters in ids.
   'größe-кнопка--default',
+  'grüße-кнопка--default',
   '🎨-foundations-café--default',
 ];
 
@@ -196,6 +198,7 @@ test('a component style change is reported on the stories that render it and on 
     'example-card--collapsed@1280',
     'example-card--expanded@1280',
     'größe-кнопка--default@1280',
+    'grüße-кнопка--default@1280',
   ]);
   const report = generateStyleMapReport({
     beforeDir: before,
@@ -205,6 +208,48 @@ test('a component style change is reported on the stories that render it and on 
   const md = fs.readFileSync(report.reportMdPath, 'utf8');
   expect(md).toContain('1 changed CSS rule');
   expect(md).not.toContain('served CSS reach is unknown');
+});
+
+test('two stories whose ids differ only in non-ASCII letters each get their own image files', () => {
+  // The two stories' real captures, alone, so the one colour change shows a pair for each.
+  const stories = ['größe-кнопка--default@1280', 'grüße-кнопка--default@1280'];
+  const only = (from: string, name: string) => {
+    const dir = path.join(work, name);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const file of fs.readdirSync(from))
+      if (stories.some((surface) => file.startsWith(`${surface}.`)))
+        fs.copyFileSync(path.join(from, file), path.join(dir, file));
+    return dir;
+  };
+  const out = path.join(work, 'report-two');
+  generateStyleMapReport({
+    beforeDir: only(path.join(work, `storybook-${newest}`), 'two-before'),
+    afterDir: only(path.join(work, 'changed'), 'two-after'),
+    outDir: out,
+  });
+  const html = fs.readFileSync(path.join(out, 'report.html'), 'utf8');
+  const crops = fs.readdirSync(path.join(out, 'crops'));
+  const filesOf = stories.map((surface) => {
+    const stem = cropStem(surface, '').slice('crops/'.length, -1);
+    const own = crops.filter((file) => file.startsWith(`${stem}-`));
+    return { surface, stem, own };
+  });
+  expect(filesOf[0].stem).not.toBe(filesOf[1].stem);
+  for (const { surface, stem, own } of filesOf) {
+    // Its whole page (before and after) and its own crop pair, each linked from report.html.
+    expect(own, surface).toEqual(expect.arrayContaining([`${stem}-page-base.png`, `${stem}-page-head.png`]));
+    expect(own.filter((file) => /-\d+-(?:before|after)\.png$/.test(file)).length, surface).toBe(2);
+    // report.md links its pair and Where map; report.html, self-contained, inlines its pair and whole page.
+    const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+    const inlined = (file: string) => html.includes(fs.readFileSync(path.join(out, 'crops', file)).toString('base64'));
+    for (const file of own.filter((name) => !name.includes('-page-')))
+      expect(md, `${surface} ${file}`).toContain(`crops/${file}`);
+    for (const file of own.filter((name) => !name.endsWith('-where.png')))
+      expect(inlined(file), `${surface} ${file}`).toBe(true);
+  }
+  // Each whole page shows its own story: the labels differ, so the images do.
+  const pageOf = (i: number) => fs.readFileSync(path.join(out, 'crops', `${filesOf[i].stem}-page-head.png`));
+  expect(pageOf(0)).not.toEqual(pageOf(1));
 });
 
 test('a story added in the pull request is a new surface; a removed story is reported as removed', () => {

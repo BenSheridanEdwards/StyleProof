@@ -615,13 +615,23 @@ captures nothing and prints "0 surfaces captured — no manifest written".
 A story id is used as Storybook wrote it, URL-encoded in the address. It fails,
 with the reason and both ways out (rename the story's title or name, or `exclude`
 it), only when it is unsafe as a file name: a path separator, a `.` or `..` name
-or `..` in it, a control character (NUL included), whitespace, a leading hyphen
+or `..` in it, a control character (NUL included), ASCII whitespace (space, tab,
+newline; U+3000 and U+00A0, which Storybook keeps, are accepted), a leading hyphen
 or dot, a trailing dot, one of `< > : " | ? *`, a JavaScript reserved name such
 as `__proto__`, or more than 255 bytes with the capture file's suffix. Two
 captured ids that differ only in case or in Unicode form (composed or decomposed
 `é`) would share one map file on a case-insensitive file system (macOS, Windows);
 they fail with a message naming both. These checks apply to captured stories
 only: an excluded id is never checked.
+
+The report's image files (`crops/`) are named from each surface's key, and two
+different keys never share one: see "Report image file names" below.
+
+A plain `styleproof-init --upgrade` or `--check` (no `--storybook`) on a Storybook
+install keeps the server command its workflow records, so the workflow still
+builds and serves the Storybook. If the capture file is a Storybook one but the
+workflow records no Storybook command, it writes nothing and says to rerun with
+`--storybook` or `--server-command`.
 
 If the build's `project.json` states its Storybook version as data
 (`storybookPackages.storybook.version`, which Storybook writes there), a version
@@ -705,6 +715,30 @@ component change reported 0 DOM, 0 computed-style and 0 state differences.
   under `replayUrl` are recorded and replayed as for any surface.
 - Without `productState`, the report says it could not confirm both sides show
   the same state, as for any spec that does not declare it.
+
+### Report image file names
+
+Each report image under `crops/` is named from its surface's capture key
+(`<key>@<width>`) and a suffix (`page`, `page-<state>`, a counter, `-where`, …).
+Two surfaces with different keys never share an image file:
+
+- A key made only of lower-case letters, digits and `-`, with one `@` before its
+  width's digits, keeps the name it always had (`hero@1280` → `crops/hero-1280-…`).
+  That name loses nothing: the width is the digits after the last `-`, and the key
+  is what comes before it.
+- Any other key (non-ASCII letters, `_`, capitals, which macOS and Windows fold,
+  anything else the name replaces with `-`) keeps that readable form and gains
+  `-h` and the first 10 hex digits of the SHA-256 of the whole key, for example
+  `ボタン--default@1280` → `crops/-----default-1280-h86c345eea9-…`. The mark is the
+  same on every run and machine.
+- A name of the first kind ends in the width's digits and one of the second kind
+  in `h` and hex digits, so the two kinds never meet. Two marked keys of one report
+  could only meet if their 40-bit marks matched: about one chance in a hundred
+  million for 150 such keys, and the report then fails naming both keys rather
+  than show one surface's image under the other's name.
+
+Every name stays within `[A-Za-z0-9._-]`, which the PR comment's image links,
+release storage and `report.html` accept.
 
 ### Dialogs, popovers and menus: capture the open state as a variant
 
