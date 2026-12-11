@@ -124,10 +124,12 @@ export function classifyReleaseImagesFailure(error: unknown): ReleaseImagesFailu
 }
 
 /** One plain line for the comment when the images could not be attached. */
-export function releaseImagesFallbackLine(reason: ReleaseImagesFailure): string {
+export function releaseImagesFallbackLine(reason: ReleaseImagesFailure, { readOnlyRun = false } = {}): string {
   const lead = 'StyleProof could not add the before and after images to this comment';
   const line = {
-    'read-only': `${lead}: this workflow may only read the repository. Give the StyleProof workflow \`contents: write\` permission to show them here.`,
+    'read-only': readOnlyRun
+      ? `${lead}: GitHub gives a fork or Dependabot pull request's workflow a read-only token, whatever the workflow asks for. Run \`styleproof-init --upgrade --workflow split\` to show them here.`
+      : `${lead}: this workflow may only read the repository. Give the StyleProof workflow \`contents: write\` permission to show them here.`,
     blocked: `${lead}: a rule on this repository stopped it saving them as the “${RELEASE_IMAGES_TITLE}” pre-release. Allow the \`${RELEASE_IMAGES_TAG}\` tag and its release to show them here.`,
     failed: `${lead}: GitHub did not accept the upload. Re-run the workflow to show them here.`,
   }[reason];

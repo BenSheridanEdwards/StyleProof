@@ -28,6 +28,16 @@ inputs:
   capture-outcome:
     description: 'Capture step outcome or workflow_run conclusion. Only success processes maps; failed or cancelled capture fails the run without changing the report comment.'
     default: 'success'
+  policy-dir:
+    description: >-
+      Folder holding the project's StyleProof settings as recorded by styleproof-policy in the
+      capture job (the two-job layout's policy folder of the maps artifact). Set it only in a
+      report job that does not check out the repository: the settings are read as data, never
+      run, and the acknowledgement files go back into the empty workspace. A missing, malformed
+      or refused snapshot falls back to the built-in defaults, and the comment and the job output
+      say so in one line. Empty (default): read styleproof.config and the acknowledgement files
+      from the workspace.
+    default: ''
   base-capture-failed:
     description: 'Set true when the baseline capture failed with zero maps and baseline-dir is intentionally bare. Partial baselines with tolerated per-surface failures keep this false. Produces DEGRADED_BASELINE when true.'
     default: 'false'
@@ -238,6 +248,9 @@ runs:
           if (!resolved) {
             core.info('StyleProof: no PR context resolved — comment/status steps will be skipped.');
           }
+          const { READ_ONLY_RUN_NOTICE, readOnlyPullRequestRun } =
+            await import(`${process.env.GITHUB_ACTION_PATH}/dist/action-context.js`);
+          if (readOnlyPullRequestRun(context, `${context.repo.owner}/${context.repo.repo}`)) core.warning(READ_ONLY_RUN_NOTICE);
 
     - name: Check capture outcome
       if: always()
@@ -342,14 +355,45 @@ runs:
     # future gate policy. Boolean `blocking` values remain accepted; only "advisory" changes the status and comment.
     # Malformed policy fails loudly. Inputs stay the home for plumbing (dirs, token, mode);
     # the config file is the home for policy.
+    #
+    # The two-job layout's report job never checks out the repository (#1592). Its capture job
+    # records the settings this stage reads from a checkout (the gate-policy keys and the
+    # acknowledgement files) beside the maps, and policy-dir names them. They are as untrusted
+    # as the maps: data only, parsed against an exact shape, the files written back into the
+    # empty workspace at the paths a checkout holds them. Nothing in them is ever run.
+    - id: policy
+      if: inputs.policy-dir != ''
+      uses: actions/github-script@v9
+      env:
+        STYLEPROOF_POLICY_DIR: ${{ inputs.policy-dir }}
+      with:
+        script: |
+          const fs = require('fs');
+          const path = require('path');
+          const { applyPolicySnapshot, POLICY_UNREAD_LINE } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/policy-snapshot.js`);
+          const applied = applyPolicySnapshot(process.env.STYLEPROOF_POLICY_DIR, process.env.GITHUB_WORKSPACE || '.');
+          if (!applied.applied) {
+            core.warning(POLICY_UNREAD_LINE.replace(/^_|_$/g, ''));
+            core.info(`StyleProof: the settings snapshot was not used: ${applied.reason}`);
+            core.setOutput('note', POLICY_UNREAD_LINE);
+          }
+          const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || require('os').tmpdir(), 'styleproof-policy-'));
+          const file = path.join(dir, 'config.json');
+          fs.writeFileSync(file, JSON.stringify(applied.applied ? applied.config : {}));
+          core.setOutput('config-file', file);
+
     - id: config
       uses: actions/github-script@v9
+      env:
+        STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
       with:
         script: |
           const { loadStyleProofConfig } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/config.js`);
+          const { readPolicyConfigFile } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/policy-snapshot.js`);
           const root = process.env.GITHUB_WORKSPACE || '.';
-          const cfg = loadStyleProofConfig(root);
-          core.info('StyleProof: loaded styleproof.config.json policy (or defaults when absent)');
+          const policyConfig = process.env.STYLEPROOF_POLICY_CONFIG;
+          const cfg = policyConfig ? readPolicyConfigFile(policyConfig) : loadStyleProofConfig(root);
+          core.info(policyConfig ? "StyleProof: read the project's settings from the capture job's snapshot" : 'StyleProof: loaded styleproof.config.json policy (or defaults when absent)');
           core.setOutput('blocking', cfg.blocking === 'advisory' ? 'advisory' : cfg.blocking === false ? 'false' : 'true');
           // A removed navigable affordance is a feature going unreachable: it hard-fails unless
           // acknowledged in styleproof.inventory.json. On by default; "gateInventoryRemovals": false opts out.
@@ -364,8 +408,11 @@ runs:
         STYLEPROOF_MODE: ${{ inputs.mode }}
         STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
         STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
+        STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
         STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
       run: |
+        policy_arguments=()
+        if [ -n "${STYLEPROOF_POLICY_CONFIG:-}" ]; then policy_arguments+=(--policy-config "$STYLEPROOF_POLICY_CONFIG"); fi
         state_identity_arguments=()
         case "$STYLEPROOF_REQUIRE_STATE_IDENTITY" in
           true) state_identity_arguments+=(--require-state-identity) ;;
@@ -401,7 +448,7 @@ runs:
           exec 3>&1
         fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt >&3
+        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${policy_arguments[@]+"${policy_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt >&3
         code=${PIPESTATUS[0]}
         set -e
         # The head's own failed data requests need no base: their block stays in the log, as printed.
@@ -436,10 +483,13 @@ runs:
         STYLEPROOF_MODE: ${{ inputs.mode }}
         STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
         STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
+        STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
         STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
       run: |
         set -euo pipefail
         rm -rf styleproof-report
+        policy_arguments=()
+        if [ -n "${STYLEPROOF_POLICY_CONFIG:-}" ]; then policy_arguments+=(--policy-config "$STYLEPROOF_POLICY_CONFIG"); fi
         report_budget_arguments=()
         if [ "$REPORT_STORAGE" != branch ]; then
           report_budget_arguments+=(--report-max-bytes "$REPORT_MAX_BYTES")
@@ -474,7 +524,7 @@ runs:
         # A base that could not be captured: its summary line would count every head page as new (#1615).
         if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then exec 3>/dev/null; else exec 3>&1; fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} >&3
+        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${policy_arguments[@]+"${policy_arguments[@]}"} ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} >&3
         report_exit_code=$?
         set -e
         if [ "$report_exit_code" -ne 0 ] && [ "$report_exit_code" -ne 1 ]; then
@@ -731,8 +781,10 @@ runs:
     # report directory and cannot resolve there. Keep their captions and text.
     # This step is cosmetic: if the rewrite (or its temporary file) fails, warn
     # and drop image-only lines instead, so a rewrite failure never fails the run.
+    # Only a report.md this run's report step wrote is shown: that step clears the folder first,
+    # so when it did not run, a file there came from elsewhere (a checkout, or a snapshot, #1592).
     - name: Publish the report to the job summary
-      if: always()
+      if: always() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure')
       shell: bash
       run: |
         if [ -f styleproof-report/report.md ]; then
@@ -1058,6 +1110,7 @@ runs:
         STYLEPROOF_INCLUDE_CONTENT: ${{ inputs.include-content }}
         STYLEPROOF_REPORT_RETENTION_DAYS: ${{ inputs.report-retention-days }}
         STYLEPROOF_UNTRUSTED_CAPTURE: ${{ steps.context.outputs.untrusted-capture }}
+        STYLEPROOF_POLICY_NOTE: ${{ steps.policy.outputs.note }}
       with:
         github-token: ${{ inputs.github-token }}
         retries: 3
@@ -1160,6 +1213,7 @@ runs:
           if (upload && reportStorage === 'release') {
             const { attachReleaseImages, releaseImageBase, releaseImagesFallbackLine } =
               await import(`${process.env.GITHUB_ACTION_PATH}/dist/release-images.js`);
+            const { readOnlyPullRequestRun } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/action-context.js`);
             const run = { prNumber, runId, runAttempt, marker };
             const imageBase = releaseImageBase({ ...run, repository });
             const withImages = summaryWith(imageBase);
@@ -1167,8 +1221,11 @@ runs:
               ...run, github, repo: context.repo, comment: withImages, imageBase,
               cropsDir: 'styleproof-report/crops', log: (line) => core.warning(line),
             });
-            if ('reason' in attached) imagesNote = releaseImagesFallbackLine(attached.reason);
-            else summary = withImages;
+            if ('reason' in attached) {
+              // A fork's or Dependabot's run cannot post the comment either, so the job output says it too.
+              imagesNote = releaseImagesFallbackLine(attached.reason, { readOnlyRun: readOnlyPullRequestRun(context, repository) });
+              core.warning(imagesNote);
+            } else summary = withImages;
           }
 
           const requireApproval = (process.env.STYLEPROOF_REQUIRE_APPROVAL || '').toLowerCase() === 'true';
@@ -1299,7 +1356,9 @@ runs:
             const shownSummary = pageListFooter && footer[1] === pageListFooter
               ? withoutOpeningLine(summary, `⚠ ${pageListLine}`)
               : summary;
-            const body = [marker, shownSummary, ...(imagesNote ? ['', imagesNote] : []), ...box, '', link, '', ...footer].join('\n');
+            // The two-job layout's settings snapshot could not be used (#1592): say so, once.
+            const policyNote = process.env.STYLEPROOF_POLICY_NOTE || null;
+            const body = [marker, shownSummary, ...(policyNote ? ['', policyNote] : []), ...(imagesNote ? ['', imagesNote] : []), ...box, '', link, '', ...footer].join('\n');
             return { body, ticked: approved && box.length > 0, approvable: box.length > 0, guidance: footer[1] };
           };
           const { readReviewApproval } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/review-approval.js`);

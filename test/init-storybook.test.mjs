@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 import { storybookSpecTemplate } from '../bin/init/templates.mjs';
 import { mkTmp, rmTmp } from './helpers.mjs';
 
@@ -99,6 +100,30 @@ test('--storybook writes the story spec, a build-and-serve command, and ignores 
     const check = init(root, ['--check'], { STYLEPROOF_SERVER_MODE: 'custom', STYLEPROOF_SERVER_COMMAND_B64: encoded });
     assert.equal(check.status, 0, check.stdout + check.stderr);
     assert.equal(init(root, ['--check', '--storybook']).status, 0);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('a new Storybook install gets the two-job layout and release storage, as any new install (#1592)', () => {
+  const root = project();
+  try {
+    const res = init(root, ['--storybook']);
+    assert.equal(res.status, 0, res.stderr);
+    const text = read(root, '.github/workflows/styleproof.yml');
+    assert.match(text, /^# styleproof-scaffold: workflow=two-job storage=release gate=advisory$/m);
+    const { capture, report } = yaml.load(text).jobs;
+    // The job that builds and serves the Storybook holds a read-only token.
+    assert.deepEqual(capture.permissions, { contents: 'read', actions: 'read' });
+    assert.equal(capture.env.STYLEPROOF_SERVER_MODE, 'custom');
+    assert.ok(capture.steps.some((step) => step.uses === 'actions/checkout@v7'));
+    // The job with the write token never checks out, installs or builds the repository's code.
+    assert.equal(report.permissions.contents, 'write');
+    assert.equal(report.env, undefined);
+    assert.ok(
+      !report.steps.some((step) => step.uses === 'actions/checkout@v7' || /install|storybook/.test(step.run ?? '')),
+    );
+    assert.equal(report.steps.at(-1).with['report-storage'], 'release');
   } finally {
     rmTmp(root);
   }
