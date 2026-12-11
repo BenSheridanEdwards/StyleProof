@@ -20,8 +20,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and the pull request comment list each added or removed element under the count, named the way a
   restyled element is named, with its pages: "The Rows link was added on index @ 1280." The count,
   the verdict and `report.json` are unchanged. (#1611)
-- In a comment without images (the default), the section for a new page or story says "Its image is
-  in the full report." instead of showing a caption around an empty line. (#1611)
+- In a comment without images (the default), the section for a new page or story says where its
+  image is ("The image of rows-html @ 1280 is in the full report.") instead of showing a caption
+  around an empty line. (#1611)
 
 ## [10.2.0] - 2026-12-11
 

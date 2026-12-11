@@ -333,18 +333,19 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   return finalizeBlock(kept);
 }
 
-/** The caption under a one-sided surface's image tile: `<sub>after · rows-html @ 1280</sub>`. */
-const ONE_SIDED_CAPTION = /^<sub>(?:after|before) · .*<\/sub>$/;
+/** The caption under a one-sided surface's image tile: `<sub>after · rows-html @ 1280 · part 1 of 2 · …</sub>`. */
+const ONE_SIDED_CAPTION = /^<sub>(?:after|before) · (.*?)(?: · part \d+ of \d+ · .*)?<\/sub>$/;
 
 /**
- * A new, removed or repair-needed surface with its images dropped: one line says where the image
- * is, in place of each tile's caption and the space the image left (#1611).
+ * A new, removed or repair-needed surface with its images dropped: one line names the page and says
+ * where its image is, in place of each tile's caption and the space the image left (#1611).
  */
 function withImagePointer(lines: string[]): string[] {
   const first = lines.findIndex((line) => ONE_SIDED_CAPTION.test(line));
   if (first < 0) return lines;
+  const page = ONE_SIDED_CAPTION.exec(lines[first])![1];
   return lines.flatMap((line, i) => {
-    if (i === first) return ['_Its image is in the full report._'];
+    if (i === first) return [`_The image of ${page} is in the full report._`];
     return ONE_SIDED_CAPTION.test(line) || (line !== '' && line.trim() === '') ? [] : [line];
   });
 }

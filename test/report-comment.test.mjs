@@ -426,7 +426,7 @@ test('a new page in a comment without images says in one line where its image is
       '',
       '_fresh @ 1280_',
       '',
-      '_Its image is in the full report._',
+      '_The image of fresh @ 1280 is in the full report._',
     ]);
     // With the images shown, the captions stay under them.
     assert.match(reportCommentSummary(md, { imageBase: BASE }), /^<sub>after · fresh @ 1280/m);
