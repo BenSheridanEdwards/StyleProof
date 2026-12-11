@@ -36,7 +36,7 @@ import {
   isSameOrDescendant,
   type Box,
 } from './geometry.js';
-import { cropNote, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
+import { cropNote, keepWith, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
 import { codeValue } from '../code-span.js';
 import { cropChangeParts, oneSidedDomPaths, regionHeading, type CropChanges } from './markdown.js';
 import {
@@ -564,7 +564,8 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   groups.sort((l, r) => topY(l) - topY(r));
   const claimed = new Set<SiblingSpacingChange>();
   const rendered = groups.map((g, index) => {
-    const region = visible(g.after) ? g.after : g.before;
+    // The crop is cut round the after-side box; the element's before-side box is kept in it too.
+    const region = visible(g.after) ? (visible(g.before) ? keepWith(g.after, g.before) : g.after) : g.before;
     const own = claimSpacing(spacing, g.paths, claimed);
 
     return renderRoutedRegion({

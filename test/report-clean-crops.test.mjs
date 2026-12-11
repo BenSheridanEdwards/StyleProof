@@ -24,13 +24,15 @@ function capture(color) {
 }
 function assertPixels(file, source) {
   const png = PNG.sync.read(fs.readFileSync(file));
-  assert.equal(png.width, 320);
+  // The 80x40 element is centred at (250,250); the 320x180 context starts at (90,160). The capture
+  // has no plain background, so the left edge moves 90px out to the page's own edge, the one place
+  // in reach where it cuts through nothing (#1593): 410x180 from (0,160).
+  assert.equal(png.width, 410);
   assert.equal(png.height, 180);
-  // The 80x40 element is centred at (250,250); the 320x180 context starts at (90,160).
   for (let y = 0; y < png.height; y++) {
     for (let x = 0; x < png.width; x++) {
       const i = (y * png.width + x) * 4;
-      const j = ((y + 160) * source.width + x + 90) * 4;
+      const j = ((y + 160) * source.width + x) * 4;
       assert.deepEqual(png.data.subarray(i, i + 4), source.data.subarray(j, j + 4), `pixel ${x},${y}`);
     }
   }

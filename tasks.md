@@ -206,6 +206,13 @@ breaks. Ordered by what a user meets first.
   first on a real pull request that adds one page to a small Vite app on `main`'s build (red job,
   `determinism NOT proven — base self-checked, head unproven`)
   ([pull request #1604](https://github.com/BenSheridanEdwards/StyleProof/pull/1604)).
+- [#1593](https://github.com/BenSheridanEdwards/StyleProof/issues/1593) (gap 2): the before and after crops
+  are readable. A crop's edges move to plain background so it does not cut through the text or component next
+  to the change, `report.html` shows a crop at its captured size (it was stretched and blurred), and the Where
+  map is a labelled block of its own, not a column beside After. Crops stay unedited captures; verdicts are
+  unchanged, and `report.json` records each crop's new size. Limit: over a photo or gradient there is no plain
+  line, so that edge stays where it was. Seen on a report from a sample site
+  ([pull request #1599](https://github.com/BenSheridanEdwards/StyleProof/pull/1599)).
 - [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
   words what the product-state warning and a change shared by every page mean for the reviewer, instead of
   "Product-state identity is unproven", "Global chrome change" and "surface base". Wording only: verdicts,

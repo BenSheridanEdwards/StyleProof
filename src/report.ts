@@ -149,7 +149,10 @@ export type ReportOptions = {
   imageBaseUrl?: string;
   /** Padding around the union of changed rects (default 12px). */
   pad?: number;
-  /** Minimum crop size, for context around tiny changes (default 320×180). */
+  /**
+   * Crop size to start from, for context around tiny changes (default 320×180): the minimum in the legacy
+   * layout; visual-first then moves the crop's edges to plain background, so a crop can end smaller or larger.
+   */
   minWidth?: number;
   minHeight?: number;
   /** Crops taller than this are clamped (default 1600px). */

@@ -236,7 +236,7 @@ const safeCrop = (src: string) => {
 };
 
 // Accept only the image attributes emitted by the report's crop and Where map writers.
-const GENERATED_IMAGE = /^<img src="([^"<>]+)" width="(?:320|340)" alt="[^"<>]*">$/;
+const GENERATED_IMAGE = /^<img src="([^"<>]+)" width="[1-9]\d{0,2}" alt="[^"<>]*">$/;
 const isGeneratedImage = (tag: string) => {
   const match = tag.match(GENERATED_IMAGE);
   return match !== null && safeCrop(decodeAttribute(match[1]));
@@ -246,7 +246,7 @@ const visualImageBlock: BlockReader = (lines, i) => {
   const where = lines[i].match(WHERE_LINE);
   if (where && isGeneratedImage(where[1])) {
     return {
-      html: `<figure class="where">${where[1]}<figcaption>${inline(where[2])}</figcaption></figure>`,
+      html: `<figure class="where">${whereCaption(where[2])}${where[1].replace('<img ', '<img class="map" ')}</figure>`,
       next: i + 1,
     };
   }
@@ -261,6 +261,12 @@ const visualImageBlock: BlockReader = (lines, i) => {
   };
 };
 
+/** A Where map's label, above the map like the Before and After labels: "Where" set apart from what it shows. */
+const whereCaption = (caption: string) => {
+  const what = caption.replace(/^Where: /, '');
+  const label = what === caption ? '' : '<span class="side">Where</span> ';
+  return `<figcaption>${label}${inline(what)}</figcaption>`;
+};
 const stateWords = (state: string) =>
   state === 'rest' ? '' : STATE_WORDS[state] ? `while ${STATE_WORDS[state]}` : `in :${state}`;
 function whereFigure(meta: SectionMeta, index: number, alt: string, caption: string): string {
@@ -268,10 +274,10 @@ function whereFigure(meta: SectionMeta, index: number, alt: string, caption: str
   // A section folded from different elements across pages names each map's own page (#1512).
   const page = where.rest === undefined ? meta.pages.find((p) => p.state === 'rest') : meta.pages[where.rest];
   const href = page ? (where.side === 'after' ? page.after : page.before) : '';
-  const figcaption = `<figcaption>${inline(caption)}</figcaption>`;
+  const figcaption = whereCaption(caption);
   if (!href || !safeCrop(href)) {
     return safeCrop(where.image)
-      ? `<figure class="where"><img class="map" src="${attr(where.image)}" alt="${attr(alt)}">${figcaption}</figure>`
+      ? `<figure class="where">${figcaption}<img class="map" src="${attr(where.image)}" alt="${attr(alt)}"></figure>`
       : `<figure class="where">${figcaption}</figure>`;
   }
   const [pw, ph] = where.page;
@@ -286,12 +292,12 @@ function whereFigure(meta: SectionMeta, index: number, alt: string, caption: str
     `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="6"${extra}/>`;
   const mask = `mask-${attr(meta.id)}-${index}`;
   return (
-    `<figure class="where"><svg viewBox="${vx} ${vy} ${vw} ${vh}" role="img" aria-label="${attr(alt)}" class="map" data-fallback="${attr(where.image)}">` +
+    `<figure class="where">${figcaption}<svg viewBox="${vx} ${vy} ${vw} ${vh}" role="img" aria-label="${attr(alt)}" class="map" data-fallback="${attr(where.image)}">` +
     `<defs><mask id="${mask}"><rect width="${pw}" height="${ph}" fill="#fff"/>${boxes.map((b) => rect(b, ' fill="#000"')).join('')}</mask></defs>` +
     `<image href="${attr(href)}" width="${pw}" height="${ph}"/>` +
     `<rect class="dim" width="${pw}" height="${ph}" fill="#fff" fill-opacity="0.55" mask="url(#${mask})"/>` +
     boxes.map((b) => rect(b, ' class="ring" fill="none" stroke="#e0119d" stroke-width="3"')).join('') +
-    `</svg>${figcaption}</figure>`
+    `</svg></figure>`
   );
 }
 function pairBlock(pair: SectionMeta['pairs'][number], lazy = false, label = stateWords(pair.state)) {
@@ -568,11 +574,20 @@ const LIGHT =
 const DARK =
   '--bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038; --link: #8ab4ff; --focus: #8ab4ff; --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --ring: #e0119d; --dim: rgb(255 255 255 / .5);';
 
+// The Where map is a small block of its own beside the title, not a column over the After crop (a
+// second Where map stays in that column, at the same size); the
+// Before and After crops are two framed panels of one width, each shown at its captured size: a crop
+// stretched to its column blurs (#1593).
 const EVIDENCE_STYLE = `
-.head, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 16px 24px; align-items: start; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
 figure { margin: 0; }
-.shot, .map { width: 100%; height: auto; }
+.pair figure, figure.where { border: 1px solid var(--line, #d1d9e0); border-radius: 8px; padding: 12px; background: var(--bg, #f6f7f9); }
+figcaption { margin-bottom: 8px; font-size: .9rem; }
+.map, svg.shot { display: block; width: 100%; height: auto; }
+img.shot { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
 .side { font-weight: bold; }
+@media (min-width: 721px) { .head > figure.where { grid-column: 2; } }
 @media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
 img { max-width: 100%; }
 `;
