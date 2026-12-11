@@ -72,6 +72,12 @@ export type CaptureMetadata = {
    * live backend: its inputs were not pinned, and a `replayed` ledger does not prove it.
    */
   inputs?: 'live';
+  /**
+   * `true` on a live capture (`inputs: 'live'`) whose own repeat capture matched it: with no base
+   * recording to replay (a page or story only the head has), it proved itself repeatable the way a
+   * recording capture does.
+   */
+  selfChecked?: true;
 };
 
 export type LiveRegionCandidate = {

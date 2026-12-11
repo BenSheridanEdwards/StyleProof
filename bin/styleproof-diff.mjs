@@ -233,7 +233,7 @@ function printUndeclaredPageList() {
 const coverageFails = pageListUndeclared
   ? printUndeclaredPageList()
   : printCoverageVerdict(coverageVerdict, allowUnasserted);
-const determinismFails = printDeterminismVerdict(determinismVerdict, allowUnasserted);
+const determinismFails = printDeterminismVerdict(determinismVerdict, allowUnasserted, read.headLiveCaptures);
 const inaccessible = confidenceSummary?.counts.inaccessible ?? 0;
 if (inaccessible > 0) {
   printSection(

@@ -1054,8 +1054,9 @@ test('composite action only compares explicit base/head directories', () => {
   // The directories reach bash through env, never as ${{ }} text spliced into the script.
   assert.match(actionYml, /styleproof-diff\.mjs" "\$STYLEPROOF_BASELINE_DIR" "\$STYLEPROOF_FRESH_DIR"/);
   assert.match(actionYml, /styleproof-report\.mjs" "\$STYLEPROOF_BASELINE_DIR" "\$STYLEPROOF_FRESH_DIR"/);
-  assert.equal((actionYml.match(/STYLEPROOF_BASELINE_DIR: \$\{\{ inputs\.baseline-dir \}\}/g) || []).length, 2);
-  assert.equal((actionYml.match(/STYLEPROOF_FRESH_DIR: \$\{\{ inputs\.fresh-dir \}\}/g) || []).length, 2);
+  // Diff, report, and the verdict step, which lists each side's captured pages (#1603).
+  assert.equal((actionYml.match(/STYLEPROOF_BASELINE_DIR: \$\{\{ inputs\.baseline-dir \}\}/g) || []).length, 3);
+  assert.equal((actionYml.match(/STYLEPROOF_FRESH_DIR: \$\{\{ inputs\.fresh-dir \}\}/g) || []).length, 3);
 });
 
 test('composite action publishes every generated report crop', () => {
