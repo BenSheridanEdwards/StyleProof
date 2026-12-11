@@ -40,6 +40,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   real reason. A cancelled run still says to re-run. A script or rule that matches the old status
   text needs the new text. (#1615)
 
+- Setup preserves existing Playwright pins and writes workspace workflows at the Git root. It detects ignored npm lockfiles and unsupported Storybook setups before installation. New Storybook configs use available GitHub Actions CPUs. Certify comments point to the approval steps.
+
 ## [10.2.1] - 2026-12-11
 
 > **StyleProof 10.2.1: a new user's first advisory pull request reads true**

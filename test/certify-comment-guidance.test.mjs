@@ -113,14 +113,15 @@ async function commentBody({
   return comments[0].body;
 }
 
-const ADVISORY = /advisory|remains green/i;
+const ADVISORY = /advisory-only|is advisory|remains green/i;
 
 test('a failing certify run says the certify gate fails the job, not that StyleProof is advisory', async () => {
   for (const blocking of ['true', 'advisory']) {
     const body = await commentBody({ blocking, changed: true });
     assert.doesNotMatch(body, ADVISORY, `blocking: ${blocking}`);
     assert.match(body, /Certify mode: .*the certify gate fails this job/, `blocking: ${blocking}`);
-    assert.match(body, /rebuild the map with `styleproof-map` and rerun the report/);
+    assert.match(body, /part of the base after merge.*review-gate or advisory mode/);
+    assert.doesNotMatch(body, /rebuild the map/);
   }
 });
 

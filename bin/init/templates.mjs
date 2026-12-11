@@ -310,7 +310,7 @@ export function portFromBaseUrl(url) {
   }
 }
 
-export function playwrightConfigTemplate({ specPath, baseUrl, command }) {
+export function playwrightConfigTemplate({ specPath, baseUrl, command, storybook = false }) {
   const dir = path.relative(process.cwd(), path.dirname(path.resolve(specPath))).replace(/\\/g, '/');
   const webServer =
     command === undefined
@@ -344,7 +344,7 @@ export default defineConfig({
   // with it they fan out across workers, a near-linear speedup on a multi-surface app.
   // (\`--shard\` splits them across CI machines too; they write disjoint files into one
   // dir.) Tune \`workers\` to your machine if needed.
-  fullyParallel: true,
+  fullyParallel: true,${storybook ? "\n  ...(process.env.GITHUB_ACTIONS ? { workers: '100%' } : {})," : ''}
   use: {
     baseURL: process.env.BASE_URL || ${JSON.stringify(baseUrl)},
   },

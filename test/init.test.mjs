@@ -1767,7 +1767,7 @@ test('styleproof-init: summary names exactly the files it wrote and leaves packa
     );
     assert.match(res.stdout, /\.github\/workflows\/styleproof\.yml/);
     // …and states plainly that it did NOT touch package.json / the lockfile.
-    assert.match(res.stdout, /did NOT modify package\.json or your lockfile/);
+    assert.match(res.stdout, /The setup install step can update package\.json and the lockfile/);
     // The manifest on disk is byte-for-byte what it was before init ran.
     assert.equal(readFile(root, 'package.json'), pkg);
   } finally {

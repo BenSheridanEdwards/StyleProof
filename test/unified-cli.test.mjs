@@ -92,7 +92,7 @@ test('styleproof setup dry-run plans installation, browser, scaffold, and verifi
     const result = run(['setup', '--dry-run', '--dir=apps/web'], project);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, pinnedStyleproofInstall);
-    assert.match(result.stdout, /@playwright\/test@>=1\.45(\s|$)/m, 'setup installs the peer-range Playwright floor');
+    assert.match(result.stdout, /'@playwright\/test@>=1\.45'(\s|$)/m, 'setup installs the peer-range Playwright floor');
     assert.match(result.stdout, /npm exec playwright install chromium/);
     assert.match(result.stdout, /styleproof-init --dir=apps\/web$/m);
     assert.match(result.stdout, /styleproof-init --dir=apps\/web --check$/m);
@@ -344,6 +344,48 @@ test('styleproof setup supports a caller-managed external production server', ()
     const result = run(['setup', '--skip-install', '--skip-browser', '--external-server'], project);
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(fs.readFileSync(path.join(project, 'playwright.styleproof.config.ts'), 'utf8'), /webServer:/);
+  } finally {
+    rmTmp(project);
+  }
+});
+
+test('invalid scaffold choices stop setup before either installation, including the preview', () => {
+  const project = mkTmp();
+  try {
+    fs.writeFileSync(path.join(project, 'package.json'), '{}');
+    for (const flag of ['--workflow', '--mode', '--storage']) {
+      for (const options of [['--dry-run'], []]) {
+        const result = run(['setup', '--external-server', ...options, flag, 'invalid'], project, {
+          PATH: path.dirname(process.execPath),
+        });
+        assert.equal(result.status, 2, result.stderr);
+        assert.ok(result.stderr.includes(flag + ' must be one of'));
+        assert.doesNotMatch(result.stdout, /installing|install --save-dev/);
+      }
+    }
+    assert.deepEqual(fs.readdirSync(project), ['package.json']);
+  } finally {
+    rmTmp(project);
+  }
+});
+
+test('setup respects a declared Playwright and the preview preserves shell arguments', () => {
+  const project = mkTmp();
+  try {
+    for (const devDependencies of [{ '@playwright/test': '1.54.0' }, {}]) {
+      fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ devDependencies }));
+      const result = run(['setup', '--external-server', '--dry-run'], project);
+      assert.equal(result.status, 0, result.stderr);
+      const line = result.stdout.split('\n').find((value) => value.startsWith('npm install'));
+      const parsed = spawnSync('bash', ['-c', 'set -- ' + line + '; printf "%s\\n" "$@"'], {
+        cwd: project,
+        encoding: 'utf8',
+      });
+      assert.equal(parsed.status, 0);
+      const args = parsed.stdout.trim().split('\n');
+      assert.deepEqual(args.slice(4), devDependencies['@playwright/test'] ? [] : ['@playwright/test@>=1.45']);
+      assert.deepEqual(fs.readdirSync(project), ['package.json']);
+    }
   } finally {
     rmTmp(project);
   }

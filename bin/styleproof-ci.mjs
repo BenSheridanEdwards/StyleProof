@@ -8,6 +8,7 @@
 // the PR checkout stays pinned, but never checks the consumer out to --base.
 // Restore probes and the cold base run in detached ephemeral worktrees.
 import fs from 'node:fs';
+import { workspaceFor } from './init/workspace.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { projectPlaywright } from './project-playwright.mjs';
@@ -608,11 +609,14 @@ function clearOwnedMapRoot() {
 async function captureColdBase() {
   clearOwnedMapRoot();
   const coldBaseCwd = worktreeRunCwd(worktrees.addDetached(base, 'cold-base'), consumerRel);
-  const pm = detectPackageManagerPlan(coldBaseCwd);
+  const installRoot = workspaceFor(coldBaseCwd).root;
+  const pm = detectPackageManagerPlan(installRoot);
   log(`base miss — rebuilding the pair cold (${pm.name})`);
-  runOrDie(pm.install, `${pm.name} install at base`, { cwd: coldBaseCwd });
+  runOrDie(pm.install, `${pm.name} install at base`, { cwd: installRoot });
   installExactStyleProof(pm, coldBaseCwd);
-  for (const file of pm.packageMetadataFiles) {
+  const metadata = pm.packageMetadataFiles.map((file) => path.relative(coldBaseCwd, path.join(installRoot, file)));
+  if (installRoot !== coldBaseCwd && pm.packageMetadataFiles.length) metadata.push('package.json');
+  for (const file of metadata) {
     const tracked =
       spawnSync('git', ['ls-files', '--error-unmatch', file], { stdio: 'ignore', cwd: coldBaseCwd, env }).status === 0;
     if (tracked) runOrDie(['git', 'checkout', '--', file], `restore ${file}`, { cwd: coldBaseCwd });
@@ -760,7 +764,8 @@ try {
     if (!baseHit) {
       baseCaptureFailed = await captureColdBase();
       ensureConsumerAtHead(repoRoot, head);
-      const headPm = detectPackageManagerPlan(consumerCwd);
+      const installRoot = workspaceFor(consumerCwd).root;
+      const headPm = detectPackageManagerPlan(installRoot);
       // Startup checkout invalidates reuse; base work may also edit metadata without a checkout.
       const skipInstall =
         startedAtHead &&
@@ -773,7 +778,7 @@ try {
       log(
         `${headPm.name} install at head: ${skipInstall ? 'skipped — node_modules already match package-lock.json' : 'running'}`,
       );
-      if (!skipInstall) runOrDie(headPm.install, `${headPm.name} install at head`, { cwd: consumerCwd });
+      if (!skipInstall) runOrDie(headPm.install, `${headPm.name} install at head`, { cwd: installRoot });
     } else {
       // A compatible base hit proves the head environment: capture only the missing head.
       log('head miss — capturing only the head');

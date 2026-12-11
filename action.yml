@@ -1309,7 +1309,7 @@ runs:
               ? `_Advisory-only mode: StyleProof is advisory for this repository. Review the changed or new surfaces in the report; the **${statusContext}** check remains green._`
               : `_Advisory-only mode: no reviewable changes detected — the **${statusContext}** check remains green._`;
             const certifyGuidance = changed
-              ? '_Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. Review them; to accept, rebuild the map with `styleproof-map` and rerun the report._'
+              ? '_Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. The change becomes part of the base after merge. To allow intended changes in a pull request, use review-gate or advisory mode._'
               : '_Certify mode: no reviewable computed-style changes — certification passes._';
             const untrustedCertifyGuidance = `_Fork PR — these maps were captured in an untrusted job that ran the fork's code, so StyleProof cannot certify this pull request${changed && certifyGate ? '; the certify gate fails this job on the changed or new surfaces' : ''}. A maintainer must review the report before merging._`;
             const migrationPendingGuidance = `_Migration mode: tick **Approve all changes** to turn the **${statusContext}** check green — write access required, and not the pull request author. The report shows **Changed styles**, **New surfaces**, and **New/removed elements**. A new push that changes styles or structure re-opens it._`;
@@ -1758,7 +1758,7 @@ runs:
       if: steps.diff.outputs.changed == 'true' && inputs.fail-on-diff == 'true' && inputs.require-approval != 'true' && inputs.mode == 'certify'
       shell: bash
       run: |
-        echo 'Style changes detected — review the PR comment. To accept, rebuild the map with styleproof-map and rerun the report.' >&2
+        echo 'Certify mode accepts no difference, so the certify gate fails this job. The change becomes part of the base after merge. To allow intended changes in a pull request, use review-gate or advisory mode.' >&2
         exit 1
 
     # Inventory hard-gate (runs LAST, in BOTH modes, after the report + comment publish so
