@@ -1,0 +1,161 @@
+{
+  "gateMode": "certify",
+  "counts": {
+    "dom": 0,
+    "style": 1,
+    "state": 0
+  },
+  "rawCounts": {
+    "dom": 0,
+    "style": 1,
+    "state": 0
+  },
+  "reviewableCounts": {
+    "dom": 0,
+    "style": 1,
+    "state": 0
+  },
+  "comparison": {
+    "rawCounts": {
+      "dom": 0,
+      "style": 1,
+      "state": 0
+    },
+    "reviewableCounts": {
+      "dom": 0,
+      "style": 1,
+      "state": 0
+    },
+    "newSurfaces": 0,
+    "removedSurfaces": 0,
+    "rawChangedSurfaces": 1,
+    "reviewableChangedSurfaces": 1,
+    "hasReviewableEvidence": true,
+    "rawOnlyNoReviewable": false,
+    "contentGeometryUncertain": false,
+    "liveTextFreezeViolated": false,
+    "incomparableSurfaces": 0,
+    "unprovenSurfaces": 1,
+    "requiredUnprovenSurfaces": 0,
+    "globalRequiredUnprovenSurfaces": 0,
+    "status": "unproven",
+    "requireStateIdentity": false,
+    "blocksCertification": false,
+    "counts": {
+      "comparable": 0,
+      "incomparable": 0,
+      "unproven": 1,
+      "notRequired": 0,
+      "requiredUnproven": 0,
+      "globalRequiredUnproven": 0
+    }
+  },
+  "comparability": [
+    {
+      "surface": "home@800",
+      "status": "unproven",
+      "required": false,
+      "reason": "state-identity-missing"
+    }
+  ],
+  "reportConsistency": {
+    "ok": true,
+    "reason": "aligned"
+  },
+  "baselineFailures": [],
+  "partialBaseline": false,
+  "content": {
+    "evaluated": false,
+    "changes": 0,
+    "advisory": true
+  },
+  "surfaces": [
+    {
+      "surfaces": [
+        "home@800"
+      ],
+      "representative": "home@800",
+      "regions": [
+        {
+          "paths": [
+            "body > main:nth-child(1) > a:nth-child(2)"
+          ],
+          "before": {
+            "x": 288,
+            "y": 248,
+            "w": 120,
+            "h": 60
+          },
+          "after": {
+            "x": 288,
+            "y": 248,
+            "w": 120,
+            "h": 60
+          },
+          "images": {
+            "before": "crops/home-800-1-before.png",
+            "after": "crops/home-800-1-after.png"
+          },
+          "size": {
+            "w": 320,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/home-800-1-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  300,
+                  260,
+                  96,
+                  36
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "kind": "style",
+          "path": "body > main:nth-child(1) > a:nth-child(2)",
+          "cls": "btn",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "background-color",
+              "before": "rgb(37, 99, 235)",
+              "after": "rgb(124, 58, 237)"
+            }
+          ],
+          "contentLengthSignal": "unknown"
+        }
+      ],
+      "classification": "changed"
+    }
+  ],
+  "confidence": {
+    "counts": {
+      "inaccessible": 0,
+      "unproven-determinism": 0,
+      "excluded-with-reason": 0,
+      "unknown": 0,
+      "captured": 0
+    },
+    "completeness": "unknown"
+  },
+  "digest": [
+    {
+      "surface": "home@800",
+      "status": "changed",
+      "elements": [
+        {
+          "name": "a.btn",
+          "phrase": "background blue (`#2563eb`) → purple (`#7c3aed`)"
+        }
+      ],
+      "more": 0
+    }
+  ]
+}

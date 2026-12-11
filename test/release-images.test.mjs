@@ -9,8 +9,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import { runActionComment } from './action-comment-harness.mjs';
-import { mkTmp, rmTmp } from './helpers.mjs';
+import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 import { reportCommentSummary } from '../dist/report-comment.js';
+import { generateStructuralStyleMapReportForTesting as generateStyleMapReport } from '../dist/report.js';
 import {
   RELEASE_ASSET_LIMIT,
   attachReleaseImages,
@@ -204,6 +205,94 @@ test('release storage: the comment shows each change’s before, after and Where
     SHOWN.map((file) => `${PREFIX}${file}`),
   );
   for (const asset of fake.state.uploads) assert.equal(asset.headers['content-type'], 'image/png');
+});
+
+/**
+ * A real visual-first report as the Action leaves it, for a button restyled under a heading: the
+ * crop's top edge moves to the plain gap below the heading (#1593), so the crop is 320 x 168.
+ */
+function realReportDirectory(t) {
+  const workdir = mkTmp('styleproof-release-real-');
+  t.after(() => rmTmp(workdir));
+  const button = 'body > main:nth-child(1) > a:nth-child(2)';
+  for (const [side, rgb] of [
+    ['before', [37, 99, 235]],
+    ['after', [124, 58, 237]],
+  ]) {
+    const png = new PNG({ width: 800, height: 600 });
+    const fill = ([x0, y0, w, h], color) => {
+      for (let y = y0; y < y0 + h; y++)
+        for (let x = x0; x < x0 + w; x++) png.data.set([...color, 255], (y * 800 + x) * 4);
+    };
+    fill([0, 0, 800, 600], [255, 255, 255]);
+    fill([200, 170, 240, 30], [20, 20, 20]);
+    fill([300, 260, 96, 36], rgb);
+    const map = makeMap({
+      elements: {
+        'body > main:nth-child(1)': { tag: 'main', cls: 'hero', rect: [0, 0, 800, 600] },
+        [button]: {
+          tag: 'a',
+          cls: 'btn',
+          text: 'Get started',
+          rect: [300, 260, 96, 36],
+          style: { 'background-color': `rgb(${rgb.join(', ')})` },
+        },
+      },
+    });
+    writeCapture(path.join(workdir, side), 'home@800', map, PNG.sync.write(png));
+  }
+  const reportDir = path.join(workdir, 'styleproof-report');
+  generateStyleMapReport({
+    beforeDir: path.join(workdir, 'before'),
+    afterDir: path.join(workdir, 'after'),
+    outDir: reportDir,
+    layout: 'visual-first',
+  });
+  return { workdir, reportDir };
+}
+
+test('release storage: a crop sized by its own content is shown at its width from the release, and cleanup keeps it', async (t) => {
+  const { workdir, reportDir } = realReportDirectory(t);
+  const fake = fakeGitHub();
+  const body = await runActionComment({
+    reportDir,
+    workdir,
+    mode: 'review-gate',
+    trustState: 'STYLE_REVIEW_REQUIRED',
+    storage: 'release',
+    releaseApi: fake.github.rest,
+  });
+
+  // Every image comes from this run's release names, with the width its own PNG has (capped at 340).
+  const images = [...body.matchAll(/<img src="([^"]+)" width="(\d+)"/g)];
+  const pair = images.filter(([, src]) => /-(?:before|after)\.png$/.test(src));
+  assert.equal(pair.length, 2, body);
+  for (const [, src, width] of images) {
+    assert.ok(src.startsWith(BASE), src);
+    const png = PNG.sync.read(fs.readFileSync(path.join(reportDir, 'crops', src.slice(BASE.length))));
+    if (pair.some(([, own]) => own === src)) {
+      assert.deepEqual([png.width, png.height], [320, 168], 'the crop the snap framed');
+      assert.equal(Number(width), png.width, `${src} is shown at its own width`);
+    }
+  }
+  assert.doesNotMatch(body, /\?raw=1|src="crops\//);
+  // What was uploaded is exactly what the comment shows, under this run's names.
+  const shown = images.map(([, src]) => src.slice(BASE.length));
+  assert.deepEqual(
+    fake.state.uploads.map((asset) => asset.name),
+    shown.map((file) => `${PREFIX}${file}`),
+  );
+
+  // The cleanup step reads those names back from the live comment: it keeps every image the comment
+  // shows and removes only an older run's.
+  const older = `${releaseImagePrefix({ ...run, runId: '8000' })}home-800-1-before.png`;
+  const later = fakeGitHub({
+    release: true,
+    assets: [...fake.state.uploads.map((asset) => ({ name: asset.name })), { name: older }],
+    comments: [{ body, user: { type: 'Bot' } }],
+  });
+  assert.deepEqual(await runPruneStep(later), []);
+  assert.deepEqual(later.state.deleted, [older]);
 });
 
 test('release storage: the shared pre-release is made once, on a tag that sits on no branch', async (t) => {

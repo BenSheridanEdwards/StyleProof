@@ -353,3 +353,37 @@ test('visual images share the remaining budget and preserve report text', (t) =>
     else assert.equal(html.match(/data:image\/png;base64,/g)?.length, 2);
   }
 });
+
+// #1593: a crop pair is written at each crop's own width, so report.html takes any width of one to
+// three digits as the pair the report wrote, and nothing else.
+test('report.html shows a crop pair at its own width, and only widths the report writes', () => {
+  const pair = (width) =>
+    renderReportHtml(
+      [
+        '## Changes',
+        '',
+        '### Button',
+        '',
+        '| Before | After |',
+        '| --- | --- |',
+        `| <img src="crops/home-1-before.png" width="${width}" alt="Before: the button"> | <img src="crops/home-1-after.png" width="${width}" alt="After: the button"> |`,
+        '',
+      ].join('\n'),
+    );
+  for (const width of ['302', '340', '96']) {
+    const html = pair(width);
+    assert.match(
+      html,
+      new RegExp(`<img class="shot" src="crops/home-1-before.png" width="${width}" alt="Before: the button">`),
+    );
+    assert.match(
+      html,
+      new RegExp(`<img class="shot" src="crops/home-1-after.png" width="${width}" alt="After: the button">`),
+    );
+  }
+  for (const width of ['1000', '0', '034']) {
+    const html = pair(width);
+    assert.doesNotMatch(html, /<img class="shot"/, width);
+    assert.match(html, /&lt;img src=&quot;crops\/home-1-before\.png&quot;/, width);
+  }
+});
