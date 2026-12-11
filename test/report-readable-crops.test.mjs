@@ -161,7 +161,8 @@ function pageWith(height, blocks) {
 }
 
 /** Report one surface from captures `[before, after]` (`elements`, `png`), and read its first region's crops. */
-function reportOf(t, sides) {
+/** `path_`: read the region of the changed element at that path (default: the first region). */
+function reportOf(t, sides, options = {}, path_ = undefined) {
   const root = mkTmp('styleproof-readable-');
   t.after(() => rmTmp(root));
   for (const [i, side] of ['before', 'after'].entries())
@@ -177,8 +178,10 @@ function reportOf(t, sides) {
     afterDir: path.join(root, 'after'),
     outDir,
     layout: 'visual-first',
+    ...options,
   });
-  const region = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0].regions[0];
+  const regions = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0].regions;
+  const region = path_ ? regions.find((r) => r.paths?.includes(path_) && r.images?.before) : regions[0];
   const read = (side) => PNG.sync.read(fs.readFileSync(path.join(outDir, region.images[side])));
   return { region, crops: [read('before'), read('after')] };
 }
@@ -342,3 +345,119 @@ for (const [direction, rects, background] of [
     }
   });
 }
+
+/** Pixels of a crop in colour `rgb`. */
+function countOf(png, [r, g, b]) {
+  let n = 0;
+  for (let i = 0; i < png.data.length; i += 4)
+    if (png.data[i] === r && png.data[i + 1] === g && png.data[i + 2] === b) n++;
+  return n;
+}
+
+// A button moves right and turns purple; on the after page a new button that looks as the first one
+// did sits at its old place, so nothing differs there. The element's box on each side is kept: the
+// before crop holds the old place as main's crop does (3168 of its 3456 pixels), not none of it.
+test('the before crop keeps where the element was even when that place looks the same after', (t) => {
+  const button = 'body > main:nth-child(1) > a:nth-child(2)';
+  const BLUE = [37, 99, 235];
+  const PURPLE = [124, 58, 237];
+  const OLD = [300, 260, 96, 36];
+  const NEW = [420, 260, 96, 36];
+  const style = (c) => ({ 'background-color': `rgb(${c.join(', ')})` });
+  const side = (i) => {
+    const elements = {
+      'body > main:nth-child(1)': { tag: 'main', cls: 'hero', rect: [0, 0, 800, 600] },
+      [button]: { tag: 'a', cls: 'btn', text: 'Get started', rect: i ? NEW : OLD, style: style(i ? PURPLE : BLUE) },
+    };
+    if (i)
+      elements['body > main:nth-child(1) > a:nth-child(3)'] = {
+        tag: 'a',
+        cls: 'btn',
+        text: 'Learn more',
+        rect: OLD,
+        style: style(BLUE),
+      };
+    const blocks = [
+      [
+        [150, 260, 150, 36],
+        [20, 20, 20],
+      ],
+      [OLD, BLUE],
+    ];
+    if (i) blocks.push([NEW, PURPLE]);
+    return { elements, png: pageWith(600, blocks) };
+  };
+  const { crops } = reportOf(t, [side(0), side(1)], {}, button);
+  assert.ok(countOf(crops[0], BLUE) >= 3168, `the before crop holds ${countOf(crops[0], BLUE)} of the button's pixels`);
+  assert.equal(countOf(crops[1], PURPLE), 96 * 36);
+});
+
+// A crop size that is not a whole number (--min-width 320.5, --pad 12.25, or a fractional rect in a
+// map) is cut as main cuts it, down to the pixel, and the report is written.
+for (const [name, options, rect, size] of [
+  ['--min-width 320.5', { minWidth: 320.5 }, [100, 40, 120, 30], { w: 320, h: 180 }],
+  ['--min-width 400.5', { minWidth: 400.5 }, [100, 40, 120, 30], { w: 400, h: 180 }],
+  ['--pad 12.25 with a wide element', { pad: 12.25 }, [100, 40, 400, 30], { w: 424, h: 180 }],
+  ['a fractional rect width', {}, [100, 40, 400.5, 30], { w: 424, h: 180 }],
+]) {
+  test(`a crop size that is not a whole number is cut down to the pixel (${name})`, (t) => {
+    const side = (i) => ({
+      elements: {
+        'body > main:nth-child(1)': { tag: 'main', cls: 'page', rect: [0, 0, 800, 600] },
+        'body > main:nth-child(1) > a:nth-child(1)': {
+          tag: 'a',
+          cls: 'btn',
+          text: 'Go',
+          rect,
+          style: { color: i ? 'rgb(124, 58, 237)' : 'rgb(37, 99, 235)' },
+        },
+      },
+      png: pageWith(600, []),
+    });
+    const { region, crops } = reportOf(t, [side(0), side(1)], options);
+    assert.deepEqual(region.size, size);
+    for (const crop of crops) assert.deepEqual([crop.width, crop.height], [size.w, size.h]);
+  });
+}
+
+// The per-side pair keeps the member's box on each side. Two cards shrink from 100 to 99 pixels wide
+// the same way; card 1 sits far down the before page and near the top of the after page, so each side
+// is cut at its own place. Read at its offset, the before box is one column wider than the after box;
+// busy columns from that column on leave the right edge no plain place outside the two
+// boxes, so it stays where it was rather than cut the before box's last column.
+test('a pair cut at each side’s own place keeps the member’s box on both sides', (t) => {
+  // Busy columns that repeat every 8 rows, so they are the same at each side's place (5320 rows apart).
+  const busyCols = (png, from, to) => {
+    for (let y = 0; y < png.height; y++)
+      for (let x = from; x <= to; x++) png.data.set([x % 256, (y % 8) * 30, 90, 255], (y * 800 + x) * 4);
+  };
+  const cards = [
+    [
+      [224, 5400, 100, 40],
+      [224, 3010, 100, 30],
+    ],
+    [
+      [224, 80, 99, 40],
+      [224, 3010, 99, 30],
+    ],
+  ];
+  const side = (i) => {
+    const red = i ? 150 : 100;
+    const png = pageWith(
+      [7500, 5200][i],
+      cards[i].map((rect) => [rect, [red, 0, 0]]),
+    );
+    busyCols(png, 335, 560);
+    const elements = Object.fromEntries(
+      cards[i].map((rect, k) => [
+        `body > article:nth-child(${k + 1})`,
+        { tag: 'article', cls: 'card', rect, style: { 'background-color': `rgb(${red}, 0, 0)` } },
+      ]),
+    );
+    return { elements, png };
+  };
+  const { region, crops } = reportOf(t, [side(0), side(1)]);
+  // 320 wide: the right edge stays at main's place (with the after box alone kept it moves in to 221).
+  for (const crop of crops) assert.deepEqual([crop.width, crop.height], [320, 190]);
+  assert.deepEqual(region.size, { w: 320, h: 190 });
+});

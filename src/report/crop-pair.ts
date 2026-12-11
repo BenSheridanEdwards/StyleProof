@@ -234,16 +234,30 @@ export function renderCropPair(
   return { md, images };
 }
 
+/** A crop box's companion: the same element's box on the other screenshot, kept in every crop cut round it. */
+const alsoKept = new WeakMap<Box, Box>();
+
+/**
+ * Keep `other`, the element's box on the other screenshot, in every crop window cut round `box`: a
+ * snapped edge then never moves in past the element on either side, even where its old place looks
+ * the same on both screenshots. Returns `box`.
+ */
+export function keepWith(box: Box, other: Box): Box {
+  alsoKept.set(box, other);
+  return box;
+}
+
 /** Snapped windows already worked out for a pair of screenshots: a section asks for the same one many times. */
 const snapped = new WeakMap<PNG, WeakMap<PNG, Map<string, Box>>>();
 
 /**
  * The window with its edges moved off the neighbouring content (#1593), once per pair of screenshots
- * and offsets. The crop keeps `keep` and every pixel inside `window` that differs between the two
- * screenshots, so an edge never moves in past the change on either side: where the element was on
- * the before screenshot as well as where it is on the after one.
+ * and offsets. The crop keeps `keep` (the element's box on each side) and every pixel inside `window`
+ * that differs between the two screenshots, as far as they lie inside `window`.
  */
-function snappedWindow(ctx: RenderCtx, window: Box, keep: Box, sheets: Sheet[]): Box {
+function snappedWindow(ctx: RenderCtx, start: Box, keep: Box, sheets: Sheet[]): Box {
+  // Whole pixels only: a crop size such as --min-width 320.5 is cut 320 wide, as main cuts it.
+  const window = { x: Math.round(start.x), y: Math.round(start.y), w: Math.floor(start.w), h: Math.floor(start.h) };
   const [a, b = a] = sheets;
   const byB = snapped.get(a.png) ?? snapped.set(a.png, new WeakMap()).get(a.png)!;
   const known = byB.get(b.png) ?? byB.set(b.png, new Map()).get(b.png)!;
@@ -266,9 +280,9 @@ function differingSpan(a: Sheet, b: Sheet, y: number, [x0, x1]: [number, number]
   const differs = (x: number) => a.png.data.readUInt32LE((rowA + x) * 4) !== b.png.data.readUInt32LE((rowB + x) * 4);
   let first = x0;
   while (first < x1 && !differs(first)) first++;
-  if (first === x1) return null;
+  if (first >= x1) return null;
   let last = x1 - 1;
-  while (!differs(last)) last--;
+  while (last > first && !differs(last)) last--;
   return [first, last];
 }
 
@@ -318,7 +332,8 @@ export function cropWindow(ctx: RenderCtx, box: Box, pngA: PNG, pngB: PNG) {
   // The visual-first pair is the evidence a reviewer reads, so its window is moved off the content
   // next to the change. The result is a window both sides cut exactly: it lies on the shared canvas.
   if (ctx.layout !== 'visual-first' || !inCommon) return { aligned, inCommon, w, h };
-  const snap = snappedWindow(ctx, aligned, box, [
+  const other = alsoKept.get(box);
+  const snap = snappedWindow(ctx, aligned, other ? union(box, other) : box, [
     { png: pngA, dx: 0, dy: 0 },
     { png: pngB, dx: 0, dy: 0 },
   ]);

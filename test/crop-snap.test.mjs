@@ -306,30 +306,112 @@ test('fuzz: every snapped window is whole, on the canvas, inside the limits and 
     const sheets = offset ? [png, { png: other, ...offset }] : [png, png];
     const w = int(12, width);
     const h = int(12, height);
-    const window = { x: int(0, width - w), y: int(0, height - h), w, h };
+    // One in four windows has a fractional size, as --min-width 320.5 or --pad 12.25 gives.
+    const frac = n % 4 === 1 ? next() : 0;
+    const window = { x: int(0, width - w), y: int(0, height - h), w: w - frac, h: h - frac };
     // The kept box anywhere: inside, across an edge, off the window, off the screenshot.
     const keep = { x: int(-300, width + 300), y: int(-300, height + 300), w: int(1, 200), h: int(1, 150) };
     const limits = { maxW: int(w, 400), maxH: int(h, 300), maxArea: int(w * h, 400 * 300) };
     const out = snapWindow(window, keep, sheets, limits);
+    // The window in whole pixels: a fractional size is cut down to the pixel.
+    const start = { x: window.x, y: window.y, w: Math.floor(window.w), h: Math.floor(window.h) };
     const label = JSON.stringify({ n, window, keep, limits, out });
-    assert.ok(Number.isInteger(out.w) && out.w >= 1 && out.h >= 1, label);
+    assert.ok([out.x, out.y, out.w, out.h].every(Number.isInteger) && out.w >= 1 && out.h >= 1, label);
     assert.ok(out.x >= 0 && out.y >= 0 && out.x + out.w <= width && out.y + out.h <= height, label);
     assert.ok(out.w <= limits.maxW && out.h <= limits.maxH && out.w * out.h <= limits.maxArea, label);
     // The kept box, as far as it lies inside the window, stays inside the result.
-    const kx0 = Math.max(window.x, Math.floor(keep.x));
-    const ky0 = Math.max(window.y, Math.floor(keep.y));
-    const kx1 = Math.min(window.x + window.w, Math.ceil(keep.x + keep.w));
-    const ky1 = Math.min(window.y + window.h, Math.ceil(keep.y + keep.h));
+    const kx0 = Math.max(start.x, Math.floor(keep.x));
+    const ky0 = Math.max(start.y, Math.floor(keep.y));
+    const kx1 = Math.min(start.x + start.w, Math.ceil(keep.x + keep.w));
+    const ky1 = Math.min(start.y + start.h, Math.ceil(keep.y + keep.h));
     if (kx0 < kx1 && ky0 < ky1)
       assert.ok(out.x <= kx0 && out.y <= ky0 && out.x + out.w >= kx1 && out.y + out.h >= ky1, label);
     else
       assert.ok(
-        out.x <= window.x &&
-          out.y <= window.y &&
-          out.x + out.w >= window.x + window.w &&
-          out.y + out.h >= window.y + window.h,
+        out.x <= start.x &&
+          out.y <= start.y &&
+          out.x + out.w >= start.x + start.w &&
+          out.y + out.h >= start.y + start.h,
         `nothing kept inside the window, so no edge moved in: ${label}`,
       );
     assert.deepEqual(snapWindow(window, keep, sheets, limits), out, label);
   }
+});
+
+/** A white page with full-width busy row bands and full-height busy column bands, each `[first, last]`. */
+function banded(rows, cols) {
+  const png = page(800, 700);
+  const set = (x, y) => png.data.set([x % 256, y % 256, (x + y) % 256, 255], (y * 800 + x) * 4);
+  for (const [a, b] of rows) for (let y = a; y <= b; y++) for (let x = 0; x < 800; x++) set(x, y);
+  for (const [a, b] of cols) for (let x = a; x <= b; x++) for (let y = 0; y < 700; y++) set(x, y);
+  return png;
+}
+
+// The 12-line floor, on each edge: with plain background only past the floor inside the window, each
+// edge moves out to plain background 30 lines away instead of in to a crop 11 lines across.
+for (const [edge, window, keep, rows, cols, expected] of [
+  [
+    'top',
+    { x: 200, y: 300, w: 320, h: 20 },
+    { x: 350, y: 318, w: 1, h: 1 },
+    [[276, 308]],
+    [],
+    { x: 200, y: 270, w: 320, h: 50 },
+  ],
+  [
+    'bottom',
+    { x: 200, y: 300, w: 320, h: 20 },
+    { x: 350, y: 300, w: 1, h: 1 },
+    [[311, 343]],
+    [],
+    { x: 200, y: 300, w: 320, h: 50 },
+  ],
+  [
+    'left',
+    { x: 300, y: 200, w: 20, h: 180 },
+    { x: 318, y: 350, w: 1, h: 1 },
+    [],
+    [[276, 308]],
+    { x: 270, y: 200, w: 50, h: 180 },
+  ],
+  [
+    'right',
+    { x: 300, y: 200, w: 20, h: 180 },
+    { x: 300, y: 350, w: 1, h: 1 },
+    [],
+    [[311, 343]],
+    { x: 300, y: 200, w: 50, h: 180 },
+  ],
+]) {
+  test(`the ${edge} edge does not move in to leave a crop 11 lines across`, () => {
+    const png = banded(rows, cols);
+    assert.deepEqual(snapWindow(window, keep, [png, png], LIMITS), expected);
+  });
+}
+
+test('an edge may move in to leave a crop exactly 12 lines across', () => {
+  const png = banded([[276, 307]], []);
+  const out = snapWindow({ x: 200, y: 300, w: 320, h: 20 }, { x: 350, y: 318, w: 1, h: 1 }, [png, png], LIMITS);
+  assert.deepEqual(out, { x: 200, y: 308, w: 320, h: 12 });
+});
+
+test('a result under the floor once edges have gone back is the starting window', () => {
+  // The bottom edge first moves out, the top edge moves in to 12 lines above it, then the bottom
+  // edge goes back: 10 lines would be left, so the window is the one it started as.
+  // A grey bar at rows 100..110, black blocks at columns 0..9 over rows 0..139 and 150..219 (painted
+  // over the bar), and the element at [90, 146, 21, 3].
+  const png = paint(page(150, 220), [[0, 100, 150, 11]], [128, 128, 128]);
+  paint(
+    png,
+    [
+      [0, 0, 10, 140],
+      [0, 150, 10, 70],
+    ],
+    [0, 0, 0],
+  );
+  paint(png, [[90, 146, 21, 3]], [200, 0, 0]);
+  const window = { x: 20, y: 50, w: 130, h: 100 };
+  const out = snapWindow(window, { x: 90, y: 140, w: 20, h: 8 }, [png], LIMITS);
+  assert.ok(out.w >= 12 && out.h >= 12, JSON.stringify(out));
+  assert.deepEqual(out, window);
 });

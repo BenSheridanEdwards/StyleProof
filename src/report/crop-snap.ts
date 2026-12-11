@@ -80,7 +80,9 @@ type PlainIn = (across: boolean, from: number, to: number) => (line: number) => 
  * rests on plain background once the others have moved goes back. A pure function of the pixels:
  * the same screenshots give the same window.
  */
-export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Sheet>, limits: SnapLimits): Box {
+export function snapWindow(given: Box, keep: Box, screenshots: Array<PNG | Sheet>, limits: SnapLimits): Box {
+  // Whole pixels only, so every line read lies on a screenshot's pixels.
+  const window = { x: Math.round(given.x), y: Math.round(given.y), w: Math.floor(given.w), h: Math.floor(given.h) };
   const sheets = screenshots.map(sheetOf);
   // The canvas every sheet covers, in window coordinates.
   const most = (of: (sheet: Sheet) => number) => sheets.reduce((top, sheet) => Math.max(top, of(sheet)), -Infinity);
@@ -114,7 +116,6 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
   // crop at least 2 * QUIET lines on each side; when the kept box does not meet the starting window,
   // no edge moves in. So an edge never passes the window's other side or leaves the screenshot.
   const kept = clipped(keep, start);
-  const minSide = 2 * QUIET - 1;
   let [left, top, right, bottom] = start;
   for (let pass = 0; pass < PASSES; pass++) {
     const before = [left, top, right, bottom].join();
@@ -129,7 +130,7 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: 1,
         canvasEnd: canvas.top,
         out: grow(bottom - top + 1, tallest, top - canvas.top, reach.h - (start[1] - top)),
-        in: kept ? Math.max(0, Math.min(kept[1], bottom - minSide) - top) : 0,
+        in: inward(kept, [left, top, right, bottom])[1],
       },
       rows,
     );
@@ -139,7 +140,7 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: -1,
         canvasEnd: canvas.bottom,
         out: grow(bottom - top + 1, tallest, canvas.bottom - bottom, reach.h - (bottom - start[3])),
-        in: kept ? Math.max(0, bottom - Math.max(kept[3], top + minSide)) : 0,
+        in: inward(kept, [left, top, right, bottom])[3],
       },
       rows,
     );
@@ -152,7 +153,7 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: 1,
         canvasEnd: canvas.left,
         out: grow(right - left + 1, widest, left - canvas.left, reach.w - (start[0] - left)),
-        in: kept ? Math.max(0, Math.min(kept[0], right - minSide) - left) : 0,
+        in: inward(kept, [left, top, right, bottom])[0],
       },
       cols,
     );
@@ -162,13 +163,32 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: -1,
         canvasEnd: canvas.right,
         out: grow(right - left + 1, widest, canvas.right - right, reach.w - (right - start[2])),
-        in: kept ? Math.max(0, right - Math.max(kept[2], left + minSide)) : 0,
+        in: inward(kept, [left, top, right, bottom])[2],
       },
       cols,
     );
     if ([left, top, right, bottom].join() === before) break;
   }
-  return checked([left, top, right, bottom], start, canvas, plainIn, limits);
+  const out = checked([left, top, right, bottom], start, canvas, plainIn, limits);
+  // The floor holds for the result as well: once edges have gone back, a window under it is the one it started as.
+  return out.w < 2 * QUIET || out.h < 2 * QUIET ? window : out;
+}
+
+/** The most lines across an inward move may leave short of 2 * QUIET: the crop keeps at least 2 * QUIET. */
+const MIN_SIDE = 2 * QUIET - 1;
+
+/**
+ * How far each edge of the window `[left, top, right, bottom]` may move in: to the kept part of the
+ * starting window, and never leaving the crop under 2 * QUIET lines; not at all when nothing is kept.
+ */
+function inward(kept: Sides | null, [l, t, r, b]: Sides): Sides {
+  if (!kept) return [0, 0, 0, 0];
+  return [
+    Math.max(0, Math.min(kept[0], r - MIN_SIDE) - l),
+    Math.max(0, Math.min(kept[1], b - MIN_SIDE) - t),
+    Math.max(0, r - Math.max(kept[2], l + MIN_SIDE)),
+    Math.max(0, b - Math.max(kept[3], t + MIN_SIDE)),
+  ];
 }
 
 /** The lines of `keep` inside the window `[left, top, right, bottom]`, or null when it does not meet it. */
