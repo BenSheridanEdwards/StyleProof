@@ -62,6 +62,7 @@ function actionCommentScript({
     ['steps.report.outputs.content-changes', '0'],
     ['inputs.base-capture-failed', 'false'],
     ['steps.context.outputs.untrusted-capture', 'false'],
+    ['steps.policy.outputs.note', ''],
   ]);
   let script = match[1]
     .split('\n')

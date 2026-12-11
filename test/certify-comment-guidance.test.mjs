@@ -57,6 +57,7 @@ async function commentBody({
     'steps.context.outputs.pr-number': '42',
     'steps.context.outputs.head-sha': 'c'.repeat(40),
     'steps.context.outputs.untrusted-capture': untrusted ? 'true' : 'false',
+    'steps.policy.outputs.note': '',
     'steps.diff.outputs.changed': changed ? 'true' : 'false',
     'steps.gate.outputs.approved': 'false',
     'steps.gate.outputs.approver': '',

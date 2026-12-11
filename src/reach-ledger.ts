@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { readLedger, reconcileLedger, type LedgerSpec } from './ack-ledger.js';
 
-const REACH_LEDGER: LedgerSpec = {
+export const REACH_LEDGER: LedgerSpec = {
   label: 'reach acknowledgement',
   file: 'styleproof.reach.json',
   env: 'STYLEPROOF_REACH',

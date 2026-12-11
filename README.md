@@ -139,23 +139,28 @@ pass or fail decision runs on the exact values in the table. Surface-key vocabul
 variants) is in [docs/REFERENCE.md](docs/REFERENCE.md). Declare `mediaStates` to add dark-theme,
 print, or forced-colors captures; see [media environments](docs/REFERENCE.md#media-environments).
 
-**Where the report lives.** On a pull request, the PR comment is the same linked summary for public and private repositories.
-Reports publish as workflow artifacts by default. The comment links the artifact on the run, and nothing is written to
-repository git history. Images travel inside the self-contained HTML.
-
-To show each change's before and after crops and Where map in the comment itself, opt in to `report-storage: release`
-(`styleproof-init --storage release`, or `styleproof-init --upgrade --storage release` for an existing install). The
-full report still uploads as a workflow artifact. Only the images the comment shows are kept, on one shared pre-release
-of the project named **StyleProof report images** (tag `styleproof-images`, on an empty commit that is on no branch,
-never marked latest). On a private repository GitHub serves them only to a signed-in reader who can read the
-repository. The generated workflow asks for `contents: write` for this. In the one-job layout (`--workflow single`)
-that token is given to the job that runs the pull request's code, including dependency install scripts and the build;
-`--workflow split` keeps it in the report stage, which never checks out or runs that code, so use split with release
-storage. A pull request's images are kept while it is open; they are removed at the next StyleProof run after it
+**Where the report lives.** A new install (`npx styleproof setup` or `styleproof-init` with no flags) uses
+`report-storage: release`: the pull request comment shows each change's before and after crops and Where map, on public
+and private repositories. The full report uploads as a workflow artifact on the run. Only the images the comment shows
+are kept, on one shared pre-release of the project named **StyleProof report images** (tag `styleproof-images`, on an
+empty commit that is on no branch, never marked latest). On a private repository GitHub serves them only to a signed-in
+reader who can read the repository. Release storage needs `contents: write`. A new install's workflow gives that
+token, and `pull-requests: write` and `statuses: write`, only to its report job, which never checks out, installs or
+runs the repository's code; the capture job that installs and runs the pull request's code may only read. Existing
+installs keep their storage; switch one with `styleproof-init --upgrade --storage release`. In the one-job layout
+(`--workflow single`) that token is given to the job that runs the pull request's code, including dependency install
+scripts and the build, so prefer the default two-job layout or `--workflow split` with release storage. A pull
+request's images are kept while it is open; they are removed at the next StyleProof run after it
 closes, so a closed pull request's comment then shows no images. A new run on a pull request also removes its older
 images once the comment shows the new ones. If the images cannot be stored (a read-only token, a tag or release rule, a
 failed upload), the comment is the artifact one plus a line saying why and what fixes it; the job never fails for it.
+For a fork's or Dependabot's pull request, whose token is read-only whatever the workflow asks for, that line names
+`--workflow split` instead of a permission.
 Deleting the pre-release is safe: it only removes images from older comments.
+
+With `report-storage: artifact` the PR comment is the same linked summary for public and private repositories: it links
+the report artifact on the run, nothing is written to repository git history, and the images travel inside the
+self-contained HTML.
 
 Report artifacts contain only `report.html`, `report.md` and `report.json`. Open HTML offline for embedded images. Set `report-max-bytes` (default `2000000`) to cap their combined size; HTML gets what Markdown (400 KB cap) and JSON (450 KB findings cap) leave. For pre-existing receipts that exhaust the combined budget, the library, CLI and Action retain them and apply the cap to HTML when the remaining bytes cannot hold report text; HTML explicitly announces this combined-budget overrun. Crops may be downscaled to fit the 300 KB per-image limit. Full findings remain in the original diff input, which is not included in the report artifact; preserve that input separately. Omissions are named; capped JSON adds `findingsBudget` and positive per-surface `findingsOmitted` counts. Local reports support `--report-max-bytes` and `--html-max-bytes`. Branch storage keeps crop files.
 
@@ -351,10 +356,15 @@ That one command detects npm, pnpm, Yarn, or Bun; installs StyleProof and
 Playwright; installs Chromium; scaffolds the capture spec, a dedicated
 production-build Playwright config, and **one GitHub workflow**; then verifies
 every machine-owned file against the installed release. The default scaffold is
-the smallest honest gate: one `pull_request` job captures base and head in the
-same run and diffs them — maps live as workflow artifacts and the gate runs
-entirely in CI — and it runs **advisory**: it reports evidence on every
-PR without blocking. Preview the exact operations without writing with
+one `pull_request` workflow with two jobs. `capture` checks out, installs and
+runs the pull request's code to capture base and head in the same run, under a
+read-only token, and uploads the maps and the project's StyleProof settings as
+an artifact. `report` holds the write permissions and never checks out or
+installs the repository's code: it downloads that artifact, diffs, comments
+with each change's before and after images (`report-storage: release`) and sets
+the status. The report appears on same-repository pull requests with no second
+workflow and no `workflow_run` wait. It runs **advisory**: it reports evidence on
+every PR without blocking. Preview the exact operations without writing with
 `npx styleproof setup --dry-run`. In a monorepo, target the consumer
 application explicitly:
 
@@ -384,11 +394,15 @@ release is yours: `styleproof-init --upgrade` leaves it as it is, so add
 run. `--dir` remains the capture-spec path inside that project, for example
 `--project-dir apps/web --dir e2e/styleproof.custom.spec.ts`.
 
-Opt-in flags reproduce the heavier architectures:
+Opt-in flags select the other architectures:
 
+- `--workflow single` — the one-job layout: one job captures, diffs and reports,
+  so its write permissions sit beside the pull request's code. With no
+  `--storage` it keeps artifact storage.
 - `--workflow split` — a read-only `pull_request` capture job plus a trusted
   `workflow_run` report job. Required when the repository accepts **fork or
-  Dependabot PRs**, whose tokens are read-only. Fork verdicts are advisory: the
+  Dependabot PRs**, whose tokens are read-only for the whole run (so the default
+  layout's report job cannot post for them, and says so). Fork verdicts are advisory: the
   fork's code produces both map sets, so a fork PR's `StyleProof` status stays
   `pending` until a maintainer ticks **Approve all changes** — never green
   automatically.

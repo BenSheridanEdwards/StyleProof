@@ -920,6 +920,7 @@ for (const storage of ['artifact', 'branch']) {
         'inputs.include-content': 'false',
         'inputs.report-retention-days': '30',
         'steps.context.outputs.untrusted-capture': 'false',
+        'steps.policy.outputs.note': '',
         'steps.context.outputs.pr-number': '42',
         'toJSON(inputs.comment-marker)': JSON.stringify('<!-- styleproof-report -->'),
         'steps.diff.outputs.changed': 'false',
