@@ -152,9 +152,9 @@ for (const outcome of ['failure', 'cancelled']) {
 
 for (const [capture, cancelled, description] of [
   ['action_required', '', 'StyleProof capture awaits workflow approval — approve, then re-run'],
-  ['failure', '', 'StyleProof capture failed — re-run for a verdict'],
-  ['skipped', '', 'StyleProof capture failed — re-run for a verdict'],
-  ['startup_failure', '', 'StyleProof capture failed — re-run for a verdict'],
+  ['failure', '', "StyleProof capture failed — the capture's log says why"],
+  ['skipped', '', "StyleProof capture failed — the capture's log says why"],
+  ['startup_failure', '', "StyleProof capture failed — the capture's log says why"],
   ['cancelled', '', 'StyleProof run cancelled — re-run for a verdict'],
   ['timed_out', '', 'StyleProof run cancelled — re-run for a verdict'],
   ['success', 'true', 'StyleProof run cancelled — re-run for a verdict'],

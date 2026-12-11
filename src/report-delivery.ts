@@ -41,7 +41,9 @@ export function buildReportDelivery(options: BuildReportDeliveryOptions): Report
     mode: 'linked-report',
     cropDelivery: 'relative-paths-in-committed-report',
     access: repositoryVisibility === 'private' ? 'authenticated-github-view' : 'public-github-view',
-    imageBase: repositoryVisibility === 'public' ? canonicalUrl.slice(0, -'report.md'.length) : null,
+    // The comment's crops stay github.com blob URLs, which GitHub does not route through its
+    // anonymous image proxy, so a reviewer who can read a private repository sees them too.
+    imageBase: canonicalUrl.slice(0, -'report.md'.length),
     url: canonicalUrl,
     markdown,
   });

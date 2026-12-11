@@ -48,7 +48,7 @@ function sharedText(texts: string[]): string | null {
 const capitalise = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** "All 3 card titles (Lamp, Chair, Rug)", "2 of 5 cards", "The save button". */
-function subjectPhrase(subject: SectionSubject, noun: string): string {
+export function subjectPhrase(subject: SectionSubject, noun: string): string {
   const names = noun.startsWith(sharedText(subject.texts) ?? '\u0000') ? [] : subject.texts.map(shortText);
   const named =
     names.length > 0 && names.every((n): n is string => n !== null) && new Set(names).size === names.length
@@ -133,11 +133,7 @@ export function withoutColorEchoes<T extends StateProp>(props: T[]): T[] {
       p === color ||
       p.painted ||
       p.pseudo !== color.pseudo ||
-      !(
-        CURRENTCOLOR_FOLLOWERS.includes(p.prop) ||
-        p.prop === 'border-color' ||
-        /^border-(top|right|bottom|left)-color$/.test(p.prop)
-      ) ||
+      !(CURRENTCOLOR_FOLLOWERS.includes(p.prop) || /^border(?:-(?:top|right|bottom|left))?-color$/.test(p.prop)) ||
       p.before !== color.before ||
       p.after !== color.after,
   );
@@ -191,9 +187,13 @@ function structuralSentence(input: ChangeLineInput, who: string, many: boolean):
   return `${Who} ${many ? 'change' : 'changes'} size/position only, no styling property changed.`;
 }
 
-export function changeLine(input: ChangeLineInput): string {
-  const who = subjectPhrase(input.subject, sectionNoun(input.subject));
-  const many = input.subject.count > 1;
+/**
+ * The section's sentence. `as` names the elements instead of the subject (a section folded across
+ * pages names every page's elements), always as several.
+ */
+export function changeLine(input: ChangeLineInput, as?: string): string {
+  const who = as ?? subjectPhrase(input.subject, sectionNoun(input.subject));
+  const many = as !== undefined || input.subject.count > 1;
   const resting =
     structuralSentence(input, who, many) ??
     (input.rest.length
@@ -206,11 +206,13 @@ export function sectionLine(
   section: ChangeSection,
   maps: [StyleMap, StyleMap],
   states?: Array<StateSource & { props: StateProp[]; driver?: StateDriver }>,
+  summarizeRest: (finding: Extract<Finding, { kind: 'style' }>) => PropChange[] = (f) => summarizeProps(f.props),
+  as?: string,
 ): string {
   const entry = (p: string) => maps[1].elements[p] ?? maps[0].elements[p];
   const first = section.findings.filter((f) => f.path === section.paths[0] && f.kind !== 'state');
   const rest = first.flatMap((f) =>
-    f.kind === 'style' ? summarizeProps(f.props).map((p) => ({ ...p, ...(f.pseudo ? { pseudo: f.pseudo } : {}) })) : [],
+    f.kind === 'style' ? summarizeRest(f).map((p) => ({ ...p, ...(f.pseudo ? { pseudo: f.pseudo } : {}) })) : [],
   );
   const dom = first.find((f): f is Extract<Finding, { kind: 'dom' }> => f.kind === 'dom');
   const sizes = section.paths.map((p) => {
@@ -220,31 +222,34 @@ export function sectionLine(
   });
   const size = sizes[0] && sizes.every((s) => s?.dw === sizes[0]?.dw && s?.dh === sizes[0]?.dh) ? sizes[0] : undefined;
   const e = entry(section.paths[0]);
-  return changeLine({
-    subject: {
-      tag: e?.tag ?? '',
-      cls: e?.cls ?? '',
-      path: section.paths[0],
-      texts: section.paths.map((p) => entry(p)?.text ?? ''),
-      count: section.paths.length,
-      sameSelectorCount: section.sameSelectorCount,
+  return changeLine(
+    {
+      subject: {
+        tag: e?.tag ?? '',
+        cls: e?.cls ?? '',
+        path: section.paths[0],
+        texts: section.paths.map((p) => entry(p)?.text ?? ''),
+        count: section.paths.length,
+        sameSelectorCount: section.sameSelectorCount,
+      },
+      rest,
+      ...(states
+        ? {
+            states: states.map((source) => {
+              return {
+                state: source.state,
+                props: source.props,
+                driver: source.driver,
+              };
+            }),
+          }
+        : {}),
+      ...(dom ? { dom: dom.change } : {}),
+      geometryOnly: isGeometryOnlyGroup(first),
+      ...(size ? { size } : {}),
     },
-    rest,
-    ...(states
-      ? {
-          states: states.map((source) => {
-            return {
-              state: source.state,
-              props: source.props,
-              driver: source.driver,
-            };
-          }),
-        }
-      : {}),
-    ...(dom ? { dom: dom.change } : {}),
-    geometryOnly: isGeometryOnlyGroup(first),
-    ...(size ? { size } : {}),
-  });
+    as,
+  );
 }
 
 /** "a", "a and b", "a, b and c". */

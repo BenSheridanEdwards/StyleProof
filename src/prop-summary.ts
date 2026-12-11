@@ -39,6 +39,20 @@ const NON_VALUE = new Set(['(state does not change it)', '(state no longer chang
 export const isNonValue = (v: string): boolean => NON_VALUE.has(v);
 const combineValues = (vals: string[]): string => (vals.every(isNonValue) ? '(unset)' : vals.join(' '));
 
+/**
+ * The `border-radius` shorthand for four corner longhands. A corner with two radii (`1px 2px`, an
+ * ellipse) is written as horizontal radii `/` vertical radii, as CSS does, so `1px / 2px` on every
+ * corner never reads like circular corners alternating `1px 2px` (#1453).
+ */
+function radiusShorthand(vals: string[]): string {
+  const radii = vals.map((v) => (isNonValue(v) || v.includes('(') ? undefined : v.trim().split(/\s+/)));
+  if (radii.some((r) => r === undefined || r.length > 2) || radii.every((r) => r!.length === 1))
+    return boxShorthand(vals);
+  const across = radii.map((r) => r![0]);
+  const down = radii.map((r) => r![1] ?? r![0]);
+  return `${boxShorthand(across)} / ${boxShorthand(down)}`;
+}
+
 const sides = (name: (side: string) => string) => ['top', 'right', 'bottom', 'left'].map(name);
 
 /** A longhand family folded into one shorthand row when every member changed. `uniform` also requires identical values. */
@@ -50,7 +64,7 @@ const FOLDS: Fold[] = [
   {
     short: 'border-radius',
     parts: ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map((s) => `border-${s}-radius`),
-    combine: boxShorthand,
+    combine: radiusShorthand,
   },
   { short: 'gap', parts: ['row-gap', 'column-gap'], combine: ([r, c]) => (r === c ? r : `${r} ${c}`) },
   // Colour/keyword families stay per-side unless all four match (keeps each colour swatchable).
@@ -115,16 +129,21 @@ function isMeaningful(p: PropChange): boolean {
 }
 
 /** Peel currentColor followers off `color` into nested followOns (report display). */
-function nestCurrentColorFollowOns(map: Map<string, PropChange>): SummarizedProp[] {
+function nestCurrentColorFollowOns(
+  map: Map<string, PropChange>,
+  extraFollower?: (prop: PropChange, color: PropChange) => boolean,
+): SummarizedProp[] {
   const color = map.get('color');
   const followOns: PropChange[] = [];
   if (color) {
-    for (const follower of CURRENTCOLOR_FOLLOWERS) {
-      const f = map.get(follower);
-      if (f && sameChange(f, color)) {
-        followOns.push(cleanedProp(f));
-        map.delete(follower);
-      }
+    const matching = CURRENTCOLOR_FOLLOWERS.flatMap((name) => {
+      const prop = map.get(name);
+      return prop && sameChange(prop, color) ? [prop] : [];
+    });
+    const extra = extraFollower ? [...map.values()].filter((prop) => extraFollower(prop, color)) : [];
+    for (const prop of [...extra, ...matching]) {
+      followOns.push(cleanedProp(prop));
+      map.delete(prop.prop);
     }
   }
   const rows: SummarizedProp[] = [...map.values()]
@@ -149,11 +168,24 @@ export function summarizeProps(props: PropChange[]): PropChange[] {
  * nest under it (`followOns`) instead of disappearing — one primary property card,
  * not peer diffs for caret/outline/text-decoration echoes.
  */
-export function summarizePropsWithFollowOns(props: PropChange[]): SummarizedProp[] {
+export function summarizePropsWithFollowOns(
+  props: PropChange[],
+  extraFollower?: (prop: PropChange, color: PropChange) => boolean,
+): SummarizedProp[] {
   const map = new Map(props.map((p) => [p.prop, { ...p }]));
   for (const [logical, physical] of Object.entries(LOGICAL_TO_PHYSICAL)) dropEcho(map, logical, physical);
-  for (const family of FOLDS) fold(map, family);
-  return nestCurrentColorFollowOns(map);
+  const color = map.get('color');
+  for (const family of FOLDS) {
+    if (color && extraFollower) {
+      const followers = family.parts.filter((name) => {
+        const prop = map.get(name);
+        return prop && extraFollower(prop, color);
+      });
+      if (followers.length && followers.length < family.parts.length) continue;
+    }
+    fold(map, family);
+  }
+  return nestCurrentColorFollowOns(map, extraFollower);
 }
 
 /** Leaf tag from a path: `html > body > div.page-title:nth-child(2)` → `div`. */

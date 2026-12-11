@@ -5,8 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const SURFACES = ['home@1280', 'settings@1280', 'account@1280'];
 const SIDEBAR = 'body > nav:nth-child(1)';
@@ -44,11 +47,8 @@ test('#754: a link added to the sidebar on every surface is ONE Global chrome en
     after: (surface) => sidebarMap(4, surface === 'account@1280' ? note : {}),
   });
 
-  assert.match(md, /## 🧱 Global chrome — 1 element change on every surface base that renders its container/);
-  assert.match(
-    md,
-    /\*\*`a\.side-link`\*\* — element added on all 3 surface bases that render its container \(3 captures\)/,
-  );
+  assert.match(md, /## 1 element added or removed on every page that shows its container/);
+  assert.match(md, /\*\*`a\.side-link`\*\* — element added on all 3 pages that show its container \(3 captures\)/);
   assert.equal(occurrences(md, '**`a.side-link`**'), 1, 'the chrome addition is listed exactly once');
   // The one-surface addition keeps its advisory per-surface entry.
   assert.match(md, /### `account@1280` · 1 content\/structure change\(s\)[\s\S]*\*\*`p\.note`\*\*/);
@@ -74,13 +74,13 @@ test('#971: Global chrome entries past maxCrops carry an omission note, verdict 
   const sides = { before: () => sidebarMap(1), after: () => sidebarMap(3) };
   const full = fixture(sides);
   const capped = fixture(sides, { maxCrops: 1 });
-  assert.match(capped.md, /## 🧱 Global chrome — 2 element changes/);
+  assert.match(capped.md, /## 2 elements added or removed on every page/);
   const composites = fs
     .readdirSync(`${capped.dirs.outDir}/crops`)
     .filter((name) => /-chrome-\d+-composite\.png$/.test(name));
   assert.equal(composites.length, 1);
   const note =
-    '_Crop omitted: Global chrome reached the `--max-crops` limit (1). The change is still listed and counted._';
+    '_Crop omitted: The elements on every page reached the `--max-crops` limit (1). The change is still listed and counted._';
   assert.equal(occurrences(capped.md, note), 1, 'the uncropped second entry says why it has no crop');
   assert.equal(occurrences(full.md, 'Crop omitted'), 0);
   assert.deepEqual(capped.result.comparison.reviewableCounts, full.result.comparison.reviewableCounts);
@@ -90,10 +90,7 @@ test('#971: Global chrome entries past maxCrops carry an omission note, verdict 
 
 test('#754: a sidebar link removed on every surface is ONE Global chrome entry', () => {
   const { dirs, md } = fixture({ before: () => sidebarMap(4), after: () => sidebarMap(3) });
-  assert.match(
-    md,
-    /\*\*`a\.side-link`\*\* — element removed on all 3 surface bases that render its container \(3 captures\)/,
-  );
+  assert.match(md, /\*\*`a\.side-link`\*\* — element removed on all 3 pages that show its container \(3 captures\)/);
   assert.equal(occurrences(md, '**`a.side-link`**'), 1);
   rmTmp(dirs.root);
 });
@@ -104,7 +101,7 @@ test('#754/#766: multi-base navigable add not chrome-collapsed stays listed per 
     after: (surface) => sidebarMap(surface === 'home@1280' ? 3 : 4),
   });
   // Not every hosting base gained the link → no Global chrome collapse.
-  assert.doesNotMatch(md, /Global chrome/);
+  assert.doesNotMatch(md, /on every page/);
   assert.equal(occurrences(md, '**`a.side-link`**'), 2, 'one advisory entry per surface that gained it');
   const json = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8'));
   // #766 fail-closed: shared navigable add across ≥2 bases elevates even without chrome collapse.
@@ -136,11 +133,8 @@ test('#767: head-only co-host of the same container still collapses to ONE Globa
   const result = generateStyleMapReport({ ...dirs, includeContent: true });
   const md = fs.readFileSync(result.reportMdPath, 'utf8');
 
-  assert.match(md, /## 🧱 Global chrome — 1 element change on every surface base that renders its container/);
-  assert.match(
-    md,
-    /\*\*`a\.side-link`\*\* — element added on all 3 surface bases that render its container \(3 captures\)/,
-  );
+  assert.match(md, /## 1 element added or removed on every page that shows its container/);
+  assert.match(md, /\*\*`a\.side-link`\*\* — element added on all 3 pages that show its container \(3 captures\)/);
   assert.equal(occurrences(md, '**`a.side-link`**'), 1, 'chrome addition listed once despite head-only co-host');
   assert.doesNotMatch(md, /### `home@1280` · \d+ content\/structure change/);
   const json = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8'));

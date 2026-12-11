@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isSelfCheckCaptureFailure } from '../dist/runner.js';
 import { withSurfaceFailureTolerance } from '../dist/runner/self-check.js';
-import { generateStyleMapReport as renderReport } from '../dist/report.js';
+import { generateStyleMapReport as renderReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { withLayoutNeutralReportFacts } from './assert-layout-neutral-report-facts.mjs';
 import { removeSurfaceCaptureArtifacts } from '../dist/crawl-surfaces.js';
 import {
@@ -27,6 +28,8 @@ import {
   rmTmp,
   writeCapture,
 } from './helpers.mjs';
+
+const renderReport = withLegacyReportLayout(renderReportWithoutLayoutDefault);
 
 const generateStyleMapReport = withLayoutNeutralReportFacts(renderReport);
 
@@ -1017,7 +1020,7 @@ test('styleproof-report surfaces baseline capture failure callout', () => {
     surfaceCaptureFailures: [{ key: 'about@1280', reason: 'base nav timeout', kind: 'capture' }],
   });
   writeManifest(B, 'head-sha', 'same-env-key');
-  const r = run(REPORT, [A, B, '--out', out]);
+  const r = run(REPORT, [A, B, '--out', out, '--layout', 'legacy']);
   assert.equal(r.status, 1, 'new surfaces make the report exit 1');
   const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
   assert.match(md, /baseline capture failure/i);
@@ -1045,7 +1048,7 @@ test('styleproof-report persists the complete bounded baseline-failure receipt w
   writeManifest(A, 'base-sha', 'same-env-key', { surfaceCaptureFailures: failures });
   writeManifest(B, 'head-sha', 'same-env-key');
 
-  const r = run(REPORT, [A, B, '--out', out]);
+  const r = run(REPORT, [A, B, '--out', out, '--layout', 'legacy']);
   assert.equal(r.status, 1, r.stderr + r.stdout);
   const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
   const json = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8'));
@@ -1091,7 +1094,7 @@ test('styleproof-report marks only a matching failed baseline surface as repair 
   });
   writeManifest(B, 'head-sha', 'same-env-key');
 
-  const r = run(REPORT, [A, B, '--out', out]);
+  const r = run(REPORT, [A, B, '--out', out, '--layout', 'legacy']);
   assert.equal(r.status, 1, r.stderr + r.stdout);
   assert.match(r.stdout, /1 new surface\(s\) with no baseline/);
   assert.doesNotMatch(r.stdout, /2 new surface\(s\)/);
@@ -1127,7 +1130,7 @@ test('styleproof-report fails closed for repair debt without misreporting it as 
   });
   writeManifest(B, 'head-sha', 'same-env-key');
 
-  const r = run(REPORT, [A, B, '--out', out]);
+  const r = run(REPORT, [A, B, '--out', out, '--layout', 'legacy']);
   assert.equal(r.status, 1, r.stderr + r.stdout);
   assert.match(r.stdout, /1 removed or baseline-repair-debt surface\(s\)/);
   assert.doesNotMatch(r.stdout, /new surface\(s\)/);
@@ -1226,13 +1229,92 @@ test('styleproof-report never echoes untrusted baseline failure details', () => 
     surfaceCaptureFailures: [{ key: `home@1280-${marker}`, reason: `**pwned** <script> ${marker}`, kind: 'capture' }],
   });
   writeManifest(B, 'head-sha', 'same-env-key');
-  run(REPORT, [A, B, '--out', out]);
+  run(REPORT, [A, B, '--out', out, '--layout', 'legacy']);
   const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
   const json = fs.readFileSync(path.join(out, 'report.json'), 'utf8');
   assert.match(md, /baseline capture failure/i);
   assert.doesNotMatch(md, /<script>|PRIVATE-BASELINE-FAILURE-MARKER|pwned/i);
   assert.doesNotMatch(json, /<script>|PRIVATE-BASELINE-FAILURE-MARKER|pwned/i);
   assert.match(json, /capture-[0-9a-f]{12}/);
+  rmTmp(root);
+});
+
+test('styleproof-report on the default layout states the partial baseline in report.md and report.html', () => {
+  const root = mkTmp();
+  const A = path.join(root, 'a');
+  const B = path.join(root, 'b');
+  const out = path.join(root, 'report');
+  const m = makeMap({ elements: { body: { tag: 'body' } } });
+  writeCapture(A, 'home@1280', m, null);
+  writeCapture(B, 'home@1280', m, null);
+  writeCapture(B, 'failed@1280', m, null);
+  writeCapture(B, 'genuinely-new@1280', m, null);
+  writeManifest(A, 'base-sha', 'same-env-key', {
+    surfaceCaptureFailures: [
+      { key: 'failed@auto', reason: 'private viewport exception', kind: 'capture' },
+      { key: 'other@1280', reason: 'private exception', kind: 'capture' },
+    ],
+  });
+  writeManifest(B, 'head-sha', 'same-env-key');
+
+  // No --layout: this is the report a user gets by default.
+  const r = run(REPORT, [A, B, '--out', out]);
+  assert.equal(r.status, 1, r.stderr + r.stdout);
+  const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+  const html = fs.readFileSync(path.join(out, 'report.html'), 'utf8');
+  const sha = fixtureCommitSha('base-sha');
+
+  assert.match(md, /^> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified\.\n/);
+  assert.match(html, /<main>\n<blockquote>⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified\.<\/blockquote>/);
+  assert.ok(
+    md.includes(
+      `⚠️ **2 surfaces failed to capture on the base:** \`failed@auto\` at \`${sha}\`, \`other@1280\` at \`${sha}\`.`,
+    ),
+    md,
+  );
+  assert.ok(
+    html.includes(
+      `<strong>2 surfaces failed to capture on the base:</strong> <code>failed@auto</code> at <code>${sha}</code>, <code>other@1280</code> at <code>${sha}</code>.`,
+    ),
+  );
+  assert.match(md, /^### `failed@1280` · baseline repair needed ⚠️$/m);
+  assert.match(html, /<h3><code>failed@1280<\/code> · baseline repair needed ⚠️<\/h3>/);
+  assert.match(md, /^### `genuinely-new@1280` · new surface/m);
+  assert.doesNotMatch(md, /genuinely-new@1280` · baseline repair needed/);
+  assert.doesNotMatch(md + html, /private (?:viewport )?exception/i);
+  rmTmp(root);
+});
+
+test('styleproof-report on the default layout never echoes an untrusted baseline failure name', () => {
+  const root = mkTmp();
+  const A = path.join(root, 'a');
+  const B = path.join(root, 'b');
+  const out = path.join(root, 'report');
+  const marker = 'PRIVATE-BASELINE-FAILURE-MARKER';
+  const m = makeMap({ elements: { body: { tag: 'body' } } });
+  writeCapture(A, 'home@1280', m, null);
+  writeCapture(B, 'home@1280', m, null);
+  writeManifest(A, 'base-sha', 'same-env-key', {
+    surfaceCaptureFailures: [{ key: `home@1280-${marker}`, reason: `**pwned** <script> ${marker}`, kind: 'capture' }],
+  });
+  writeManifest(B, 'head-sha', 'same-env-key');
+  run(REPORT, [A, B, '--out', out]);
+  const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+  const html = fs.readFileSync(path.join(out, 'report.html'), 'utf8');
+  const json = fs.readFileSync(path.join(out, 'report.json'), 'utf8');
+  // The failure is still stated, under a sanitised name.
+  assert.match(md, /⚠️ \*\*1 surface failed to capture on the base:\*\* `capture-[0-9a-f]{12}` at /);
+  assert.match(
+    html,
+    /<strong>1 surface failed to capture on the base:<\/strong> <code>capture-[0-9a-f]{12}<\/code> at /,
+  );
+  for (const text of [md, html, json]) assert.doesNotMatch(text, /PRIVATE-BASELINE-FAILURE-MARKER|pwned|<script> /i);
+  // report.json keeps the failure, under the same sanitised name the human reports show.
+  const shown = md.match(/`(capture-[0-9a-f]{12})`/)[1];
+  assert.ok(html.includes(`<code>${shown}</code>`));
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.baselineFailures.length, 1);
+  assert.equal(parsed.baselineFailures[0].key, shown);
   rmTmp(root);
 });
 

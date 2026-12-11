@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 function reportFixture({ beforeState, afterState, beforeText = 'Save', afterText = beforeText }) {
   const dirs = tmpDirs();
@@ -128,7 +131,10 @@ test('visual-first summary precedes blocking cannot-certify line', () => {
 test('visual-first changed unproven pair retains plain advisory', () => {
   const dirs = reportFixture({});
   const { md } = generate(dirs, { layout: 'visual-first' });
-  assert.match(md, /⚠ .*visual-only, not certified.*declare `productState`/);
+  assert.match(
+    md,
+    /⚠ StyleProof could not confirm that the before and after captures show the app in the same state .*declare `productState`/,
+  );
   assert.ok(md.indexOf('to review**') < md.indexOf('⚠ '));
   rmTmp(dirs.root);
 });

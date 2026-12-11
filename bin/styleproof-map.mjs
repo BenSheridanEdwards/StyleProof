@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { capturePlaywrightConfig, captureServerRefusal } from '../dist/runner/capture-server.js';
+import { capturePlaywrightConfig, captureServerRefusal, serverOutputTail } from '../dist/runner/capture-server.js';
 import { projectPlaywrightAsync } from './project-playwright.mjs';
 import { selectCaptureWorkers } from '../dist/capture-workers.js';
 import { missingSpecMessage, nonLinuxUploadWarning, playwrightMissingMessage } from '../dist/cli-errors.js';
@@ -460,8 +460,11 @@ const runCapture = async (label, extraEnv = {}) => {
   const wrapper = selectedConfig
     ? path.join(path.dirname(selectedConfig), `.styleproof-capture-${process.pid}-${randomUUID()}.config.mjs`)
     : undefined;
+  const heldServerPrefixes = path.join(os.tmpdir(), `styleproof-server-output-${process.pid}-${randomUUID()}.json`);
+  const serverOutput = serverOutputTail(heldServerPrefixes);
   const cleanup = () => {
     if (wrapper) fs.rmSync(wrapper, { force: true });
+    fs.rmSync(heldServerPrefixes, { force: true });
   };
   process.once('SIGINT', cleanup);
   process.once('SIGTERM', cleanup);
@@ -469,6 +472,8 @@ const runCapture = async (label, extraEnv = {}) => {
   let foreignServer = false;
   let interruptedSignal;
   const emit = (stream, line) => {
+    if (stream === 'stdout' && serverOutput.hold(line)) return;
+    serverOutput.see(line);
     const displayLine = wrapper
       ? line
           .replaceAll(wrapper, () => selectedConfig)
@@ -487,11 +492,12 @@ const runCapture = async (label, extraEnv = {}) => {
           wrapper,
           `import imported from ${JSON.stringify(pathToFileURL(selectedConfig).href)};
 import { serverCoverageConfig } from ${JSON.stringify(new URL('./server-coverage.mjs', import.meta.url).href)};
+import { pipeServerOutput } from ${JSON.stringify(new URL('../dist/runner/capture-server.js', import.meta.url).href)};
 const config = await (imported?.default ?? imported);
 const instrument = server => serverCoverageConfig(server, ${JSON.stringify(path.join(runDir, 'server-v8'))}, ${externalServer});
-export default config && typeof config === 'object' ? { ...config, webServer: config.webServer && (Array.isArray(config.webServer)
+export default config && typeof config === 'object' ? { ...config, webServer: config.webServer && pipeServerOutput(Array.isArray(config.webServer)
   ? config.webServer.map(instrument)
-  : instrument(config.webServer)) } : config;
+  : instrument(config.webServer), ${JSON.stringify(heldServerPrefixes)}) } : config;
 `,
         );
       } catch (error) {
@@ -524,6 +530,7 @@ export default config && typeof config === 'object' ? { ...config, webServer: co
     persistServerCoverage(runDir, process.cwd());
     interruptedSignal = result.interruptedSignal;
     for (const stream of ['stdout', 'stderr']) if (pending[stream]) emit(stream, pending[stream]);
+    if (result.status !== 0) for (const line of serverOutput.failureLines(NAME)) process.stderr.write(line);
     return { ...result, foreignServer, status: foreignServer ? 2 : result.status };
   } finally {
     cleanup();

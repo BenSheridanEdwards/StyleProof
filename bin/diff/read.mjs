@@ -13,7 +13,12 @@ import {
 import { auditRunInventory, hasCapturedInventory, readAckFile } from '../../dist/inventory.js';
 import { auditRunResidue, readResidueAckFile } from '../../dist/data-residue.js';
 import { COVERAGE_LEDGER, auditCoverage, auditDeterminism } from '../../dist/coverage.js';
-import { readConfidenceLedger, summarizeConfidence, withCaptureDeterminism } from '../../dist/confidence-ledger.js';
+import {
+  liveSelfCheckedCount,
+  readConfidenceLedger,
+  summarizeConfidence,
+  withCaptureDeterminism,
+} from '../../dist/confidence-ledger.js';
 import { assessReachDirs } from '../../dist/report/reach.js';
 import { errorMessage, fail } from '../cli.mjs';
 
@@ -72,6 +77,8 @@ export function readCompareEvidence(name, { beforeDir: dirA, afterDir: dirB, cha
       withCaptureDeterminism(dirA, readCoverageLedger(name, dirA)),
       withCaptureDeterminism(dirB, headLedger),
     ),
+    // Printed only: the head captures with no recording that proved themselves (#1603).
+    headLiveCaptures: liveSelfCheckedCount(dirB, headLedger),
     confidenceSummary: summarizeConfidence(readConfidenceLedger(dirB)),
     liveTextAudit: auditLiveTextDirs(dirA, dirB),
     surfacePaths: surfaceElementPaths(dirA, dirB),

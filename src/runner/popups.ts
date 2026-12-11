@@ -1,3 +1,4 @@
+import { teardownCapture } from './teardown.js';
 import type { Page } from '@playwright/test';
 import { trackScriptReach, type ScriptReachTracker } from '../capture/script-reach.js';
 import {
@@ -15,7 +16,7 @@ import { DANGER_SOURCE, DANGER_TEXT_SOURCE, SUBMITS_FORM_SOURCE } from '../dange
 import { realNow } from '../spec-clock.js';
 import { captureArtifactStem } from '../surface-keys.js';
 import { popupDomSnapshot, type PopupCandidate, type PopupSnapshotArgs } from './browser.js';
-import { assertDeterministicReach, assertDeterministicScriptReach, selfCheckErrorMessage } from './self-check.js';
+import { assertDeterministicScriptReach, reconcileReach, selfCheckErrorMessage } from './self-check.js';
 import { captureOptionsFor, resolvePopupCaptureOptions } from './settings.js';
 import type { ExpandedSurface, ResolvedPopupCaptureOptions, Settings } from './types.js';
 
@@ -50,9 +51,17 @@ async function openPopupCandidate(
   pristine: ReadonlySet<string>,
   captureText: boolean | undefined,
 ): Promise<PopupOpenResult> {
-  await page.setViewportSize(viewport);
-  await page.keyboard.press('Escape').catch(() => {});
-  await surface.go(page);
+  await teardownCapture(`${surface.key}@${viewport.width}`, false, [['route cleanup', () => surface.cleanup?.(page)]]);
+  const resetPage = async (): Promise<void> => {
+    await page.setViewportSize(viewport);
+    await page.keyboard.press('Escape').catch(() => {});
+  };
+  if (surface.goWithSetup) {
+    await surface.goWithSetup(page, resetPage);
+  } else {
+    await resetPage();
+    await surface.go(page);
+  }
   const reset = await snapshot(page, {
     popupSelector: options.overlays,
     captureText,
@@ -159,7 +168,7 @@ async function assertPopupDeterministic(
     }
     const again = await captureOpenedPopupMap({ ...run, scriptReach }, popupId);
     if (run.s.captureScriptReach) assertDeterministicScriptReach(first, again, `${run.surface.key}-${popupId}`);
-    if (run.s.captureReach) assertDeterministicReach(first, again, `${run.surface.key}-${popupId}`);
+    if (run.s.captureReach) reconcileReach(first, again);
     const drift = diffStyleMaps(first, again);
     if (drift.length) {
       throw new Error(
@@ -199,6 +208,8 @@ async function capturePopupCandidate(run: PopupRun, candidate: PopupCandidate): 
     if (s.selfCheck) {
       const leaked = await assertPopupDeterministic(run, candidate, popupId, map);
       if (leaked) return skip(SKIP_REASONS['self-check-leaked'](leaked));
+      // A live popup (its page had no recording) is proven by this repeat capture alone.
+      if (map.metadata?.inputs === 'live') map.metadata = { ...map.metadata, selfChecked: true };
     }
     if (s.liveText) map.metadata = { ...map.metadata, liveText: s.liveText };
     const stem = captureArtifactStem(s.outDir, `${surface.key}-${popupId}`, run.viewport.width);
@@ -219,6 +230,7 @@ export async function capturePopupSurfaces(
   const options = resolvePopupCaptureOptions(surface.popups ?? s.popups);
   if (!options.enabled || options.max === 0) return;
 
+  await teardownCapture(`${surface.key}@${viewport.width}`, false, [['route cleanup', () => surface.cleanup?.(page)]]);
   // Armed before go() so Chromium keeps linked stylesheets' text for every popup's ledger.
   const servedRules = s.captureReach ? await trackServedRules(page) : undefined;
   try {

@@ -12,7 +12,7 @@ the options so the owner can decide.
 
 Open `docs/spikes/crop-compare/index.html` from a checkout of this repository. It works from a `file:` URL. It is one
 self-contained page with inline CSS and JS, no build step, no network and no libraries. The crops load by relative path
-(`../../demo/crops/…`, `../../proof/…`), so the page must stay inside the checkout.
+(`home-900-content-2-composite.png` beside it, `../../proof/…`), so the page must stay inside the checkout.
 
 Query parameters, for scripted screenshots:
 
@@ -32,9 +32,10 @@ depends on the slider working.
 
 All four are real images already committed to this repository. None was made for this spike.
 
-1. **Narrow: `span.content-label` on home@900.** `docs/demo/crops/home-900-content-2-composite.png`, split at
-   runtime. Each side 424×180. **Side-by-side at 1280.** A report crop that fits twice. The change (an `Old` → `New`
-   label) is small; the demo report adds a 2× zoom for it.
+1. **Narrow: `span.content-label` on home@900.** `docs/spikes/crop-compare/home-900-content-2-composite.png`, split
+   at runtime. Each side 424×180. **Side-by-side at 1280.** A report crop that fits twice. The change (an `Old` → `New`
+   label) is small; the legacy demo report added a 2× zoom for it. The demo report now uses the visual-first layout,
+   so this legacy composite was moved here from `docs/demo/crops/` when the demo was regenerated.
 2. **Hard to find: `::marker` colour.** `docs/proof/issue-447/full-v2-run-1/cases/computed-pseudo-marker-color-v2/`
    `before.png` and `after.png` (#447 benchmark render proof). Each 640×98. **Slider at 1280** (2 × 640 + 16 = 1296 >
    1248). A bullet a few pixels wide turns green → red and nothing else moves. This is the real "find the change without
@@ -55,7 +56,7 @@ pixels on this side"), so the before side never shows after pixels and the after
 
 ### Split geometry for composites
 
-`docs/demo/crops/*-composite.png` and `crops/*-composite.png` are one image holding both sides. `compositePair` in
+Legacy-layout `*-composite.png` crops are one image holding both sides. `compositePair` in
 [`src/report/png.ts:65-78`](../../../src/report/png.ts) lays them out with `PAD = 20` and `GAP = 28`:
 
 - each panel is `w = (compositeWidth − 68) / 2` wide and `h = compositeHeight − 40` tall;

@@ -65,7 +65,11 @@ test('a bundle with no captured inventory reports "not checked", never "unchange
     'claiming the navigable set is unchanged asserts a check that never ran',
   );
   assert.match(md, /\*\*Inventory\*\* — ⚠ not checked/);
-  assert.match(md, /set `inventory: true` in the capture spec/);
+  // Says both reasons: a spec that set `inventory: true` and captured no link must not be told to set it.
+  assert.match(
+    md,
+    /no capture recorded a link or control: either the capture spec does not set `inventory: true`, which arms the navigable-removal gate, or no captured state has one/,
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

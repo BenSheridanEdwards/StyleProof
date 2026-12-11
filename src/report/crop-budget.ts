@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
+import { writeEntry } from './entry.js';
 import { encodePng, halvePng } from './png.js';
 import type { RenderCtx } from './shared.js';
 
@@ -45,7 +46,8 @@ export function writeBudgetedPng(ctx: RenderCtx, rel: string, png: PNG): boolean
     return false;
   }
 
-  fs.writeFileSync(path.join(ctx.outDir, rel), encoded);
+  // Each crop replaces its entry: a link an earlier folder left is never written through.
+  writeEntry(path.join(ctx.outDir, rel), encoded);
 
   if (png.width < originalWidth) b.downscaled++;
   b.files++;
@@ -87,12 +89,18 @@ export function writeBudgetedPair(
     b.exhausted = true;
     return null;
   }
-  fs.writeFileSync(path.join(ctx.outDir, relA), encoded[0]);
-  fs.writeFileSync(path.join(ctx.outDir, relB), encoded[1]);
+  writeEntry(path.join(ctx.outDir, relA), encoded[0]);
+  writeEntry(path.join(ctx.outDir, relB), encoded[1]);
   if (halved && !options.context) b.downscaled += 2;
   b.files += 2;
   b.bytes += bytes;
   return [pair[0], pair[1]];
+}
+
+/** Take back a pair the caller will not show: remove its written files and restore the budget from before it. */
+export function unwriteBudgetedPair(ctx: RenderCtx, before: CropBudget, rels: string[]): void {
+  for (const rel of rels) fs.rmSync(path.join(ctx.outDir, rel), { force: true });
+  Object.assign(ctx.crops, before);
 }
 
 /** Why a crop was just left out: the budget ran out, or this image could not fit the per-file limit. */

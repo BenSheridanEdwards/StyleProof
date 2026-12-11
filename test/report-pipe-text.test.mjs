@@ -1,6 +1,6 @@
 // RV15-03: a `|` in captured link or button text must not break the before/after pair row. The
-// text-only comment (private repositories, artifact storage) posts no image at all, the public
-// comment posts exactly the pair at absolute URLs, and report.html shows the pair once.
+// text-only comment (artifact storage) posts no image at all, the branch-storage comment posts
+// exactly the pair at absolute URLs, and report.html shows the pair once.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ for (const text of ['Docs and API', 'Docs | API', 'a || b |']) {
     assert.equal((textOnly.match(/<img /g) ?? []).length, 0, 'the text-only comment posts no image');
     assert.doesNotMatch(textOnly, /crops\//, 'and no relative crops/ link');
     const pub = reportCommentSummary(md, { imageBase: `https://github.com/acme/app/blob/${'a'.repeat(40)}/pr-1/` });
-    assert.doesNotMatch(pub, /src="crops\//, 'the public comment has no relative image');
+    assert.doesNotMatch(pub, /src="crops\//, 'the branch-storage comment has no relative image');
     assert.equal((pub.match(/-1-(?:before|after)\.png\?raw=1/g) ?? []).length, 2, 'the pair, once');
     const html = renderReportHtml(md, { outDir, layout: 'visual-first' });
     assert.equal((html.match(/alt="Before: /g) ?? []).length, 1, 'report.html shows the pair once');

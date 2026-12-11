@@ -13,7 +13,7 @@ you meant. In review-gate mode, the `StyleProof` check stays red until a reviewe
 
 ## What a report looks like
 
-This is the comment StyleProof posts on a pull request. In this example the PR changed one button's padding and
+This is the report layout StyleProof posts by default. The PR changed one button's padding and
 background colour, and one link's hover, focus, and active colours. [What the report tells you](#what-the-report-tells-you)
 walks through it.
 
@@ -21,12 +21,11 @@ walks through it.
 <summary>How this example was made: a real run, not a mockup</summary>
 
 `scripts/live-readme-report.mjs` captures `example/demo/index.html` in Chromium twice, injecting a
-fixed CSS change between the captures, then renders the report and the PR comment it would post. The
-block is that comment, with three edits for this page: crop links repointed at
-`docs/readme/live-report/crops/`, element-level sections reordered so Save at rest comes before the
-Docs hover, focus, and active states, and `report.json` left out of the committed bundle. Every
-finding, value, and crop is what the run produced. Both sides of each interaction-state crop are in
-that state.
+fixed CSS change between the captures, then renders the report with default options and the PR comment
+it would post. The block is that comment, with two edits for this page: crop links repointed at
+`docs/readme/live-report/crops/` so the images show here, and `report.json` left out of the committed
+bundle. Every finding, value, and crop is what the run produced. Both sides of each interaction-state
+crop are in that state.
 
 </details>
 
@@ -34,134 +33,80 @@ that state.
 
 ## 🗺️ StyleProof report
 
-**1 change needs review**
+**2 changes to review** on `demo-button` at 900px wide: 2 elements.
 
-**1 distinct change** (2 computed-style difference(s) · 3 state-delta difference(s)) in 1 changed surface base with an existing baseline.
+### Docs link
 
-**What changed**
+On the Docs link, the text colour changes from `#a5f3fc` to `#fca5a5` when hovered, the outline colour changes from `#5eead4` to `#fca5a5` when focused, and the text colour changes from `#2dd4bf` to `#f87171` when pressed. At rest it looks the same.
 
-- `demo-button @ 900` — **`button.btn`** background teal (`#14b8a6`) → red (`#dc2626`), padding adjusted · **`a.link`** interaction states changed: `:hover`, `:focus`, `:active`
+<img src="docs/readme/live-report/crops/demo-button-900-3-1-where.png" width="320" alt="Where on demo-button @ 900: Docs link highlighted"><br><sub>Where: Docs link on demo-button @ 900</sub>
 
-## Changes
+**While hovered**
 
-### `button.btn` · 1 element restyled
+| Before                                                                                                                   | After                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-1-before.png" width="340" alt="Before: the docs link in :hover"> | <img src="docs/readme/live-report/crops/demo-button-900-1-after.png" width="340" alt="After: the docs link in :hover"> |
 
-_demo-button @ 900_
+**While focused**
 
-![before ◀ │ ▶ after](docs/readme/live-report/crops/demo-button-900-4-composite.png)
+| Before                                                                                                                   | After                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-2-before.png" width="340" alt="Before: the docs link in :focus"> | <img src="docs/readme/live-report/crops/demo-button-900-2-after.png" width="340" alt="After: the docs link in :focus"> |
 
-<sub>◀ before · after ▶</sub>
+**While pressed**
+
+| Before                                                                                                                    | After                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-3-before.png" width="340" alt="Before: the docs link in :active"> | <img src="docs/readme/live-report/crops/demo-button-900-3-after.png" width="340" alt="After: the docs link in :active"> |
 
 <details>
-<summary>Show highlight overlay</summary>
+<summary>Show the CSS</summary>
 
-![highlighted before ◀ │ ▶ after](docs/readme/live-report/crops/demo-button-900-4-annotated.png)
+**`a.link`**
 
-<sub>🔍 magenta boxes mark each change — changed: `button.btn`</sub>
+| Property                                              | Before               | After                |
+| ----------------------------------------------------- | -------------------- | -------------------- |
+| `:hover color`                                        | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:focus outline-color`                                | `rgb(94, 234, 212)`  | `rgb(252, 165, 165)` |
+| `:active color`                                       | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:hover caret-color` (follows `color`)                | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover outline-color` (follows `color`)              | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover column-rule-color` (follows `color`)          | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover row-rule-color` (follows `color`)             | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover text-decoration-color` (follows `color`)      | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover text-emphasis-color` (follows `color`)        | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover -webkit-text-fill-color` (follows `color`)    | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:hover -webkit-text-stroke-color` (follows `color`)  | `rgb(165, 243, 252)` | `rgb(252, 165, 165)` |
+| `:active caret-color` (follows `color`)               | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active outline-color` (follows `color`)             | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active column-rule-color` (follows `color`)         | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active row-rule-color` (follows `color`)            | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active text-decoration-color` (follows `color`)     | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active text-emphasis-color` (follows `color`)       | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active -webkit-text-fill-color` (follows `color`)   | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
+| `:active -webkit-text-stroke-color` (follows `color`) | `rgb(45, 212, 191)`  | `rgb(248, 113, 113)` |
 
 </details>
 
-**Btn** `button.btn`
+### Save button
 
-Style:
+The Save button changes padding from `14px 28px` to `18px 32px` and background from teal to red. It is now 8px taller and 8px wider.
 
-| Property           | Before      | After       |
-| ------------------ | ----------- | ----------- |
-| `padding`          | `14px 28px` | `18px 32px` |
-| `background-color` | `#14b8a6`   | `#dc2626`   |
+<img src="docs/readme/live-report/crops/demo-button-900-4-1-where.png" width="320" alt="Where on demo-button @ 900: Save button highlighted"><br><sub>Where: Save button on demo-button @ 900</sub>
 
-### `a.link` · 1 element restyled `:hover`
-
-_demo-button @ 900_
-
-![base :hover ◀ │ ▶ head :hover](docs/readme/live-report/crops/demo-button-900-1-composite.png)
-
-<sub>◀ base :hover · head :hover ▶</sub>
+| Before                                                                                                           | After                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/readme/live-report/crops/demo-button-900-4-before.png" width="340" alt="Before: the save button"> | <img src="docs/readme/live-report/crops/demo-button-900-4-after.png" width="340" alt="After: the save button"> |
 
 <details>
-<summary>Show highlight overlay</summary>
+<summary>Show the CSS</summary>
 
-![highlighted base :hover ◀ │ ▶ head :hover](docs/readme/live-report/crops/demo-button-900-1-annotated.png)
-
-<sub>🔍 magenta boxes mark each change — changed: `a.link`</sub>
-
-</details>
-
-**Link** `a.link`
-
-Interactive-state changes:
-
-| State    | Property                                       | Before → After        |
-| -------- | ---------------------------------------------- | --------------------- |
-| `:hover` | `color`                                        | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `caret-color` _(currentColor)_               | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `outline-color` _(currentColor)_             | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `column-rule-color` _(currentColor)_         | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `row-rule-color` _(currentColor)_            | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `text-decoration-color` _(currentColor)_     | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `text-emphasis-color` _(currentColor)_       | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `-webkit-text-fill-color` _(currentColor)_   | `#a5f3fc` → `#fca5a5` |
-| `:hover` | ↳ `-webkit-text-stroke-color` _(currentColor)_ | `#a5f3fc` → `#fca5a5` |
-
-### `a.link` · 1 element restyled `:focus`
-
-_demo-button @ 900_
-
-![base :focus ◀ │ ▶ head :focus](docs/readme/live-report/crops/demo-button-900-2-composite.png)
-
-<sub>◀ base :focus · head :focus ▶</sub>
-
-<details>
-<summary>Show highlight overlay</summary>
-
-![highlighted base :focus ◀ │ ▶ head :focus](docs/readme/live-report/crops/demo-button-900-2-annotated.png)
-
-<sub>🔍 magenta boxes mark each change — changed: `a.link`</sub>
+| Property                | Before              | After              |
+| ----------------------- | ------------------- | ------------------ |
+| `padding` (8 longhands) | `14px 28px`         | `18px 32px`        |
+| `background-color`      | `rgb(20, 184, 166)` | `rgb(220, 38, 38)` |
 
 </details>
-
-**Link** `a.link`
-
-Interactive-state changes:
-
-| State    | Property        | Before → After        |
-| -------- | --------------- | --------------------- |
-| `:focus` | `outline-color` | `#5eead4` → `#fca5a5` |
-
-### `a.link` · 1 element restyled `:active`
-
-_demo-button @ 900_
-
-![base :active ◀ │ ▶ head :active](docs/readme/live-report/crops/demo-button-900-3-composite.png)
-
-<sub>◀ base :active · head :active ▶</sub>
-
-<details>
-<summary>Show highlight overlay</summary>
-
-![highlighted base :active ◀ │ ▶ head :active](docs/readme/live-report/crops/demo-button-900-3-annotated.png)
-
-<sub>🔍 magenta boxes mark each change — changed: `a.link`</sub>
-
-</details>
-
-**Link** `a.link`
-
-Interactive-state changes:
-
-| State     | Property                                       | Before → After        |
-| --------- | ---------------------------------------------- | --------------------- |
-| `:active` | `color`                                        | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `caret-color` _(currentColor)_               | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `outline-color` _(currentColor)_             | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `column-rule-color` _(currentColor)_         | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `row-rule-color` _(currentColor)_            | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `text-decoration-color` _(currentColor)_     | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `text-emphasis-color` _(currentColor)_       | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `-webkit-text-fill-color` _(currentColor)_   | `#2dd4bf` → `#f87171` |
-| `:active` | ↳ `-webkit-text-stroke-color` _(currentColor)_ | `#2dd4bf` → `#f87171` |
-
-_Nothing else — no other element or inventory changes in this compare._
 
 - [ ] **Approve all changes**
 
@@ -173,14 +118,17 @@ _Tick **Approve all changes** to turn the **StyleProof** check green — write a
 
 ## What the report tells you
 
-- **The headline** says how many distinct changes need review. Here that is one change, made of 2 computed-style
-  differences and 3 interaction-state differences on one page.
-- **Each card is one changed element.** It names the element (`button.btn`), the page and viewport width it was
-  captured at (`demo-button @ 900`), and the property changes in one line.
-- **The before/after crop** shows the element on the base branch and on the pull request. Cards for `:hover`,
-  `:focus`, and `:active` show both sides in that state. A highlight overlay marking the change is one click away.
-- **The table** lists every changed computed property with its old and new value. Properties that follow
-  `currentColor` are nested under the colour that drove them.
+- **The headline** says how many changes need review and where: here two changes, on the `demo-button` page at
+  900px wide.
+- **Each section is one change.** Its heading names the element (Docs link, Save button) and a sentence says what
+  changed in plain words, with the old and new values.
+- **The Where map** is a small picture of the page with the changed element ringed, so you can find it.
+- **The before/after crops** show the element on the base branch and on the pull request, side by side and
+  unedited. A change that only shows on interaction gets a pair for each state: the Docs link has one pair
+  while hovered, one while focused and one while pressed. When a group is too tall for one crop, the pair
+  frames one visible changed element and says so, and the Where map marks all group members.
+- **Show the CSS** opens the exact computed values, old and new. Properties that follow `currentColor` say
+  which colour they follow.
 - **Warnings appear only when something is wrong**, such as a page that was not captured or captures that may not
   show the same product state. A fully certified run keeps that evidence collapsed.
 - **Approve all changes** turns the `StyleProof` check green once a reviewer with write access, other than the PR
@@ -191,9 +139,28 @@ pass or fail decision runs on the exact values in the table. Surface-key vocabul
 variants) is in [docs/REFERENCE.md](docs/REFERENCE.md). Declare `mediaStates` to add dark-theme,
 print, or forced-colors captures; see [media environments](docs/REFERENCE.md#media-environments).
 
-**Where the report lives.** On a pull request, the PR comment is the same linked summary for public and private repositories.
-Reports publish as workflow artifacts by default. The comment links the artifact on the run, and nothing is written to
-repository git history. Images travel inside the self-contained HTML.
+**Where the report lives.** A new install (`npx styleproof setup` or `styleproof-init` with no flags) uses
+`report-storage: release`: the pull request comment shows each change's before and after crops and Where map, on public
+and private repositories. The full report uploads as a workflow artifact on the run. Only the images the comment shows
+are kept, on one shared pre-release of the project named **StyleProof report images** (tag `styleproof-images`, on an
+empty commit that is on no branch, never marked latest). On a private repository GitHub serves them only to a signed-in
+reader who can read the repository. Release storage needs `contents: write`. A new install's workflow gives that
+token, and `pull-requests: write` and `statuses: write`, only to its report job, which never checks out, installs or
+runs the repository's code; the capture job that installs and runs the pull request's code may only read. Existing
+installs keep their storage; switch one with `styleproof-init --upgrade --storage release`. In the one-job layout
+(`--workflow single`) that token is given to the job that runs the pull request's code, including dependency install
+scripts and the build, so prefer the default two-job layout or `--workflow split` with release storage. A pull
+request's images are kept while it is open; they are removed at the next StyleProof run after it
+closes, so a closed pull request's comment then shows no images. A new run on a pull request also removes its older
+images once the comment shows the new ones. If the images cannot be stored (a read-only token, a tag or release rule, a
+failed upload), the comment is the artifact one plus a line saying why and what fixes it; the job never fails for it.
+For a fork's or Dependabot's pull request, whose token is read-only whatever the workflow asks for, that line names
+`--workflow split` instead of a permission.
+Deleting the pre-release is safe: it only removes images from older comments.
+
+With `report-storage: artifact` the PR comment is the same linked summary for public and private repositories: it links
+the report artifact on the run, nothing is written to repository git history, and the images travel inside the
+self-contained HTML.
 
 Report artifacts contain only `report.html`, `report.md` and `report.json`. Open HTML offline for embedded images. Set `report-max-bytes` (default `2000000`) to cap their combined size; HTML gets what Markdown (400 KB cap) and JSON (450 KB findings cap) leave. For pre-existing receipts that exhaust the combined budget, the library, CLI and Action retain them and apply the cap to HTML when the remaining bytes cannot hold report text; HTML explicitly announces this combined-budget overrun. Crops may be downscaled to fit the 300 KB per-image limit. Full findings remain in the original diff input, which is not included in the report artifact; preserve that input separately. Omissions are named; capped JSON adds `findingsBudget` and positive per-surface `findingsOmitted` counts. Local reports support `--report-max-bytes` and `--html-max-bytes`. Branch storage keeps crop files.
 
@@ -201,8 +168,9 @@ Reports cap crops at 60 files and 900,000 bytes across all surfaces. Crops over 
 
 Every report viewer needs an authenticated GitHub session, because artifact downloads are never anonymous.
 `report-storage: branch` opts into the `styleproof-reports` orphan branch for an in-browser rendered report, with
-anonymous access on public repositories only. PR reports use `pr-<n>/`; runs without a resolved PR use
-`run-<run_id>/`. Branch sweeps prune closed PR reports and dated run reports oldest first, protecting open PRs
+anonymous access on public repositories only. With branch storage the PR comment shows each change's before and
+after crops and Where map, on private repositories too, to anyone who can read the repository. PR reports use
+`pr-<n>/`; runs without a resolved PR use `run-<run_id>/`. Branch sweeps prune closed PR reports and dated run reports oldest first, protecting open PRs
 and folders whose age is unknown. If publication or receipt verification fails, StyleProof posts no delivery claim for that run.
 
 ## Why
@@ -251,6 +219,8 @@ wrapper (Next `layout`/`_app`, SPA `App`/`main`, Remix `root`, SvelteKit
 `+layout`, Nuxt `app.vue`/`layouts/`, Gatsby `gatsby-browser`) before a declared
 surface also re-capture everything. SPA page changes stay selective, and test, story,
 script, or undeclared-route importers alone do not force a full re-capture.
+
+A changed CSS Module re-captures every surface, including non-importers, because its rules can style elements outside the files that import it.
 
 StyleProof is not a screenshot diff. Screenshots appear in the report so humans
 can see the change, but the gate compares browser-computed CSS: resolved
@@ -344,6 +314,38 @@ and acknowledgement files. Hash-route fragments stay verbatim: if your app
 treats `#/settings` and `#/settings/` as aliases, render one canonical link or
 use `defineCrawlCapture`'s `match` option to select one form.
 
+### Upgrading to 10.0.0
+
+Upgrade the npm package and the report Action to major 10 together, then
+refresh and verify the generated workflows. The install is shown with npm; use
+your project's package manager, since a second lockfile stops init:
+
+```bash
+npm install --save-dev styleproof@^10
+npx styleproof-init --upgrade
+npx styleproof-init --check
+```
+
+Pass both init commands every option that only the generated workflow records:
+`--dir <spec path>` whenever init would otherwise resolve a different spec (it
+takes `--dir`, then `spec` from a `styleproof.config` it can load, then
+`e2e/styleproof.spec.ts`), and `--external-server` or
+`--server-command "<command>"` if you set StyleProof up with one. Without them,
+`--upgrade` points CI at the default spec path, and init stops or rewrites your setup
+to a server it infers. `--upgrade` moves the generated workflows to `@v10`. Update any hand-written
+`uses: BenSheridanEdwards/StyleProof@v9` or `styleproof-approve-reusable.yml@v9`
+pin to `@v10` too: the Action runs its own copy of StyleProof, so an `@v9` pin
+keeps the 9.x gate. With the split workflow, move the default branch's report
+workflow to `@v10` first: it runs from the default branch, and 9.x refuses a
+10.0.0 capture ([docs/consumer-pin-bump.md](docs/consumer-pin-bump.md)). The report now defaults to the visual-first layout;
+`styleproof-report --layout legacy` (or `layout: 'legacy'` in the library)
+keeps the previous one. If you use review approval (review-gate, migration or
+`require-approval: true`), require the `StyleProof` status check (or your
+`status-context` name) in branch protection or a ruleset, remove
+`blocking: 'advisory'` from a config 9.0.0 generated, and re-tick open
+approvals. Then re-capture the baseline once. See the migration list in the
+[10.0.0 changelog](CHANGELOG.md#1000---2026-12-08).
+
 ### Set up everything
 
 ```bash
@@ -354,10 +356,15 @@ That one command detects npm, pnpm, Yarn, or Bun; installs StyleProof and
 Playwright; installs Chromium; scaffolds the capture spec, a dedicated
 production-build Playwright config, and **one GitHub workflow**; then verifies
 every machine-owned file against the installed release. The default scaffold is
-the smallest honest gate: one `pull_request` job captures base and head in the
-same run and diffs them — maps live as workflow artifacts and the gate runs
-entirely in CI — and it runs **advisory**: it reports evidence on every
-PR without blocking. Preview the exact operations without writing with
+one `pull_request` workflow with two jobs. `capture` checks out, installs and
+runs the pull request's code to capture base and head in the same run, under a
+read-only token, and uploads the maps and the project's StyleProof settings as
+an artifact. `report` holds the write permissions and never checks out or
+installs the repository's code: it downloads that artifact, diffs, comments
+with each change's before and after images (`report-storage: release`) and sets
+the status. The report appears on same-repository pull requests with no second
+workflow and no `workflow_run` wait. It runs **advisory**: it reports evidence on
+every PR without blocking. Preview the exact operations without writing with
 `npx styleproof setup --dry-run`. In a monorepo, target the consumer
 application explicitly:
 
@@ -365,15 +372,37 @@ application explicitly:
 styleproof setup --project-dir apps/web
 ```
 
+The scaffolded spec turns on Change Reach collection (`captureReach: true`), so
+the first report's summary counts the changed CSS rules, for example `… 12
+elements, 3 changed CSS rules.` The count appears only when the record of served
+CSS is complete on both sides. A stylesheet StyleProof cannot read (cross-origin
+without CORS, for example), or served CSS that differs between the capture's two
+self-check reads of a page leaves it out, because the number of changed rules is
+then unknown; report.json names the reason. Served CSS differs between the reads
+when a rule is added or removed under a per-load selector (CSS-in-JS with
+generated class names), when a rule's declarations change on each load (a
+timestamp in the CSS), or when rules are reordered within one stylesheet.
+Stylesheets served in a different order do not count: StyleProof sorts them
+before it compares. Under the default `changeReach`, reach
+never fails a capture and never changes a verdict; only `changeReach: 'gate'` in
+`styleproof.config.ts` makes those evidence gaps hold a run. To turn collection
+off, set `captureReach: false` in the spec. A spec scaffolded before this
+release is yours: `styleproof-init --upgrade` leaves it as it is, so add
+`captureReach: true` to it yourself to get the count.
+
 `--project-dir` changes where dependencies are installed and all setup commands
 run. `--dir` remains the capture-spec path inside that project, for example
 `--project-dir apps/web --dir e2e/styleproof.custom.spec.ts`.
 
-Opt-in flags reproduce the heavier architectures:
+Opt-in flags select the other architectures:
 
+- `--workflow single` — the one-job layout: one job captures, diffs and reports,
+  so its write permissions sit beside the pull request's code. With no
+  `--storage` it keeps artifact storage.
 - `--workflow split` — a read-only `pull_request` capture job plus a trusted
   `workflow_run` report job. Required when the repository accepts **fork or
-  Dependabot PRs**, whose tokens are read-only. Fork verdicts are advisory: the
+  Dependabot PRs**, whose tokens are read-only for the whole run (so the default
+  layout's report job cannot post for them, and says so). Fork verdicts are advisory: the
   fork's code produces both map sets, so a fork PR's `StyleProof` status stays
   `pending` until a maintainer ticks **Approve all changes** — never green
   automatically.
@@ -436,6 +465,42 @@ product-state policy to capture specs, diff, and report. It takes precedence ove
 sibling JSON; evaluation errors and invalid policy fail closed. A `.js` file
 follows its package's Node module format, and dynamic policy sees the caller's
 working directory.
+
+### Storybook
+
+If your interface lives in a Storybook (a component library, a design system),
+set StyleProof up for the stories instead of app pages:
+
+```bash
+npx styleproof setup --storybook   # or, with StyleProof installed: npx styleproof-init --storybook
+```
+
+- **No story list to write.** The capture spec calls `storybookSurfaces()`, which
+  reads `storybook-static/index.json` of the static build and captures every
+  story as its own surface, keyed by its story id. Docs pages are left out. A
+  story you add is a new surface in the next report; a story you remove is
+  reported as removed.
+- **A server command that builds the Storybook.** The Playwright config runs
+  `npx storybook build --output-dir storybook-static && npx styleproof serve storybook-static --port 3000`
+  (with your package manager), and `.gitignore` gains `storybook-static/`. The
+  workflow is the one every install gets.
+- **A broken story fails.** A story Storybook cannot find, a story that shows
+  Storybook's error page and a story whose play function throws each fail the
+  capture with a message that names the story.
+- **Only the story.** Each map holds the story's own elements, including dialogs
+  and menus it mounts on `body`, and none of Storybook's. Upgrading Storybook
+  with no change to your components reports no change.
+- **One width.** Every story is captured at 1280px wide; pass a non-empty
+  `widths` to `storybookSurfaces()` for more. Leave a story out with
+  `exclude: { 'example-button--large': 'why' }`.
+
+StyleProof's Storybook mode has been run against Storybook 8.6.19, 10.6.10 and
+11.0.4 (React, Vite builder); Storybook before 8.5 is not supported. StyleProof
+has no dependency on Storybook. The full contract and its limits are in
+[the reference](docs/REFERENCE.md#storybook-every-story-from-storybooks-own-list).
+Without the flag, a `.storybook` folder only earns a one-line hint from
+`styleproof-init`; with the flag on an existing install whose capture file is not
+a Storybook one, `styleproof-init` writes nothing and says how to switch.
 
 ### Configuration
 
@@ -529,7 +594,13 @@ Action jobs reaching the approval gate (review-gate, advisory, migration, requir
 require `actions: read` to verify the issue-comment approval run.
 
 The scaffold's default gate is **advisory** — the evidence posts on every PR
-without blocking. These are the two gate modes you opt into:
+without blocking. Evidence gates still fail an advisory job, with one exception for
+`mode: advisory`: a spec with no `expected` page list (the default crawl scaffold
+declares none). When nothing else stops certification, the run passes; the
+comment, the run summary, the report when one is published, and the `StyleProof`
+status say in plain words which pages it compared, that without the list it cannot
+tell whether those are all of the pages, and the `expected: [...]` to add to the
+spec; `report.json` keeps `certifiesFully: false`. These are the two gate modes you opt into:
 
 **Review-gate mode** (`require-approval: true`) is for normal feature work:
 every visual change is reported with evidence, the `StyleProof` status stays red
@@ -545,7 +616,8 @@ changes await approval. Require the **StyleProof** status check (or your
 Repositories without branch protection, including free private plans, no longer
 get a red job for unapproved changes. Config `blocking: true` and `false` remain
 accepted and no longer affect the job conclusion; `blocking: 'advisory'` keeps
-its advisory meaning. Capture/setup failures and evidence gates still fail the job.
+its advisory meaning. Capture/setup failures and evidence gates still fail the job,
+including a spec with no `expected` page list.
 
 In both the reusable and example approval workflows, re-running an approve run
 by anyone other than the original ticker is refused;
@@ -585,11 +657,22 @@ report leads with their verdicts:
   `✗ coverage INCOMPLETE` (blocks — a registered surface wasn't captured, even
   on an empty diff), or `✗ completeness NOT asserted` (no registry / filtered
   capture — blocks certification unless `--allow-unasserted` diagnostic mode).
+  With `mode: advisory` only, the Action passes `--allow-unasserted-completeness`: a
+  missing `expected` list on its own is flagged in one plain line, not failed,
+  and never certifies (`certifiesFully: false`). With any other gap the run
+  fails as in every other mode.
 - **Determinism** — the ledger records how each capture proved itself
   (`self-checked` / `replayed`); a green from an `unproven` **or unknown**
   capture blocks — including a `replayed` run where any surface had no replay
-  HAR and was captured live (the map records it) — because a clean diff of two nondeterministic (or pre-ledger)
-  reads could just be luck. Pass `--allow-unasserted` only for explicit
+  HAR and was captured live (the map records it) without passing its own repeat
+  capture — because a clean diff of two nondeterministic (or pre-ledger)
+  reads could just be luck. A head capture with no recording to replay (a new
+  page or story, a new width of a page, a popup of such a capture, or a page
+  whose recording is missing) runs live and is captured twice, the self-check the
+  recording side runs: if the two captures differ, the capture fails and names
+  the page; if they match, it counts as proven (the map records
+  `selfChecked: true`). A page that changes rarely or late can pass both
+  captures, exactly as it can on the base side. Pass `--allow-unasserted` only for explicit
   diagnostic compares (`certifiesFully: false` in JSON).
   When stylesheet-free UA defaults differ between base and head, the CLI warns
   on stderr with the affected surface count and up to three distinct tag.property
@@ -648,6 +731,8 @@ evidence; a visual PASS does not clear those residuals.
 
 ## The boundary
 
+Route state recipes scope their one-shot network mock to that capture. Unused mocks are removed before another surface uses the shared crawl page, including after failed captures.
+
 StyleProof compares the states it captured. A conditional branch the fixture
 never drove can still produce identical base and head maps, but **Change Reach
 names the un-exercised-state gap when reach evidence is collected**. A clean
@@ -671,6 +756,7 @@ selector functions. Only top-level form-state tokens are relaxed, with every rel
 A changed stylesheet no capture loaded, such as a lazy route's or code-split chunk's CSS, is not checked yet: the report labels it **Not checked**, gives capture guidance, and the gate does not hold it.
 A matched rule whose declarations lost the cascade, or changed no computed value StyleProof records, in every captured state still reads reached.
 Reader failures preserve the capture and record reach unknown with no rule evidence, listed under `changeReach: 'warn'` and held only under opt-in `changeReach: 'gate'`.
+When self-check is enabled, a missing or changing reach ledger no longer fails capture (#1565): the map keeps its ledger, marked unknown with the difference (`not reproducible across self-check reads: …`), so the report has no changed-CSS-rules count, and only `changeReach: 'gate'` holds it as an evidence gap.
 Rules matched only outside compared elements stay `unmeasured` and also hold
 the opt-in gate. Global state and pseudo-element probes exclude the head subtree and
 framework-ignored elements, including the hover sink. Full-page capture preserves inline style attributes, including

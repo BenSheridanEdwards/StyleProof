@@ -81,7 +81,7 @@ function applyRecipe(baseDir, affected) {
 }
 
 test('recipe: a component-scoped change re-captures exactly its surface, reuses base for the rest', () => {
-  const affected = computeAffected(['src/components/Chart.module.css']);
+  const affected = computeAffected(['src/components/Chart.tsx']);
   // Chart is imported only by Dashboard → only the dashboard surface can differ.
   assert.notEqual(affected, 'all');
   assert.deepEqual([...affected].sort(), ['dashboard']);
@@ -185,7 +185,7 @@ test('recipe boundary: an unlisted CSS-in-JS global API in a .tsx stays scope (d
 });
 
 test('recipe: explain renders a reviewer-checkable skip list for the scoped case', () => {
-  const affected = computeAffected(['src/components/Chart.module.css']);
+  const affected = computeAffected(['src/components/Chart.tsx']);
   const lines = explainAffectedSurfaces(affected, Object.keys(SURFACES));
   assert.match(lines, /re-capture 1, reuse 2 from base/);
   assert.match(lines, /↻ dashboard \(re-capture/);

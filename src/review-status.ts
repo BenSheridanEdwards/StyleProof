@@ -41,6 +41,8 @@ export function decideReviewStatus({
   certify = false,
 }: ReviewStatusInput): ReviewStatusDecision {
   const reviewable = trustState === 'STYLE_REVIEW_REQUIRED' && !certify;
+  // A base that could not be captured is a failed capture, red in every mode (#1615): nothing was compared.
+  if (trustState === 'DEGRADED_BASELINE') return { state: 'failure', approvable: false, awaitingMaintainer: false };
   if (!untrustedCapture) {
     const green = advisoryMode || trustState === 'NO_REVIEWABLE_STYLE_CHANGES' || (reviewable && approved);
     return { state: green ? 'success' : 'failure', approvable: reviewable, awaitingMaintainer: false };

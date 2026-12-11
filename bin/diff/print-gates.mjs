@@ -121,11 +121,17 @@ export function printCoverageVerdict(v, allowUnasserted) {
   });
 }
 
-export function printDeterminismVerdict(v, allowUnasserted) {
+/** The head's basis as captured: a `replayed` head may hold captures with no recording that self-checked. */
+function headBasis(v, live) {
+  if (v.head !== 'replayed' || !live?.liveSelfChecked) return `head ${v.head}`;
+  return `head: ${live.total - live.liveSelfChecked} replayed, ${live.liveSelfChecked} with no recording captured live and self-checked`;
+}
+
+export function printDeterminismVerdict(v, allowUnasserted, headLiveCaptures) {
   return printVerdict(v.status, allowUnasserted, {
     ok: 'proven',
     unknown: 'unknown',
-    okLine: `\n✓ determinism proven — base ${v.base}, head ${v.head}`,
+    okLine: `\n✓ determinism proven — base ${v.base}, ${headBasis(v, headLiveCaptures)}`,
     unknownDiagnostic:
       '\n⚠ determinism basis unknown — diagnostic mode (--allow-unasserted): comparing as-is.\n' +
       '  This run does NOT certify fully. Spec-driven captures self-check and record the basis.',

@@ -1,3 +1,4 @@
+import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
 import { cropGapReason } from './crop-budget.js';
 import type { PNG } from 'pngjs';
 import { captureKeysIn, isUnder, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
@@ -11,7 +12,7 @@ import { renderCropPair } from './crop-pair.js';
 import { whereMapLine, writeWhereMap } from './where-map.js';
 import { codeValue } from '../code-span.js';
 import { clipText } from './markdown.js';
-import { screenshotPair, type RenderCtx } from './shared.js';
+import { EVERY_PAGE, everyPageElementsLabel, screenshotPair, type RenderCtx } from './shared.js';
 
 /** The opt-in ADVISORY content layer: text and structure changes with before/after crops. */
 
@@ -314,12 +315,12 @@ function chromeStructureLines(ctx: RenderCtx, entry: ChromeStructureChange, seq:
     : seq < ctx.maxCrops
       ? contentCropLines(sides, surface, c, `chrome-${seq + 1}`)
       : ctx.layout === 'visual-first'
-        ? countUncropped(ctx, 'Global chrome')
-        : cropCapNote('Global chrome', ctx.maxCrops);
+        ? countUncropped(ctx, EVERY_PAGE)
+        : cropCapNote('The elements on every page', ctx.maxCrops);
   return [
     '',
-    `**${codeValue(prettyLabel(c.path, c.cls))}** — element ${c.change} on all ${bases} surface base${bases === 1 ? '' : 's'} ` +
-      `that render its container (${surfaces.length} capture${surfaces.length === 1 ? '' : 's'})`,
+    `**${codeValue(prettyLabel(c.path, c.cls))}** — element ${c.change} on ${bases === 1 ? 'the 1 page that shows' : `all ${bases} pages that show`} ` +
+      `its container (${surfaces.length} capture${surfaces.length === 1 ? '' : 's'})`,
     '',
     `<sub>${formatSurfaceList(surfaces)}</sub>`,
     ...crop,
@@ -354,7 +355,11 @@ function surfaceCropLines(
   return ctx.layout === 'visual-first' ? countUncropped(ctx, surface) : cropCapNote('this surface', ctx.maxCrops);
 }
 
-function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurface, seq: number) {
+/**
+ * `intro`, in the visual-first layout, is the layer's verdict note. It goes inside the first
+ * section, under its title, so a PR comment that keeps only sections still says which changes are advisory.
+ */
+function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurface, seq: number, intro?: string) {
   // seq numbers crop files across the whole section; the cap counts this surface's crops only (#971).
   const firstSeq = seq;
   const rawMapA = ctx.load(ctx.beforeDir, surface);
@@ -363,17 +368,26 @@ function renderContentSurface(ctx: RenderCtx, { surface, changes }: ContentSurfa
   // remapped base geometry, structural inventory against the raw base map.
   const comparableMapA = correspondContentShiftedPaths(rawMapA, mapB);
   const [pngA, pngB] = screenshotPair(ctx, surface);
-  const md: string[] = ['', `### \`${safeKey(surface)}\` · ${changes.length} content/structure change(s)`];
-  const cropMark = ctx.layout === 'visual-first' ? '| <img ' : '![';
-  for (const c of changes) {
+  const heading = `### \`${safeKey(surface)}\` · ${changes.length} content/structure change(s)`;
+  const visual = ctx.layout === 'visual-first';
+  const cropMark = visual ? '| <img ' : '![';
+  const sections = changes.map((c) => {
     const mapA = c.kind === 'text' ? comparableMapA : rawMapA;
     const sides = pngA && pngB ? { ctx, mapA, mapB, pngA, pngB } : null;
     const cropLines = surfaceCropLines(ctx, sides, surface, c, `content-${seq + 1}`, seq - firstSeq);
     if (cropLines.some((line) => line.startsWith(cropMark))) seq++;
-    md.push('', `**${codeValue(prettyLabel(c.path, c.cls))}**`, '');
-    changeLines(ctx, c).forEach((appended) => md.push(appended));
-    cropLines.forEach((appended) => md.push(appended));
-  }
+    return [`**${codeValue(prettyLabel(c.path, c.cls))}**`, '', ...changeLines(ctx, c), ...cropLines];
+  });
+  const md = visual
+    ? sections.flatMap((lines, index) => [
+        '',
+        TEXT_SECTION_START,
+        ...(index === 0 ? [heading, '', ...(intro ? [intro, ''] : [])] : []),
+        ...lines,
+        '',
+        SECTION_END,
+      ])
+    : ['', heading, ...sections.flatMap((lines) => ['', ...lines])];
   return { md, seq };
 }
 
@@ -457,23 +471,26 @@ function chromeVerdictBlurb(ctx: RenderCtx, elevated: number, visibleElevated: n
   const outside = `DOM structure is outside the computed-style certification, so this does not change the check's verdict.`;
   if (ctx.layout === 'visual-first') {
     if (elevated > 0)
-      return `${elevated === 1 ? '1 navigable addition here needs' : `${elevated} navigable additions here need`} review; invisible/zero-size chrome structure stays advisory.`;
-    return visibleElevated > 0 ? 'Invisible/zero-size chrome structure stays advisory.' : outside;
+      return `${elevated === 1 ? '1 added link or control here needs' : `${elevated} added links or controls here need`} review; an element that cannot be seen (hidden or zero-size) does not hold the check.`;
+    return visibleElevated > 0
+      ? 'An element that cannot be seen (hidden or zero-size) does not hold the check.'
+      : 'Added and removed elements do not change the result of this check.';
   }
   return elevated > 0 || visibleElevated > 0
-    ? `Visible element additions/removals are reviewable and gate the check; approve them with the other changes. Navigable Global chrome additions (${elevated}) need review too; other invisible/zero-size chrome structure stays advisory.`
+    ? `Visible element additions/removals are reviewable and gate the check; approve them with the other changes. Links or controls added on every page (${elevated}) need review too; other elements that cannot be seen (hidden or zero-size) stay advisory.`
     : outside;
 }
 
 function chromeIntro(ctx: RenderCtx, chrome: ChromeStructureChange[], verdictBlurb: string): string {
   const landmark = chrome.every(({ change }) => isChromeLandmarkPath(change.path));
   if (ctx.layout === 'visual-first') {
-    return `_Each element${landmark ? ' inside a nav, header or footer' : ''} was added or removed identically wherever its container renders, so it is listed once here instead of once per surface. ${verdictBlurb}_`;
+    // The heading above says what happened and where; this line adds only what follows from it.
+    return `_${chrome.length === 1 ? 'It is' : 'Each is'} listed once here, not once per page${landmark ? `; ${chrome.length === 1 ? 'it sits' : 'each sits'} inside a nav, header or footer` : ''}. ${verdictBlurb}_`;
   }
   return (
-    `_Each element below was added or removed identically on every captured surface base that renders its ` +
+    `_Each element below was added or removed in the same way on every captured page that shows its ` +
     `container${landmark ? ' (inside a nav, header or footer)' : ''}, ` +
-    `so it is listed once here instead of once per surface — review it once. ${verdictBlurb}_`
+    `so it is listed once here, not once per page. ${verdictBlurb}_`
   );
 }
 
@@ -490,15 +507,18 @@ export function renderChromeStructureSection(
     '',
     '---',
     '',
-    `## 🧱 Global chrome — ${n} element ${n === 1 ? 'change' : 'changes'} on every surface base that renders its container`,
+    `## ${everyPageElementsLabel(n)}`,
     '',
-    chromeIntro(ctx, chrome, verdictBlurb),
+    ...(ctx.layout === 'visual-first' ? [] : [chromeIntro(ctx, chrome, verdictBlurb)]),
     ...chrome.flatMap((entry, seq) => {
       const lines = chromeStructureLines(ctx, entry, seq);
       if (ctx.layout !== 'visual-first') return lines;
-      const out: string[] = [];
-      appendSayingNotesOnce(out, lines, said);
-      return out;
+      // The intro goes under the first section's title, so a PR comment that keeps only sections still has it.
+      const [title, ...rest] = lines.slice(1);
+      const body = seq === 0 ? [title!, '', chromeIntro(ctx, chrome, verdictBlurb), ...rest] : [title!, ...rest];
+      const out = ['', TEXT_SECTION_START];
+      appendSayingNotesOnce(out, body, said);
+      return [...out, '', SECTION_END];
     }),
   ];
 }
@@ -523,11 +543,12 @@ export function renderContentSection(
           `invisible/zero-size DOM churn, retags, and live/age/clock text stay advisory and do not alone change the verdict._`
       : `_${count} content/structure change(s). **Advisory only** — content and DOM structure are not part of the ` +
         `computed-style certification and do not affect the check._`;
-  const md: string[] = ['', '---', '', heading, '', blurb];
+  const visual = ctx.layout === 'visual-first';
+  const md: string[] = visual ? ['', '---', '', heading] : ['', '---', '', heading, '', blurb];
   let seq = 0;
   const said = new Set<string>();
-  for (const surface of surfaces) {
-    const out = renderContentSurface(ctx, surface, seq);
+  for (const [index, surface] of surfaces.entries()) {
+    const out = renderContentSurface(ctx, surface, seq, visual && index === 0 ? blurb : undefined);
     if (ctx.layout === 'visual-first') appendSayingNotesOnce(md, out.md, said);
     else out.md.forEach((appended) => md.push(appended));
     seq = out.seq;

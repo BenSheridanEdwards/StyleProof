@@ -28,6 +28,16 @@ inputs:
   capture-outcome:
     description: 'Capture step outcome or workflow_run conclusion. Only success processes maps; failed or cancelled capture fails the run without changing the report comment.'
     default: 'success'
+  policy-dir:
+    description: >-
+      Folder holding the project's StyleProof settings as recorded by styleproof-policy in the
+      capture job (the two-job layout's policy folder of the maps artifact). Set it only in a
+      report job that does not check out the repository: the settings are read as data, never
+      run, and the acknowledgement files go back into the empty workspace. A missing, malformed
+      or refused snapshot falls back to the built-in defaults, and the comment and the job output
+      say so in one line. Empty (default): read styleproof.config and the acknowledgement files
+      from the workspace.
+    default: ''
   base-capture-failed:
     description: 'Set true when the baseline capture failed with zero maps and baseline-dir is intentionally bare. Partial baselines with tolerated per-surface failures keep this false. Produces DEGRADED_BASELINE when true.'
     default: 'false'
@@ -35,10 +45,14 @@ inputs:
     description: >-
       Where the rendered report is stored: 'artifact' (default) uploads it as a
       workflow artifact on this run — nothing is written to the repository's git
-      history and GitHub expires it after report-retention-days; 'branch'
-      publishes it to the report-branch orphan branch so the PR comment links a
-      rendered in-browser report (durable, but the report lives in git history
-      until pruned).
+      history and GitHub expires it after report-retention-days; 'release'
+      uploads it the same way and also stores the images the PR comment shows
+      on one shared 'StyleProof report images' pre-release, so the comment shows
+      each change's before and after (needs contents: write; without it the
+      comment falls back to artifact's and says why); 'branch' publishes it to
+      the report-branch orphan branch so the PR comment links a rendered
+      in-browser report (durable, but the report lives in git history until
+      pruned).
     default: 'artifact'
   report-upload:
     description: 'When to publish a report: on-change skips trusted clean runs without included content changes; always publishes every defined verdict, including clean runs.'
@@ -87,7 +101,11 @@ inputs:
       signal quality). Evidence gates still fail the job in every mode: a
       partial or degraded baseline, unacknowledged navigable removals, and
       unapprovable certification failures (CERTIFICATION_FAILED,
-      DATA_RESIDUE_UNACKNOWLEDGED). A fork PR's untrusted capture keeps the
+      DATA_RESIDUE_UNACKNOWLEDGED). One exception, `mode: advisory` only: when
+      the spec declares no `expected` page list (a crawl, say) and nothing else
+      stops certification, the job passes and the comment, run summary and
+      status (and the report, when one is published) say in plain words which
+      pages to declare; report.json keeps certifiesFully false. A fork PR's untrusted capture keeps the
       status pending until a maintainer approves, even in advisory mode. In
       migration mode the report gallery shows Changed styles, New surfaces, and
       New/removed elements sections.
@@ -104,7 +122,7 @@ outputs:
   report-url:
     description: >-
       Report receipt for this run: the verified blob URL when report-storage is
-      branch, the artifact entry when artifact. Empty when publication produced
+      branch, the artifact entry when artifact or release. Empty when publication produced
       no receipt — no publication receipt, no delivery claim.
     value: ${{ steps.publish.outputs.url || steps.report-artifact.outputs.artifact-url }}
   trust-state:
@@ -146,8 +164,8 @@ runs:
   steps:
     # Composite actions run from a checked-out action ref, but bare `npx
     # styleproof-*` resolves from the consumer workspace or npm latest. Install and
-    # build this action checkout, then run the checked-out bins so `uses: ...@v9`
-    # truly executes v9 code even though `dist/` is not committed to git. The
+    # build this action checkout, then run the checked-out bins so `uses: ...@v10`
+    # truly executes v10 code even though `dist/` is not committed to git. The
     # checkout-bound stamp is job-local by design: never publish or cache it.
     - name: Install StyleProof action runtime
       shell: bash
@@ -230,6 +248,9 @@ runs:
           if (!resolved) {
             core.info('StyleProof: no PR context resolved — comment/status steps will be skipped.');
           }
+          const { READ_ONLY_RUN_NOTICE, readOnlyPullRequestRun } =
+            await import(`${process.env.GITHUB_ACTION_PATH}/dist/action-context.js`);
+          if (readOnlyPullRequestRun(context, `${context.repo.owner}/${context.repo.repo}`)) core.warning(READ_ONLY_RUN_NOTICE);
 
     - name: Check capture outcome
       if: always()
@@ -246,7 +267,7 @@ runs:
             echo 'StyleProof capture awaits workflow approval — approve, then re-run' >&2
             exit 1 ;;
           failure|skipped|startup_failure|neutral|stale)
-            echo "StyleProof capture failed ($STYLEPROOF_CAPTURE_OUTCOME) — re-run for a verdict" >&2
+            echo "StyleProof capture failed ($STYLEPROOF_CAPTURE_OUTCOME) — the capture's log says why" >&2
             exit 1 ;;
           *)
             echo "Invalid capture-outcome: $STYLEPROOF_CAPTURE_OUTCOME — capture failed; re-run for a verdict" >&2
@@ -334,14 +355,45 @@ runs:
     # future gate policy. Boolean `blocking` values remain accepted; only "advisory" changes the status and comment.
     # Malformed policy fails loudly. Inputs stay the home for plumbing (dirs, token, mode);
     # the config file is the home for policy.
+    #
+    # The two-job layout's report job never checks out the repository (#1592). Its capture job
+    # records the settings this stage reads from a checkout (the gate-policy keys and the
+    # acknowledgement files) beside the maps, and policy-dir names them. They are as untrusted
+    # as the maps: data only, parsed against an exact shape, the files written back into the
+    # empty workspace at the paths a checkout holds them. Nothing in them is ever run.
+    - id: policy
+      if: inputs.policy-dir != ''
+      uses: actions/github-script@v9
+      env:
+        STYLEPROOF_POLICY_DIR: ${{ inputs.policy-dir }}
+      with:
+        script: |
+          const fs = require('fs');
+          const path = require('path');
+          const { applyPolicySnapshot, POLICY_UNREAD_LINE } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/policy-snapshot.js`);
+          const applied = applyPolicySnapshot(process.env.STYLEPROOF_POLICY_DIR, process.env.GITHUB_WORKSPACE || '.');
+          if (!applied.applied) {
+            core.warning(POLICY_UNREAD_LINE.replace(/^_|_$/g, ''));
+            core.info(`StyleProof: the settings snapshot was not used: ${applied.reason}`);
+            core.setOutput('note', POLICY_UNREAD_LINE);
+          }
+          const dir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || require('os').tmpdir(), 'styleproof-policy-'));
+          const file = path.join(dir, 'config.json');
+          fs.writeFileSync(file, JSON.stringify(applied.applied ? applied.config : {}));
+          core.setOutput('config-file', file);
+
     - id: config
       uses: actions/github-script@v9
+      env:
+        STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
       with:
         script: |
           const { loadStyleProofConfig } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/config.js`);
+          const { readPolicyConfigFile } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/policy-snapshot.js`);
           const root = process.env.GITHUB_WORKSPACE || '.';
-          const cfg = loadStyleProofConfig(root);
-          core.info('StyleProof: loaded styleproof.config.json policy (or defaults when absent)');
+          const policyConfig = process.env.STYLEPROOF_POLICY_CONFIG;
+          const cfg = policyConfig ? readPolicyConfigFile(policyConfig) : loadStyleProofConfig(root);
+          core.info(policyConfig ? "StyleProof: read the project's settings from the capture job's snapshot" : 'StyleProof: loaded styleproof.config.json policy (or defaults when absent)');
           core.setOutput('blocking', cfg.blocking === 'advisory' ? 'advisory' : cfg.blocking === false ? 'false' : 'true');
           // A removed navigable affordance is a feature going unreachable: it hard-fails unless
           // acknowledged in styleproof.inventory.json. On by default; "gateInventoryRemovals": false opts out.
@@ -356,7 +408,11 @@ runs:
         STYLEPROOF_MODE: ${{ inputs.mode }}
         STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
         STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
+        STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
+        STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
       run: |
+        policy_arguments=()
+        if [ -n "${STYLEPROOF_POLICY_CONFIG:-}" ]; then policy_arguments+=(--policy-config "$STYLEPROOF_POLICY_CONFIG"); fi
         state_identity_arguments=()
         case "$STYLEPROOF_REQUIRE_STATE_IDENTITY" in
           true) state_identity_arguments+=(--require-state-identity) ;;
@@ -364,11 +420,15 @@ runs:
           *) echo "require-state-identity must be true or false" >&2; exit 2 ;;
         esac
         migration_arguments=()
+        advisory_arguments=()
+        # Advisory only: a spec with no `expected` page list is flagged in plain words, not failed.
+        # Every other gate, and every other mode, keeps failing on it.
         case "$STYLEPROOF_MODE" in
           certify|review-gate|advisory) ;;
           migration) migration_arguments+=(--migration) ;;
           *) echo "mode must be certify, review-gate, migration, or advisory" >&2; exit 2 ;;
         esac
+        if [ "$STYLEPROOF_MODE" = advisory ]; then advisory_arguments+=(--allow-unasserted-completeness); fi
         if [ -z "$STYLEPROOF_EXPECTED_BASE_SHA" ] || [ -z "$STYLEPROOF_EXPECTED_HEAD_SHA" ]; then
           echo "StyleProof: trusted base/head SHA context is required for certification" >&2
           exit 2
@@ -377,8 +437,16 @@ runs:
           --expected-before-sha "$STYLEPROOF_EXPECTED_BASE_SHA"
           --expected-after-sha "$STYLEPROOF_EXPECTED_HEAD_SHA"
         )
+        # A base that could not be captured is not a comparison (#1615): keep its listing of every
+        # head page or story as new out of the log. styleproof-diff.txt keeps it.
+        if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then
+          echo "StyleProof: the base could not be captured, so nothing was compared."
+          exec 3>/dev/null
+        else
+          exec 3>&1
+        fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} | tee styleproof-diff.txt
+        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${policy_arguments[@]+"${policy_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt >&3
         code=${PIPESTATUS[0]}
         set -e
         if [ "$code" -eq 2 ]; then echo "styleproof-diff usage/capture error" >&2; exit 2; fi
@@ -409,17 +477,22 @@ runs:
         STYLEPROOF_MODE: ${{ inputs.mode }}
         STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
         STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
+        STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
+        STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
       run: |
         set -euo pipefail
         rm -rf styleproof-report
+        policy_arguments=()
+        if [ -n "${STYLEPROOF_POLICY_CONFIG:-}" ]; then policy_arguments+=(--policy-config "$STYLEPROOF_POLICY_CONFIG"); fi
         report_budget_arguments=()
-        if [ "$REPORT_STORAGE" = artifact ]; then
+        if [ "$REPORT_STORAGE" != branch ]; then
           report_budget_arguments+=(--report-max-bytes "$REPORT_MAX_BYTES")
         fi
         report_content_arguments=()
         state_identity_arguments=()
         trusted_sha_arguments=()
         migration_arguments=()
+        advisory_arguments=()
         if [ -z "$STYLEPROOF_EXPECTED_BASE_SHA" ] || [ -z "$STYLEPROOF_EXPECTED_HEAD_SHA" ]; then
           echo "trusted base/head SHA context is required for report generation" >&2
           exit 2
@@ -441,8 +514,11 @@ runs:
           migration) migration_arguments+=(--migration) ;;
           *) echo "mode must be certify, review-gate, migration, or advisory" >&2; exit 2 ;;
         esac
+        if [ "$STYLEPROOF_MODE" = advisory ]; then advisory_arguments+=(--allow-unasserted-completeness); fi
+        # A base that could not be captured: its summary line would count every head page as new (#1615).
+        if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then exec 3>/dev/null; else exec 3>&1; fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"}
+        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${policy_arguments[@]+"${policy_arguments[@]}"} ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} >&3
         report_exit_code=$?
         set -e
         if [ "$report_exit_code" -ne 0 ] && [ "$report_exit_code" -ne 1 ]; then
@@ -659,6 +735,10 @@ runs:
         if (!isDeepStrictEqual(reachGateReceipt(generated), reachGateReceipt(diff))) {
           throw new Error('StyleProof reach receipts disagree with the validated diff');
         }
+        // Advisory mode: the report's plain page-list line must name the pages the diff recorded.
+        if (!isDeepStrictEqual(generated.pageList ?? null, diff.pageList ?? null)) {
+          throw new Error('StyleProof page-list receipts disagree with the validated diff');
+        }
         diff.reportConsistency = generated.reportConsistency;
         diff.confidence = generated.confidence;
         fs.writeFileSync('styleproof-diff.json', `${JSON.stringify(diff, null, 2)}\n`);
@@ -666,16 +746,45 @@ runs:
         fs.appendFileSync(process.env.GITHUB_OUTPUT, `audit-json=${path.resolve('styleproof-audit.json')}\n`);
         NODE
 
+    # A base that could not be captured is not a comparison (#1615). The report the job summary,
+    # the artifact or branch and the comment show says so, and why, instead of listing every page or
+    # story the head captured as new. report.json keeps the head-only data; the verdict stays
+    # DEGRADED_BASELINE.
+    - name: Say the base could not be captured
+      if: inputs.base-capture-failed == 'true'
+      shell: bash
+      env:
+        STYLEPROOF_EXPECTED_BASE_SHA: ${{ steps.context.outputs.base-sha }}
+      run: |
+        node --input-type=module <<'NODE'
+        import fs from 'node:fs';
+        const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
+        for (const twin of ['report.unfolded.md', 'report.identical-folded.md', 'crops']) {
+          fs.rmSync(`styleproof-report/${twin}`, { recursive: true, force: true });
+        }
+        fs.writeFileSync('styleproof-report/report.md', formatBaseCaptureFailedReport(process.env.STYLEPROOF_EXPECTED_BASE_SHA));
+        NODE
+
     # Mirror the report onto the run page so the verdict and summary tables are
     # readable without downloading the artifact. Crop paths are relative to the
-    # report directory and cannot resolve there, so image-only lines are dropped;
-    # their <sub> captions still render. A missing report fails safe.
+    # report directory and cannot resolve there. Keep their captions and text.
+    # This step is cosmetic: if the rewrite (or its temporary file) fails, warn
+    # and drop image-only lines instead, so a rewrite failure never fails the run.
+    # Only a report.md this run's report step wrote is shown: that step clears the folder first,
+    # so when it did not run, a file there came from elsewhere (a checkout, or a snapshot, #1592).
     - name: Publish the report to the job summary
-      if: always()
+      if: always() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure')
       shell: bash
       run: |
         if [ -f styleproof-report/report.md ]; then
-          grep -v '^!\[' styleproof-report/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          if summary="$(mktemp)" &&
+            node "$GITHUB_ACTION_PATH/scripts/action-job-summary.mjs" styleproof-report/report.md > "$summary"; then
+            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::StyleProof could not rewrite report.md for the job summary; showing it with image-only lines dropped."
+            grep -v '^!\[' styleproof-report/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          rm -f "${summary:-}"
         fi
 
     # One machine-readable verdict for every defined diff. Consumers should not
@@ -686,19 +795,25 @@ runs:
         STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
         STYLEPROOF_CERTIFY_GATE: ${{ inputs.mode == 'certify' && inputs.fail-on-diff == 'true' && inputs.require-approval != 'true' }}
         STYLEPROOF_UNTRUSTED_CAPTURE: ${{ steps.context.outputs.untrusted-capture }}
+        STYLEPROOF_ADVISORY_MODE: ${{ inputs.mode == 'advisory' }}
+        STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
+        STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
       with:
         script: |
           const fs = require('fs');
           const { classifyStyleProofVerdict } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/verdict.js`);
           const { reviewDiffDigest } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/review-digest.js`);
+          const { onlySurfaceNews, surfacePagesIn } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/surface-news.js`);
           const diff = JSON.parse(fs.readFileSync('styleproof-diff.json', 'utf8'));
           const verdict = classifyStyleProofVerdict(diff, {
             gateInventoryRemovals: '${{ steps.config.outputs.gate-inventory-removals }}' !== 'false',
             baseCaptureFailed: (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true',
             changed: '${{ steps.diff.outputs.changed }}' === 'true',
             certifyGate: process.env.STYLEPROOF_CERTIFY_GATE === 'true',
+            // Advisory mode only: no `expected` page list, and nothing else, is flagged instead of failed.
+            allowUnassertedCompleteness: process.env.STYLEPROOF_ADVISORY_MODE === 'true',
           });
-          const { state, reviewableChanged, dataResidueKeys } = verdict;
+          const { state, reviewableChanged, dataResidueKeys, pageListUndeclared } = verdict;
           const reviewDigest = reviewDiffDigest(diff, state);
           diff.actionTrustState = state;
           diff.reviewDigest = reviewDigest;
@@ -707,6 +822,17 @@ runs:
           const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
           report.actionTrustState = state;
           report.reviewDigest = reviewDigest;
+          // The diff's own answer, so a green advisory run never reads as full certification.
+          report.certifiesFully = diff.certifiesFully === true;
+          // Advisory mode: no `expected` page list was the only gap. The comment and status read it here.
+          report.pageListUndeclared = pageListUndeclared;
+          // Only pages or stories wholly new or gone need review: the comment names them. Absent otherwise,
+          // including for a width added or dropped on a page both sides have.
+          const pages = state === 'STYLE_REVIEW_REQUIRED'
+            ? { base: surfacePagesIn(process.env.STYLEPROOF_BASELINE_DIR), head: surfacePagesIn(process.env.STYLEPROOF_FRESH_DIR) }
+            : null;
+          const surfaceNews = pages?.base && pages.head ? onlySurfaceNews(diff, { base: pages.base, head: pages.head }) : null;
+          if (surfaceNews) report.surfaceNews = surfaceNews;
           // Always written by this trusted step (never inherited from generated output):
           // the approve workflow lets a maintainer sign off a clean verdict only when set.
           report.untrustedCapture = process.env.STYLEPROOF_UNTRUSTED_CAPTURE === 'true';
@@ -715,7 +841,8 @@ runs:
           core.setOutput('state', state);
           core.setOutput('reviewable-changed', reviewableChanged ? 'true' : 'false');
           core.setOutput('data-residue-keys', JSON.stringify(dataResidueKeys));
-          core.info(`StyleProof trust state: ${state}`);
+          core.setOutput('page-list-undeclared', pageListUndeclared ? 'true' : 'false');
+          core.info(`StyleProof trust state: ${state}${pageListUndeclared ? ' (no page list declared; does not certify fully)' : ''}`);
 
     # Is THIS commit's diff already signed off? This early read is diagnostic:
     # comment and status writes revalidate independently. Its outputs describe
@@ -784,8 +911,8 @@ runs:
         esac
         node -e 'const n = Number(process.env.REPORT_MAX_BYTES); if (!Number.isSafeInteger(n) || n <= 0) { console.error("report-max-bytes must be a positive integer"); process.exit(2); }' || exit 2
         case "$REPORT_STORAGE" in
-          artifact|branch) ;;
-          *) echo "report-storage must be artifact or branch" >&2; exit 2 ;;
+          artifact|branch|release) ;;
+          *) echo "report-storage must be artifact, branch or release" >&2; exit 2 ;;
         esac
         # Retention is validated in both modes (#690): it is rendered into the
         # comment, and 0 selects the repository default, which this contract does
@@ -799,7 +926,7 @@ runs:
           echo "report-retention-days must be at least 1 day (0 selects the repository default, unbounded by this contract)" >&2
           exit 2
         fi
-        if [ "$REPORT_STORAGE" = 'artifact' ]; then
+        if [ "$REPORT_STORAGE" != 'branch' ]; then
           # The artifact name follows comment-marker (#692-followup): the
           # default marker yields styleproof-report-pr-<n> — the exact name the
           # approval workflow resolves — while a distinct marker gets a
@@ -815,7 +942,7 @@ runs:
           # Disclose the mode where the change would otherwise be silent (#709):
           # an adopter who pinned the Action major without report-storage flips
           # from durable branch reports to expiring artifacts on upgrade.
-          if [ "${REPORT_UPLOAD:-false}" = 'true' ]; then
+          if [ "$REPORT_STORAGE" = 'artifact' ] && [ "${REPORT_UPLOAD:-false}" = 'true' ]; then
             echo "::notice title=StyleProof report storage::report-storage is 'artifact' — the report uploads as a workflow artifact that expires after ${REPORT_RETENTION_DAYS} days. Set report-storage: branch for a durable in-browser report."
           fi
         fi
@@ -828,7 +955,7 @@ runs:
     # appends to report.md; bind it BEFORE the upload so the artifact carries it
     # (#696). Identical marker text to bin/styleproof-publish-report.mjs.
     - name: Bind the run receipt into the report
-      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage == 'artifact'
+      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage != 'branch'
       shell: bash
       run: |
         set -euo pipefail
@@ -838,6 +965,20 @@ runs:
         printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \
           "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}' \
           >> styleproof-report/report.md
+        # A report folded across pages keeps its twins in step for the HTML and comment fallbacks.
+        # Each is rewritten through a new file renamed over it, never appended through its entry.
+        for twin in report.unfolded.md report.identical-folded.md; do
+          if [ -f "styleproof-report/$twin" ] && [ ! -L "styleproof-report/$twin" ]; then
+            twin_tmp="$(mktemp "styleproof-report/.$twin.XXXXXX")"
+            trap 'rm -f "$twin_tmp"' EXIT
+            {
+              cat "styleproof-report/$twin"
+              printf '\n<!-- styleproof-receipt head-sha:%s run-id:%s run-attempt:%s -->\n' \
+                "$REPORT_SHA" '${{ github.run_id }}' '${{ github.run_attempt }}'
+            } > "$twin_tmp"
+            mv -f "$twin_tmp" "styleproof-report/$twin"
+          fi
+        done
 
     # overwrite: artifact names are immutable per run, so re-running this job in
     # the same run (after any post-upload failure) collides on the name without
@@ -856,25 +997,45 @@ runs:
         import fs from 'node:fs';
         import { pathToFileURL } from 'node:url';
 
-        const { renderReportHtml, renderArtifactHtml } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
+        const { renderReportHtmlChecked, renderArtifactHtmlChecked } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/html.js`));
+        const { artifactHtml, isRegularFile, writeEntry } = await import(pathToFileURL(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`));
         const dir = 'styleproof-report';
         const markdown = fs.readFileSync(`${dir}/report.md`, 'utf8');
-        let html;
-
-        try {
-          html = process.env.REPORT_STORAGE === 'branch'
-            ? renderReportHtml(markdown)
-            : renderArtifactHtml(markdown, {
+        // report.md and report.html share this budget: a report folded across pages stays folded only
+        // when its HTML is not cut; otherwise report.md becomes its identical-only twin when that HTML
+        // is not cut, else its unfolded twin (main's), before its HTML renders.
+        const twinPath = `${dir}/report.unfolded.md`;
+        const identicalPath = `${dir}/report.identical-folded.md`;
+        const unfolded = isRegularFile(twinPath) ? fs.readFileSync(twinPath, 'utf8') : undefined;
+        const identical =
+          unfolded !== undefined && isRegularFile(identicalPath) ? fs.readFileSync(identicalPath, 'utf8') : undefined;
+        const render = (text) => {
+          const rendered = process.env.REPORT_STORAGE === 'branch'
+            ? renderReportHtmlChecked(text)
+            : renderArtifactHtmlChecked(text, {
                 outDir: dir,
                 maxBytes: Number(process.env.REPORT_MAX_BYTES),
                 htmlMaxBytes: Number(process.env.REPORT_MAX_BYTES),
-                receiptBytes: fs.statSync(`${dir}/report.md`).size + fs.statSync(`${dir}/report.json`).size,
+                // The receipts are the report.md shipped with this HTML.
+                receiptBytes: Buffer.byteLength(text) + fs.statSync(`${dir}/report.json`).size,
               });
+          return { text: rendered.html, cut: rendered.cut };
+        };
+        let html;
+
+        try {
+          html = artifactHtml(
+            render,
+            { md: `${dir}/report.md`, twin: twinPath, identical: identicalPath, html: `${dir}/report.html` },
+            markdown,
+            unfolded,
+            identical,
+          );
         } catch (error) {
           throw new Error(`report-max-bytes: ${error.message}; increase the budget`);
         }
 
-        fs.writeFileSync(`${dir}/report.html`, html);
+        writeEntry(`${dir}/report.html`, html);
         NODE
 
     - id: publish
@@ -911,7 +1072,7 @@ runs:
           --run-attempt '${{ github.run_attempt }}'
 
     - id: report-artifact
-      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage == 'artifact' && steps.review-pending.outputs.stale-delivery != 'true'
+      if: steps.delivery.outputs.upload == 'true' && inputs.report-storage != 'branch' && steps.review-pending.outputs.stale-delivery != 'true'
       uses: actions/upload-artifact@v6
       with:
         name: ${{ steps.validate.outputs.artifact-name }}
@@ -938,6 +1099,7 @@ runs:
         STYLEPROOF_INCLUDE_CONTENT: ${{ inputs.include-content }}
         STYLEPROOF_REPORT_RETENTION_DAYS: ${{ inputs.report-retention-days }}
         STYLEPROOF_UNTRUSTED_CAPTURE: ${{ steps.context.outputs.untrusted-capture }}
+        STYLEPROOF_POLICY_NOTE: ${{ steps.policy.outputs.note }}
       with:
         github-token: ${{ inputs.github-token }}
         retries: 3
@@ -984,7 +1146,9 @@ runs:
           // readback recomputes it over the downloaded zip, so anything malformed
           // here must fail the comment instead of shipping an unverifiable marker.
           const artifactDigest = '${{ steps.report-artifact.outputs.artifact-digest }}'.replace(/^sha256:/, '');
-          if (upload && reportStorage === 'artifact' && !/^[0-9a-f]{64}$/.test(artifactDigest)) {
+          // Release storage uploads the report artifact exactly as artifact storage does.
+          const artifactReport = reportStorage !== 'branch';
+          if (upload && artifactReport && !/^[0-9a-f]{64}$/.test(artifactDigest)) {
             throw new Error('upload-artifact produced no well-formed artifact-digest — refusing to publish an unverifiable report link');
           }
           const repository = `${context.repo.owner}/${context.repo.repo}`;
@@ -1016,7 +1180,42 @@ runs:
           // (summary, one approval box, a link) so the two can't drift.
           const reportMd = fs.existsSync('styleproof-report/report.md') ? fs.readFileSync('styleproof-report/report.md', 'utf8') : '';
           const { reportCommentSummary } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/report-comment.js`);
-          const summary = fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase: delivery.imageBase ?? undefined }) : '## 🗺️ StyleProof report';
+          // A report folded across pages: the comment, cut to its budget, falls back to its twins.
+          const unfoldedPath = 'styleproof-report/report.unfolded.md';
+          // Only a regular file is a twin; a directory or link with its name is never read.
+          const { isRegularFile } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/report/sections.js`);
+          const unfolded = isRegularFile(unfoldedPath) ? fs.readFileSync(unfoldedPath, 'utf8') : undefined;
+          // With the different-elements fold, the identical-only twin is tried before the unfolded one.
+          const identicalPath = 'styleproof-report/report.identical-folded.md';
+          const identical = unfolded !== undefined && isRegularFile(identicalPath) ? fs.readFileSync(identicalPath, 'utf8') : undefined;
+          // A base that could not be captured: the comment says so instead of summarising head-only maps (#1615).
+          const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
+          const baseCaptureFailedReport = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true'
+            ? formatBaseCaptureFailedReport().trim()
+            : null;
+          const summaryWith = (imageBase) => baseCaptureFailedReport ?? (fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase, unfolded, identical }) : '## 🗺️ StyleProof report');
+          let summary = summaryWith(delivery.imageBase ?? undefined);
+          // Release storage (#1592): upload exactly the images this comment shows to the project's
+          // shared images pre-release. If that fails, the comment is artifact storage's plus one line
+          // saying why; the job never fails for it.
+          let imagesNote = null;
+          if (upload && reportStorage === 'release') {
+            const { attachReleaseImages, releaseImageBase, releaseImagesFallbackLine } =
+              await import(`${process.env.GITHUB_ACTION_PATH}/dist/release-images.js`);
+            const { readOnlyPullRequestRun } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/action-context.js`);
+            const run = { prNumber, runId, runAttempt, marker };
+            const imageBase = releaseImageBase({ ...run, repository });
+            const withImages = summaryWith(imageBase);
+            const attached = await attachReleaseImages({
+              ...run, github, repo: context.repo, comment: withImages, imageBase,
+              cropsDir: 'styleproof-report/crops', log: (line) => core.warning(line),
+            });
+            if ('reason' in attached) {
+              // A fork's or Dependabot's run cannot post the comment either, so the job output says it too.
+              imagesNote = releaseImagesFallbackLine(attached.reason, { readOnlyRun: readOnlyPullRequestRun(context, repository) });
+              core.warning(imagesNote);
+            } else summary = withImages;
+          }
 
           const requireApproval = (process.env.STYLEPROOF_REQUIRE_APPROVAL || '').toLowerCase() === 'true';
           const mode = process.env.STYLEPROOF_MODE;
@@ -1031,6 +1230,31 @@ runs:
           const useReviewGate = !advisoryMode && (requireApproval || mode === 'review-gate' || migrationMode);
           const statusContext = process.env.STYLEPROOF_STATUS_CONTEXT;
           const trustState = '${{ steps.verdict.outputs.state }}';
+          // Advisory mode, when no `expected` page list (and nothing else) stops certification: the
+          // footer is the report's one plain line, so the summary above does not repeat it.
+          const { formatUndeclaredPageListBlock, formatUndeclaredPageListLine } =
+            await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          // The trusted verdict step writes `pageListUndeclared` into report.json; generated output never sets it.
+          const verdictReport = fs.existsSync('styleproof-report/report.json')
+            ? JSON.parse(fs.readFileSync('styleproof-report/report.json', 'utf8'))
+            : {};
+          const pageList = verdictReport.pageList ?? { declared: false, found: 'captured', pages: [], removed: [], spec: null };
+          const pageListLine = verdictReport.pageListUndeclared === true ? formatUndeclaredPageListLine(pageList) : null;
+          // Past the listed count, every key goes in a folded block under the line, so nothing points at an unpublished file.
+          const pageListBlock = pageListLine ? formatUndeclaredPageListBlock(pageList) : [];
+          // The trusted verdict step writes `surfaceNews` only when pages or stories new or gone are all the news.
+          const { formatSurfaceNewsFooter } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/surface-news.js`);
+          const surfaceNews = trustState === 'STYLE_REVIEW_REQUIRED' ? verdictReport.surfaceNews ?? null : null;
+          const pageListFooter = pageListLine
+            ? [`_${pageListLine}_`, ...(pageListBlock.length ? ['', ...pageListBlock] : [])].join('\n')
+            : null;
+          const withoutOpeningLine = (text, line) => {
+            const lines = text.split('\n');
+            const at = lines.indexOf(line);
+            if (at < 0) return text;
+            lines.splice(at, lines[at + 1] === '' ? 2 : 1);
+            return lines.join('\n');
+          };
           // Bind approval to this exact commit so a post-report push can't inherit green.
           const headSha = '${{ steps.context.outputs.head-sha }}';
 
@@ -1100,25 +1324,30 @@ runs:
                 : untrustedCertify
                 ? untrustedCertifyGuidance
                 : certifyGate
-                ? certifyGuidance
+                ? (surfaceNews ? formatSurfaceNewsFooter(surfaceNews, { mode: 'certify', statusContext }) : certifyGuidance)
                 : advisoryMode
-                ? advisoryGuidance
+                ? (pageListFooter ?? advisoryGuidance)
                 : useReviewGate
                   ? !changed
                     ? cleanGuidance
                     : approved
                       ? migrationMode ? migrationApprovedGuidance : `_Signed off — the **${statusContext}** check is green. A new push that changes styles or surfaces re-opens it._`
-                      : migrationMode ? migrationPendingGuidance : `_Tick **Approve all changes** to turn the **${statusContext}** check green — write access required, and not the pull request author. One tick signs off every changed or new surface. A new push that changes styles or surfaces re-opens it._`
+                      : migrationMode ? migrationPendingGuidance : surfaceNews ? formatSurfaceNewsFooter(surfaceNews, { mode: 'review-gate', statusContext }) : `_Tick **Approve all changes** to turn the **${statusContext}** check green — write access required, and not the pull request author. One tick signs off every changed or new surface. A new push that changes styles or surfaces re-opens it._`
                   : advisoryGuidance),
               ...(headSha ? [`<!-- styleproof-sha:${headSha} -->`] : []),
               formatRunAttemptReceiptMarker({ runId, runAttempt }),
-              ...(upload && reportStorage === 'artifact' ? [`<!-- styleproof-artifact-digest:sha256:${artifactDigest} -->`] : []),
+              ...(upload && artifactReport ? [`<!-- styleproof-artifact-digest:sha256:${artifactDigest} -->`] : []),
               // Reviewer-visible expiry disclosure (#709): the artifact link is
               // bounded — name the bound where the download link lands.
-              ...(upload && reportStorage === 'artifact' ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
+              ...(upload && artifactReport ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
             ];
 
-            const body = [marker, summary, ...box, '', link, '', ...footer].join('\n');
+            const shownSummary = pageListFooter && footer[1] === pageListFooter
+              ? withoutOpeningLine(summary, `⚠ ${pageListLine}`)
+              : summary;
+            // The two-job layout's settings snapshot could not be used (#1592): say so, once.
+            const policyNote = process.env.STYLEPROOF_POLICY_NOTE || null;
+            const body = [marker, shownSummary, ...(policyNote ? ['', policyNote] : []), ...(imagesNote ? ['', imagesNote] : []), ...box, '', link, '', ...footer].join('\n');
             return { body, ticked: approved && box.length > 0, approvable: box.length > 0, guidance: footer[1] };
           };
           const { readReviewApproval } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/review-approval.js`);
@@ -1177,6 +1406,31 @@ runs:
           if (publication.rendered.ticked && !approvalStable) {
             core.warning('StyleProof: comment approval re-check limit reached — fresh sign-off required.');
             core.setOutput('approval-limit-reached', 'true');
+          }
+
+    # Release storage: once the comment shows this run's images, remove this pull request's older
+    # ones it no longer shows (a newer run's are left to that run) and every image of a pull
+    # request that is no longer open. Cleanup never fails the job.
+    - name: Remove images no comment shows
+      if: "!cancelled() && inputs.report-storage == 'release' && steps.context.outputs.pr-number != ''"
+      continue-on-error: true
+      uses: actions/github-script@v9
+      env:
+        STYLEPROOF_COMMENT_MARKER: ${{ inputs.comment-marker }}
+        STYLEPROOF_PR_NUMBER: ${{ steps.context.outputs.pr-number }}
+      with:
+        github-token: ${{ inputs.github-token }}
+        retries: 3
+        script: |
+          const { pruneReleaseImages } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/release-images.js`);
+          try {
+            await pruneReleaseImages({
+              github, repo: context.repo, prNumber: Number(process.env.STYLEPROOF_PR_NUMBER),
+              runId: String(context.runId), runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+              marker: process.env.STYLEPROOF_COMMENT_MARKER, log: (line) => core.info(line),
+            });
+          } catch (error) {
+            core.warning(`StyleProof: older comment images were not removed — ${error.message}`);
           }
 
     # Review-gate and migration modes: drive a commit status the approve workflow
@@ -1240,6 +1494,11 @@ runs:
             : {};
           const baselineFailures = parseBaselineFailureReceipts(reportJson.baselineFailures);
           const baseCaptureFailed = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true';
+          // Advisory mode, no `expected` page list and nothing else: say so in a plain sentence.
+          const { formatUndeclaredPageListStatus } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          const pageListStatus = reportJson.pageListUndeclared === true
+            ? formatUndeclaredPageListStatus(reportJson.pageList ?? { declared: false, found: 'captured', pages: [], removed: [], spec: null })
+            : null;
           if (certify && context.eventName === 'workflow_run') {
             const { captureRunSuperseded } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/comment-supersession.js`);
             const superseded = await captureRunSuperseded({ github, repo: context.repo, workflowRun: context.payload.workflow_run });
@@ -1301,10 +1560,14 @@ runs:
           const approved = approval.approved;
           const decision = decideReviewStatus({ trustState, approved, advisoryMode, untrustedCapture, certify });
           const approvalRequired = decision.approvable && (untrustedCapture || !advisoryMode);
+          // An advisory same-repo comment has no approval box, so its status never asks for a tick (#1611).
+          const advisoryWithoutBox = advisoryMode && !untrustedCapture;
           const signOffRequired = {
             ...context.repo, sha, context: process.env.STYLEPROOF_STATUS_CONTEXT,
             state: 'failure',
-            description: 'StyleProof changes need sign-off — tick the box in the report comment',
+            description: advisoryWithoutBox
+              ? 'StyleProof could not confirm its report comment — re-run for a verdict'
+              : 'StyleProof changes need sign-off — tick the box in the report comment',
             ...(url ? { target_url: url } : {}),
           };
           const approvalMissing = untrustedCapture
@@ -1323,12 +1586,18 @@ runs:
           }
           const descriptions = {
             NO_REVIEWABLE_STYLE_CHANGES: 'No reviewable computed-style changes',
+            // A standing approval is a true receipt in every mode, and review-gate carries it forward.
             STYLE_REVIEW_REQUIRED: certify
               ? 'Style changes detected — certify mode fails on any diff'
               : approved
                 ? approval.description
-                : 'StyleProof changes need sign-off — tick the box in the report comment',
-            DATA_RESIDUE_UNACKNOWLEDGED: 'Data residue must be fixed or acknowledged — approval cannot clear it',
+                : advisoryMode
+                  ? 'StyleProof found changes to review — advisory, the check stays green'
+                  : 'StyleProof changes need sign-off — tick the box in the report comment',
+            // Where nobody can approve, the status does not talk about approving.
+            DATA_RESIDUE_UNACKNOWLEDGED: advisoryWithoutBox
+              ? 'Data residue must be fixed or acknowledged'
+              : 'Data residue must be fixed or acknowledged — approval cannot clear it',
             INVENTORY_REMOVAL_UNACKNOWLEDGED: 'Navigable removal must be fixed or acknowledged',
             CERTIFICATION_FAILED: 'Evidence incomplete on named surface+SHA — not a base recapture failure',
             PARTIAL_BASELINE: formatPartialBaselineStatusDescription(baselineFailures),
@@ -1343,7 +1612,9 @@ runs:
               ? UNTRUSTED_CAPTURE_STATUS_DESCRIPTION
               : untrustedCapture && decision.state === 'success'
                 ? approval.description
-                : descriptions[trustState] || `StyleProof trust failure: ${trustState}`,
+                : pageListStatus && decision.state === 'success'
+                  ? pageListStatus
+                  : descriptions[trustState] || `StyleProof trust failure: ${trustState}`,
             // The approve workflow binds a tick to this target_url, so every approvable
             // pending/red status carries it.
             ...((changed || decision.awaitingMaintainer) && !approved && url ? { target_url: url } : {}),
@@ -1748,7 +2019,7 @@ runs:
               : capture === 'action_required'
                 ? 'StyleProof capture awaits workflow approval — approve, then re-run'
                 : capture !== 'success'
-                  ? 'StyleProof capture failed — re-run for a verdict'
+                  ? "StyleProof capture failed — the capture's log says why"
                   : 'StyleProof run failed — see the run',
             target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
           });
