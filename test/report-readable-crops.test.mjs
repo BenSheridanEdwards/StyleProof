@@ -5,6 +5,7 @@ import test from 'node:test';
 import { PNG } from 'pngjs';
 import { generateStructuralStyleMapReportForTesting as generateStyleMapReport } from '../dist/report.js';
 import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
+import { writeReadableCropCaptures } from './readable-crops-reference-fixture.mjs';
 
 // #1593: the before and after crops are readable. A crop does not cut through the content next to
 // the change, is shown no larger than it was captured, and the Where map carries its own label.
@@ -123,4 +124,29 @@ test('the Where map does not cut the heading above the change either', (t) => {
   const clear = report(t, [300, 260, 96, 36], [200, 20, 240, 30]);
   assert.match(clear.html, /<svg viewBox="0 172 800 213" [^>]*class="map"/);
   assert.deepEqual([clear.where.width, clear.where.height], [400, 107]);
+});
+
+// report.json records each crop's real size. When a crop edge moves, `surfaces[].regions[].size` is
+// the new crop file's size, and every other field is what main writes for the same captures.
+test('report.json records the crop’s new size, and every other field is main’s', (t) => {
+  const root = mkTmp('styleproof-readable-json-');
+  t.after(() => rmTmp(root));
+  const outDir = path.join(root, 'out');
+  const result = generateStyleMapReport({ ...writeReadableCropCaptures(root), outDir, layout: 'visual-first' });
+  const json = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8'));
+  const main = JSON.parse(
+    fs.readFileSync(new URL('./fixtures/readable-crops-main-reference/report.json', import.meta.url), 'utf8'),
+  );
+  const regions = (report) => report.surfaces.flatMap((surface) => surface.regions ?? []);
+  assert.equal(regions(json).length, 1);
+  for (const [i, region] of regions(json).entries()) {
+    for (const side of ['before', 'after']) {
+      const png = PNG.sync.read(fs.readFileSync(path.join(outDir, region.images[side])));
+      assert.deepEqual(region.size, { w: png.width, h: png.height }, `${side} crop's real size`);
+    }
+    assert.deepEqual(regions(main)[i].size, { w: 320, h: 180 }, 'main recorded its fixed window');
+    assert.notDeepEqual(region.size, regions(main)[i].size, 'the edge moved, so the recorded size moved');
+    region.size = regions(main)[i].size;
+  }
+  assert.deepEqual(json, main);
 });
