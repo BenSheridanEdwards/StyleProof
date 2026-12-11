@@ -35,27 +35,27 @@
     "contentGeometryUncertain": false,
     "liveTextFreezeViolated": false,
     "incomparableSurfaces": 0,
-    "unprovenSurfaces": 1,
-    "requiredUnprovenSurfaces": 1,
+    "unprovenSurfaces": 0,
+    "requiredUnprovenSurfaces": 0,
     "globalRequiredUnprovenSurfaces": 0,
-    "status": "unproven",
+    "status": "comparable",
     "requireStateIdentity": false,
-    "blocksCertification": true,
+    "blocksCertification": false,
     "counts": {
-      "comparable": 0,
+      "comparable": 1,
       "incomparable": 0,
-      "unproven": 1,
+      "unproven": 0,
       "notRequired": 0,
-      "requiredUnproven": 1,
+      "requiredUnproven": 0,
       "globalRequiredUnproven": 0
     }
   },
   "comparability": [
     {
       "surface": "home@320",
-      "status": "unproven",
+      "status": "comparable",
       "required": true,
-      "reason": "state-identity-missing"
+      "reason": "explicit-state-match"
     }
   ],
   "reportConsistency": {
@@ -73,22 +73,18 @@
   "confidence": {
     "counts": {
       "inaccessible": 0,
-      "unproven-determinism": 0,
+      "unproven-determinism": 1,
       "excluded-with-reason": 0,
       "unknown": 0,
-      "captured": 1
+      "captured": 0
     },
-    "completeness": "complete"
+    "completeness": "limited"
   },
   "legacyPairs": {
     "armed": true,
-    "legacyPairs": [
-      "home@320"
-    ],
+    "legacyPairs": [],
     "declared": [],
-    "undeclared": [
-      "home@320"
-    ],
+    "undeclared": [],
     "staleAcknowledgements": []
   },
   "sourceBinding": {
@@ -109,17 +105,17 @@
     "version": 1,
     "before": {
       "algorithm": "sha256",
-      "digest": "b234ecb6303b97c5e07bcec493b663f2a5fcf426e138d048f923755941827aa4",
+      "digest": "39d97198d43f9e9a3aea9bc8e06358c452ec3f5dd3878f893ef734ab9dfe55b1",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1483
+      "byteCount": 1639
     },
     "after": {
       "algorithm": "sha256",
-      "digest": "52abeaec88ca7841bca67d83652c5aedd0de43f4ce5ffec447dc1bacc4055301",
+      "digest": "a2412ada7237ef032536fd04c1ae269808ba8e00dfa281828f7e8c01509e96e3",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1483
+      "byteCount": 1639
     }
   },
   "actionTrustState": "CERTIFICATION_FAILED",
