@@ -14,6 +14,7 @@ import {
   specPathForCwd,
 } from '../dist/config.js';
 import { COVERAGE_LEDGER } from '../dist/coverage.js';
+import { readPolicyConfigFile } from '../dist/policy-snapshot.js';
 import { detectPackageManagerPlan } from '../dist/ci.js';
 import { inferBaseRef } from '../dist/gitref.js';
 import {
@@ -73,6 +74,10 @@ export function compareFlags() {
     migration: {
       help: 'migration showcase mode: structure changes (added/removed elements) become reviewable instead of advisory',
     },
+    'policy-config': {
+      value: 'file',
+      help: "read the project's gate-policy settings from this JSON file (data only) instead of discovering a styleproof.config; config-declared paths resolve from the working directory",
+    },
   };
 }
 
@@ -98,7 +103,10 @@ export function resolveCompareInputs(name, { opts, args, purpose, usage }) {
   let config;
   let configDir;
   try {
-    ({ config, configDir } = loadStyleProofConfigWithLocation());
+    ({ config, configDir } =
+      opts['policy-config'] === undefined
+        ? loadStyleProofConfigWithLocation()
+        : { config: readPolicyConfigFile(opts['policy-config']), configDir: process.cwd() });
   } catch (error) {
     fail(name, errorMessage(error));
   }

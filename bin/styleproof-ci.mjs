@@ -8,13 +8,14 @@
 // the PR checkout stays pinned, but never checks the consumer out to --base.
 // Restore probes and the cold base run in detached ephemeral worktrees.
 import fs from 'node:fs';
+import { workspaceFor } from './init/workspace.mjs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { projectPlaywright } from './project-playwright.mjs';
 import {
+  browserRemedyMessage,
   browsersRequiredByCaptureConfig,
   evaluateBrowserPreflight,
-  playwrightInstallRemedyCommand,
   readCapturePlaywrightConfigText,
   resolveBrowserExecutablePath,
 } from '../dist/browser-preflight.js';
@@ -356,12 +357,8 @@ function playwrightInstall(cwd, browserNames = ['chromium']) {
   return !result.error && (result.status ?? 1) === 0;
 }
 
-function exitWithBrowserRemedy(missing, cause) {
-  const revisions = missing.map((verdict) => verdict.revisionDirectory).join(', ');
-  const remedy = playwrightInstallRemedyCommand(missing.map((verdict) => verdict.browserName));
-  log(
-    `${cause} — missing browser build(s): ${revisions}.\nNext: run \`${remedy}\` on this host (the CI runner or capture machine), then re-run.`,
-  );
+function exitWithBrowserRemedy(cwd, missing, cause, viaTestRunner) {
+  log(browserRemedyMessage({ cause, missing, viaTestRunner, packageManager: detectPackageManagerPlan(cwd).name }));
   bail(1);
 }
 
@@ -377,6 +374,7 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
   if (browserNames.includes('webkit'))
     log('browser preflight: the capture Playwright config mentions webkit — checking chromium and webkit');
   const verdicts = [];
+  let viaTestRunner = true;
   for (const browserName of browserNames) {
     const resolution = resolveBrowserExecutablePath(cwd, browserName, captureConfigText);
     if (resolution.kind === 'unresolvable') {
@@ -385,6 +383,7 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
       if (!playwrightInstall(cwd, browserNames)) bail(1);
       return;
     }
+    viaTestRunner &&= resolution.viaTestRunner;
     verdicts.push(evaluateBrowserPreflight(browserName, resolution.executablePath));
   }
   const missing = verdicts.filter((verdict) => verdict.status === 'missing');
@@ -394,11 +393,10 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
     );
   }
   if (missing.length && !playwrightInstall(cwd, browserNames))
-    exitWithBrowserRemedy(missing, 'playwright install failed');
+    exitWithBrowserRemedy(cwd, missing, 'install-failed', viaTestRunner);
   const healed = missing.map((verdict) => evaluateBrowserPreflight(verdict.browserName, verdict.executablePath));
   const stillMissing = healed.filter((verdict) => verdict.status === 'missing');
-  if (stillMissing.length)
-    exitWithBrowserRemedy(stillMissing, 'playwright install completed but the executable is still missing');
+  if (stillMissing.length) exitWithBrowserRemedy(cwd, stillMissing, 'still-missing', viaTestRunner);
   for (const verdict of [...verdicts.filter((v) => v.status === 'verified'), ...healed]) {
     log(`browser preflight: verified ${verdict.browserName} ${verdict.revisionDirectory} at ${verdict.executablePath}`);
   }
@@ -611,11 +609,14 @@ function clearOwnedMapRoot() {
 async function captureColdBase() {
   clearOwnedMapRoot();
   const coldBaseCwd = worktreeRunCwd(worktrees.addDetached(base, 'cold-base'), consumerRel);
-  const pm = detectPackageManagerPlan(coldBaseCwd);
+  const installRoot = workspaceFor(coldBaseCwd).root;
+  const pm = detectPackageManagerPlan(installRoot);
   log(`base miss — rebuilding the pair cold (${pm.name})`);
-  runOrDie(pm.install, `${pm.name} install at base`, { cwd: coldBaseCwd });
+  runOrDie(pm.install, `${pm.name} install at base`, { cwd: installRoot });
   installExactStyleProof(pm, coldBaseCwd);
-  for (const file of pm.packageMetadataFiles) {
+  const metadata = pm.packageMetadataFiles.map((file) => path.relative(coldBaseCwd, path.join(installRoot, file)));
+  if (installRoot !== coldBaseCwd && pm.packageMetadataFiles.length) metadata.push('package.json');
+  for (const file of metadata) {
     const tracked =
       spawnSync('git', ['ls-files', '--error-unmatch', file], { stdio: 'ignore', cwd: coldBaseCwd, env }).status === 0;
     if (tracked) runOrDie(['git', 'checkout', '--', file], `restore ${file}`, { cwd: coldBaseCwd });
@@ -763,7 +764,8 @@ try {
     if (!baseHit) {
       baseCaptureFailed = await captureColdBase();
       ensureConsumerAtHead(repoRoot, head);
-      const headPm = detectPackageManagerPlan(consumerCwd);
+      const installRoot = workspaceFor(consumerCwd).root;
+      const headPm = detectPackageManagerPlan(installRoot);
       // Startup checkout invalidates reuse; base work may also edit metadata without a checkout.
       const skipInstall =
         startedAtHead &&
@@ -776,7 +778,7 @@ try {
       log(
         `${headPm.name} install at head: ${skipInstall ? 'skipped — node_modules already match package-lock.json' : 'running'}`,
       );
-      if (!skipInstall) runOrDie(headPm.install, `${headPm.name} install at head`, { cwd: consumerCwd });
+      if (!skipInstall) runOrDie(headPm.install, `${headPm.name} install at head`, { cwd: installRoot });
     } else {
       // A compatible base hit proves the head environment: capture only the missing head.
       log('head miss — capturing only the head');

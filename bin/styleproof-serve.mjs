@@ -70,6 +70,7 @@ export function serveStatic(dir, { port = 0, host = '127.0.0.1' } = {}) {
     }
     // Open first: a file that cannot be read, or is gone by now, answers 500 and the server stays up.
     const stream = fs.createReadStream(file);
+    res.once('close', () => stream.destroy());
     stream.on('error', () => {
       if (res.headersSent) res.destroy();
       else res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end('could not read the file');

@@ -61,7 +61,7 @@ function fixture(baseDet, headDet) {
 }
 function run(base, head) {
   try {
-    return { code: 0, out: execFileSync('node', [BIN, base, head], { encoding: 'utf8' }) };
+    return { code: 0, out: execFileSync('node', [BIN, base, head], { encoding: 'utf8', cwd: path.dirname(base) }) };
   } catch (e) {
     return { code: e.status, out: `${e.stdout ?? ''}${e.stderr ?? ''}` };
   }
@@ -153,7 +153,10 @@ test('--allow-unasserted permits diagnostic compare when determinism is unknown'
   let out;
   const jsonPath = path.join(root, 'out.json');
   try {
-    out = execFileSync('node', [BIN, base, head, '--allow-unasserted', '--json', jsonPath], { encoding: 'utf8' });
+    out = execFileSync('node', [BIN, base, head, '--allow-unasserted', '--json', jsonPath], {
+      encoding: 'utf8',
+      cwd: path.dirname(base),
+    });
   } catch (e) {
     code = e.status;
     out = `${e.stdout ?? ''}${e.stderr ?? ''}`;

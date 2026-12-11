@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  browserRemedyMessage,
   browsersRequiredByCaptureConfig,
   evaluateBrowserPreflight,
   playwrightInstallRemedyCommand,
@@ -148,6 +149,94 @@ test('resolveBrowserExecutablePath: unresolvable without a consumer Playwright, 
   } finally {
     rmTmp(emptyConsumerRoot);
     rmTmp(resolvedConsumerRoot);
+  }
+});
+
+// Issue #1615: another package (a second visual tool, say) can pin an older playwright-core at
+// the top of node_modules while @playwright/test brings its own nested copy. `playwright
+// install` and every capture run through @playwright/test, so the check must ask that copy.
+test('resolveBrowserExecutablePath: checks the playwright-core @playwright/test loads, not an older top-level copy', () => {
+  const consumerRoot = mkTmp('styleproof-preflight-two-copies-');
+  const chromiumAt = (revision) =>
+    `module.exports = { chromium: { executablePath: () => "/fake/ms-playwright/chromium-${revision}/chrome-linux64/chrome" } };\n`;
+  try {
+    // npm's layout: the other package's pin wins the top level, ours nests under playwright.
+    writeModule(consumerRoot, 'playwright-core', chromiumAt(1134), '1.47.2');
+    writeModule(consumerRoot, '@playwright/test', 'module.exports = {};\n', '1.66.0');
+    writeModule(consumerRoot, 'playwright', 'module.exports = {};\n', '1.66.0');
+    writeModule(path.join(consumerRoot, 'node_modules', 'playwright'), 'playwright-core', chromiumAt(1259), '1.66.0');
+
+    const resolution = resolveBrowserExecutablePath(consumerRoot, 'chromium');
+    assert.equal(resolution.kind, 'resolved');
+    assert.equal(
+      resolution.executablePath,
+      path.join(
+        '/fake/ms-playwright/chromium_headless_shell-1259',
+        'chrome-headless-shell-linux64',
+        'chrome-headless-shell',
+      ),
+      'the headless shell of the build @playwright/test installs and launches',
+    );
+    assert.equal(resolution.viaTestRunner, true);
+  } finally {
+    rmTmp(consumerRoot);
+  }
+});
+
+test('resolveBrowserExecutablePath: without @playwright/test the top-level playwright-core is checked', () => {
+  const consumerRoot = mkTmp('styleproof-preflight-core-only-');
+  try {
+    writeModule(
+      consumerRoot,
+      'playwright-core',
+      'module.exports = { chromium: { executablePath: () => "/fake/ms-playwright/chromium-1187/chrome" } };\n',
+    );
+    const resolution = resolveBrowserExecutablePath(consumerRoot, 'chromium');
+    assert.equal(resolution.kind, 'resolved');
+    assert.equal(resolution.executablePath, '/fake/ms-playwright/chromium-1187/chrome');
+    assert.equal(resolution.viaTestRunner, false, 'the install may use another Playwright');
+  } finally {
+    rmTmp(consumerRoot);
+  }
+});
+
+test('browserRemedyMessage: each case names a next step that can fix it, never a bare reinstall', () => {
+  const missing = [
+    { revisionDirectory: 'chromium_headless_shell-1259', executablePath: '/cache/chromium_headless_shell-1259/x' },
+  ];
+  const installFailed = browserRemedyMessage({
+    cause: 'install-failed',
+    missing,
+    viaTestRunner: true,
+    packageManager: 'pnpm',
+  });
+  assert.equal(
+    installFailed,
+    'playwright install failed — missing browser build(s): chromium_headless_shell-1259.\n' +
+      'Next: fix the error `playwright install` printed above, then re-run. If it says this system is not supported, ' +
+      "the project's Playwright is older than this runner: `pnpm add --save-dev @playwright/test@latest`.",
+  );
+  const twoCopies = browserRemedyMessage({
+    cause: 'still-missing',
+    missing,
+    viaTestRunner: false,
+    packageManager: 'npm',
+  });
+  assert.equal(
+    twoCopies,
+    'playwright install completed but the executable is still missing — missing browser build(s): chromium_headless_shell-1259.\n' +
+      'Next: `npm install --save-dev @playwright/test`, so the browser install and the capture use one Playwright, then re-run.',
+  );
+  const sameCopy = browserRemedyMessage({
+    cause: 'still-missing',
+    missing,
+    viaTestRunner: true,
+    packageManager: 'yarn',
+  });
+  assert.match(sameCopy, /used the same Playwright/);
+  assert.match(sameCopy, /\/cache\/chromium_headless_shell-1259\/x/, 'names where the check looked');
+  for (const message of [installFailed, twoCopies, sameCopy]) {
+    assert.doesNotMatch(message, /npx playwright install/, 'the install StyleProof already ran is not a remedy');
   }
 });
 

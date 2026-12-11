@@ -4,6 +4,7 @@
 // never overwritten without --force; machine-owned files are refreshed by --upgrade
 // and audited by --check. Exit 0 = done, 1 = --check found drift, 2 = usage error.
 import fs from 'node:fs';
+import { workspaceFor, packageWorkflow } from './init/workspace.mjs';
 import path from 'node:path';
 // Leaf modules only: init must never load the capture graph.
 import { discoverNextRoutes } from '../dist/routes.js';
@@ -32,7 +33,7 @@ import {
 const NAME = 'styleproof-init';
 const DEFAULT_SPEC_PATH = 'e2e/styleproof.spec.ts';
 const AXES = {
-  workflow: ['single', 'split'],
+  workflow: ['two-job', 'single', 'split'],
   storage: ['artifact', 'branch', 'release'],
   gate: ['advisory', 'certify', 'review-gate'],
 };
@@ -55,11 +56,11 @@ const cli = defineCli({
     force: { help: 'overwrite the spec if it already exists' },
     workflow: {
       value: 'layout',
-      help: 'single (default): one job captures, diffs, and reports. split: untrusted read-only capture job + trusted workflow_run report stage — required when fork or Dependabot pull requests must publish',
+      help: "two-job (default for a new install): a read-only job captures, a second job that never runs the pull request's code reports. single: one job captures, diffs, and reports. split: untrusted read-only capture workflow + trusted workflow_run report stage — required when fork or Dependabot pull requests must publish",
     },
     storage: {
       value: 'mode',
-      help: "artifact (default): maps live and die in the job. release: as artifact, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project; it needs contents: write, which --workflow single gives to the job that runs the pull request's code, so prefer --workflow split. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
+      help: "release (default for a new two-job install): maps live and die in the run, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project; it needs contents: write, which --workflow single gives to the job that runs the pull request's code. artifact (default with --workflow single or split): the same without the images in the comment. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
     },
     mode: {
       value: 'gate',
@@ -80,6 +81,7 @@ const cli = defineCli({
     '  - playwright.styleproof.config.ts, a dedicated production-build Playwright config',
     '  - styleproof.config.ts and .github/workflows/styleproof.yml',
     '  - with --workflow split: the trusted styleproof-report.yml stage',
+    '  - a new install with no --workflow or --storage gets --workflow two-job --storage release',
     '  - with --mode review-gate: styleproof-approve.yml (active once merged to your default branch)',
     '  - with --storage branch: a publish-base job that publishes default-branch maps',
     '  - with --manifest + --component-roots: a typed starter component manifest',
@@ -153,8 +155,16 @@ if (opts.hook)
   );
 // Storybook mode on an existing install: the capture file, server command and workflow must change
 // together, so refuse rather than leave a workflow serving Storybook beside a spec that crawls the app.
-const existingSpec = storybook && !opts.check && !opts['validate-server'] ? readRegularTextFile(specPath) : undefined;
-if (existingSpec !== undefined && !existingSpec.includes('storybookSurfaces') && (opts.upgrade || !force))
+const usesStorybook = (source) => /^\s*(?:\.\.\.)?storybookSurfaces\s*\(/m.test(source ?? '');
+const workspace = workspaceFor(process.cwd());
+const workflowFile = (name) => (workspace.project ? path.join(workspace.root, name) : name);
+const CI_PATH = workflowFile('.github/workflows/styleproof.yml');
+const existingSpec = readRegularTextFile(specPath);
+const existingInstall =
+  existingSpec !== undefined ||
+  readRegularTextFile('playwright.styleproof.config.ts') !== undefined ||
+  readRegularTextFile(CI_PATH, workspace.root)?.includes('# styleproof-scaffold:');
+if (storybook && !opts.check && existingInstall && !usesStorybook(existingSpec) && (opts.upgrade || !force))
   fail(
     NAME,
     `Storybook mode was not applied: ${specPath} is not a Storybook capture file, so nothing was written.\n` +
@@ -168,9 +178,9 @@ if (
   !storybook &&
   serverCommand === undefined &&
   !externalServer &&
-  readRegularTextFile(specPath)?.includes('storybookSurfaces')
+  usesStorybook(existingSpec)
 ) {
-  const workflow = readRegularTextFile('.github/workflows/styleproof.yml') ?? '';
+  const workflow = readRegularTextFile(CI_PATH, workspace.root) ?? '';
   const mode = /^\s*STYLEPROOF_SERVER_MODE: (\S+)\s*$/m.exec(workflow)?.[1];
   const encoded = /^\s*STYLEPROOF_SERVER_COMMAND_B64: (\S+)\s*$/m.exec(workflow)?.[1];
   if (mode === 'external') externalServer = true;
@@ -184,13 +194,36 @@ if (
 }
 let PM;
 try {
-  PM = PACKAGE_MANAGERS[detectPackageManager(process.cwd(), { allowMissingManifest: true })];
+  const manager = detectPackageManager(workspace.root, { allowMissingManifest: true });
+  PM = PACKAGE_MANAGERS[manager];
+  const manifest = path.join(workspace.root, 'package.json');
+  if (manager === 'pnpm' && fs.existsSync(manifest) && !JSON.parse(fs.readFileSync(manifest, 'utf8')).packageManager) {
+    // A frozen lockfile says nothing about which pnpm release produced it.
+    PM = { ...PM, setup: PM.setup + '\n      - run: corepack install --global pnpm@11.7.0' };
+    console.warn(NAME + ': CI uses pnpm@11.7.0. Set packageManager in the root package.json to pin your own version.');
+  }
+  if (manager === 'npm' && !opts.check && gitOutput(['check-ignore', '--', 'package-lock.json'], workspace.root)) {
+    fail(NAME, 'Git ignores package-lock.json. Remove the ignore rule and commit the lockfile so npm ci can run.');
+  }
 } catch (error) {
   fail(NAME, errorMessage(error));
 }
 // Storybook mode builds the static Storybook and serves it; an explicit server choice still wins.
-if (storybook && serverCommand === undefined && !externalServer)
+if (storybook && serverCommand === undefined && !externalServer) {
+  const pkg = fs.existsSync('package.json') ? JSON.parse(fs.readFileSync('package.json', 'utf8')) : {};
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  if (!deps.storybook && !fs.existsSync('.storybook') && (deps.histoire || deps['@ladle/react']))
+    fail(
+      NAME,
+      'Found Histoire or Ladle. Remove --storybook and supply --server-command for the app, or configure Storybook first.',
+    );
+  if (deps['@storybook/angular'])
+    console.warn(
+      NAME +
+        ': Angular projects may need --server-command to build and serve the static Storybook with the Angular CLI.',
+    );
   serverCommand = storybookServerCommand(PM, portFromBaseUrl(baseUrl));
+}
 
 // Production server inference from package.json: first matching recipe wins.
 const SERVER_RECIPES = [
@@ -231,36 +264,45 @@ function productionServerOrExit() {
     );
   return command;
 }
-if (opts['validate-server']) {
-  productionServerOrExit();
-  process.exit(0);
-}
 const selectedProductionServer = productionServerOrExit();
 
 // Scaffold axes: explicit flags > an existing workflow's marker line > which marker-bearing files exist.
-const CI_PATH = '.github/workflows/styleproof.yml';
-const REPORT_PATH = '.github/workflows/styleproof-report.yml';
-const APPROVE_PATH = '.github/workflows/styleproof-approve.yml';
-const LINT_ARTIFACTS_PATH = '.github/workflows/styleproof-lint-artifacts.yml';
+const REPORT_PATH = workflowFile('.github/workflows/styleproof-report.yml');
+const APPROVE_PATH = workflowFile('.github/workflows/styleproof-approve.yml');
+const LINT_ARTIFACTS_PATH = workflowFile('.github/workflows/styleproof-lint-artifacts.yml');
 const MARKERS = {
   ci: '# StyleProof CI workflow',
   report: '# StyleProof report workflow',
   approve: '# StyleProof approval caller',
   lint: '# StyleProof map artifact lint',
 };
-const hasMarker = (file, marker) => Boolean(readRegularTextFile(file)?.includes(marker));
+const hasMarker = (file, marker) => Boolean(readRegularTextFile(file, workspace.root)?.includes(marker));
 const BRANCH_NAME = '[A-Za-z0-9._/-]+';
 const SCAFFOLD_MARKER_RE = new RegExp(
-  `^# styleproof-scaffold: workflow=(single|split) storage=(artifact|branch|release) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
+  `^# styleproof-scaffold: workflow=(two-job|single|split) storage=(artifact|branch|release) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
   'm',
 );
 const stripScaffoldMarker = (text) => text?.replace(/^# styleproof-scaffold:[^\n]*\n/m, '');
 
+// A new install has no StyleProof workflow and no hook from before 8.0.0. It gets the two-job
+// layout and, there, release storage (#1592); an existing install keeps what it has. Any one
+// generated StyleProof workflow marks an install, so an owner-managed or deleted CI workflow
+// beside the approval caller or the artifact lint still reads its axes as before.
+const NEW_INSTALL = { workflow: 'two-job', gate: 'advisory' };
+const newInstallStorage = (workflow) => (workflow === 'two-job' ? 'release' : 'artifact');
+
 function inferScaffold() {
   for (const file of [CI_PATH, REPORT_PATH]) {
-    const match = readRegularTextFile(file)?.match(SCAFFOLD_MARKER_RE);
+    const match = readRegularTextFile(file, workspace.root)?.match(SCAFFOLD_MARKER_RE);
     if (match) return { workflow: match[1], storage: match[2], gate: match[3], branch: match[4] };
   }
+  const installed =
+    hasMarker(CI_PATH, MARKERS.ci) ||
+    hasMarker(REPORT_PATH, MARKERS.report) ||
+    hasMarker(APPROVE_PATH, MARKERS.approve) ||
+    hasMarker(LINT_ARTIFACTS_PATH, MARKERS.lint) ||
+    findStyleProofHooks().some((hook) => hook.kind === 'generated');
+  if (!installed) return { ...NEW_INSTALL, newInstall: true };
   return {
     workflow: hasMarker(REPORT_PATH, MARKERS.report) ? 'split' : 'single',
     // A hook from before 8.0.0 still marks a pre-v7 branch-storage scaffold.
@@ -283,6 +325,7 @@ function defaultBranch() {
   );
   return remoteHead && new RegExp(`^${BRANCH_NAME}$`).test(remoteHead) ? remoteHead : 'main';
 }
+if (inferred.newInstall) inferred.storage = newInstallStorage(axis('workflow', 'workflow'));
 const scaffold = {
   workflow: axis('workflow', 'workflow'),
   storage: axis('storage', 'storage'),
@@ -303,8 +346,12 @@ const templates = {
 function machineOwnedFiles() {
   const lint = lintArtifactsTemplate();
   return [
-    { file: CI_PATH, contents: ciWorkflow(templates), marker: MARKERS.ci },
-    scaffold.workflow === 'split' && { file: REPORT_PATH, contents: reportWorkflow(templates), marker: MARKERS.report },
+    { file: CI_PATH, contents: packageWorkflow(ciWorkflow(templates), workspace.project), marker: MARKERS.ci },
+    scaffold.workflow === 'split' && {
+      file: REPORT_PATH,
+      contents: packageWorkflow(reportWorkflow(templates), workspace.project),
+      marker: MARKERS.report,
+    },
     scaffold.gate === 'review-gate' && { file: APPROVE_PATH, contents: APPROVE_WORKFLOW, marker: MARKERS.approve },
     lint !== undefined && { file: LINT_ARTIFACTS_PATH, contents: lint, marker: MARKERS.lint },
   ].filter(Boolean);
@@ -313,8 +360,8 @@ const isManaged = (entry, existing) => existing !== undefined && existing.includ
 
 /** missing | unmanaged | stale | current, against this release's template. */
 function ownedFileState(entry) {
-  if (generatedPathState(entry.file).kind === 'missing') return 'missing';
-  const existing = readRegularTextFile(entry.file);
+  if (generatedPathState(entry.file, workspace.root).kind === 'missing') return 'missing';
+  const existing = readRegularTextFile(entry.file, workspace.root);
   if (!isManaged(entry, existing)) return 'unmanaged';
   return stripScaffoldMarker(existing) === stripScaffoldMarker(entry.contents) ? 'current' : 'stale';
 }
@@ -354,10 +401,10 @@ if (opts.upgrade) {
       console.log(
         `unmanaged ${entry.file} (left unchanged; delete it and rerun --upgrade to adopt the packaged template)`,
       );
-    } else if (readRegularTextFile(entry.file) === entry.contents) {
+    } else if (readRegularTextFile(entry.file, workspace.root) === entry.contents) {
       console.log(`current   ${entry.file}`);
     } else {
-      const wrote = writeFileSafe(entry.file, entry.contents, { force: true });
+      const wrote = writeFileSafe(entry.file, entry.contents, { force: true, root: workspace.root });
       if (wrote.wrote) console.log(`${wrote.exists ? 'refreshed' : 'created'} ${entry.file}`);
       else console.log(`unmanaged ${entry.file} (left unchanged; destination is not a regular file)`);
     }
@@ -381,10 +428,15 @@ if (switching.length && hasMarker(CI_PATH, MARKERS.ci))
       `Next: run ${NAME} --upgrade ${switching.map(([name, flag]) => `--${flag} ${scaffold[name]}`).join(' ')} to switch.`,
   );
 
+if (opts['validate-server']) process.exit(0);
+
 // Full scaffold; `touched` names exactly what init wrote.
 const touched = [];
 function scaffoldFile(file, contents, { force: f = false, note = '', forceHint = false, onWrite } = {}) {
-  const result = writeFileSafe(file, contents, { force: f });
+  const result = writeFileSafe(file, contents, {
+    force: f,
+    root: path.isAbsolute(file) ? workspace.root : process.cwd(),
+  });
   if (result.wrote) {
     touched.push(file);
     console.log(`${result.exists ? 'overwrote' : 'created'} ${file}${note ? ` (${note})` : ''}`);
@@ -437,7 +489,7 @@ scaffoldFile(specPath, storybook ? storybookSpecTemplate() : specTemplate(isNext
 
 scaffoldFile(
   'playwright.styleproof.config.ts',
-  playwrightConfigTemplate({ specPath, baseUrl, command: selectedProductionServer }),
+  playwrightConfigTemplate({ specPath, baseUrl, command: selectedProductionServer, storybook }),
   {
     force,
     note: 'dedicated StyleProof capture config',
@@ -600,11 +652,16 @@ else if (gitignore.added.length) {
   console.log(`updated .gitignore (${gitignore.added.join(', ')})`);
 }
 
-scaffoldFile(CI_PATH, ciWorkflow(templates), {
-  note: scaffold.workflow === 'split' ? 'read-only StyleProof PR capture' : 'one-job StyleProof PR gate',
-});
+const CI_NOTE = {
+  split: 'read-only StyleProof PR capture',
+  single: 'one-job StyleProof PR gate',
+  'two-job': 'two-job StyleProof PR gate',
+};
+scaffoldFile(CI_PATH, packageWorkflow(ciWorkflow(templates), workspace.project), { note: CI_NOTE[scaffold.workflow] });
 if (scaffold.workflow === 'split')
-  scaffoldFile(REPORT_PATH, reportWorkflow(templates), { note: 'trusted StyleProof report stage' });
+  scaffoldFile(REPORT_PATH, packageWorkflow(reportWorkflow(templates), workspace.project), {
+    note: 'trusted StyleProof report stage',
+  });
 if (scaffold.gate === 'review-gate')
   scaffoldFile(APPROVE_PATH, APPROVE_WORKFLOW, { note: 'approval gate — active once merged to your default branch' });
 const lint = lintArtifactsTemplate();
@@ -613,7 +670,9 @@ if (lint !== undefined)
 
 if (touched.length) {
   console.log(`\nstyleproof-init wrote only: ${touched.join(', ')}`);
-  console.log('It did NOT modify package.json or your lockfile (that was your package manager’s install).');
+  console.log(
+    'The scaffold step leaves dependencies alone. The setup install step can update package.json and the lockfile.',
+  );
 }
 
 const GATE_NOTE = {
@@ -635,6 +694,14 @@ const HOW = {
     '     contents: read only, then uploads style maps as an artifact.',
     '  3. The trusted default-branch report workflow downloads that artifact, diffs,',
     '     comments, and sets status — without ever checking out PR-controlled code.',
+  ],
+  'two-job': [
+    "  1. Two jobs per pull request: capture installs and runs the pull request's code",
+    '     under a read-only token and uploads base and head maps as an artifact; report',
+    '     downloads them, diffs, comments and sets status, and never checks out or runs',
+    "     the repository's code. No second workflow, no map-store branch.",
+    '  2. Forked and Dependabot pull requests get a read-only token and cannot publish;',
+    '     if you accept them, switch with styleproof-init --upgrade --workflow split.',
   ],
   single: [
     '  1. One job per pull request: capture base and head maps in place, diff them,',

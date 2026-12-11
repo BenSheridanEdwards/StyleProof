@@ -22,7 +22,14 @@ import { errorMessage as errorMessageText } from './util.js';
 export type PreflightBrowserName = 'chromium' | 'webkit';
 
 export type BrowserExecutableResolution =
-  { kind: 'resolved'; executablePath: string } | { kind: 'unresolvable'; reason: string };
+  | {
+      kind: 'resolved';
+      executablePath: string;
+      /** True when the path came from the playwright-core that `@playwright/test` loads: the
+       *  copy `playwright install` and every capture use. */
+      viaTestRunner: boolean;
+    }
+  | { kind: 'unresolvable'; reason: string };
 
 export type BrowserPreflightVerdict =
   | {
@@ -91,16 +98,6 @@ function browserTypeFromModule(
   return candidate as PlaywrightBrowserTypeLike;
 }
 
-/**
- * Resolve where the consumer's own pinned Playwright expects `browserName`'s
- * executable, via the documented `browserType.executablePath()` API — never a
- * hardcoded ms-playwright cache layout. Resolution walks the consumer's
- * dependency tree (`playwright-core` first, `@playwright/test` as the
- * fallback for isolated installs), so the revision matches the release the
- * capture will actually launch. Unresolvable is a soft verdict: the driver
- * falls back to an unconditional `playwright install` rather than failing a
- * consumer whose Playwright lives outside its node_modules.
- */
 /** One resolution attempt against one Playwright package. */
 function browserExecutableFromModule(
   consumerRequire: NodeJS.Require,
@@ -126,28 +123,65 @@ function browserExecutableFromModule(
   }
 }
 
+/**
+ * The `require` that loads the playwright-core `@playwright/test` itself uses, or undefined
+ * when the consumer has no `@playwright/test`. `playwright install` and every capture run
+ * through `@playwright/test`; another package can pin an older playwright-core at the top
+ * of node_modules, and that copy expects a browser build nothing installs.
+ */
+function testRunnerRequire(consumerRequire: NodeJS.Require): NodeJS.Require | undefined {
+  let testPackageRequire: NodeJS.Require;
+  try {
+    testPackageRequire = createRequire(consumerRequire.resolve('@playwright/test/package.json'));
+  } catch {
+    return undefined;
+  }
+  try {
+    return createRequire(testPackageRequire.resolve('playwright/package.json'));
+  } catch {
+    return testPackageRequire;
+  }
+}
+
+/**
+ * Resolve where the consumer's own pinned Playwright expects `browserName`'s
+ * executable, via the documented `browserType.executablePath()` API — never a
+ * hardcoded ms-playwright cache layout. Resolution starts from the playwright-core
+ * that the consumer's `@playwright/test` loads (the copy that installs browsers and
+ * captures); when that copy cannot be loaded it falls back to the consumer's own
+ * `playwright-core` and `@playwright/test`, as before, so the revision matches the release the capture will
+ * actually launch. Unresolvable is a soft verdict: the driver falls back to an
+ * unconditional `playwright install` rather than failing a consumer whose
+ * Playwright lives outside its node_modules.
+ */
 export function resolveBrowserExecutablePath(
   cwd: string,
   browserName: PreflightBrowserName,
   captureConfigText?: string,
 ): BrowserExecutableResolution {
   const consumerRequire = createRequire(path.join(path.resolve(cwd), 'package.json'));
+  const runnerRequire = testRunnerRequire(consumerRequire);
+  const attempts: [NodeJS.Require, string][] = [
+    ...(runnerRequire ? ([[runnerRequire, 'playwright-core']] as [NodeJS.Require, string][]) : []),
+    [consumerRequire, 'playwright-core'],
+    [consumerRequire, '@playwright/test'],
+  ];
   const resolutionFailures: string[] = [];
-  for (const playwrightModuleName of ['playwright-core', '@playwright/test']) {
-    const attempt = browserExecutableFromModule(consumerRequire, playwrightModuleName, browserName);
+  for (const [attemptIndex, [moduleRequire, playwrightModuleName]] of attempts.entries()) {
+    const attempt = browserExecutableFromModule(moduleRequire, playwrightModuleName, browserName);
     if ('executablePath' in attempt) {
       const executablePath =
         browserName === 'chromium'
           ? chromiumBuildPathToVerify(
               attempt.executablePath,
               captureConfigText,
-              playwrightPackageVersion(consumerRequire, playwrightModuleName),
+              playwrightPackageVersion(moduleRequire, playwrightModuleName),
             )
           : attempt.executablePath;
       if (!executablePath) {
         return { kind: 'unresolvable', reason: `unknown Chromium headless shell layout: ${attempt.executablePath}` };
       }
-      return { kind: 'resolved', executablePath };
+      return { kind: 'resolved', executablePath, viaTestRunner: runnerRequire !== undefined && attemptIndex === 0 };
     }
     resolutionFailures.push(attempt.failure);
   }
@@ -258,4 +292,50 @@ export function evaluateBrowserPreflight(
       `expected at ${executablePath}. ` +
       `Next: run \`${remedyCommand}\` on this host, then re-run.`,
   };
+}
+
+/** The command that adds a dev dependency with each package manager `styleproof-ci` detects. */
+const ADD_DEV_DEPENDENCY: Record<string, string> = {
+  npm: 'npm install --save-dev',
+  pnpm: 'pnpm add --save-dev',
+  yarn: 'yarn add --dev',
+  'yarn-berry': 'yarn add --dev',
+  bun: 'bun add --dev',
+};
+
+/**
+ * The line the driver stops on when a browser build the capture needs is still missing,
+ * with a next step that fixes this case. `install-failed`: `playwright install` itself
+ * failed (its own output is above in the log). `still-missing`: it succeeded, but the
+ * build the check looks for is not there; when the check could not go through
+ * `@playwright/test`, the install and the check may have used different Playwright copies.
+ */
+export function browserRemedyMessage(options: {
+  cause: 'install-failed' | 'still-missing';
+  missing: Pick<BrowserPreflightVerdict, 'revisionDirectory' | 'executablePath'>[];
+  viaTestRunner: boolean;
+  packageManager: string;
+}): string {
+  const revisions = options.missing.map((verdict) => verdict.revisionDirectory).join(', ');
+  const addDevDependency = ADD_DEV_DEPENDENCY[options.packageManager] ?? ADD_DEV_DEPENDENCY.npm;
+  if (options.cause === 'install-failed') {
+    return (
+      `playwright install failed — missing browser build(s): ${revisions}.\n` +
+      'Next: fix the error `playwright install` printed above, then re-run. If it says this system is not ' +
+      `supported, the project's Playwright is older than this runner: \`${addDevDependency} @playwright/test@latest\`.`
+    );
+  }
+  const stillMissing = `playwright install completed but the executable is still missing — missing browser build(s): ${revisions}.\n`;
+  if (!options.viaTestRunner) {
+    return (
+      stillMissing +
+      `Next: \`${addDevDependency} @playwright/test\`, so the browser install and the capture use one Playwright, then re-run.`
+    );
+  }
+  const expected = options.missing.map((verdict) => verdict.executablePath).join(', ');
+  return (
+    stillMissing +
+    `Next: the install and this check used the same Playwright, so compare where the \`playwright install\` output above ` +
+    `put the build with ${expected}, then re-run.`
+  );
 }
