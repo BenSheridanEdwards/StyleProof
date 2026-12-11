@@ -3186,7 +3186,14 @@ exit 0
       const failed = runCi(ciArgs, { ...sharedEnv, STYLEPROOF_TEST_CHROMIUM_EXECUTABLE: missingExecutable }, repo);
       assert.equal(failed.status, 1, failed.stderr + failed.stdout);
       assert.match(failed.stderr, /chromium_headless_shell-9999/, 'the failure names the missing revision');
-      assert.match(failed.stderr, /npx playwright install chromium/, 'the failure names the exact remedy command');
+      // No @playwright/test here: the install ran the PATH shim while the check read the top-level
+      // playwright-core, so the fix is one Playwright for both (#1615), not the install that just ran.
+      assert.match(
+        failed.stderr,
+        /Next: `npm install --save-dev @playwright\/test`, so the browser install and the capture use one Playwright/,
+        'the failure names a remedy that fixes this case',
+      );
+      assert.doesNotMatch(failed.stderr, /npx playwright install chromium/);
       assert.match(fs.readFileSync(installLog, 'utf8'), /install/, 'the self-heal attempted a playwright install');
       assert.equal(fs.existsSync(path.join(mapRoot, 'base', 'home@900.json')), false, 'no base capture ran');
       assert.equal(fs.existsSync(path.join(mapRoot, 'head', 'home@900.json')), false, 'no head capture ran');

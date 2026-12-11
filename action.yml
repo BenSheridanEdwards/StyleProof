@@ -267,7 +267,7 @@ runs:
             echo 'StyleProof capture awaits workflow approval — approve, then re-run' >&2
             exit 1 ;;
           failure|skipped|startup_failure|neutral|stale)
-            echo "StyleProof capture failed ($STYLEPROOF_CAPTURE_OUTCOME) — re-run for a verdict" >&2
+            echo "StyleProof capture failed ($STYLEPROOF_CAPTURE_OUTCOME) — the capture's log says why" >&2
             exit 1 ;;
           *)
             echo "Invalid capture-outcome: $STYLEPROOF_CAPTURE_OUTCOME — capture failed; re-run for a verdict" >&2
@@ -409,6 +409,7 @@ runs:
         STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
         STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
         STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
+        STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
       run: |
         policy_arguments=()
         if [ -n "${STYLEPROOF_POLICY_CONFIG:-}" ]; then policy_arguments+=(--policy-config "$STYLEPROOF_POLICY_CONFIG"); fi
@@ -436,8 +437,16 @@ runs:
           --expected-before-sha "$STYLEPROOF_EXPECTED_BASE_SHA"
           --expected-after-sha "$STYLEPROOF_EXPECTED_HEAD_SHA"
         )
+        # A base that could not be captured is not a comparison (#1615): keep its listing of every
+        # head page or story as new out of the log. styleproof-diff.txt keeps it.
+        if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then
+          echo "StyleProof: the base could not be captured, so nothing was compared."
+          exec 3>/dev/null
+        else
+          exec 3>&1
+        fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${policy_arguments[@]+"${policy_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt
+        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${policy_arguments[@]+"${policy_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt >&3
         code=${PIPESTATUS[0]}
         set -e
         if [ "$code" -eq 2 ]; then echo "styleproof-diff usage/capture error" >&2; exit 2; fi
@@ -469,6 +478,7 @@ runs:
         STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
         STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
         STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
+        STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
       run: |
         set -euo pipefail
         rm -rf styleproof-report
@@ -505,8 +515,10 @@ runs:
           *) echo "mode must be certify, review-gate, migration, or advisory" >&2; exit 2 ;;
         esac
         if [ "$STYLEPROOF_MODE" = advisory ]; then advisory_arguments+=(--allow-unasserted-completeness); fi
+        # A base that could not be captured: its summary line would count every head page as new (#1615).
+        if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then exec 3>/dev/null; else exec 3>&1; fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${policy_arguments[@]+"${policy_arguments[@]}"} ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"}
+        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${policy_arguments[@]+"${policy_arguments[@]}"} ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} >&3
         report_exit_code=$?
         set -e
         if [ "$report_exit_code" -ne 0 ] && [ "$report_exit_code" -ne 1 ]; then
@@ -732,6 +744,25 @@ runs:
         fs.writeFileSync('styleproof-diff.json', `${JSON.stringify(diff, null, 2)}\n`);
         fs.appendFileSync(process.env.GITHUB_OUTPUT, `content-changes=${generated.content.changes}\n`);
         fs.appendFileSync(process.env.GITHUB_OUTPUT, `audit-json=${path.resolve('styleproof-audit.json')}\n`);
+        NODE
+
+    # A base that could not be captured is not a comparison (#1615). The report the job summary,
+    # the artifact or branch and the comment show says so, and why, instead of listing every page or
+    # story the head captured as new. report.json keeps the head-only data; the verdict stays
+    # DEGRADED_BASELINE.
+    - name: Say the base could not be captured
+      if: inputs.base-capture-failed == 'true'
+      shell: bash
+      env:
+        STYLEPROOF_EXPECTED_BASE_SHA: ${{ steps.context.outputs.base-sha }}
+      run: |
+        node --input-type=module <<'NODE'
+        import fs from 'node:fs';
+        const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
+        for (const twin of ['report.unfolded.md', 'report.identical-folded.md', 'crops']) {
+          fs.rmSync(`styleproof-report/${twin}`, { recursive: true, force: true });
+        }
+        fs.writeFileSync('styleproof-report/report.md', formatBaseCaptureFailedReport(process.env.STYLEPROOF_EXPECTED_BASE_SHA));
         NODE
 
     # Mirror the report onto the run page so the verdict and summary tables are
@@ -1157,7 +1188,12 @@ runs:
           // With the different-elements fold, the identical-only twin is tried before the unfolded one.
           const identicalPath = 'styleproof-report/report.identical-folded.md';
           const identical = unfolded !== undefined && isRegularFile(identicalPath) ? fs.readFileSync(identicalPath, 'utf8') : undefined;
-          const summaryWith = (imageBase) => fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase, unfolded, identical }) : '## 🗺️ StyleProof report';
+          // A base that could not be captured: the comment says so instead of summarising head-only maps (#1615).
+          const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
+          const baseCaptureFailedReport = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true'
+            ? formatBaseCaptureFailedReport().trim()
+            : null;
+          const summaryWith = (imageBase) => baseCaptureFailedReport ?? (fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase, unfolded, identical }) : '## 🗺️ StyleProof report');
           let summary = summaryWith(delivery.imageBase ?? undefined);
           // Release storage (#1592): upload exactly the images this comment shows to the project's
           // shared images pre-release. If that fails, the comment is artifact storage's plus one line
@@ -1983,7 +2019,7 @@ runs:
               : capture === 'action_required'
                 ? 'StyleProof capture awaits workflow approval — approve, then re-run'
                 : capture !== 'success'
-                  ? 'StyleProof capture failed — re-run for a verdict'
+                  ? "StyleProof capture failed — the capture's log says why"
                   : 'StyleProof run failed — see the run',
             target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
           });
