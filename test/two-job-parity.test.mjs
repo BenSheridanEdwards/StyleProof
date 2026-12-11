@@ -26,26 +26,35 @@ const HEAD = fixtureCommitSha('head-sha');
 const PR = 7;
 
 const nav = (keys) => keys.map((key) => ({ key: `nav-button:${key}`, kind: 'nav-button', label: key }));
-const map = (color, items) =>
+const map = (color, items, metadata) =>
   JSON.stringify({
     defaults: {},
     elements: { 'body > a': { tag: 'a', cls: 'btn', style: { color } } },
     states: {},
     inventory: nav(items),
+    ...(metadata ? { metadata } : {}),
   });
 
-/** Base and head maps as the capture job leaves them; the head drops the pricing link and may restyle. */
-function writeMaps(mapsRoot, { headColor }) {
-  for (const [side, sha, color, items] of [
-    ['base', BASE, 'red', ['home', 'pricing']],
-    ['head', HEAD, headColor, ['home']],
+/**
+ * Base and head maps as the capture job leaves them; by default the head drops the pricing link and
+ * may restyle. `newPages` are pages only the head has: with no base recording to replay they ran live
+ * and passed their own repeat capture (#1603), so the head was replayed for every other page.
+ */
+function writeMaps(mapsRoot, { headColor, headItems = ['home'], newPages = [] }) {
+  const expected = ['index', ...newPages];
+  for (const [side, sha, color, items, pages] of [
+    ['base', BASE, 'red', ['home', 'pricing'], []],
+    ['head', HEAD, headColor, headItems, newPages],
   ]) {
     const dir = path.join(mapsRoot, side);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'index@1280.json'), map(color, items));
+    for (const page of pages)
+      fs.writeFileSync(path.join(dir, `${page}@1280.json`), map(color, items, { inputs: 'live', selfChecked: true }));
+    const determinism = side === 'head' && newPages.length ? 'replayed' : 'self-checked';
     fs.writeFileSync(
       path.join(dir, COVERAGE_LEDGER),
-      JSON.stringify({ version: 1, expected: ['index'], exclude: {}, determinism: 'self-checked' }),
+      JSON.stringify({ version: 1, expected, exclude: {}, determinism }),
     );
     fs.writeFileSync(
       path.join(dir, 'styleproof-manifest.json'),
@@ -297,6 +306,58 @@ for (const scenario of SCENARIOS) {
       );
     });
   }
+}
+
+// A pull request that only adds a page (#1603): the verdict step reads which pages each side
+// captured from baseline-dir and fresh-dir, which the report job fills from the artifact. Both
+// layouts must end the job, set the status and write the comment's last line alike, and that line
+// must be the one naming the new page, so two runs that both missed it could not agree here.
+const NEW_PAGE = {
+  headColor: 'red',
+  headItems: ['home', 'pricing'],
+  newPages: ['seasons-html'],
+  files: { 'styleproof.config.ts': 'export default {};\n' },
+};
+const NEW_PAGE_EXPECT = {
+  advisory: {
+    failed: false,
+    finalStatus: 'StyleProof found changes to review — advisory, the check stays green',
+    lastLine: /^_Advisory-only mode/,
+  },
+  certify: {
+    failed: true,
+    finalStatus: undefined,
+    lastLine: /^_`seasons-html` is new in this pull request\. Certify mode/,
+  },
+  'review-gate': {
+    failed: false,
+    finalStatus: 'StyleProof changes need sign-off — tick the box in the report comment',
+    lastLine: /^_`seasons-html` is new in this pull request: review it in the report, then tick/,
+  },
+  migration: {
+    failed: false,
+    finalStatus: 'StyleProof changes need sign-off — tick the box in the report comment',
+    lastLine: /^_Migration mode/,
+  },
+};
+for (const [label, gate, mode] of MODES) {
+  test(`two-job and one-job agree on a pull request that only adds a page, ${mode ?? label} mode (#1592, #1603)`, async () => {
+    const single = await runLayout('single', NEW_PAGE, gate, { mode });
+    const twoJob = await runLayout('two-job', NEW_PAGE, gate, { mode });
+    const one = outcome(single);
+    assert.deepEqual(outcome(twoJob), one, `one-job log:\n${single.log}\n\ntwo-job log:\n${twoJob.log}`);
+    assert.equal(one.verdict, 'STYLE_REVIEW_REQUIRED', single.log);
+    const footer = one.comments.at(-1).split('\n---\n')[1].split('\n')[0];
+    const expected = NEW_PAGE_EXPECT[mode ?? label];
+    assert.deepEqual(
+      { failed: one.failed, finalStatus: one.statuses.at(-1)?.description },
+      {
+        failed: expected.failed,
+        finalStatus: expected.finalStatus,
+      },
+    );
+    assert.match(footer, expected.lastLine);
+  });
 }
 
 test('without the snapshot each case would come out differently, and the run says it used the defaults (#1592)', async () => {
