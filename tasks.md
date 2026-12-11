@@ -371,6 +371,8 @@ breaks. Ordered by what a user meets first.
 
 ## Waiting
 
+- [#1431](https://github.com/BenSheridanEdwards/StyleProof/pull/1431): Check parent config file permissions through a symlink. The implementation shipped with #1314.
+
 - Change Reach clock-control investigation, parked.
 
 ## Done

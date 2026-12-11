@@ -1537,3 +1537,26 @@ test('capture missing-spec error names the skipped config', { skip: process.plat
     rmTmp(root);
   }
 });
+
+test(
+  'parent config symlinks check the target permissions before reading JSON',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const root = mkTmp();
+    try {
+      const nested = path.join(root, 'nested');
+      const target = path.join(root, 'data.json');
+      const config = path.join(root, 'styleproof.config.json');
+      fs.mkdirSync(nested);
+      fs.writeFileSync(target, JSON.stringify({ requireApproval: true }));
+      fs.symlinkSync(target, config);
+      fs.chmodSync(target, 0o666);
+      assert.equal(discoverStyleProofConfig(nested).skippedConfig, config);
+      assert.equal((await loadStyleProofConfigAsync(nested)).requireApproval, undefined);
+      fs.chmodSync(target, 0o600);
+      assert.equal((await loadStyleProofConfigAsync(nested)).requireApproval, true);
+    } finally {
+      rmTmp(root);
+    }
+  },
+);
