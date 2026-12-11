@@ -13,7 +13,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed
 
 - A project where another package pins an older `playwright-core` at the top of `node_modules` (a
-- Setup preserves existing Playwright pins and writes workspace workflows at the Git root. It detects ignored npm lockfiles and unsupported Storybook setups before installation. New Storybook configs use available GitHub Actions CPUs. Certify comments point to the approval steps.
   second visual-testing tool that is still installed, say) no longer fails the CI browser check right
   after a successful browser install. The check now asks the `playwright-core` that `@playwright/test`
   loads, the copy StyleProof installs the browser for and captures with. When the check does fail,
@@ -40,6 +39,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   why" instead of "… — re-run for a verdict", which a re-run cannot give when the capture fails for a
   real reason. A cancelled run still says to re-run. A script or rule that matches the old status
   text needs the new text. (#1615)
+
+- Setup preserves existing Playwright pins and writes workspace workflows at the Git root. It detects ignored npm lockfiles and unsupported Storybook setups before installation. New Storybook configs use available GitHub Actions CPUs. Certify comments point to the approval steps.
 
 ## [10.2.1] - 2026-12-11
 
