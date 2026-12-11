@@ -274,7 +274,10 @@ test('a new width without a HAR clears the previous width replay before its live
   const secondLoad = calls.findLastIndex(([name]) => name === 'go');
   const cleanup = calls.findIndex(([name]) => name === 'unroute');
   assert.ok(cleanup > firstLoad && cleanup < secondLoad, 'the old HAR route must not intercept the new width');
-  assert.match(warnings.mock.calls.at(-1).arguments[0], /widget@1100.har.*NON-deterministic/);
+  assert.match(
+    warnings.mock.calls.at(-1).arguments[0],
+    /widget@1100.har.*capturing live; a repeat capture checks it is repeatable/,
+  );
 });
 
 test('failed detection finalizes its recording before the next load', async (t) => {

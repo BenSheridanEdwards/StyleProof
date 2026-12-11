@@ -212,6 +212,16 @@ breaks. Ordered by what a user meets first.
   `--upgrade` keeps a Storybook install's server command, U+3000 and U+00A0 ids are accepted, and the
   `<style>` scan works on the original text.
 
+- [#1603](https://github.com/BenSheridanEdwards/StyleProof/issues/1603): a pull request that adds a page or
+  story no longer fails the job in advisory mode. A head-only surface has no base recording to replay, so its
+  capture runs live; it is now captured twice (the self-check the base side runs), and if the two captures
+  differ it fails and is named (a page that changes rarely or late can pass both, as on the base side). In
+  certify and review-gate mode a new page still has to be accepted, and the comment's last line names it and
+  says what to do; a new width of a page both sides have is never named as a new page. Independent review
+  findings fixed in the same pull request. Confirmed
+  first on a real pull request that adds one page to a small Vite app on `main`'s build (red job,
+  `determinism NOT proven — base self-checked, head unproven`)
+  ([pull request #1604](https://github.com/BenSheridanEdwards/StyleProof/pull/1604)).
 - [#1593](https://github.com/BenSheridanEdwards/StyleProof/issues/1593) (gap 2): the before and after crops
   are readable. A crop's edges move to plain background so it does not cut through the text or component next
   to the change, `report.html` shows a crop at its captured size (it was stretched and blurred), and the Where

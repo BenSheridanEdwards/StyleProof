@@ -50,12 +50,14 @@ export async function passLiveStreams(page: Page, url: string): Promise<void> {
 /**
  * Replay the baseline's recorded data (or record ours) for the data URLs only, then freeze the clock.
  * Marks inputs live when replay was requested but no HAR exists; stop finalizes recording.
+ * `selfChecked`: a live capture here gets a repeat capture (a style capture; detection does not).
  */
 async function pinInputs(
   page: Page,
   harName: string,
   s: Settings,
   captureKey: string,
+  selfChecked = false,
 ): Promise<{ intercepting: boolean; stop: () => Promise<void> }> {
   let stop = async (): Promise<void> => {};
   let intercepting = true;
@@ -68,7 +70,10 @@ async function pinInputs(
   } else {
     // A new width must really run live, not inherit an earlier width's replay router.
     await page.unroute(s.replayUrl);
-    warn(`styleproof: no replay HAR at ${path.join(s.replayFrom, harName)} — capturing live (NON-deterministic)`);
+    warn(
+      `styleproof: no replay HAR at ${path.join(s.replayFrom, harName)} — capturing live` +
+        (selfChecked ? '; a repeat capture checks it is repeatable' : ' (NON-deterministic)'),
+    );
     intercepting = false;
   }
 
@@ -205,14 +210,18 @@ export const captureSurface = withSurfaceRecipeScope(async function (
 
   let captureFailed = false;
   try {
-    const inputs = await pinInputs(page, `${captureKey}.har`, s, captureKey);
+    const inputs = await pinInputs(page, `${captureKey}.har`, s, captureKey, true);
 
     stop = inputs.stop;
 
-    // A missing replay HAR stamps this capture and its popups as live.
+    // A missing replay HAR (a page or story the base never had) stamps this capture and its popups
+    // as live. With no recording to replay, each proves itself the way a recording capture does: it
+    // is captured twice, the run fails naming it when the two differ, and only a map whose own repeat
+    // capture matched is stamped `selfChecked`.
     const surface = inputs.intercepting
       ? declared
       : { ...declared, metadata: { ...declared.metadata, inputs: 'live' as const } };
+    const checks = inputs.intercepting ? s : { ...s, selfCheck: true };
 
     await runWithSurfaceTimeout(
       captureKey,
@@ -251,10 +260,11 @@ export const captureSurface = withSurfaceRecipeScope(async function (
           metadata: surface.metadata,
         }).catch(() => undefined);
 
-        if (s.selfCheck) {
+        if (checks.selfCheck) {
           phase = 'self-check';
           const selfCheckStartedAtMs = realNow();
           await assertDeterministic(page, surface, map, s, requests.pending, servedRules, captureKey);
+          if (!inputs.intercepting) map.metadata = { ...map.metadata, selfChecked: true };
           selfCheckMs = realNow() - selfCheckStartedAtMs;
           phase = 'capture';
         }
@@ -279,7 +289,7 @@ export const captureSurface = withSurfaceRecipeScope(async function (
       `${formatSurfaceHeartbeat({ ...ordinal, captureKey, captureMs: realNow() - startedAtMs, selfCheckMs })}\n`,
     );
     // Popup discovery runs OUTSIDE the per-surface window; each interaction is bounded by `popups.timeoutMs`.
-    await capturePopupSurfaces(page, surface, { width, height }, s);
+    await capturePopupSurfaces(page, surface, { width, height }, checks);
   } catch (error) {
     captureFailed = true;
     throw error;
