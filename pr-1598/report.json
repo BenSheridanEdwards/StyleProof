@@ -52,24 +52,30 @@
   },
   "comparability": [
     {
+      "surface": "about@320",
+      "status": "not-required",
+      "required": false,
+      "reason": "missing-before"
+    },
+    {
       "surface": "home@320",
       "status": "comparable",
       "required": true,
       "reason": "explicit-state-match"
-    },
-    {
-      "surface": "pricing@320",
-      "status": "not-required",
-      "required": false,
-      "reason": "missing-before"
     }
   ],
   "reportConsistency": {
     "ok": true,
     "reason": "aligned"
   },
-  "baselineFailures": [],
-  "partialBaseline": false,
+  "baselineFailures": [
+    {
+      "key": "about@auto",
+      "reason": "capture_failed",
+      "sha": "6003fbd75bdfa403ec3287b73a4614ed4859b8cb"
+    }
+  ],
+  "partialBaseline": true,
   "content": {
     "evaluated": false,
     "changes": 0,
@@ -77,15 +83,15 @@
   },
   "surfaces": [
     {
-      "surface": "pricing@320",
+      "surface": "about@320",
       "missing": "before",
-      "isNew": true,
+      "isNew": false,
       "isRemoved": false,
-      "baselineStatus": "new",
-      "classification": "genuinely-new",
-      "image": "crops/pricing-320-1-new.png",
+      "baselineStatus": "capture-failed",
+      "classification": "baseline-repair-debt",
+      "image": "crops/about-320-1-new.png",
       "images": [
-        "crops/pricing-320-1-new.png"
+        "crops/about-320-1-new.png"
       ],
       "shownHeight": 180,
       "capturedHeight": 180
@@ -110,8 +116,8 @@
   },
   "digest": [
     {
-      "surface": "pricing@320",
-      "status": "new",
+      "surface": "about@320",
+      "status": "capture-failed",
       "elements": [],
       "more": 0
     }
@@ -134,21 +140,21 @@
     "version": 1,
     "before": {
       "algorithm": "sha256",
-      "digest": "6b84f3c45970f73369e0c168db77f20a1d4402298e36351f75a26269ff07f071",
+      "digest": "c938f5ce2d5170124507827b8ade5c3d72196a9561d78572bfb3eecb54520080",
       "fileCount": 5,
       "mapCount": 1,
-      "byteCount": 1526
+      "byteCount": 1677
     },
     "after": {
       "algorithm": "sha256",
-      "digest": "68519f124f6d96c67a046e3ae56678eb0ec49991bfb80167ed4d7dfc4bf01697",
+      "digest": "d8730c6a78a9dbc98e930b57d514996e2bfbc7c4e3c1a6755534afea6366ec45",
       "fileCount": 7,
       "mapCount": 2,
-      "byteCount": 2452
+      "byteCount": 2448
     }
   },
-  "actionTrustState": "STYLE_REVIEW_REQUIRED",
-  "reviewDigest": "795927165189c3f8747db7ec4231a7c3636cfa9a6d2e8dab0e621f24a9fdf850",
+  "actionTrustState": "PARTIAL_BASELINE",
+  "reviewDigest": "62f874d6ebb420356762b619349a08d271edeeed1232304a7b8e7e9e0d299450",
   "certifiesFully": false,
   "pageListUndeclared": false,
   "untrustedCapture": false
