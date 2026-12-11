@@ -481,6 +481,152 @@ test('styleproof-init: an existing install keeps its layout, storage and permiss
   }
 });
 
+// An install whose CI workflow is owner-managed or gone is still an install: any one generated
+// StyleProof file keeps the axes it implies, as before the two-job default (#1592 review).
+const CI_FILE = '.github/workflows/styleproof.yml';
+const APPROVE_FILE = '.github/workflows/styleproof-approve.yml';
+const LINT_FILE = '.github/workflows/styleproof-lint-artifacts.yml';
+const REPORT_FILE = '.github/workflows/styleproof-report.yml';
+const scaffoldMarker = (root) => readFile(root, CI_FILE).match(/^# styleproof-scaffold: .*$/m)?.[0];
+/** The owner takes the CI workflow over: StyleProof's header and marker lines are gone. */
+const ownCiWorkflow = (root) =>
+  fs.writeFileSync(
+    path.join(root, CI_FILE),
+    readFile(root, CI_FILE)
+      .replace(/^# StyleProof CI workflow.*\n/m, '')
+      .replace(/^# styleproof-scaffold:.*\n/m, ''),
+  );
+
+test('styleproof-init: a review-gate install with an owner-managed CI workflow still manages its approval caller (#1592, case A)', () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, [...SINGLE, ...REVIEW, ...dir]).status, 0);
+    ownCiWorkflow(root);
+    fs.appendFileSync(path.join(root, APPROVE_FILE), '# drift\n');
+    const checked = runInit(root, ['--check', ...dir]);
+    assert.equal(checked.status, 1, checked.stdout + checked.stderr);
+    assert.match(checked.stdout, /^stale {4}\.github\/workflows\/styleproof-approve\.yml$/m);
+    assert.match(checked.stdout, /^unmanaged \.github\/workflows\/styleproof\.yml/m);
+    const upgraded = runInit(root, ['--upgrade', ...dir]);
+    assert.equal(upgraded.status, 0, upgraded.stdout + upgraded.stderr);
+    assert.doesNotMatch(readFile(root, APPROVE_FILE), /# drift/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: a review-gate install whose CI workflow was deleted is rewritten as one job with its gate (#1592, case B)', () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, [...SINGLE, ...REVIEW, ...dir]).status, 0);
+    fs.rmSync(path.join(root, CI_FILE));
+    const res = runInit(root, dir);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.equal(scaffoldMarker(root), '# styleproof-scaffold: workflow=single storage=artifact gate=review-gate');
+    const action = readJobs(root).styleproof.steps.find((step) => step.uses === 'BenSheridanEdwards/StyleProof@v10');
+    assert.equal(action.with['require-approval'], true);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: deleting an owner-managed CI workflow as --upgrade advises keeps the layout, storage and gate (#1592, case C)', () => {
+  for (const gate of [REVIEW, []]) {
+    const root = mkTmp();
+    try {
+      const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+      assert.equal(runInit(root, [...SINGLE, ...gate, ...dir]).status, 0);
+      ownCiWorkflow(root);
+      const advised = runInit(root, ['--upgrade', ...dir]);
+      assert.match(advised.stdout, /delete it and rerun --upgrade to adopt the packaged template/);
+      fs.rmSync(path.join(root, CI_FILE));
+      const res = runInit(root, ['--upgrade', ...dir]);
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      const expected = gate.length ? 'review-gate' : 'advisory';
+      assert.equal(scaffoldMarker(root), `# styleproof-scaffold: workflow=single storage=artifact gate=${expected}`);
+      assert.doesNotMatch(readFile(root, CI_FILE), /contents: write/);
+      const checked = runInit(root, ['--check', ...dir]);
+      assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+      if (gate.length) assert.match(checked.stdout, /^current {2}\.github\/workflows\/styleproof-approve\.yml$/m);
+    } finally {
+      rmTmp(root);
+    }
+  }
+});
+
+// Each file below is, on its own, what tells init a repository is installed. Without it the
+// same repository would get a new install's two jobs and release storage.
+const ONE_FILE_INSTALLS = [
+  {
+    name: "the CI workflow's header",
+    args: SINGLE,
+    keep: [CI_FILE],
+    marker: 'workflow=single storage=artifact gate=advisory',
+  },
+  {
+    name: 'the approval caller',
+    args: [...SINGLE, ...REVIEW],
+    keep: [APPROVE_FILE],
+    marker: 'workflow=single storage=artifact gate=review-gate',
+  },
+  {
+    name: 'the artifact lint workflow',
+    args: SINGLE,
+    keep: [LINT_FILE],
+    marker: 'workflow=single storage=artifact gate=advisory',
+  },
+  {
+    name: "the split report workflow's header",
+    args: SPLIT,
+    keep: [REPORT_FILE],
+    marker: 'workflow=split storage=artifact gate=advisory',
+  },
+  {
+    name: 'a generated pre-v8 hook',
+    args: SINGLE,
+    keep: [],
+    hook: true,
+    marker: 'workflow=single storage=branch gate=advisory branch=main',
+  },
+];
+for (const install of ONE_FILE_INSTALLS) {
+  test(`styleproof-init: ${install.name} alone marks an existing install (#1592)`, () => {
+    const root = mkTmp();
+    try {
+      const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+      assert.equal(runInit(root, [...install.args, ...dir]).status, 0);
+      for (const file of fs.readdirSync(path.join(root, '.github/workflows'))) {
+        const rel = `.github/workflows/${file}`;
+        if (!install.keep.includes(rel)) fs.rmSync(path.join(root, rel));
+      }
+      // Only the file's own header is left to read: no scaffold marker line.
+      for (const rel of install.keep)
+        fs.writeFileSync(path.join(root, rel), readFile(root, rel).replace(/^# styleproof-scaffold:.*\n/m, ''));
+      if (install.hook) writeGeneratedHook(root, '.githooks');
+      const res = runInit(root, ['--upgrade', ...dir]);
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      assert.equal(scaffoldMarker(root), `# styleproof-scaffold: ${install.marker}`);
+    } finally {
+      rmTmp(root);
+    }
+  });
+}
+
+test('styleproof-init: with no StyleProof workflow or hook left, a re-run is a new install (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, [...SINGLE, ...REVIEW, ...dir]).status, 0);
+    fs.rmSync(path.join(root, '.github'), { recursive: true });
+    assert.equal(runInit(root, dir).status, 0);
+    assert.equal(scaffoldMarker(root), '# styleproof-scaffold: workflow=two-job storage=release gate=advisory');
+  } finally {
+    rmTmp(root);
+  }
+});
+
 test('styleproof-init: an existing one-job install moves to two jobs only with --upgrade --workflow two-job (#1592)', () => {
   const root = mkTmp();
   try {

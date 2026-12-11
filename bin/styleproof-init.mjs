@@ -258,7 +258,9 @@ const SCAFFOLD_MARKER_RE = new RegExp(
 const stripScaffoldMarker = (text) => text?.replace(/^# styleproof-scaffold:[^\n]*\n/m, '');
 
 // A new install has no StyleProof workflow and no hook from before 8.0.0. It gets the two-job
-// layout and, there, release storage (#1592); an existing install keeps what it has.
+// layout and, there, release storage (#1592); an existing install keeps what it has. Any one
+// generated StyleProof workflow marks an install, so an owner-managed or deleted CI workflow
+// beside the approval caller or the artifact lint still reads its axes as before.
 const NEW_INSTALL = { workflow: 'two-job', gate: 'advisory' };
 const newInstallStorage = (workflow) => (workflow === 'two-job' ? 'release' : 'artifact');
 
@@ -270,6 +272,8 @@ function inferScaffold() {
   const installed =
     hasMarker(CI_PATH, MARKERS.ci) ||
     hasMarker(REPORT_PATH, MARKERS.report) ||
+    hasMarker(APPROVE_PATH, MARKERS.approve) ||
+    hasMarker(LINT_ARTIFACTS_PATH, MARKERS.lint) ||
     findStyleProofHooks().some((hook) => hook.kind === 'generated');
   if (!installed) return { ...NEW_INSTALL, newInstall: true };
   return {
