@@ -21,8 +21,11 @@ import {
   ciWorkflow,
   lintArtifactsTemplate,
   playwrightConfigTemplate,
+  portFromBaseUrl,
   reportWorkflow,
   specTemplate,
+  storybookServerCommand,
+  storybookSpecTemplate,
   styleproofConfigTemplate,
 } from './init/templates.mjs';
 
@@ -44,6 +47,9 @@ const cli = defineCli({
     'server-command': { value: 'command', help: 'explicit production build/serve command' },
     'external-server': { help: 'do not manage a server; BASE_URL must already be available' },
     'validate-server': { help: 'only validate the server contract, then exit' },
+    storybook: {
+      help: 'the interface is a Storybook: capture every story in its static build (storybook build), not app pages',
+    },
     manifest: { value: 'path', help: 'write a typed starter component manifest' },
     'component-roots': { value: 'dirs', repeat: true, help: 'comma-separated component roots' },
     force: { help: 'overwrite the spec if it already exists' },
@@ -70,7 +76,7 @@ const cli = defineCli({
     '--dir you scaffolded with if your spec is not at the default location.',
     '',
     'What it writes:',
-    '  - the spec at --dir (routes-aware in a Next.js app, crawl-by-default elsewhere)',
+    '  - the spec at --dir (routes-aware in a Next.js app, every story with --storybook, crawl-by-default elsewhere)',
     '  - playwright.styleproof.config.ts, a dedicated production-build Playwright config',
     '  - styleproof.config.ts and .github/workflows/styleproof.yml',
     '  - with --workflow split: the trusted styleproof-report.yml stage',
@@ -86,6 +92,12 @@ const cli = defineCli({
 
 const { opts } = cli.parse();
 const force = Boolean(opts.force);
+const storybook = Boolean(opts.storybook);
+// Point at the flag, never switch mode unasked; stderr keeps every generated file and stdout as before.
+if (!storybook && !opts.check && !opts.upgrade && fs.statSync('.storybook', { throwIfNoEntry: false })?.isDirectory())
+  console.error(
+    `${NAME}: found a .storybook folder; to capture every story instead of app pages, rerun with --storybook`,
+  );
 const baseUrl = opts['base-url'];
 let serverCommand = opts['server-command'];
 let externalServer = Boolean(opts['external-server']);
@@ -139,12 +151,46 @@ if (opts.hook)
     NAME,
     'The pre-push hook was removed in 8.0.0. StyleProof runs in CI. Run `styleproof-init --upgrade` to remove an old hook.',
   );
+// Storybook mode on an existing install: the capture file, server command and workflow must change
+// together, so refuse rather than leave a workflow serving Storybook beside a spec that crawls the app.
+const existingSpec = storybook && !opts.check && !opts['validate-server'] ? readRegularTextFile(specPath) : undefined;
+if (existingSpec !== undefined && !existingSpec.includes('storybookSurfaces') && (opts.upgrade || !force))
+  fail(
+    NAME,
+    `Storybook mode was not applied: ${specPath} is not a Storybook capture file, so nothing was written.\n` +
+      `Next: rerun with --storybook --force to replace ${specPath} and playwright.styleproof.config.ts, ` +
+      'then run styleproof-init --upgrade --storybook to update the workflow.',
+  );
+// A Storybook install stays one: --upgrade or --check without --storybook keeps the server command
+// its workflow records instead of inferring the app's. When the workflow records none, stop.
+if (
+  (opts.upgrade || opts.check) &&
+  !storybook &&
+  serverCommand === undefined &&
+  !externalServer &&
+  readRegularTextFile(specPath)?.includes('storybookSurfaces')
+) {
+  const workflow = readRegularTextFile('.github/workflows/styleproof.yml') ?? '';
+  const mode = /^\s*STYLEPROOF_SERVER_MODE: (\S+)\s*$/m.exec(workflow)?.[1];
+  const encoded = /^\s*STYLEPROOF_SERVER_COMMAND_B64: (\S+)\s*$/m.exec(workflow)?.[1];
+  if (mode === 'external') externalServer = true;
+  else if (mode === 'custom' && encoded) serverCommand = Buffer.from(encoded, 'base64').toString('utf8');
+  else
+    fail(
+      NAME,
+      `${specPath} is a Storybook capture file, but .github/workflows/styleproof.yml records no Storybook server command, so nothing was written.\n` +
+        'Next: rerun with --storybook (and the --base-url you installed with), or with --server-command.',
+    );
+}
 let PM;
 try {
   PM = PACKAGE_MANAGERS[detectPackageManager(process.cwd(), { allowMissingManifest: true })];
 } catch (error) {
   fail(NAME, errorMessage(error));
 }
+// Storybook mode builds the static Storybook and serves it; an explicit server choice still wins.
+if (storybook && serverCommand === undefined && !externalServer)
+  serverCommand = storybookServerCommand(PM, portFromBaseUrl(baseUrl));
 
 // Production server inference from package.json: first matching recipe wins.
 const SERVER_RECIPES = [
@@ -367,13 +413,16 @@ if (manifestPath) {
   }
 }
 
-const routes = discoverNextRoutes(process.cwd());
+const routes = storybook ? [] : discoverNextRoutes(process.cwd());
 const isNext = routes.length > 0;
-scaffoldFile(specPath, specTemplate(isNext), {
+scaffoldFile(specPath, storybook ? storybookSpecTemplate() : specTemplate(isNext), {
   force,
   forceHint: true,
   onWrite: () => {
-    if (isNext) {
+    if (storybook) {
+      console.log('  wrote a Storybook spec: every story in storybook-static/index.json is one surface,');
+      console.log('  keyed by its story id (docs pages are left out; nothing to hand-list)');
+    } else if (isNext) {
       const dynamic = routes.filter((r) => r.dynamic).length;
       console.log(
         `  detected ${routes.length} Next.js route(s) — wired surfaces + the \`expected\` coverage guard to them` +
@@ -542,6 +591,7 @@ const gitignore = ensureGitignoreLines([
   '__stylemaps__/',
   'test-results/',
   'playwright-report/',
+  ...(storybook ? ['storybook-static/'] : []),
 ]);
 if (gitignore.unmanaged)
   console.log('unmanaged .gitignore (left unchanged; generated destination is unsafe or non-regular)');

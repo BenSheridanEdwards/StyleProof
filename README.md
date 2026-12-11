@@ -452,6 +452,42 @@ sibling JSON; evaluation errors and invalid policy fail closed. A `.js` file
 follows its package's Node module format, and dynamic policy sees the caller's
 working directory.
 
+### Storybook
+
+If your interface lives in a Storybook (a component library, a design system),
+set StyleProof up for the stories instead of app pages:
+
+```bash
+npx styleproof setup --storybook   # or, with StyleProof installed: npx styleproof-init --storybook
+```
+
+- **No story list to write.** The capture spec calls `storybookSurfaces()`, which
+  reads `storybook-static/index.json` of the static build and captures every
+  story as its own surface, keyed by its story id. Docs pages are left out. A
+  story you add is a new surface in the next report; a story you remove is
+  reported as removed.
+- **A server command that builds the Storybook.** The Playwright config runs
+  `npx storybook build --output-dir storybook-static && npx styleproof serve storybook-static --port 3000`
+  (with your package manager), and `.gitignore` gains `storybook-static/`. The
+  workflow is the one every install gets.
+- **A broken story fails.** A story Storybook cannot find, a story that shows
+  Storybook's error page and a story whose play function throws each fail the
+  capture with a message that names the story.
+- **Only the story.** Each map holds the story's own elements, including dialogs
+  and menus it mounts on `body`, and none of Storybook's. Upgrading Storybook
+  with no change to your components reports no change.
+- **One width.** Every story is captured at 1280px wide; pass a non-empty
+  `widths` to `storybookSurfaces()` for more. Leave a story out with
+  `exclude: { 'example-button--large': 'why' }`.
+
+StyleProof's Storybook mode has been run against Storybook 8.6.19, 10.6.10 and
+11.0.4 (React, Vite builder); Storybook before 8.5 is not supported. StyleProof
+has no dependency on Storybook. The full contract and its limits are in
+[the reference](docs/REFERENCE.md#storybook-every-story-from-storybooks-own-list).
+Without the flag, a `.storybook` folder only earns a one-line hint from
+`styleproof-init`; with the flag on an existing install whose capture file is not
+a Storybook one, `styleproof-init` writes nothing and says how to switch.
+
 ### Configuration
 
 Config discovery checks `styleproof.config.ts`, `styleproof.config.mjs`, `styleproof.config.js`, then `styleproof.config.json`, nearest first. The start folder and its config are always accepted. Trusted parent folders on POSIX are owned by you or root and are not world-writable; a parent whose metadata cannot be read is also unsafe. Group-write is allowed, so members of that group can plant a config. The first unsafe ancestor ends discovery; if a config exists there or above it, a stat-only `styleproof: warning:` names the skipped config, unsafe folder and reason once per process without reading or evaluating the file. It says the file was not loaded, built-in defaults apply, and to run from the folder that holds the config; on POSIX, alternatively fix ownership or remove world-write permission. A config file found in a parent folder must pass the same owner and world-write checks as its folder; otherwise that warning names it as an unsafe config file and discovery ends there. A symlinked config is checked at its target file, not the target's folder. Any `.git` file or directory in an accepted folder ends discovery. macOS ACLs are not considered. A discovered `.ts`, `.mjs` or `.js` config is evaluated and runs with your permissions; a `.json` config is parsed. On Windows, no owner or write check applies to parent folders or their config files. The nearest folder at or above the start folder that holds any `.git` file or directory counts as the repository root, and every folder from the start folder up to it is searched. Outside a repository only the start folder is searched, with the same warning if a parent config is skipped, naming the Windows rule. Missing-config and missing-spec errors name the skipped file instead of claiming no config was found. The `.git` entry is not validated, so anyone who can create a `.git` in a shared ancestor (for example `C:\Users\Public` or `D:\`) and a `styleproof.config.*` in that folder or any folder between it and the start folder can get that config loaded, without the skipped-config warning, by StyleProof started in a non-git folder below it. On Windows, keep a config in the folder you run from (the nearest config wins, so no ancestor config is read), run inside the project's own git repository (its `.git` ends discovery), and avoid running from below folders other users can write to. These Windows rules have unit tests that set `process.platform` to `win32` on macOS or Linux: the outside-a-repository skip, the `.git` boundary walk up from a nested folder, the stop at the nearest `.git`, and the planted-`.git` case, including the missing owner and write checks. None of these Windows rules is verified natively, including Windows ACLs and upward discovery across drive-letter or UNC paths; the Windows CI smoke job loads only a config in the start folder. Run from the folder that holds the config to preserve loading in Windows non-git projects, root container jobs below runner-owned checkouts, world-writable checkouts, or parents owned by another non-root user.

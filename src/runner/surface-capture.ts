@@ -278,7 +278,11 @@ export const captureSurface = withSurfaceRecipeScope(async function (
         saveStyleMap(`${stem}.json.gz`, map);
         if (s.screenshots) await captureSurfaceScreenshots(page, stem, { ignore: surface.ignore ?? [] });
       },
-      { navigateTimeoutMs: s.navigateTimeoutMs, pageIsShared: options.pageIsShared },
+      {
+        navigateTimeoutMs: s.navigateTimeoutMs,
+        pageIsShared: options.pageIsShared,
+        ...(surface.timeoutHint ? { timeoutHint: surface.timeoutHint } : {}),
+      },
     );
     // One stable, greppable line per completed capture (failures already name themselves).
     process.stderr.write(

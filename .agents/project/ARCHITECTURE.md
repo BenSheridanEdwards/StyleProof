@@ -30,7 +30,8 @@ folder of the same name that holds the implementation.
    capture-in-place), `crawl/sweep.ts` (the breadth-first sweep and worker
    pool), `crawl/report.ts` (pure aggregation the capture CLI prints),
    `crawl/types.ts`. `crawl.ts` selects links, `routes.ts` discovers Next.js
-   routes, `components.ts` + `component-manifest.ts` handle component
+   routes, `storybook.ts` turns a static Storybook build's `index.json` into
+   one surface per story, `components.ts` + `component-manifest.ts` handle component
    catalogs, `variant-crawler.ts` harvests open states, `breakpoints.ts`
    detects viewport widths, `auth-boundary.ts` / `incomplete-ui.ts` /
    `crawl-confidence.ts` / `confidence-ledger.ts` classify what the crawl

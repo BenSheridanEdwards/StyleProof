@@ -214,6 +214,8 @@ export type ServedRules = {
 export type CaptureOptions = {
   /** Selectors for nondeterministic regions; the elements and their descendants are skipped. */
   ignore?: string[];
+  /** Exact (trimmed) texts of a host frame's stylesheets, left out of the Change Reach ledger. */
+  frameCss?: string[];
   /** Harvest the navigable inventory into `StyleMap.inventory` (default off). */
   inventory?: boolean;
   /** Settle (poll until the motion-frozen map stops changing and, by default, data requests finish) and

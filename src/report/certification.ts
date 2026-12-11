@@ -64,7 +64,8 @@ function inventoryLine(
   elevatedNavigableChromeAdds = 0,
 ): string {
   if (!captured)
-    return '- **Inventory** — ⚠ not checked (no captured map carried an inventory — set `inventory: true` in the capture spec to arm the navigable-removal gate)';
+    // A spec with `inventory: true` whose states hold no link or control (a story of a button) lands here too.
+    return '- **Inventory** — ⚠ not checked (no capture recorded a link or control: either the capture spec does not set `inventory: true`, which arms the navigable-removal gate, or no captured state has one)';
   const { added, removed } = inv.delta;
   const addedGateNote =
     elevatedNavigableChromeAdds > 0

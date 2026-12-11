@@ -549,6 +549,197 @@ Use Storybook, Ladle, a framework route, or a tiny app-specific catalog for
 `expected`, so a new component file appears immediately and CI fails until it has
 a rendered surface or an explicit exclusion.
 
+### Storybook: every story, from Storybook's own list
+
+`styleproof-init --storybook` (or `styleproof setup --storybook`) writes this spec:
+
+```ts
+import { defineStyleMapCapture, storybookSurfaces } from 'styleproof';
+
+defineStyleMapCapture({
+  ...storybookSurfaces({ staticDir: 'storybook-static', widths: [1280] }),
+  inventory: true,
+  captureText: true,
+  captureReach: true,
+  dir: process.env.STYLEMAP_DIR,
+});
+```
+
+and a Playwright `webServer` command that builds the Storybook and serves the
+static build: `<exec> storybook build --output-dir storybook-static && <exec> styleproof serve storybook-static --port <port>`,
+where `<exec>` is your package manager's way to run a local binary (`npx`,
+`pnpm exec`, …) and the port is the one in `--base-url` (default 3000). The workflow encodes that
+command like any `--server-command`, so its `styleproof-init --check` step passes
+without the flag. `--server-command` or `--external-server` still wins over the
+generated command. `.gitignore` gains `storybook-static/`. With no flag, every
+generated file is the same as before; a `.storybook` folder makes
+`styleproof-init` print one line on stderr saying the flag exists.
+
+`styleproof serve <dir> [--port 6006]` is a small read-only static server on
+127.0.0.1: GET and HEAD of files inside the folder, no directory listings, and
+nothing outside it (no `..`, no symlink out). StyleProof has no runtime or peer
+dependency on Storybook.
+
+**What `storybookSurfaces(options)` returns.** It reads `<staticDir>/index.json`
+when the spec loads (Playwright starts the `webServer`, and so the build, before
+it loads specs) and returns `{ surfaces, expected, exclude }`, meant to be spread
+into `defineStyleMapCapture`:
+
+- one surface per entry of `type: 'story'`, keyed by its story id as Storybook
+  wrote it (`example-button--primary`, or `größe-кнопка--default` for a title
+  with non-ASCII letters), sorted by id. Docs pages (`type: 'docs'`) and
+  entries whose `subtype` is not `story` (the test entries newer Storybooks list
+  under a story) are left out;
+- `expected`: every story id, so the coverage guard holds the whole list;
+- `exclude`: the `exclude` you passed. An excluded story is not captured and stays
+  expected with its reason, and its id is never checked as a capture key. An
+  excluded id that is not a story fails the coverage guard as a stale exclusion.
+  That guard is a test in the spec, which runs when you run the spec with
+  Playwright (`npx playwright test -c playwright.styleproof.config.ts`);
+  `styleproof capture` runs only the capture tests, so it does not run the guard.
+
+Options: `staticDir` (default `storybook-static`, relative to `cwd`, which
+defaults to the working directory), `basePath` (the URL path the build is served
+under, default `/`), `widths` (default `[1280]`), `height`, `ignore` (extra
+selectors for every story) and `exclude`. To declare a `productState` or add
+variants, map over `surfaces` before passing them on. `widths: []` fails, saying
+to give at least one width or leave the option out.
+
+`index.json` must be version 5 (Storybook 7 wrote version 4). A missing,
+unreadable or malformed file, another version, an index with no stories, an entry
+whose title or name is not text, or a build with no `iframe.html` fails with a
+message that says what to do; an index it cannot read never gives an empty list.
+Excluding every story does give `surfaces: []`: `styleproof capture` then
+captures nothing and prints "0 surfaces captured — no manifest written".
+
+A story id is used as Storybook wrote it, URL-encoded in the address. It fails,
+with the reason and both ways out (rename the story's title or name, or `exclude`
+it), only when it is unsafe as a file name: a path separator, a `.` or `..` name
+or `..` in it, a control character (NUL included), ASCII whitespace (space, tab,
+newline; U+3000 and U+00A0, which Storybook keeps, are accepted), a leading hyphen
+or dot, a trailing dot, one of `< > : " | ? *`, a JavaScript reserved name such
+as `__proto__`, or more than 255 bytes with the capture file's suffix. Two
+captured ids that differ only in case or in Unicode form (composed or decomposed
+`é`) would share one map file on a case-insensitive file system (macOS, Windows);
+they fail with a message naming both. These checks apply to captured stories
+only: an excluded id is never checked.
+
+The report's image files (`crops/`) are named from each surface's key, and two
+different keys never share one: see "Report image file names" below.
+
+A plain `styleproof-init --upgrade` or `--check` (no `--storybook`) on a Storybook
+install keeps the server command its workflow records, so the workflow still
+builds and serves the Storybook. If the capture file is a Storybook one but the
+workflow records no Storybook command, it writes nothing and says to rerun with
+`--storybook` or `--server-command`.
+
+If the build's `project.json` states its Storybook version as data
+(`storybookPackages.storybook.version`, which Storybook writes there), a version
+before 8.5 fails once, at the start, with a plain message. Without a readable
+version the capture goes on and does not guess.
+
+**How a story is captured.** Each surface opens
+`<basePath>iframe.html?id=<story id>&viewMode=story`, Storybook's own preview
+page, with a script that listens to Storybook's preview channel before Storybook
+starts. The capture goes on when Storybook sends `storyFinished` with status
+`success` for that story, so loaders, the render and the play function have all
+run. It fails, naming the story id, title and name, when:
+
+| Storybook says | Message |
+| --- | --- |
+| `storyMissing`, or shows "No Preview" (`sb-show-nopreview`) | Storybook could not find story … The build is stale or its story file failed to load. |
+| `storyErrored`, `storyThrewException`, a `storyFinished` with an error status, or shows its error page (`sb-show-errordisplay`) | story … showed Storybook's error page: `<Storybook's message>` |
+| `playFunctionThrewException` or `unhandledErrorsWhilePlaying` | the play function of story … threw: `<message>` |
+
+A story that never finishes fails at the navigate timeout (60 s, `navigateTimeoutMs`).
+The message names the story and adds: "Storybook never signalled that this story
+finished. The likely causes: a Storybook older than 8.5, which does not send that
+signal, or a play function that never ends." (Surfaces gain an optional
+`timeoutHint` for this sentence; no other surface sets one.) The usual StyleProof
+settle (in-flight requests, fonts, frozen motion) runs after Storybook has finished.
+
+**What a map holds.** The document (`html` and `body`, whose layout class and
+padding Storybook sets), `#storybook-root` and everything in it, and everything
+else the story mounts on `body`, such as a dialog, popover or menu rendered
+through a portal. Storybook's own elements are skipped: the loading, docs-loading,
+"No Preview" and error blocks (`body > .sb-wrapper`) and the roots Storybook adds
+to the body (`body > [id^="storybook-"]:not(#storybook-root)`: the docs root and,
+from Storybook 10, the highlights root). An element the story mounts on `body`
+with no `id`, `data-testid`, `data-test` or `data-styleproof-key` gets
+`data-styleproof-key="storybook-body-<n>"` (its order among the story's own body
+children), so its path does not move when a Storybook release adds a frame
+element beside it.
+
+**Change Reach.** Storybook's own `<style>` blocks in `iframe.html` (the ones that
+style `.sb-show-main`) are left out of the served-rule ledger. Storybook 8 writes
+them with CSS nesting, which the ledger cannot read, and without this every
+Storybook 8 capture had "served CSS reach is unknown". Styles you add through
+`.storybook/preview-head.html` stay in the ledger. A change to Storybook's own
+frame CSS is not counted as a changed rule; its effect on the story (the body's
+padding, for example) still shows in the computed styles.
+
+**Widths.** One width, 1280, for every story unless you pass a non-empty
+`widths`. Widths are never detected from the page, whose `@media` rules are
+Storybook's own (they gave 360, 501 and 701 for a plain Storybook): an empty list
+fails instead of falling through to detection.
+
+**Supported versions.** StyleProof's Storybook mode has been run against
+Storybook 8.6.19, 10.6.10 and 11.0.4; Storybook before 8.5 is not supported.
+8.6.19 ran with React 18 and Vite 6, 10.6.10 and 11.0.4 with React 19 and Vite 8,
+all with `@storybook/react-vite`. The repository's tests run against recorded
+static builds of 8.6.19 and 11.0.4 (`test/fixtures/storybook/`, rebuilt by
+`node scripts/build-storybook-fixtures.mjs`, with the licences of the code they
+hold in `THIRD_PARTY_NOTICES.md` beside them); 10.6.10 was run by hand. Upgrading
+Storybook 8.6.19 to 11.0.4, 10.6.10 to 11.0.4, and 11.0.3 to 11.0.4 with no
+component change reported 0 DOM, 0 computed-style and 0 state differences.
+
+**Limits.**
+
+- Storybook before 8.5 is not supported: it does not send `storyFinished`. A
+  build whose `project.json` says so fails at the start; without that file each
+  story fails at the navigate timeout, with the message above. Storybook 7 writes
+  `index.json` version 4, which is rejected.
+- A story that changes by a timer after Storybook says it has finished (text
+  swapped two seconds after mount, with no play function) is captured in its
+  earlier state. Drive it to the state you want in a play function, which the
+  capture waits for.
+- Not run: the webpack builder, frameworks other than React (Vue, Svelte,
+  Angular, web components), Storybook composition (`refs`), and stories that use
+  the `.test()` syntax.
+- A story is captured as its own page at the default viewport; Storybook
+  `globals`, `viewport` parameters and toolbar choices other than the story's
+  defaults are not applied. Add variants for them.
+- Shadow DOM and iframes inside a story are not traversed, as everywhere in
+  StyleProof.
+- A story that fetches live data is as deterministic as that data; requests
+  under `replayUrl` are recorded and replayed as for any surface.
+- Without `productState`, the report says it could not confirm both sides show
+  the same state, as for any spec that does not declare it.
+
+### Report image file names
+
+Each report image under `crops/` is named from its surface's capture key
+(`<key>@<width>`) and a suffix (`page`, `page-<state>`, a counter, `-where`, …).
+Two surfaces with different keys never share an image file:
+
+- A key made only of lower-case letters, digits and `-`, with one `@` before its
+  width's digits, keeps the name it always had (`hero@1280` → `crops/hero-1280-…`).
+  That name loses nothing: the width is the digits after the last `-`, and the key
+  is what comes before it.
+- Any other key (non-ASCII letters, `_`, capitals, which macOS and Windows fold,
+  anything else the name replaces with `-`) keeps that readable form and gains
+  `-h` and the first 10 hex digits of the SHA-256 of the whole key, for example
+  `ボタン--default@1280` → `crops/-----default-1280-h86c345eea9-…`. The mark is the
+  same on every run and machine.
+- A name of the first kind ends in the width's digits and one of the second kind
+  in `h` and hex digits, so the two kinds never meet. Two marked keys of one report
+  could only meet if their 40-bit marks matched: about one chance in a hundred
+  million for 150 such keys, and the report then fails naming both keys rather
+  than show one surface's image under the other's name.
+
+Every name stays within `[A-Za-z0-9._-]`, which the PR comment's image links,
+release storage and `report.html` accept.
+
 ### Dialogs, popovers and menus: capture the open state as a variant
 
 StyleProof cannot guess which app-specific button opens a modal, but once you
@@ -2054,7 +2245,7 @@ Mode notes, from the step conditions in `action.yml`:
 - Starting in **10.0.0**, review-gate semantics (`require-approval: true`, `mode: review-gate`, or `mode: migration`) leave a completed job green when `STYLE_REVIEW_REQUIRED` awaits approval. The `StyleProof` commit status alone gates review: require the `status-context` name in branch protection or a ruleset. Boolean config `blocking` values remain accepted and no longer affect the job conclusion.
 - Advisory mode never fails the job on style changes or Change Reach findings, but the evidence hard gates still run in every mode: `base-capture-failed: true`, `PARTIAL_BASELINE`, unacknowledged navigable removals (unless `gateInventoryRemovals: false`), and `CERTIFICATION_FAILED` / `DATA_RESIDUE_UNACKNOWLEDGED` each fail the job.
 - One exception, with `mode: advisory` only (a config-only `blocking: 'advisory'` does not get it): a spec with no `expected` page list (the default crawl scaffold declares none). The Action passes `--allow-unasserted-completeness` to `styleproof-diff` and `styleproof-report`, and the shared verdict re-checks the run with coverage counted as complete. When nothing else stops certification, the trust state is `STYLE_REVIEW_REQUIRED` or `NO_REVIEWABLE_STYLE_CHANGES` and the job passes. The comment ends with one plain line, the run summary and the report (when one is published) open with it, and the `StyleProof` status carries a matching sentence. The line names the pages compared (found from the site's own links when the crawl marked its capture, otherwise the pages captured), says that without a declared list StyleProof cannot tell whether those are all of the pages (a page gone from the base is still reported), and gives the exact `expected: [...]` to add to the spec. Past 12 pages the line names the count and a folded "All N page keys" block under it, in the comment and the run summary, lists every key. A page the run removed is named and left out of the list. `report.json` records `pageList`, `pageListUndeclared` and `certifiesFully: false`. Any second gap (unknown or unproven determinism, a declared page not captured, report/diff disagreement, a held Change Reach gate, a partial or degraded baseline, inventory removals, data residue) keeps `CERTIFICATION_FAILED` or its own state and fails the job as before. Certify, review-gate and migration modes never pass the flag.
-- A pull request whose only news is pages, stories or popups that are wholly new, with any wholly gone (no style, DOM or state change, no added or removed element, no inventory change) is `STYLE_REVIEW_REQUIRED`: a page or story the base never had is captured twice on the head (see [Deterministic by default](#deterministic-by-default)), so it no longer makes determinism unproven. A page is new only when the base has no capture of it at any width, and gone only when the head has none; a width added or dropped on a page both sides have is never named, and a pull request that only removes pages keeps the comment it had. A popup is a surface of its own: a new popup is named as new, also when its page is on both sides and replays, and a new popup on a new page is named next to its page. So the comment and `report.json` stay exactly as before only when the head has the same set of pages and popups as the base, each with a base recording. Advisory mode passes and shows the pages for review. Certify mode fails the job, and the comment's last line names the pages and says that certify accepts no difference: in every generated layout the base is the pull request's base commit, so nothing done inside the pull request lets the change through (rebuilding the map does not), the change becomes part of the base once the pull request is merged, and review-gate or advisory mode is the way to let it through inside a pull request. Review-gate mode keeps the status red until **Approve all changes** is ticked, and the last line names the pages and the tick. The verdict step records the pages and popups in `report.json` as `surfaceNews` (`{ added, removed }`), only on such a run.
+- A pull request whose only news is pages, stories or popups that are wholly new, with any wholly gone (no style, DOM or state change, no added or removed element, no inventory change) is `STYLE_REVIEW_REQUIRED`: a page or story the base never had is captured twice on the head (see [Deterministic by default](#deterministic-by-default)), so it no longer makes determinism unproven. A page is new only when the base has no capture of it at any width, and gone only when the head has none; a width added or dropped on a page both sides have is never named, and a pull request that only removes pages keeps the comment it had. A popup is a surface of its own: a new popup is named as new, also when its page is on both sides and replays, and a new popup on a new page is named next to its page. So the comment and `report.json` change only when the head has a page, story or popup the base has no capture of at any width; a pull request that only removes pages, or only adds or drops a width of a page both sides have, keeps them exactly as before. Advisory mode passes and shows the pages for review. Certify mode fails the job, and the comment's last line names the pages and says that certify accepts no difference: in every generated layout the base is the pull request's base commit, so nothing done inside the pull request lets the change through (rebuilding the map does not), the change becomes part of the base once the pull request is merged, and review-gate or advisory mode is the way to let it through inside a pull request. Review-gate mode keeps the status red until **Approve all changes** is ticked, and the last line names the pages and the tick. The verdict step records the pages and popups in `report.json` as `surfaceNews` (`{ added, removed }`), only on such a run.
 
 Outputs are `changed`, `content-changes`, `report-url`, `trust-state`, `data-residue-keys` (JSON array of unacknowledged `<surface>·<endpoint>` residue keys), `audit-json` (absolute path to the durable audit-trail file `styleproof-audit.json`), and the baseline-selection outputs `base-sha`, `comparison-base`, and `base-tip-sha` (see Baseline selection above). `trust-state` distinguishes a clean style comparison (`NO_REVIEWABLE_STYLE_CHANGES`), style review (`STYLE_REVIEW_REQUIRED`), unapprovable evidence failures, `PARTIAL_BASELINE` (named surface+SHA failed on the base bundle — not a recapture failure; approval cannot clear), `DEGRADED_BASELINE` (the base capture failed with zero maps, so the receipt is head-only evidence rather than a comparison), and publication failure. `content-changes` is the advisory count rendered when `include-content` is enabled; it never changes `changed` or the gate status. `styleproof-diff --json` carries `explainedMissingBaselineSurfaces` and `partialBaseline` so consumers need not reimplement `@auto` width matching. The action **self-verifies** the publish before exposing `report-url`: under `report-storage: branch` it reads the report back at the exact commit it advertises and requires the embedded receipt to name this run's head SHA, run id, and attempt — a dead or mismatched report fails the action rather than shipping a green run with an untrustworthy URL, so consumers don't need their own read-back check. Under `report-storage: artifact` (and `release`) the report is the run's own immutable upload and `report-url` is its artifact entry, so the approval workflow reads the same evidence back out of the artifact before a tick can turn the gate green. When `report-upload: on-change` skips clean-run publication, `report-url` is empty; the verdict stays in the comment and run summary, with no report link, digest marker, or expiry footer.
 

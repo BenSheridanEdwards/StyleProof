@@ -202,6 +202,7 @@ export function captureOptionsFor(
       forcedStateScope: surface.forcedStateScope === undefined ? s.forcedStateScope : surface.forcedStateScope,
     }),
     ignore: surface.ignore ?? [],
+    ...(surface.frameCss ? { frameCss: surface.frameCss } : {}),
     mediaStatesDeclared: (surface.mediaStates ?? s.mediaStates).length > 0,
     mediaWarningScope: s.outDir,
     captureText: s.captureText,

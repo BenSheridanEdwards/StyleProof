@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
@@ -63,9 +64,44 @@ export function readPng(file: string): PNG | null {
   return fs.existsSync(file) ? PNG.sync.read(fs.readFileSync(file)) : null;
 }
 
+/**
+ * A surface key the stem keeps whole: lower-case letters, digits and `-`, then one `@` and the
+ * width's decimal digits. Replacing that `@` with `-` loses nothing: the width is the digits after
+ * the last `-`, and the key is what comes before it.
+ */
+const LOSSLESS_SURFACE = /^[a-z0-9-]+@\d+$/;
+
+/**
+ * The file-name stem of a surface, different for every two different keys. A lossless key keeps
+ * its present name (`hero@1280` → `hero-1280`). Any other key (non-ASCII letters, `_`, capitals,
+ * which a case-insensitive file system folds, anything else the readable form replaces) keeps
+ * that readable form and gains `-h` and the first 10 hex digits of the key's SHA-256
+ * (`ボタン--default@1280` → `-----default-1280-h<10 hex>`): the same on every run and machine.
+ * A lossless stem ends in the width's digits and a marked one in `h<hex>`, so the two never meet;
+ * two marked keys meet only if 40 bits of SHA-256 match, which `assertDistinctSurfaceStems` refuses.
+ */
+export function surfaceStem(surface: string): string {
+  const readable = surface.replace(/[^a-z0-9-]/gi, '-');
+  if (LOSSLESS_SURFACE.test(surface)) return readable;
+  return `${readable}-h${createHash('sha256').update(surface, 'utf8').digest('hex').slice(0, 10)}`;
+}
+
 /** Path-safe, report-unique crop stem: `hero@1280` + `3` → `crops/hero-1280-3`. */
-export const cropStem = (surface: string, suffix: string): string =>
-  `crops/${surface.replace(/[^a-z0-9-]/gi, '-')}-${suffix}`;
+export const cropStem = (surface: string, suffix: string): string => `crops/${surfaceStem(surface)}-${suffix}`;
+
+/** Fail rather than let two surfaces of one report write the same image files. */
+export function assertDistinctSurfaceStems(surfaces: Iterable<string>): void {
+  const owners = new Map<string, string>();
+  for (const surface of surfaces) {
+    const stem = surfaceStem(surface);
+    const other = owners.get(stem);
+    if (other !== undefined && other !== surface)
+      throw new Error(
+        `styleproof: surfaces '${other}' and '${surface}' would share the image files crops/${stem}-*; rename one of them.`,
+      );
+    owners.set(stem, surface);
+  }
+}
 
 // A magenta no real UI palette uses, drawn hollow so the UI underneath stays visible.
 const HILITE: RGB = [255, 0, 200];

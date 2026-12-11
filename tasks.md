@@ -196,6 +196,22 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1601](https://github.com/BenSheridanEdwards/StyleProof/issues/1601): Storybook mode.
+  `styleproof-init --storybook` (and `styleproof setup --storybook`) writes a capture file that reads every
+  story from the static build's `index.json` through the new `storybookSurfaces()` helper, and a server
+  command that runs `storybook build` and serves it with `styleproof serve`. Broken, missing and play-failing
+  stories fail by name; maps hold only the story's own elements; one width (1280); Storybook's own iframe
+  styles stay out of the Change Reach ledger. Tested against recorded Storybook 11.0.4 and 8.6.19 builds
+  (React, Vite), and 10.6.10 by hand. Proved on a real pull request in a private test repository
+  ([pull request #1602](https://github.com/BenSheridanEdwards/StyleProof/pull/1602)). After its independent
+  review: non-ASCII story ids are captured (only ids unsafe as a file name fail, excluded ids are never
+  checked), `widths: []` fails, `--storybook` on an existing app install refuses instead of half-switching,
+  `styleproof serve` answers read errors, a pre-8.5 build fails at the start, and the recorded builds carry
+  a licence notice. After the merge review: two surfaces with different keys never share report image files
+  (a key the old file name would change gains a SHA-256 mark; ordinary keys keep their names), a plain
+  `--upgrade` keeps a Storybook install's server command, U+3000 and U+00A0 ids are accepted, and the
+  `<style>` scan works on the original text.
+
 - [#1603](https://github.com/BenSheridanEdwards/StyleProof/issues/1603): a pull request that adds a page or
   story no longer fails the job in advisory mode. A head-only surface has no base recording to replay, so its
   capture runs live; it is now captured twice (the self-check the base side runs), and if the two captures

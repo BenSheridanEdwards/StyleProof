@@ -37,6 +37,8 @@ export type {
   DiscoverComponentFilesOptions,
   ComponentCatalogSurfaceOptions,
 } from './components.js';
+export { storybookSurfaces } from './storybook.js';
+export type { StorybookSurfaceOptions, StorybookSurfaces } from './storybook.js';
 export { collectManifestDiagnostics } from './manifest-harness.js';
 export type {
   StaticModuleExports,
