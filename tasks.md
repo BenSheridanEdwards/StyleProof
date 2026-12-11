@@ -196,6 +196,14 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
+  project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so
+  another package's older top-level copy no longer fails it, and its `Next:` line fits the case; a base that
+  could not be captured says so (and why, through the log) instead of listing every page or story as new, and
+  is red in every mode; a server or Storybook build that fails to start shows its own last 50 lines in the log.
+  Items 4 to 10 stay open in the issue. Branch `fix/1615-ci-run-faults`
+  ([pull request #1616](https://github.com/BenSheridanEdwards/StyleProof/pull/1616)).
+
 - Release 10.2.1, a patch: everything under `[Unreleased]` since 10.2.0, which is #1612 (#1611 items 1, 2
   and 4), so workflows on the `@v10` Action get the advisory status that no longer asks for a tick, the named
   added or removed elements and the one-line image note for a new page or story. Wording only: no state,

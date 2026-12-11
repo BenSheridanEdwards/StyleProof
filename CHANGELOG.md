@@ -7,6 +7,36 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- A project where another package pins an older `playwright-core` at the top of `node_modules` (a
+  second visual-testing tool that is still installed, say) no longer fails the CI browser check right
+  after a successful browser install. The check now asks the `playwright-core` that `@playwright/test`
+  loads, the copy StyleProof installs the browser for and captures with. When the check does fail,
+  its `Next:` line says what fixes that case instead of repeating the install that just ran: a failed
+  `playwright install` points at its own output and, for a system the project's Playwright does not
+  support, at updating `@playwright/test`; a build still missing when the check could not go through
+  `@playwright/test` says to add it. (#1615)
+- A base that could not be built or captured no longer reads as a result. The comment, the report
+  and the job summary say "StyleProof could not capture the base commit, so nothing was compared",
+  point at the log line `styleproof-ci: base capture failed` for why, and list no page or story as
+  new; the footer says what to do, including putting a step the project's own CI runs first at the
+  start of `webServer.command` in `playwright.styleproof.config.ts`. The job still fails in every
+  mode, and the `StyleProof` status is now red in advisory mode too (it was green, or pending on a fork
+  pull request, while saying the base capture failed), as for any failed capture. The status reads "StyleProof could not capture
+  the base commit, so nothing was compared — the capture log says why". `trust-state` stays
+  `DEGRADED_BASELINE`, and `report.json` keeps the head-only data. (#1615)
+- When the server or Storybook build that StyleProof starts fails, the job log shows that command's
+  own output: its last 50 lines, then "styleproof-map: the server command did not start; its own
+  error is in its output above." Playwright drops a server's standard output by default, so before
+  this the log showed only "Broken build, fix the error above." with nothing above it. A run whose
+  server starts logs exactly what it did before, and a config that sets `webServer.stdout` keeps its
+  choice. (#1615)
+- A failed capture's `StyleProof` status reads "StyleProof capture failed — the capture's log says
+  why" instead of "… — re-run for a verdict", which a re-run cannot give when the capture fails for a
+  real reason. A cancelled run still says to re-run. A script or rule that matches the old status
+  text needs the new text. (#1615)
+
 ## [10.2.1] - 2026-12-11
 
 > **StyleProof 10.2.1: a new user's first advisory pull request reads true**
