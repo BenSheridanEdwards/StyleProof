@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import yaml from 'js-yaml';
 import { captureRelevantChangedPaths } from '../dist/ancestor-baseline.js';
 import { mkNonGitTmp, mkTmp, rmTmp } from './helpers.mjs';
 
@@ -18,6 +19,7 @@ const INIT = path.join(here, '..', 'bin', 'styleproof-init.mjs');
 const BRANCH = ['--storage', 'branch'];
 const SPLIT = ['--workflow', 'split'];
 const REVIEW = ['--mode', 'review-gate'];
+const SINGLE = ['--workflow', 'single'];
 const LEGACY_SCAFFOLD = [...SPLIT, ...BRANCH, ...REVIEW];
 
 const runInit = (cwd, args = [], env = {}) => {
@@ -287,10 +289,10 @@ for (const manager of [
   });
 }
 
-test('styleproof-init: default scaffold is one workflow, no map-store branch, advisory gate', () => {
+test('styleproof-init: the one-job scaffold is one workflow, no map-store branch, advisory gate', () => {
   const root = mkTmp();
   try {
-    const res = runInit(root, ['--dir', 'e2e/styleproof.spec.ts']);
+    const res = runInit(root, [...SINGLE, '--dir', 'e2e/styleproof.spec.ts']);
     assert.equal(res.status, 0, res.stderr);
 
     // Exactly two generated workflow files: the one-job CI workflow and the
@@ -342,6 +344,156 @@ test('styleproof-init: default scaffold is one workflow, no map-store branch, ad
       workflow.replace('# styleproof-scaffold:', '# drifted scaffold:'),
     );
     assert.equal(runInit(root, ['--check', '--dir', 'e2e/styleproof.spec.ts']).status, 1);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+const INSTALL_COMMAND = /\b(?:npm ci|npm install|pnpm install|yarn install|bun install|corepack)\b/;
+const readJobs = (root) => yaml.load(readFile(root, '.github/workflows/styleproof.yml')).jobs;
+
+test('styleproof-init: a no-flag install gets two jobs, release storage and no write token beside the pull request code (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, ['--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    const workflow = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(workflow, /# styleproof-scaffold: workflow=two-job storage=release gate=advisory\n/);
+    // One workflow file, triggered by pull_request: no workflow_run stage, no approval caller.
+    for (const extra of ['styleproof-report.yml', 'styleproof-approve.yml'])
+      assert.equal(fs.existsSync(path.join(root, '.github/workflows', extra)), false, extra);
+    const document = yaml.load(workflow);
+    assert.deepEqual(Object.keys(document.on), ['pull_request']);
+    assert.deepEqual(Object.keys(document.jobs), ['capture', 'report']);
+    assert.equal(document.permissions, undefined);
+
+    // The job that checks out, installs and runs the pull request's code may only read.
+    const { capture, report } = document.jobs;
+    assert.deepEqual(capture.permissions, { contents: 'read', actions: 'read' });
+    assert.ok(capture.steps.some((step) => step.uses === 'actions/checkout@v7'));
+    assert.ok(capture.steps.some((step) => INSTALL_COMMAND.test(step.run ?? '')));
+    assert.equal(capture.steps.find((step) => step.uses === 'actions/checkout@v7').with['persist-credentials'], false);
+    const record = capture.steps.find((step) => /styleproof-policy\.mjs/.test(step.run ?? ''));
+    assert.match(record.run, /--out "\$\{\{ runner\.temp \}\}\/styleproof-maps\/policy"/);
+    const upload = capture.steps.at(-1);
+    assert.equal(upload.uses, 'actions/upload-artifact@v6');
+    assert.equal(upload.with.path, '${{ runner.temp }}/styleproof-maps');
+
+    // The job with the write token never checks out, installs or runs repository code.
+    assert.equal(report.needs, 'capture');
+    assert.match(report.if, /^always\(\) && /);
+    assert.deepEqual(report.permissions, {
+      contents: 'write',
+      'pull-requests': 'write',
+      statuses: 'write',
+      actions: 'read',
+    });
+    for (const step of report.steps) {
+      assert.notEqual(step.uses, 'actions/checkout@v7');
+      assert.doesNotMatch(step.run ?? '', INSTALL_COMMAND);
+      assert.doesNotMatch(step.run ?? '', /node_modules|styleproof-ci\.mjs|playwright/);
+    }
+    const download = report.steps.find((step) => step.uses === 'actions/download-artifact@v6');
+    // This run's own artifact: no run-id, no token.
+    assert.deepEqual(download.with, { name: 'styleproof-stylemaps', path: '${{ runner.temp }}/styleproof-maps' });
+    const action = report.steps.find((step) => step.uses === 'BenSheridanEdwards/StyleProof@v10');
+    assert.equal(action.with['policy-dir'], '${{ runner.temp }}/styleproof-maps/policy');
+    assert.equal(action.with['report-storage'], 'release');
+    assert.equal(action.with.mode, 'advisory');
+    assert.equal(
+      action.with['capture-outcome'],
+      "${{ needs.capture.result != 'success' && needs.capture.result || steps.download.outcome }}",
+    );
+
+    // Fork and Dependabot pull requests are pointed at the split layout, in the file and in the output.
+    assert.match(workflow, /should regenerate with\n# --workflow split|--workflow split/);
+    assert.match(res.stdout, /if you accept them, switch with styleproof-init --upgrade --workflow split/);
+    assert.match(res.stdout, /The comment shows each change's before and after/);
+    assert.doesNotMatch(res.stdout, /runs your pull requests' code/);
+    const checked = runInit(root, ['--check', '--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+for (const storage of ['artifact', 'release', 'branch']) {
+  for (const gate of ['advisory', 'certify', 'review-gate']) {
+    test(`styleproof-init: two-job ${storage} ${gate} keeps every write permission out of the capture job (#1592)`, () => {
+      const root = mkTmp();
+      try {
+        const res = runInit(root, ['--storage', storage, '--mode', gate, '--dir', 'e2e/styleproof.spec.ts']);
+        assert.equal(res.status, 0, res.stderr);
+        const workflow = readFile(root, '.github/workflows/styleproof.yml');
+        assert.match(workflow, new RegExp(`# styleproof-scaffold: workflow=two-job storage=${storage} gate=${gate}`));
+        const jobs = readJobs(root);
+        assert.deepEqual(jobs.capture.permissions, { contents: 'read', actions: 'read' });
+        assert.ok(!jobs.report.steps.some((step) => step.uses === 'actions/checkout@v7'));
+        assert.equal(jobs.report.permissions.contents, storage === 'artifact' ? 'read' : 'write');
+        const action = jobs.report.steps.find((step) => step.uses === 'BenSheridanEdwards/StyleProof@v10');
+        assert.equal(action.with['policy-dir'], '${{ runner.temp }}/styleproof-maps/policy');
+        if (gate === 'review-gate') assert.equal(action.with['require-approval'], true);
+        else assert.equal(action.with.mode, gate);
+        assert.equal(
+          fs.existsSync(path.join(root, '.github/workflows/styleproof-approve.yml')),
+          gate === 'review-gate',
+        );
+        // Branch storage keeps its maintenance jobs, which check out only the default branch.
+        assert.deepEqual(
+          Object.keys(jobs),
+          storage === 'branch' ? ['capture', 'report', 'prune', 'report-sweep', 'publish-base'] : ['capture', 'report'],
+        );
+        assert.equal(runInit(root, ['--check', '--dir', 'e2e/styleproof.spec.ts']).status, 0);
+      } finally {
+        rmTmp(root);
+      }
+    });
+  }
+}
+
+test('styleproof-init: an existing install keeps its layout, storage and permissions until its owner asks (#1592)', () => {
+  const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+  for (const workflow of ['single', 'split']) {
+    for (const storage of ['artifact', 'release', 'branch']) {
+      for (const gate of ['advisory', 'certify', 'review-gate']) {
+        const root = mkTmp();
+        try {
+          const axes = ['--workflow', workflow, '--storage', storage, '--mode', gate];
+          assert.equal(runInit(root, [...axes, ...dir]).status, 0);
+          const files = ['styleproof.yml', 'styleproof-report.yml', 'styleproof-approve.yml'].map((name) => {
+            const file = path.join(root, '.github/workflows', name);
+            return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+          });
+          for (const command of [['--check'], ['--upgrade'], []]) {
+            const result = runInit(root, [...command, ...dir]);
+            assert.equal(result.status, 0, `${axes.join(' ')} ${command}: ${result.stdout}${result.stderr}`);
+          }
+          const after = ['styleproof.yml', 'styleproof-report.yml', 'styleproof-approve.yml'].map((name) => {
+            const file = path.join(root, '.github/workflows', name);
+            return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+          });
+          assert.deepEqual(after, files, axes.join(' '));
+        } finally {
+          rmTmp(root);
+        }
+      }
+    }
+  }
+});
+
+test('styleproof-init: an existing one-job install moves to two jobs only with --upgrade --workflow two-job (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, [...SINGLE, '--storage', 'release', ...dir]).status, 0);
+    const plain = runInit(root, ['--workflow', 'two-job', ...dir]);
+    assert.equal(plain.status, 2, plain.stdout + plain.stderr);
+    assert.match(plain.stderr, /run styleproof-init --upgrade --workflow two-job/);
+    const moved = runInit(root, ['--upgrade', '--workflow', 'two-job', ...dir]);
+    assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+    assert.match(readFile(root, '.github/workflows/styleproof.yml'), /workflow=two-job storage=release gate=advisory/);
+    assert.deepEqual(readJobs(root).capture.permissions, { contents: 'read', actions: 'read' });
+    assert.equal(runInit(root, ['--check', ...dir]).status, 0);
   } finally {
     rmTmp(root);
   }
@@ -404,7 +556,7 @@ test('styleproof-init: split + release storage gives only the trusted report sta
 test('styleproof-init: one-job release storage is opt-in and says where its write token goes (#1592)', () => {
   const root = mkTmp();
   try {
-    const res = runInit(root, ['--storage', 'release', '--dir', 'e2e/styleproof.spec.ts']);
+    const res = runInit(root, [...SINGLE, '--storage', 'release', '--dir', 'e2e/styleproof.spec.ts']);
     assert.equal(res.status, 0, res.stderr);
     const workflow = readFile(root, '.github/workflows/styleproof.yml');
     assert.match(workflow, /# styleproof-scaffold: workflow=single storage=release gate=advisory/);
@@ -433,10 +585,10 @@ test('styleproof-init: one-job release storage is opt-in and says where its writ
   }
 });
 
-test('styleproof-init: a no-flag install keeps artifact storage and says nothing enters git history (#1592)', () => {
+test('styleproof-init: --workflow single with no --storage keeps artifact storage and says nothing enters git history (#1592)', () => {
   const root = mkTmp();
   try {
-    const res = runInit(root, ['--dir', 'e2e/styleproof.spec.ts']);
+    const res = runInit(root, [...SINGLE, '--dir', 'e2e/styleproof.spec.ts']);
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stdout, /Reports upload as bounded-retention workflow artifacts — nothing enters git history\./);
     assert.doesNotMatch(res.stdout, /pre-release|runs your pull requests' code/);
@@ -449,7 +601,7 @@ test('styleproof-init: an existing artifact install keeps artifact storage until
   const root = mkTmp();
   try {
     const dir = ['--dir', 'e2e/styleproof.spec.ts'];
-    assert.equal(runInit(root, ['--storage', 'artifact', ...dir]).status, 0);
+    assert.equal(runInit(root, [...SINGLE, '--storage', 'artifact', ...dir]).status, 0);
     const marked = readFile(root, '.github/workflows/styleproof.yml');
     // An install from before the scaffold marker is an artifact install too.
     fs.writeFileSync(
@@ -586,14 +738,14 @@ for (const { args, file, marker, gate, hint } of [
   {
     args: REVIEW,
     file: 'styleproof-approve.yml',
-    marker: 'workflow=single storage=artifact gate=review-gate',
+    marker: 'workflow=two-job storage=release gate=review-gate',
     gate: 'review-gate',
     hint: /switch with styleproof-init --upgrade --mode certify \(or --mode review-gate\)/,
   },
   {
     args: SPLIT,
     file: 'styleproof-report.yml',
-    marker: 'workflow=split storage=artifact gate=advisory',
+    marker: 'workflow=split storage=release gate=advisory',
     gate: 'advisory',
     hint: /switch with styleproof-init --upgrade --workflow split/,
   },
@@ -944,7 +1096,7 @@ test("styleproof-init: the publisher follows the remote's default branch and the
     const res = runInit(root, [...BRANCH, '--dir', 'e2e/styleproof.spec.ts']);
     assert.equal(res.status, 0, res.stderr);
     const workflow = readFile(root, '.github/workflows/styleproof.yml');
-    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=branch gate=advisory branch=trunk\n/);
+    assert.match(workflow, /# styleproof-scaffold: workflow=two-job storage=branch gate=advisory branch=trunk\n/);
     assert.match(workflow, /branches: \['trunk'\]/);
     assert.match(res.stdout, /publish-base publishes each commit pushed to 'trunk'/);
 
@@ -964,7 +1116,7 @@ test('styleproof-init: the one-job layout never persists the checkout token into
   ]) {
     const root = mkTmp();
     try {
-      const res = runInit(root, [...storageArgs, '--dir', 'e2e/styleproof.spec.ts']);
+      const res = runInit(root, [...SINGLE, ...storageArgs, '--dir', 'e2e/styleproof.spec.ts']);
       assert.equal(res.status, 0, res.stderr);
       const workflow = readFile(root, '.github/workflows/styleproof.yml');
       const job = workflow.slice(workflow.indexOf('\n  styleproof:'), workflow.indexOf('\n  prune:') >>> 0);

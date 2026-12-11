@@ -29,7 +29,7 @@ import {
 const NAME = 'styleproof-init';
 const DEFAULT_SPEC_PATH = 'e2e/styleproof.spec.ts';
 const AXES = {
-  workflow: ['single', 'split'],
+  workflow: ['two-job', 'single', 'split'],
   storage: ['artifact', 'branch', 'release'],
   gate: ['advisory', 'certify', 'review-gate'],
 };
@@ -49,11 +49,11 @@ const cli = defineCli({
     force: { help: 'overwrite the spec if it already exists' },
     workflow: {
       value: 'layout',
-      help: 'single (default): one job captures, diffs, and reports. split: untrusted read-only capture job + trusted workflow_run report stage — required when fork or Dependabot pull requests must publish',
+      help: "two-job (default for a new install): a read-only job captures, a second job that never runs the pull request's code reports. single: one job captures, diffs, and reports. split: untrusted read-only capture workflow + trusted workflow_run report stage — required when fork or Dependabot pull requests must publish",
     },
     storage: {
       value: 'mode',
-      help: "artifact (default): maps live and die in the job. release: as artifact, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project; it needs contents: write, which --workflow single gives to the job that runs the pull request's code, so prefer --workflow split. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
+      help: "release (default for a new two-job install): maps live and die in the run, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project; it needs contents: write, which --workflow single gives to the job that runs the pull request's code. artifact (default with --workflow single or split): the same without the images in the comment. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
     },
     mode: {
       value: 'gate',
@@ -74,6 +74,7 @@ const cli = defineCli({
     '  - playwright.styleproof.config.ts, a dedicated production-build Playwright config',
     '  - styleproof.config.ts and .github/workflows/styleproof.yml',
     '  - with --workflow split: the trusted styleproof-report.yml stage',
+    '  - a new install with no --workflow or --storage gets --workflow two-job --storage release',
     '  - with --mode review-gate: styleproof-approve.yml (active once merged to your default branch)',
     '  - with --storage branch: a publish-base job that publishes default-branch maps',
     '  - with --manifest + --component-roots: a typed starter component manifest',
@@ -205,16 +206,26 @@ const MARKERS = {
 const hasMarker = (file, marker) => Boolean(readRegularTextFile(file)?.includes(marker));
 const BRANCH_NAME = '[A-Za-z0-9._/-]+';
 const SCAFFOLD_MARKER_RE = new RegExp(
-  `^# styleproof-scaffold: workflow=(single|split) storage=(artifact|branch|release) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
+  `^# styleproof-scaffold: workflow=(two-job|single|split) storage=(artifact|branch|release) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
   'm',
 );
 const stripScaffoldMarker = (text) => text?.replace(/^# styleproof-scaffold:[^\n]*\n/m, '');
+
+// A new install has no StyleProof workflow and no hook from before 8.0.0. It gets the two-job
+// layout and, there, release storage (#1592); an existing install keeps what it has.
+const NEW_INSTALL = { workflow: 'two-job', gate: 'advisory' };
+const newInstallStorage = (workflow) => (workflow === 'two-job' ? 'release' : 'artifact');
 
 function inferScaffold() {
   for (const file of [CI_PATH, REPORT_PATH]) {
     const match = readRegularTextFile(file)?.match(SCAFFOLD_MARKER_RE);
     if (match) return { workflow: match[1], storage: match[2], gate: match[3], branch: match[4] };
   }
+  const installed =
+    hasMarker(CI_PATH, MARKERS.ci) ||
+    hasMarker(REPORT_PATH, MARKERS.report) ||
+    findStyleProofHooks().some((hook) => hook.kind === 'generated');
+  if (!installed) return { ...NEW_INSTALL, newInstall: true };
   return {
     workflow: hasMarker(REPORT_PATH, MARKERS.report) ? 'split' : 'single',
     // A hook from before 8.0.0 still marks a pre-v7 branch-storage scaffold.
@@ -237,6 +248,7 @@ function defaultBranch() {
   );
   return remoteHead && new RegExp(`^${BRANCH_NAME}$`).test(remoteHead) ? remoteHead : 'main';
 }
+if (inferred.newInstall) inferred.storage = newInstallStorage(axis('workflow', 'workflow'));
 const scaffold = {
   workflow: axis('workflow', 'workflow'),
   storage: axis('storage', 'storage'),
@@ -550,9 +562,12 @@ else if (gitignore.added.length) {
   console.log(`updated .gitignore (${gitignore.added.join(', ')})`);
 }
 
-scaffoldFile(CI_PATH, ciWorkflow(templates), {
-  note: scaffold.workflow === 'split' ? 'read-only StyleProof PR capture' : 'one-job StyleProof PR gate',
-});
+const CI_NOTE = {
+  split: 'read-only StyleProof PR capture',
+  single: 'one-job StyleProof PR gate',
+  'two-job': 'two-job StyleProof PR gate',
+};
+scaffoldFile(CI_PATH, ciWorkflow(templates), { note: CI_NOTE[scaffold.workflow] });
 if (scaffold.workflow === 'split')
   scaffoldFile(REPORT_PATH, reportWorkflow(templates), { note: 'trusted StyleProof report stage' });
 if (scaffold.gate === 'review-gate')
@@ -585,6 +600,14 @@ const HOW = {
     '     contents: read only, then uploads style maps as an artifact.',
     '  3. The trusted default-branch report workflow downloads that artifact, diffs,',
     '     comments, and sets status — without ever checking out PR-controlled code.',
+  ],
+  'two-job': [
+    "  1. Two jobs per pull request: capture installs and runs the pull request's code",
+    '     under a read-only token and uploads base and head maps as an artifact; report',
+    '     downloads them, diffs, comments and sets status, and never checks out or runs',
+    "     the repository's code. No second workflow, no map-store branch.",
+    '  2. Forked and Dependabot pull requests get a read-only token and cannot publish;',
+    '     if you accept them, switch with styleproof-init --upgrade --workflow split.',
   ],
   single: [
     '  1. One job per pull request: capture base and head maps in place, diff them,',

@@ -25,11 +25,11 @@ const cli = defineCli({
     force: { help: 'overwrite the existing capture spec' },
     workflow: {
       value: 'mode',
-      help: 'single (default) | split — one in-job workflow, or the fork-safe two-stage layout',
+      help: "two-job (default for a new install) | single | split — a read-only capture job plus a report job that never runs the pull request's code, one in-job workflow, or the fork-safe two-stage layout",
     },
     storage: {
       value: 'mode',
-      help: 'artifact (default) | release | branch — no map-store branch (release also shows the before and after in the PR comment; prefer it with --workflow split), or the styleproof-maps cache that CI publishes',
+      help: 'release (default for a new two-job install) | artifact | branch — no map-store branch (release also shows the before and after in the PR comment; artifact is the default with --workflow single or split), or the styleproof-maps cache that CI publishes',
     },
     mode: { value: 'gate', help: 'advisory (default) | certify | review-gate' },
     'skip-install': { help: 'do not add StyleProof and Playwright to the project' },
