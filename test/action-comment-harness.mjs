@@ -35,10 +35,10 @@ export function commentStepExpressions() {
  *   baseCaptureFailed?: boolean, untrusted?: boolean, blocking?: 'true' | 'false' | 'advisory', changed?: boolean,
  *   approved?: boolean, upload?: boolean, releaseApi?: { repos?: object, git?: object, pulls?: object },
  *   workdir?: string, event?: { eventName?: string, actor?: string, payload?: object },
- *   warnings?: string[] }} options
+ *   warnings?: string[], policyNote?: string }} options
  *   `releaseApi` adds the release, tag and pull-request list calls release storage makes; `workdir` is
  *   the directory the step runs in (its `styleproof-report/crops`); `event` is the run's github-script
- *   context (event name, actor, pull request payload); `warnings` collects the step's warnings.
+ *   context (event name, actor, pull request payload); `warnings` collects the step's warnings; `policyNote` is the settings-snapshot fallback line.
  */
 export async function runActionComment({
   reportDir,
@@ -60,6 +60,7 @@ export async function runActionComment({
   workdir,
   event = {},
   warnings = [],
+  policyNote = '',
 }) {
   const repository = { owner: 'BenSheridanEdwards', repo: 'StyleProof' };
   const sha = 'a'.repeat(40);
@@ -94,6 +95,7 @@ export async function runActionComment({
     ['steps.report.outputs.content-changes', String(contentChanges)],
     ['inputs.base-capture-failed', String(baseCaptureFailed)],
     ['steps.context.outputs.untrusted-capture', String(untrusted)],
+    ['steps.policy.outputs.note', policyNote],
   ]);
   const step = actionYml.match(/- name: Upsert PR comment[\s\S]*?script: \|\n([\s\S]*?)(?=\n\s{4}#|\n\s{4}- name:)/);
   if (!step) throw new Error('action.yml has no "Upsert PR comment" script');

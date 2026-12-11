@@ -1,5 +1,28 @@
 export type ComparisonBase = 'pull-request-base' | 'merge-base';
 
+/** What github-script's `context` tells about the run, as far as the token goes. */
+export type RunEvent = {
+  eventName?: string;
+  /** The user whose privileges the run has; a re-run keeps the first run's actor. */
+  actor?: string;
+  payload?: { pull_request?: { head?: { repo?: { full_name?: string } | null } } };
+};
+
+/**
+ * Whether GitHub gives this run a read-only token whatever the workflow asks for: a
+ * `pull_request` run for a fork's pull request, or one Dependabot triggered.
+ */
+export function readOnlyPullRequestRun(run: RunEvent, repository: string): boolean {
+  if (run.eventName !== 'pull_request') return false;
+  if (run.actor === 'dependabot[bot]') return true;
+  // A deleted fork leaves no head repository: the run is still a fork's.
+  return run.payload?.pull_request?.head?.repo?.full_name !== repository;
+}
+
+/** Said in the job output of such a run, which usually cannot post the report comment or set a status. */
+export const READ_ONLY_RUN_NOTICE =
+  "StyleProof: this is a fork's or Dependabot's pull request. GitHub gives its workflow a read-only token, whatever the workflow asks for (unless a private repository sends write tokens to fork workflows), so StyleProof cannot post the report comment or set its status here. To report on such pull requests, run `styleproof-init --upgrade --workflow split`.";
+
 /** A repository as the event payload and the PR APIs name it; an embedded workflow_run PR has no full_name. */
 type HeadRepository = { id?: number; full_name?: string };
 
