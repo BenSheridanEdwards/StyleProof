@@ -292,6 +292,7 @@ export async function runAction({ workspace, runnerTemp, inputs, event, api }) {
     outputs: (id, name) => values.get(`steps.${id}.outputs.${name}`) ?? '',
     warnings,
     log: log.join('\n'),
+    summary: fs.existsSync(summary) ? fs.readFileSync(summary, 'utf8') : '',
   };
 }
 

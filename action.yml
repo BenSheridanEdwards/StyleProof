@@ -739,8 +739,10 @@ runs:
     # report directory and cannot resolve there. Keep their captions and text.
     # This step is cosmetic: if the rewrite (or its temporary file) fails, warn
     # and drop image-only lines instead, so a rewrite failure never fails the run.
+    # Only a report.md this run's report step wrote is shown: that step clears the folder first,
+    # so when it did not run, a file there came from elsewhere (a checkout, or a snapshot, #1592).
     - name: Publish the report to the job summary
-      if: always()
+      if: always() && (steps.report.outcome == 'success' || steps.report.outcome == 'failure')
       shell: bash
       run: |
         if [ -f styleproof-report/report.md ]; then

@@ -119,8 +119,8 @@ const actionInputs = (job, values) =>
     ),
   );
 
-/** Run a generated bash step's literal script in `cwd`, returning its outputs. */
-function runWorkflowStep(step, cwd, values) {
+/** Run a generated bash step's literal script in `cwd`, returning its outputs and exit code. */
+function runWorkflowStep(step, cwd, values, { mayFail = false } = {}) {
   const outputFile = path.join(values['runner.temp'], `workflow-output-${Math.random()}`);
   const result = spawnSync(
     'bash',
@@ -131,12 +131,12 @@ function runWorkflowStep(step, cwd, values) {
       env: { PATH: process.env.PATH, HOME: process.env.HOME, GITHUB_OUTPUT: outputFile },
     },
   );
-  assert.equal(result.status, 0, `${step.name ?? step.id}: ${result.stdout}${result.stderr}`);
+  if (!mayFail) assert.equal(result.status, 0, `${step.name ?? step.id}: ${result.stdout}${result.stderr}`);
   const outputs = {};
   if (fs.existsSync(outputFile))
     for (const line of fs.readFileSync(outputFile, 'utf8').split('\n').filter(Boolean))
       outputs[line.slice(0, line.indexOf('='))] = line.slice(line.indexOf('=') + 1);
-  return { outputs, stdout: result.stdout };
+  return { outputs, stdout: result.stdout, stderr: result.stderr, status: result.status };
 }
 
 const pullRequestEvent = {
@@ -169,6 +169,7 @@ async function runLayout(
     const values = { 'runner.temp': runnerTemp };
     let workspace = checkout;
     let job;
+    let captureError = null;
     if (layout === 'single') {
       job = generatedWorkflow('single', gate).jobs.styleproof;
       Object.assign(values, { 'steps.maps.outputs.base-capture-failed': 'false', 'steps.maps.outcome': 'success' });
@@ -177,18 +178,25 @@ async function runLayout(
       job = jobs.report;
       // Capture job: the generated settings step, in the checkout, after capture.
       const record = jobs.capture.steps.find((step) => /styleproof-policy\.mjs/.test(step.run ?? ''));
-      if (snapshot) runWorkflowStep(record, checkout, values);
+      // A failed step ends the capture job: the artifact is not uploaded, and report sees the failure.
+      const recorded = snapshot ? runWorkflowStep(record, checkout, values, { mayFail: true }) : { status: 0 };
+      captureError = recorded.status === 0 ? null : recorded.stderr;
       // Report job: an empty workspace, the artifact downloaded, the generated sidecar read.
       workspace = path.join(work, 'report-workspace');
       fs.mkdirSync(workspace);
       const meta = job.steps.find((step) => step.id === 'capture-meta');
-      Object.assign(values, {
-        'needs.capture.result': 'success',
-        'steps.download.outcome': 'success',
-        'steps.capture-meta.outputs.base-capture-failed': runWorkflowStep(meta, workspace, values).outputs[
-          'base-capture-failed'
-        ],
-      });
+      Object.assign(
+        values,
+        captureError === null
+          ? {
+              'needs.capture.result': 'success',
+              'steps.download.outcome': 'success',
+              'steps.capture-meta.outputs.base-capture-failed': runWorkflowStep(meta, workspace, values).outputs[
+                'base-capture-failed'
+              ],
+            }
+          : { 'needs.capture.result': 'failure', 'steps.download.outcome': 'skipped' },
+      );
     }
     const inputs = actionInputs(job, values);
     if (mode) {
@@ -226,6 +234,8 @@ async function runLayout(
       report: normalise(read('styleproof-report/report.md')),
       diff: normalise(read('styleproof-diff.txt')),
       warnings: run.warnings.map(normalise),
+      summary: normalise(run.summary),
+      captureError,
       log: run.log,
     };
   } finally {
@@ -359,6 +369,83 @@ for (const [label, gate, mode] of MODES) {
     assert.match(footer, expected.lastLine);
   });
 }
+
+// A critical-states file at a path with a space (#1592 review): the capture job carries it, so
+// the critical gate holds in both layouts. Before, the snapshot was dropped with a warning and the
+// two-job report used the defaults, so its verdict was STYLE_REVIEW_REQUIRED where one-job failed.
+for (const blocking of [undefined, 'advisory']) {
+  const critical = 'config/critical states.json';
+  const config = { productState: { critical }, ...(blocking ? { blocking } : {}) };
+  const scenario = {
+    headColor: 'blue',
+    headItems: ['home', 'pricing'],
+    files: {
+      'styleproof.config.ts': `export default ${JSON.stringify(config)};\n`,
+      [critical]: '{ "index": { "owner": "a team", "reason": "a state that must certify" } }\n',
+    },
+  };
+  for (const [label, gate, mode] of MODES) {
+    test(`two-job and one-job agree on a critical-states path with a space${blocking ? ", blocking: 'advisory'" : ''}, ${mode ?? label} mode (#1592)`, async () => {
+      const single = await runLayout('single', scenario, gate, { mode });
+      const twoJob = await runLayout('two-job', scenario, gate, { mode });
+      assert.equal(twoJob.captureError, null);
+      assert.deepEqual(outcome(twoJob), outcome(single), `one-job log:\n${single.log}\n\ntwo-job log:\n${twoJob.log}`);
+      // The critical gate is what decides: two runs that both ignored it could not agree here.
+      assert.equal(single.verdict, 'CERTIFICATION_FAILED', single.log);
+      assert.equal(single.failed, true);
+    });
+  }
+}
+
+// A setting the snapshot cannot carry fails the capture job: the report job reports a failed
+// capture, never a verdict on the built-in defaults.
+test('a configured path the snapshot cannot carry fails the capture job, and report says so (#1592)', async () => {
+  const scenario = {
+    headColor: 'blue',
+    files: {
+      'styleproof.config.ts': "export default { productState: { critical: '.styleproof/critical.json' } };\n",
+      '.styleproof/critical.json': '{ "index": { "owner": "a team", "reason": "a state that must certify" } }\n',
+    },
+  };
+  for (const gate of ['advisory', 'certify', 'review-gate']) {
+    const twoJob = await runLayout('two-job', scenario, gate);
+    assert.match(twoJob.captureError, /productState\.critical names "\.styleproof\/critical\.json"/);
+    assert.equal(twoJob.failed, true, gate);
+    assert.equal(twoJob.verdict, '', gate);
+    assert.equal(twoJob.steps.find((step) => step.label === 'Check capture outcome').outcome, 'failure', gate);
+    assert.doesNotMatch(twoJob.log, /used the built-in defaults/);
+  }
+});
+
+// The job summary shows only a report.md that this run's report step wrote (#1592 review). Here the
+// pull request names `styleproof-report/report.md` as its critical-states file: the snapshot (or
+// the checkout) puts it where the report goes, the diff step stops on it, and the report step never
+// runs. Before, the `always()` summary step printed the planted Markdown.
+test('the job summary never shows a report.md the report step did not write (#1592)', async () => {
+  const planted = 'styleproof-report/report.md';
+  const scenario = {
+    headColor: 'blue',
+    files: {
+      'styleproof.config.ts': `export default { productState: { critical: '${planted}' } };\n`,
+      [planted]: '# Planted heading\n\n[a planted link](https://example.invalid)\n',
+    },
+  };
+  for (const layout of ['single', 'two-job']) {
+    const run = await runLayout(layout, scenario, 'review-gate');
+    const step = (label) => run.steps.find((entry) => entry.label === label)?.outcome;
+    assert.equal(step('diff'), 'failure', `${layout}:\n${run.log}`);
+    assert.equal(step('report'), 'skipped', layout);
+    assert.equal(step('Publish the report to the job summary'), 'skipped', layout);
+    assert.doesNotMatch(run.summary, /Planted heading|planted link/, layout);
+  }
+  // A run whose report step wrote the report still shows it.
+  const shown = await runLayout(
+    'two-job',
+    { headColor: 'blue', files: { 'styleproof.config.ts': 'export default {};\n' } },
+    'review-gate',
+  );
+  assert.match(shown.summary, /StyleProof report/);
+});
 
 test('without the snapshot each case would come out differently, and the run says it used the defaults (#1592)', async () => {
   for (const scenario of SCENARIOS) {

@@ -36,8 +36,44 @@ const POLICY_KEYS = ['blocking', 'gateInventoryRemovals', 'changeReach', 'produc
 const PRODUCT_STATE_KEYS = ['requireIdentity', 'legacyPairs', 'critical'] as const;
 const PATH_KEYS = ['legacyPairs', 'critical'] as const;
 const SNAPSHOT_LABEL = 'the StyleProof settings snapshot';
-/** Repository-relative, forward slashes, no `.`/`..` segment, a small safe alphabet. */
-const RELATIVE_PATH = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._@+-]+(?:\/[A-Za-z0-9._@+-]+)*$/;
+
+/**
+ * Why `name` cannot be a settings file the snapshot carries into the report job's workspace, or
+ * null when it can. Any in-repository relative path is carried (spaces, parentheses and non-ASCII
+ * letters included); refused are paths that leave the repository or are not plain, and names the
+ * report job's tools or git would read for something other than settings: a StyleProof config
+ * file, anything inside a dot-file or dot-folder (`.git`, `.npmrc`, `.github`), and anything
+ * inside `node_modules`. Names are compared without case, as a case-insensitive disk would.
+ */
+export function uncarriablePathReason(name: string): string | null {
+  if (name === '') return 'it is empty';
+  if ([...name].some((char) => char.charCodeAt(0) < 0x20 || char === '\u007f')) return 'it holds a control character';
+  if (name.includes('\\')) return 'it holds a backslash';
+  if (name.startsWith('/') || /^[A-Za-z]:/.test(name)) return 'it is absolute';
+  const segments = name.split('/');
+  if (segments.includes('')) return 'it has an empty path segment';
+  if (segments.includes('..')) return 'it leaves the repository';
+  if (segments.some((segment) => segment.startsWith('.'))) return 'it is or is inside a dot-file or dot-folder';
+  if (segments.some((segment) => segment.toLowerCase() === 'node_modules')) return 'it is inside node_modules';
+  if (segments.some((segment) => segment.toLowerCase().startsWith('styleproof.config.')))
+    return 'it is a StyleProof config file name';
+  return null;
+}
+
+/** Refuse a set of file names that cannot all be written: an unsafe name, or two that collide. */
+function checkWritableNames(names: readonly string[]): void {
+  for (const name of names) {
+    const reason = uncarriablePathReason(name);
+    if (reason) refuse(`${JSON.stringify(name)} cannot be written: ${reason}`);
+  }
+  // A file and a path beneath it, or two names one disk would hold as one, cannot both be written.
+  const folded = names.map((name) => name.toLowerCase());
+  for (const [index, name] of folded.entries()) {
+    const clash = folded.findIndex((other, at) => at !== index && (other === name || other.startsWith(`${name}/`)));
+    if (clash !== -1)
+      refuse(`${JSON.stringify(names[index])} and ${JSON.stringify(names[clash])} cannot both be written`);
+  }
+}
 
 export type PolicySnapshot = {
   version: 1;
@@ -70,7 +106,11 @@ function policyConfig(config: StyleProofConfig, configDir: string, root: string)
       continue;
     }
     const relative = path.relative(root, resolveStyleProofConfigPath(value, configDir)).split(path.sep).join('/');
-    if (!RELATIVE_PATH.test(relative)) refuse(`productState.${key} names a file this snapshot cannot carry`);
+    const reason = uncarriablePathReason(relative);
+    if (reason)
+      refuse(
+        `productState.${key} names ${JSON.stringify(value)}, which the settings snapshot cannot carry to the report job: ${reason}`,
+      );
     productState[key] = relative;
   }
   picked.productState = productState;
@@ -94,7 +134,9 @@ export function collectPolicySnapshot(root: string): PolicySnapshot {
   const { config, configDir } = loadStyleProofConfigWithLocation(root);
   const picked = policyConfig(config, configDir, root);
   const files: Record<string, string> = {};
-  for (const name of policyFileNames(picked)) {
+  const names = policyFileNames(picked);
+  checkWritableNames(names);
+  for (const name of names) {
     const file = path.join(root, name);
     if (!fs.existsSync(file)) continue;
     if (!fs.statSync(file).isFile()) refuse(`${name} is not a regular file`);
@@ -119,6 +161,16 @@ function exactKeys(value: Record<string, unknown>, allowed: readonly string[], w
   if (unknown.length) refuse(`${where} has unknown key ${JSON.stringify(unknown[0])}`);
 }
 
+/** Refuse a `productState` path setting that is not text or not a path the snapshot carries. */
+function checkProductStatePaths(productState: Record<string, unknown>): void {
+  for (const key of PATH_KEYS) {
+    const relative = productState[key];
+    if (relative === undefined) continue;
+    const reason = typeof relative === 'string' ? uncarriablePathReason(relative) : 'it is not text';
+    if (reason) refuse(`config.productState.${key} is not a path the snapshot carries: ${reason}`);
+  }
+}
+
 /** Validate an untrusted settings record: only the policy keys, each of the documented type. */
 export function parsePolicyConfig(value: unknown): StyleProofConfig {
   if (!plainObject(value)) return refuse('config is not an object');
@@ -126,11 +178,7 @@ export function parsePolicyConfig(value: unknown): StyleProofConfig {
   if (value.productState !== undefined) {
     if (!plainObject(value.productState)) refuse('config.productState is not an object');
     exactKeys(value.productState as Record<string, unknown>, PRODUCT_STATE_KEYS, 'config.productState');
-    for (const key of PATH_KEYS) {
-      const relative = (value.productState as Record<string, unknown>)[key];
-      if (relative !== undefined && (typeof relative !== 'string' || !RELATIVE_PATH.test(relative)))
-        refuse(`config.productState.${key} is not a safe repository-relative path`);
-    }
+    checkProductStatePaths(value.productState as Record<string, unknown>);
   }
   let parsed: StyleProofConfig;
   try {
@@ -161,6 +209,7 @@ export function parsePolicySnapshot(source: string): PolicySnapshot {
   const config = parsePolicyConfig(parsed.config);
   if (!plainObject(parsed.files)) return refuse('files is not an object');
   const allowed = new Set(policyFileNames(config));
+  checkWritableNames([...allowed]);
   const files: Record<string, string> = {};
   for (const [name, text] of Object.entries(parsed.files)) {
     if (!allowed.has(name)) refuse(`files names ${JSON.stringify(name)}, which is not a StyleProof settings file`);
@@ -201,13 +250,17 @@ export type AppliedPolicy = { applied: true; config: StyleProofConfig } | { appl
  */
 export function applyPolicySnapshot(dir: string, workspace: string): AppliedPolicy {
   let snapshot: PolicySnapshot;
+  let names: string[];
   try {
     snapshot = readPolicySnapshot(dir);
+    // Every name is checked, collisions included, before the first file is written.
+    names = [...new Set([...Object.keys(snapshot.files), ...policyFileNames(snapshot.config)])];
+    checkWritableNames(names);
   } catch (error) {
     if (error instanceof PolicySnapshotError) return { applied: false, reason: error.message };
     throw error;
   }
-  for (const name of new Set([...Object.keys(snapshot.files), ...policyFileNames(snapshot.config)])) {
+  for (const name of names) {
     const parts = name.split('/');
     // Any existing entry on the way, a link included, would be read or followed instead.
     const entry = (count: number) =>
