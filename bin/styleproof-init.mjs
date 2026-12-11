@@ -670,8 +670,17 @@ const HOW = {
     '     fork or Dependabot PRs, switch with styleproof-init --upgrade --workflow split.',
   ],
 };
+// An owner-managed CI workflow was left as it is, so its layout is the owner's, not the one inferred.
+const ownCiWorkflow =
+  !touched.includes(CI_PATH) && ownedFileState({ file: CI_PATH, marker: MARKERS.ci, contents: '' }) === 'unmanaged';
 console.log('\nHow the gate works:');
-for (const line of HOW[scaffold.workflow]) console.log(line);
+for (const line of ownCiWorkflow
+  ? [
+      `  1. ${CI_PATH} is your own workflow (it has no StyleProof header), so it was left as it is`,
+      '     and the gate runs the way that file says.',
+    ]
+  : HOW[scaffold.workflow])
+  console.log(line);
 if (scaffold.storage === 'branch') {
   console.log(`  publish-base publishes each commit pushed to '${scaffold.branch}' to styleproof-maps;`);
   console.log('  to use another default branch, edit branch= in the workflow marker and run --upgrade.');

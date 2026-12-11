@@ -40,7 +40,10 @@ const map = (color, items, metadata) =>
  * may restyle. `newPages` are pages only the head has: with no base recording to replay they ran live
  * and passed their own repeat capture (#1603), so the head was replayed for every other page.
  */
-function writeMaps(mapsRoot, { headColor, headItems = ['home'], newPages = [] }) {
+function writeMaps(
+  mapsRoot,
+  { headColor, headItems = ['home'], newPages = [], baseCaptureFailed = false, residue = false },
+) {
   const expected = ['index', ...newPages];
   for (const [side, sha, color, items, pages] of [
     ['base', BASE, 'red', ['home', 'pricing'], []],
@@ -48,13 +51,18 @@ function writeMaps(mapsRoot, { headColor, headItems = ['home'], newPages = [] })
   ]) {
     const dir = path.join(mapsRoot, side);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'index@1280.json'), map(color, items));
+    // A base that could not be captured: styleproof-ci leaves its folder bare (#1615).
+    if (side === 'base' && baseCaptureFailed) continue;
+    const index = JSON.parse(map(color, items));
+    if (side === 'head' && residue)
+      index.dataResidue = [{ key: 'index·/api/prices', surface: 'index', endpoint: '/api/prices', reason: 'HTTP 503' }];
+    fs.writeFileSync(path.join(dir, 'index@1280.json'), JSON.stringify(index));
     for (const page of pages)
       fs.writeFileSync(path.join(dir, `${page}@1280.json`), map(color, items, { inputs: 'live', selfChecked: true }));
     const determinism = side === 'head' && newPages.length ? 'replayed' : 'self-checked';
     fs.writeFileSync(
       path.join(dir, COVERAGE_LEDGER),
-      JSON.stringify({ version: 1, expected, exclude: {}, determinism }),
+      JSON.stringify({ version: 1, expected, exclude: {}, determinism, ...(residue ? { dataResidue: 'gate' } : {}) }),
     );
     fs.writeFileSync(
       path.join(dir, 'styleproof-manifest.json'),
@@ -75,7 +83,7 @@ function writeMaps(mapsRoot, { headColor, headItems = ['home'], newPages = [] })
       }),
     );
   }
-  fs.writeFileSync(path.join(mapsRoot, 'styleproof-ci-outputs.json'), JSON.stringify({ baseCaptureFailed: false }));
+  fs.writeFileSync(path.join(mapsRoot, 'styleproof-ci-outputs.json'), JSON.stringify({ baseCaptureFailed }));
 }
 
 /** The pull request's head checkout: its settings files, and StyleProof installed. */
@@ -172,7 +180,10 @@ async function runLayout(
     let captureError = null;
     if (layout === 'single') {
       job = generatedWorkflow('single', gate).jobs.styleproof;
-      Object.assign(values, { 'steps.maps.outputs.base-capture-failed': 'false', 'steps.maps.outcome': 'success' });
+      Object.assign(values, {
+        'steps.maps.outputs.base-capture-failed': String(scenario.baseCaptureFailed === true),
+        'steps.maps.outcome': 'success',
+      });
     } else {
       const jobs = generatedWorkflow('two-job', gate).jobs;
       job = jobs.report;
@@ -515,4 +526,64 @@ for (const [who, options] of [
         assert.ok(run.warnings.includes(READ_ONLY_RUN_NOTICE), run.warnings.join('\n'));
     }
   });
+}
+
+// A base that could not be captured, with a failed data request on the head (#1615 review of #1616).
+// Both layouts give the same state, status, job result and comment: the failed base decides, the
+// head's failed request is still named, and nothing reads as a new page. Only the place the comment
+// and report send the reader to for the capture log differs: a step of this job, or this run's
+// capture job.
+const FAILED_BASE = {
+  headColor: 'red',
+  baseCaptureFailed: true,
+  residue: true,
+  files: { 'styleproof.config.ts': 'export default {};\n' },
+};
+const CAPTURE_LOG_PLACE = { single: "this job's capture step", 'two-job': "this run's capture job" };
+const FAILED_BASE_STATUS =
+  'StyleProof could not capture the base commit, so nothing was compared — the capture log says why';
+for (const [label, gate, mode] of MODES) {
+  for (const headRepository of [REPOSITORY, 'someone/StyleProof']) {
+    const who = headRepository === REPOSITORY ? 'same repository' : 'fork';
+    test(`two-job and one-job agree on a failed base with a failed data request on the head, ${mode ?? label} mode, ${who} (#1615)`, async () => {
+      const runs = {};
+      for (const layout of ['single', 'two-job']) {
+        const run = await runLayout(layout, FAILED_BASE, gate, { mode, headRepository });
+        assert.equal(run.verdict, 'DEGRADED_BASELINE', `${layout}:\n${run.log}`);
+        assert.equal(run.failed, true, layout);
+        const comment = run.comments.at(-1);
+        assert.ok(
+          comment.includes(`The log of ${CAPTURE_LOG_PLACE[layout]} says why it failed`),
+          `${layout}:\n${comment}`,
+        );
+        assert.ok(run.report.includes(`The log of ${CAPTURE_LOG_PLACE[layout]} says why it failed`), layout);
+        for (const text of [comment, run.report, run.summary]) {
+          assert.match(text, /StyleProof could not capture the base commit `[0-9a-f]{7}`, so nothing was compared\./);
+          assert.match(text, /index called `\/api\/prices` \(HTTP 503\)/);
+          assert.doesNotMatch(text, /new surface|changes to review|Captured data fallbacks are unacknowledged/);
+        }
+        assert.match(
+          run.log,
+          /index · \/api\/prices \(HTTP 503\), unacknowledged/,
+          'the diff step names it in the log',
+        );
+        assert.match(comment, /_Next: fix what that log shows\./);
+        assert.equal(run.statuses.at(-1)?.description, (mode ?? label) === 'certify' ? undefined : FAILED_BASE_STATUS);
+        if ((mode ?? label) !== 'certify') assert.equal(run.statuses.at(-1).state, 'failure');
+        runs[layout] = run;
+      }
+      const same = (run) => {
+        const place = (text) =>
+          text?.replaceAll(CAPTURE_LOG_PLACE.single, '<place>').replaceAll(CAPTURE_LOG_PLACE['two-job'], '<place>');
+        const result = outcome(run);
+        return {
+          ...result,
+          comments: result.comments.map(place),
+          report: place(result.report),
+          summary: place(result.summary),
+        };
+      };
+      assert.deepEqual(same(runs['two-job']), same(runs.single));
+    });
+  }
 }

@@ -516,6 +516,27 @@ test('styleproof-init: a review-gate install with an owner-managed CI workflow s
   }
 });
 
+test("styleproof-init: an owner-managed one-job workflow with no lint workflow is left alone and explained as the owner's", () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, [...SINGLE, ...dir]).status, 0);
+    ownCiWorkflow(root);
+    fs.rmSync(path.join(root, LINT_FILE), { force: true });
+    const owned = readFile(root, CI_FILE);
+    const res = runInit(root, dir);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.equal(readFile(root, CI_FILE), owned, 'the owner-managed workflow is left as it is');
+    assert.doesNotMatch(res.stdout, /Two jobs per pull request/, 'no explanation of a layout that is not there');
+    assert.match(
+      res.stdout,
+      /How the gate works:\n {2}1\. \.github\/workflows\/styleproof\.yml is your own workflow \(it has no StyleProof header\), so it was left as it is\n {5}and the gate runs the way that file says\./,
+    );
+  } finally {
+    rmTmp(root);
+  }
+});
+
 test('styleproof-init: a review-gate install whose CI workflow was deleted is rewritten as one job with its gate (#1592, case B)', () => {
   const root = mkTmp();
   try {
