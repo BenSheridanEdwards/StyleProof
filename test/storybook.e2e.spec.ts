@@ -71,7 +71,7 @@ const stale: Record<string, string> = Object.fromEntries(
   ]),
 );
 
-const servedDirs = [...Object.values(builds), changed, withoutBadge, ...Object.values(stale)];
+const servedDirs = [...Object.values(builds), changed, withoutBadge, ...Object.values(stale), work];
 const servers = await Promise.all(servedDirs.map((dir) => serveStatic(dir)));
 test.afterAll(() => servers.forEach((server) => server.close()));
 const origin = (dir: string) => `http://127.0.0.1:${(servers[servedDirs.indexOf(dir)].address() as AddressInfo).port}`;
@@ -230,3 +230,13 @@ for (const version of STORYBOOK_VERSIONS) {
     });
   });
 }
+
+test.describe('basePath serves a build from a sub-path', () => {
+  test.use({ baseURL: origin(work) });
+  test('a story opens under the base path', async ({ page }) => {
+    const { surfaces } = storybookSurfaces({ staticDir: builds[newest], basePath: `/storybook-${newest}/` });
+    await surfaces.find((s) => s.key === 'example-button--primary')!.go(page);
+    expect(new URL(page.url()).pathname).toBe(`/storybook-${newest}/iframe.html`);
+    await expect(page.locator('#storybook-root button')).toHaveText('Save');
+  });
+});

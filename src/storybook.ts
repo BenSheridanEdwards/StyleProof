@@ -239,13 +239,24 @@ async function openStory(page: Page, story: IndexEntry, basePath: string): Promi
  * Docs pages are left out. Spread the result into `defineStyleMapCapture`:
  * `defineStyleMapCapture({ ...storybookSurfaces(), dir: process.env.STYLEMAP_DIR })`.
  */
+/** `value` without leading and trailing slashes (a loop, not a regex: the input is the caller's). */
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '/') start++;
+  while (end > start && value[end - 1] === '/') end--;
+  return value.slice(start, end);
+}
+
 export function storybookSurfaces(options: StorybookSurfaceOptions = {}): StorybookSurfaces {
   const staticDir = options.staticDir ?? 'storybook-static';
-  const shown = `${staticDir.replace(/\\/g, '/').replace(/\/+$/, '')}/index.json`;
+  const shownDir = staticDir.split('\\').join('/');
+  const shown = `${shownDir.startsWith('/') ? '/' : ''}${trimSlashes(shownDir)}/index.json`;
   const buildDir = path.resolve(options.cwd ?? process.cwd(), staticDir);
   const stories = storyEntries(readIndex(path.join(buildDir, 'index.json'), shown), shown);
   const frameCss = storybookFrameCss(buildDir, shown);
-  const basePath = `/${(options.basePath ?? '/').replace(/^\/+|\/+$/g, '')}/`.replace(/^\/\/$/, '/');
+  const basePathInner = trimSlashes(options.basePath ?? '/');
+  const basePath = basePathInner ? `/${basePathInner}/` : '/';
   const exclude = options.exclude ?? {};
   const ignore = [...STORYBOOK_FRAME_SELECTORS, ...(options.ignore ?? [])];
   return {
