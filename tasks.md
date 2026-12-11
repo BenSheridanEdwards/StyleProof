@@ -196,6 +196,13 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1603](https://github.com/BenSheridanEdwards/StyleProof/issues/1603): a pull request that adds a page or
+  story no longer fails the job in advisory mode. A head-only surface has no base recording to replay, so its
+  capture runs live; it now proves its own repeatability with its own repeat capture (the self-check the base
+  side runs), and an unstable new surface still fails and is named. In certify and review-gate mode a new
+  surface still has to be accepted, and the comment's last line names it and the one thing to do. Confirmed
+  first on a real pull request that adds one page to a small Vite app on `main`'s build (red job,
+  `determinism NOT proven — base self-checked, head unproven`).
 - [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
   words what the product-state warning and a change shared by every page mean for the reviewer, instead of
   "Product-state identity is unproven", "Global chrome change" and "surface base". Wording only: verdicts,

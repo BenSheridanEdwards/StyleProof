@@ -614,8 +614,12 @@ report leads with their verdicts:
 - **Determinism** — the ledger records how each capture proved itself
   (`self-checked` / `replayed`); a green from an `unproven` **or unknown**
   capture blocks — including a `replayed` run where any surface had no replay
-  HAR and was captured live (the map records it) — because a clean diff of two nondeterministic (or pre-ledger)
-  reads could just be luck. Pass `--allow-unasserted` only for explicit
+  HAR and was captured live (the map records it) without passing its own repeat
+  capture — because a clean diff of two nondeterministic (or pre-ledger)
+  reads could just be luck. A page or story the base never had has no recording
+  to replay, so its head capture runs live and is captured twice, the self-check
+  the recording side runs: if the two match it counts as proven (the map records
+  `selfChecked: true`), and if they differ the capture fails and names it. Pass `--allow-unasserted` only for explicit
   diagnostic compares (`certifiesFully: false` in JSON).
   When stylesheet-free UA defaults differ between base and head, the CLI warns
   on stderr with the affected surface count and up to three distinct tag.property

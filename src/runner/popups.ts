@@ -115,6 +115,7 @@ function popupMetadata(surface: ExpandedSurface, popupId: string): CaptureMetada
     variantKind: 'popup',
     ...(surface.metadata?.productState ? { productState: surface.metadata.productState } : {}),
     ...(surface.metadata?.inputs ? { inputs: surface.metadata.inputs } : {}),
+    ...(surface.metadata?.selfChecked ? { selfChecked: surface.metadata.selfChecked } : {}),
   };
 }
 
