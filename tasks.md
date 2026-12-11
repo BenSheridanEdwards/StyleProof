@@ -196,6 +196,14 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- Release 10.2.0, a minor: everything under `[Unreleased]` since 10.1.0, so a project on `styleproof@^10`
+  and the `@v10` Action gets Storybook mode (#1601), opt-in images in the comment with
+  `report-storage: release` (#1592), readable crops (#1593), plain wording in the report (#1594) and a new
+  page or story that proves itself instead of failing an advisory job (#1603). Minor, not major: maps of an
+  unchanged sample page captured by the published 10.1.0 and by this build hold the same fields and
+  elements, and diff with 0 changes. Branch `chore/release-10-2-0`; merging publishes through
+  `release.yml`. T3 thread:
+  [StyleProof release 10.2.0 pull request](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
 - [#1601](https://github.com/BenSheridanEdwards/StyleProof/issues/1601): Storybook mode.
   `styleproof-init --storybook` (and `styleproof setup --storybook`) writes a capture file that reads every
   story from the static build's `index.json` through the new `storybookSurfaces()` helper, and a server
