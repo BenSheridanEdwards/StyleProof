@@ -7,6 +7,46 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [10.2.1] - 2026-12-11
+
+> **StyleProof 10.2.1: a new user's first advisory pull request reads true**
+>
+> A patch release of the 10.x line that changes words only: no breaking changes and no migration
+> steps.
+>
+> **What you see change without asking:**
+>
+> - In advisory mode (`mode: advisory`, or a config `blocking: 'advisory'` outside certify mode), on
+>   a pull request from the same repository, the green `StyleProof` status no longer asks for a tick
+>   the comment has no box for:
+>   - with changes to review, "StyleProof changes need sign-off — tick the box in the report
+>     comment" becomes "StyleProof found changes to review — advisory, the check stays green";
+>   - with unacknowledged data residue, "Data residue must be fixed or acknowledged — approval
+>     cannot clear it" becomes "Data residue must be fixed or acknowledged";
+>   - when the Action cannot confirm its own report comment (the status stays red), "StyleProof
+>     changes need sign-off — tick the box in the report comment" becomes "StyleProof could not
+>     confirm its report comment — re-run for a verdict".
+>
+>   A script or rule that matches the old advisory status text needs the new text.
+>
+> - Under the "🧱 N visible elements were added or removed" line, the report and the comment now name
+>   each element with its pages and widths, for example "The Rows link was added on `index` at 1280px
+>   wide."
+> - In a comment without images (the default), a new page or story's section says in one line where
+>   its image is, for example "The image of rows-html @ 1280 is in the full report.", instead of a
+>   caption around an empty line.
+>
+> **What does not change:** every state, verdict and exit code, `report.json`, an approval already
+> given ("Approved by …"), and every status on a fork pull request and in review-gate, migration and
+> certify mode (unless the config sets `blocking: 'advisory'`, as above).
+>
+> **How you get it:** all three changes are made by the `@v10` Action itself, in its status step and
+> in the report and comment code it runs from its own copy, so workflows on `@v10` get them once the
+> alias moves, with no lockfile update. Only a report you run yourself (`npx styleproof report`) uses
+> the StyleProof installed in your project; update it with `npm install --save-dev styleproof@^10` to
+> see the new lines there. A lockfile update also re-captures the base once, as at every release,
+> because the package version is part of the capture compatibility key.
+
 ### Fixed
 
 - In advisory mode, the green `StyleProof` status no longer tells you to tick a box. The comment has
