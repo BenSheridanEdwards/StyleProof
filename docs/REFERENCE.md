@@ -549,6 +549,128 @@ Use Storybook, Ladle, a framework route, or a tiny app-specific catalog for
 `expected`, so a new component file appears immediately and CI fails until it has
 a rendered surface or an explicit exclusion.
 
+### Storybook: every story, from Storybook's own list
+
+`styleproof-init --storybook` (or `styleproof setup --storybook`) writes this spec:
+
+```ts
+import { defineStyleMapCapture, storybookSurfaces } from 'styleproof';
+
+defineStyleMapCapture({
+  ...storybookSurfaces({ staticDir: 'storybook-static', widths: [1280] }),
+  inventory: true,
+  captureText: true,
+  captureReach: true,
+  dir: process.env.STYLEMAP_DIR,
+});
+```
+
+and a Playwright `webServer` command that builds the Storybook and serves the
+static build: `<exec> storybook build --output-dir storybook-static && <exec> styleproof serve storybook-static --port <port>`,
+where `<exec>` is your package manager's way to run a local binary (`npx`,
+`pnpm exec`, …) and the port is the one in `--base-url` (default 3000). The workflow encodes that
+command like any `--server-command`, so its `styleproof-init --check` step passes
+without the flag. `--server-command` or `--external-server` still wins over the
+generated command. `.gitignore` gains `storybook-static/`. With no flag, every
+generated file is the same as before; a `.storybook` folder makes
+`styleproof-init` print one line on stderr saying the flag exists.
+
+`styleproof serve <dir> [--port 6006]` is a small read-only static server on
+127.0.0.1: GET and HEAD of files inside the folder, no directory listings, and
+nothing outside it (no `..`, no symlink out). StyleProof has no runtime or peer
+dependency on Storybook.
+
+**What `storybookSurfaces(options)` returns.** It reads `<staticDir>/index.json`
+when the spec loads (Playwright starts the `webServer`, and so the build, before
+it loads specs) and returns `{ surfaces, expected, exclude }`, meant to be spread
+into `defineStyleMapCapture`:
+
+- one surface per entry of `type: 'story'`, keyed by its story id
+  (`example-button--primary`), sorted by id. Docs pages (`type: 'docs'`) and
+  entries whose `subtype` is not `story` (the test entries newer Storybooks list
+  under a story) are left out;
+- `expected`: every story id, so the coverage guard holds the whole list;
+- `exclude`: the `exclude` you passed. An excluded story is not captured and stays
+  expected with its reason; an excluded id that is not a story fails the coverage
+  guard as a stale exclusion.
+
+Options: `staticDir` (default `storybook-static`, relative to `cwd`, which
+defaults to the working directory), `basePath` (the URL path the build is served
+under, default `/`), `widths` (default `[1280]`), `height`, `ignore` (extra
+selectors for every story) and `exclude`. To declare a `productState` or add
+variants, map over `surfaces` before passing them on.
+
+`index.json` must be version 5, which Storybook 8 to 11 write. A missing,
+unreadable or malformed file, another version, an index with no stories, a story
+id that cannot name a capture file, or a build with no `iframe.html` fails with a
+message that says what to do. It never returns an empty list.
+
+**How a story is captured.** Each surface opens
+`<basePath>iframe.html?id=<story id>&viewMode=story`, Storybook's own preview
+page, with a script that listens to Storybook's preview channel before Storybook
+starts. The capture goes on when Storybook sends `storyFinished` with status
+`success` for that story, so loaders, the render and the play function have all
+run. It fails, naming the story id, title and name, when:
+
+| Storybook says | Message |
+| --- | --- |
+| `storyMissing`, or shows "No Preview" (`sb-show-nopreview`) | Storybook could not find story … The build is stale or its story file failed to load. |
+| `storyErrored`, `storyThrewException`, a `storyFinished` with an error status, or shows its error page (`sb-show-errordisplay`) | story … showed Storybook's error page: `<Storybook's message>` |
+| `playFunctionThrewException` or `unhandledErrorsWhilePlaying` | the play function of story … threw: `<message>` |
+
+A story that never finishes fails at the navigate timeout (60 s, `navigateTimeoutMs`),
+which names it. The usual StyleProof settle (in-flight requests, fonts, frozen
+motion) runs after Storybook has finished.
+
+**What a map holds.** The document (`html` and `body`, whose layout class and
+padding Storybook sets), `#storybook-root` and everything in it, and everything
+else the story mounts on `body`, such as a dialog, popover or menu rendered
+through a portal. Storybook's own elements are skipped: the loading, docs-loading,
+"No Preview" and error blocks (`body > .sb-wrapper`) and the roots Storybook adds
+to the body (`body > [id^="storybook-"]:not(#storybook-root)`: the docs root and,
+from Storybook 10, the highlights root). An element the story mounts on `body`
+with no `id`, `data-testid`, `data-test` or `data-styleproof-key` gets
+`data-styleproof-key="storybook-body-<n>"` (its order among the story's own body
+children), so its path does not move when a Storybook release adds a frame
+element beside it.
+
+**Change Reach.** Storybook's own `<style>` blocks in `iframe.html` (the ones that
+style `.sb-show-main`) are left out of the served-rule ledger. Storybook 8 writes
+them with CSS nesting, which the ledger cannot read, and without this every
+Storybook 8 capture had "served CSS reach is unknown". Styles you add through
+`.storybook/preview-head.html` stay in the ledger. A change to Storybook's own
+frame CSS is not counted as a changed rule; its effect on the story (the body's
+padding, for example) still shows in the computed styles.
+
+**Widths.** One width, 1280, for every story unless you pass `widths`. Widths
+are never detected from the page, whose `@media` rules are Storybook's own
+(they gave 360, 501 and 701 for a plain Storybook).
+
+**Tested.** Storybook 8.6.19 (React 18, Vite 6), 10.6.10 and 11.0.4 (React 19,
+Vite 8), all with `@storybook/react-vite`. The repository's tests run against
+recorded static builds of 8.6.19 and 11.0.4 (`test/fixtures/storybook/`, rebuilt by
+`node scripts/build-storybook-fixtures.mjs`); 10.6.10 was run by hand. Upgrading
+Storybook 8.6.19 to 11.0.4, 10.6.10 to 11.0.4, and 11.0.3 to 11.0.4 with no
+component change reported 0 DOM, 0 computed-style and 0 state differences.
+
+**Limits.**
+
+- Storybook before 8.5 does not send `storyFinished`; each story would fail at
+  the navigate timeout. Storybook 7 writes `index.json` version 4, which is
+  rejected.
+- Not run: the webpack builder, frameworks other than React (Vue, Svelte,
+  Angular, web components), Storybook composition (`refs`), and stories that use
+  the `.test()` syntax.
+- A story is captured as its own page at the default viewport; Storybook
+  `globals`, `viewport` parameters and toolbar choices other than the story's
+  defaults are not applied. Add variants for them.
+- Shadow DOM and iframes inside a story are not traversed, as everywhere in
+  StyleProof.
+- A story that fetches live data is as deterministic as that data; requests
+  under `replayUrl` are recorded and replayed as for any surface.
+- Without `productState`, the report says it could not confirm both sides show
+  the same state, as for any spec that does not declare it.
+
 ### Dialogs, popovers and menus: capture the open state as a variant
 
 StyleProof cannot guess which app-specific button opens a modal, but once you
