@@ -115,7 +115,6 @@ function popupMetadata(surface: ExpandedSurface, popupId: string): CaptureMetada
     variantKind: 'popup',
     ...(surface.metadata?.productState ? { productState: surface.metadata.productState } : {}),
     ...(surface.metadata?.inputs ? { inputs: surface.metadata.inputs } : {}),
-    ...(surface.metadata?.selfChecked ? { selfChecked: surface.metadata.selfChecked } : {}),
   };
 }
 
@@ -209,6 +208,8 @@ async function capturePopupCandidate(run: PopupRun, candidate: PopupCandidate): 
     if (s.selfCheck) {
       const leaked = await assertPopupDeterministic(run, candidate, popupId, map);
       if (leaked) return skip(SKIP_REASONS['self-check-leaked'](leaked));
+      // A live popup (its page had no recording) is proven by this repeat capture alone.
+      if (map.metadata?.inputs === 'live') map.metadata = { ...map.metadata, selfChecked: true };
     }
     if (s.liveText) map.metadata = { ...map.metadata, liveText: s.liveText };
     const stem = captureArtifactStem(s.outDir, `${surface.key}-${popupId}`, run.viewport.width);

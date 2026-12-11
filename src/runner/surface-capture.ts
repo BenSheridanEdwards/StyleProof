@@ -215,12 +215,12 @@ export const captureSurface = withSurfaceRecipeScope(async function (
     stop = inputs.stop;
 
     // A missing replay HAR (a page or story the base never had) stamps this capture and its popups
-    // as live. With no recording to replay, it proves itself the way a recording capture does: its
-    // own repeat capture must match, or the run fails naming it. Maps are saved only after that
-    // check, so a stamped map on disk has passed it.
+    // as live. With no recording to replay, each proves itself the way a recording capture does: it
+    // is captured twice, the run fails naming it when the two differ, and only a map whose own repeat
+    // capture matched is stamped `selfChecked`.
     const surface = inputs.intercepting
       ? declared
-      : { ...declared, metadata: { ...declared.metadata, inputs: 'live' as const, selfChecked: true as const } };
+      : { ...declared, metadata: { ...declared.metadata, inputs: 'live' as const } };
     const checks = inputs.intercepting ? s : { ...s, selfCheck: true };
 
     await runWithSurfaceTimeout(
@@ -264,6 +264,7 @@ export const captureSurface = withSurfaceRecipeScope(async function (
           phase = 'self-check';
           const selfCheckStartedAtMs = realNow();
           await assertDeterministic(page, surface, map, s, requests.pending, servedRules, captureKey);
+          if (!inputs.intercepting) map.metadata = { ...map.metadata, selfChecked: true };
           selfCheckMs = realNow() - selfCheckStartedAtMs;
           phase = 'capture';
         }

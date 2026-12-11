@@ -713,12 +713,14 @@ runs:
         STYLEPROOF_CERTIFY_GATE: ${{ inputs.mode == 'certify' && inputs.fail-on-diff == 'true' && inputs.require-approval != 'true' }}
         STYLEPROOF_UNTRUSTED_CAPTURE: ${{ steps.context.outputs.untrusted-capture }}
         STYLEPROOF_ADVISORY_MODE: ${{ inputs.mode == 'advisory' }}
+        STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
+        STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
       with:
         script: |
           const fs = require('fs');
           const { classifyStyleProofVerdict } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/verdict.js`);
           const { reviewDiffDigest } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/review-digest.js`);
-          const { onlySurfaceNews } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/surface-news.js`);
+          const { onlySurfaceNews, surfacePagesIn } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/surface-news.js`);
           const diff = JSON.parse(fs.readFileSync('styleproof-diff.json', 'utf8'));
           const verdict = classifyStyleProofVerdict(diff, {
             gateInventoryRemovals: '${{ steps.config.outputs.gate-inventory-removals }}' !== 'false',
@@ -741,8 +743,12 @@ runs:
           report.certifiesFully = diff.certifiesFully === true;
           // Advisory mode: no `expected` page list was the only gap. The comment and status read it here.
           report.pageListUndeclared = pageListUndeclared;
-          // Only pages or stories new or gone need review: the comment names them. Absent otherwise.
-          const surfaceNews = state === 'STYLE_REVIEW_REQUIRED' ? onlySurfaceNews(diff) : null;
+          // Only pages or stories wholly new or gone need review: the comment names them. Absent otherwise,
+          // including for a width added or dropped on a page both sides have.
+          const pages = state === 'STYLE_REVIEW_REQUIRED'
+            ? { base: surfacePagesIn(process.env.STYLEPROOF_BASELINE_DIR), head: surfacePagesIn(process.env.STYLEPROOF_FRESH_DIR) }
+            : null;
+          const surfaceNews = pages?.base && pages.head ? onlySurfaceNews(diff, { base: pages.base, head: pages.head }) : null;
           if (surfaceNews) report.surfaceNews = surfaceNews;
           // Always written by this trusted step (never inherited from generated output):
           // the approve workflow lets a maintainer sign off a clean verdict only when set.

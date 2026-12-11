@@ -276,6 +276,21 @@ export function withCaptureDeterminism(dir: string, ledger: CoverageLedger | nul
   return live ? { ...ledger, determinism: 'unproven' } : ledger;
 }
 
+/**
+ * Of the maps in a `replayed` bundle, how many had no recording and proved themselves with their own
+ * repeat capture, so the gate's line can say the head was not all replayed. Zero for any other basis.
+ */
+export function liveSelfCheckedCount(
+  dir: string,
+  ledger: CoverageLedger | null,
+): { liveSelfChecked: number; total: number } {
+  if (ledger?.determinism !== 'replayed') return { liveSelfChecked: 0, total: 0 };
+  const maps = loadDirMaps(dir);
+  const liveSelfChecked = maps.filter(([, map]) => map.metadata?.inputs === 'live' && !unprovenLive(map)).length;
+
+  return { liveSelfChecked, total: maps.length };
+}
+
 /** Lenient coverage-ledger read for ADVISORY consumers. The diff CLI keeps its own fail-loud read. */
 export function readCoverageLedgerLenient(dir: string): CoverageLedger | null {
   return readLedger<CoverageLedger>(path.join(dir, COVERAGE_LEDGER), (parsed) => {

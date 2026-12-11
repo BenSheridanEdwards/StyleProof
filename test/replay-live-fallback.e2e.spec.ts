@@ -81,6 +81,55 @@ test('an unstable new surface under replay fails its repeat capture, names itsel
   }
 });
 
+/** A page with one dialog; `tint` is evaluated on every open and colours the dialog. */
+function pageWithDialog(key: string, tint: string) {
+  return {
+    key,
+    popups: true,
+    go: (p: import('@playwright/test').Page) =>
+      p.setContent(
+        `<!doctype html><html><body><main><button id="open" type="button">Open</button>` +
+          `<dialog id="d">Details</dialog></main><script>` +
+          `document.getElementById('open').onclick = () => { const d = document.getElementById('d'); ` +
+          `d.style.backgroundColor = ${tint}; d.showModal(); };</script></body></html>`,
+      ),
+  };
+}
+
+test('a popup of a new page runs its own repeat capture and is stamped only after it', async ({ page }) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-replay-popup-'));
+  try {
+    const settings = liveFallbackSettings(root);
+    await captureSurface(page, pageWithDialog('tips', "'rgb(240, 240, 255)'"), 400, settings, { index: 1, total: 1 });
+
+    for (const key of ['tips@400', 'tips-popup-01@400']) {
+      const map = loadStyleMap(path.join(settings.outDir, `${key}.json.gz`));
+      expect(map.metadata?.inputs, key).toBe('live');
+      expect(map.metadata?.selfChecked, key).toBe(true);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an unstable popup of a new page fails its repeat capture and names the popup', async ({ page }) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-replay-popup-unstable-'));
+  try {
+    const settings = liveFallbackSettings(root);
+    // The page itself is stable; only its dialog takes a random colour on every open.
+    const unstable = pageWithDialog(
+      'tips',
+      "'rgb(' + [0, 0, 0].map(() => Math.floor(Math.random() * 256)).join(', ') + ')'",
+    );
+    await expect(captureSurface(page, unstable, 400, settings, { index: 1, total: 1 })).rejects.toThrow(
+      /styleproof self-check failed: tips-popup-01 is non-deterministic/,
+    );
+    expect(fs.existsSync(path.join(settings.outDir, 'tips-popup-01@400.json.gz'))).toBe(false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a pinned (recorded) capture carries no live stamp', async ({ page }) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-replay-pinned-'));
   try {
