@@ -95,7 +95,7 @@ export function collectPolicySnapshot(root: string): PolicySnapshot {
   const picked = policyConfig(config, configDir, root);
   const files: Record<string, string> = {};
   for (const name of policyFileNames(picked)) {
-    const file = path.join(root, ...name.split('/'));
+    const file = path.join(root, name);
     if (!fs.existsSync(file)) continue;
     if (!fs.statSync(file).isFile()) refuse(`${name} is not a regular file`);
     files[name] = fs.readFileSync(file, 'utf8');
@@ -211,7 +211,7 @@ export function applyPolicySnapshot(dir: string, workspace: string): AppliedPoli
     const parts = name.split('/');
     // Any existing entry on the way, a link included, would be read or followed instead.
     const entry = (count: number) =>
-      fs.lstatSync(path.join(workspace, ...parts.slice(0, count)), { throwIfNoEntry: false });
+      fs.lstatSync(path.join(workspace, parts.slice(0, count).join('/')), { throwIfNoEntry: false });
     const taken =
       entry(parts.length) !== undefined || parts.slice(1).some((_, index) => entry(index + 1)?.isSymbolicLink());
     if (taken)
@@ -220,7 +220,7 @@ export function applyPolicySnapshot(dir: string, workspace: string): AppliedPoli
       );
   }
   for (const [name, text] of Object.entries(snapshot.files)) {
-    const target = path.join(workspace, ...name.split('/'));
+    const target = path.join(workspace, name);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, text, { flag: 'wx' });
   }
