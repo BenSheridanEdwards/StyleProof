@@ -42,9 +42,11 @@ const map = (color, metadata) =>
  * Base and head bundles as `styleproof-ci` leaves them: the base recorded and self-checked, the head
  * replayed from it. `base` and `head` list capture keys (`<page>@<width>`). A head capture with no
  * base capture of the same key had no recording, so it ran live; `stamp` is the `selfChecked` value
- * its own repeat capture left (`null`: none, as on bundles captured before #1603).
+ * its own repeat capture left (`null`: none, as on bundles captured before #1603). `replayed` lists
+ * head-only captures that replayed all the same (a new popup on a page with a recording), and `popups`
+ * maps a popup's capture key to its page.
  */
-function bundles(t, { expected = null, base, head, headColor = 'red', stamp = true }) {
+function bundles(t, { expected = null, base, head, headColor = 'red', stamp = true, replayed = [], popups = {} }) {
   const dir = mkTmp('styleproof-new-surface-');
   t.after(() => rmTmp(dir));
   const recorded = new Set(base);
@@ -57,8 +59,13 @@ function bundles(t, { expected = null, base, head, headColor = 'red', stamp = tr
     fs.mkdirSync(sideDir);
 
     for (const key of captures) {
-      const live = side === 'head' && !recorded.has(key);
-      const metadata = live ? { inputs: 'live', ...(stamp === null ? {} : { selfChecked: stamp }) } : undefined;
+      const live = side === 'head' && !recorded.has(key) && !replayed.includes(key);
+      const liveMetadata = live ? { inputs: 'live', ...(stamp === null ? {} : { selfChecked: stamp }) } : undefined;
+      // A popup map names its page, as the runner writes it (`popupMetadata`).
+      const popupOf = popups[key];
+      const metadata = popupOf
+        ? { surfaceKey: popupOf, variantKey: 'popup-01', variantKind: 'popup', ...liveMetadata }
+        : liveMetadata;
       fs.writeFileSync(path.join(sideDir, `${key}.json`), map(side === 'head' ? headColor : 'red', metadata));
     }
 
@@ -406,6 +413,46 @@ test('a wholly new page plus a width dropped from an existing page: nothing is n
   });
   assert.deepEqual(run.reportJson.surfaceNews, { added: ['seasons-html'], removed: [] });
   assert.equal(run.footer, REVIEW_GATE_NEW_PAGE);
+});
+
+// A popup's capture key is its own surface, so a popup the base never had is named as new, also
+// when its page is on both sides and every head capture replays: the pull request then differs from
+// main in surfaceNews and in the certify and review-gate last lines (#1604 review).
+test('a new popup on a page both sides have, every capture replayed, is named as new', async (t) => {
+  const fixture = {
+    expected: PAGES,
+    base: at1280(PAGES),
+    head: [...at1280(PAGES), 'index-popup-01@1280'],
+    replayed: ['index-popup-01@1280'],
+    popups: { 'index-popup-01@1280': 'index' },
+  };
+  const named = (mode) =>
+    formatSurfaceNewsFooter({ added: ['index-popup-01'], removed: [] }, { mode, statusContext: 'StyleProof' });
+
+  for (const [mode, footer] of [
+    ['advisory', footers.advisory],
+    ['certify', named('certify')],
+    ['review-gate', named('review-gate')],
+  ]) {
+    const run = await actionRun(t, mode, fixture);
+    assert.match(run.diff.out, /✓ determinism proven — base self-checked, head replayed\n/, mode);
+    assert.equal(run.state, 'STYLE_REVIEW_REQUIRED', `${mode}\n${run.diff.out}`);
+    assert.equal(run.jobFailed, mode === 'certify', mode);
+    assert.deepEqual(run.reportJson.surfaceNews, { added: ['index-popup-01'], removed: [] }, mode);
+    assert.equal(run.footer, footer, mode);
+  }
+  assert.match(named('review-gate'), /^_`index-popup-01` is new in this pull request: review it in the report/);
+});
+
+test('a new popup on a new page is named next to its page', async (t) => {
+  const run = await actionRun(t, 'certify', {
+    expected: DECLARED,
+    base: at1280(PAGES),
+    head: [...at1280(DECLARED), 'seasons-html-popup-01@1280'],
+    popups: { 'seasons-html-popup-01@1280': 'seasons-html' },
+  });
+  assert.deepEqual(run.reportJson.surfaceNews, { added: ['seasons-html', 'seasons-html-popup-01'], removed: [] });
+  assert.match(run.footer, /^_`seasons-html` and `seasons-html-popup-01` are new in this pull request\. Certify mode/);
 });
 
 test('a wholly new page at several widths is named once', async (t) => {
