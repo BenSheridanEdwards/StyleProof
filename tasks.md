@@ -167,6 +167,7 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
+- [#1433](https://github.com/BenSheridanEdwards/StyleProof/pull/1433): Check failure-only publishing and report size limits.
 - North-star gaps left after the 10.0.0 audit, in order:
   [#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565) (setup turns on `captureReach`, gap 9),
   [#1564](https://github.com/BenSheridanEdwards/StyleProof/issues/1564) (a capped report names its recovery

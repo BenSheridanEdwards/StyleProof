@@ -12,6 +12,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Artifact report uploads support `report-upload: on-failure`, explicit compression, and a visible size warning above a 1 MB initial uncompressed estimate. Approval workflows keep their review evidence; generated split captures retain one short-lived compressed map transfer (#1418).
 - A project where another package pins an older `playwright-core` at the top of `node_modules` (a
   second visual-testing tool that is still installed, say) no longer fails the CI browser check right
   after a successful browser install. The check now asks the `playwright-core` that `@playwright/test`

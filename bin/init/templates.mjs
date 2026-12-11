@@ -552,6 +552,7 @@ const VERIFY_STEP = `      - name: Verify StyleProof scaffold matches the instal
 const UPLOAD_MAPS_STEP = `      - uses: actions/upload-artifact@v6
         with:
           name: styleproof-stylemaps
+          compression-level: 6
           path: \${{ runner.temp }}/styleproof-maps
           retention-days: 3
           if-no-files-found: error`;

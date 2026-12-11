@@ -848,6 +848,15 @@ export function renderArtifactHtmlChecked(
   markdown: string,
   options: ArtifactHtmlOptions,
 ): { html: string; cut: boolean } {
+  const rendered = renderBoundedArtifact(markdown, options);
+  const bytes = Buffer.byteLength(rendered.html) + options.receiptBytes;
+  if (bytes <= 1_000_000 || rendered.cut) return rendered;
+  const warning = `_Artifact size warning: initial report bundle estimate ${bytes} bytes before ZIP compression (over 1 MB). Keep report-retention-days short and avoid duplicate raw capture uploads._`;
+  const warned = renderBoundedArtifact(markdown + '\n\n' + warning, options);
+  return warned.cut ? rendered : warned;
+}
+
+function renderBoundedArtifact(markdown: string, options: ArtifactHtmlOptions) {
   const htmlMaxBytes = Math.min(options.htmlMaxBytes ?? 2_000_000, options.maxBytes);
   const remaining = options.maxBytes - options.receiptBytes;
 
