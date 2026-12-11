@@ -33,6 +33,12 @@
 import type { SourceCorroboration } from './script-join.js';
 import type { ServedRule, StyleMap } from './capture/types.js';
 
+/**
+ * How a ledger the two self-check reads disagreed on is marked unknown (#1565): this prefix, then
+ * the difference. The capture goes on; a report treats the ledger as an evidence gap.
+ */
+export const UNSTABLE_REACH = 'not reproducible across self-check reads';
+
 export type RuleReachStatus = 'reached' | 'never-rendered' | 'unmeasured' | 'blind-channel';
 
 export type RuleReach = {

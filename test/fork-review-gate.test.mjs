@@ -112,6 +112,7 @@ function values({
     'steps.context.outputs.pr-number': '42',
     'steps.context.outputs.head-sha': HEAD_SHA,
     'steps.context.outputs.untrusted-capture': untrusted ? 'true' : 'false',
+    'steps.policy.outputs.note': '',
     'steps.diff.outputs.changed': changed ? 'true' : 'false',
     'steps.gate.outputs.approved': approved ? 'true' : 'false',
     'steps.gate.outputs.approver': approved ? approver : '',

@@ -3,9 +3,11 @@
  * and one-shot 400-599 route errors, with stable keys and the destructive-action guard.
  * A recipe collection is a set of INDEPENDENT state variants, never an action sequence.
  */
-import type { Locator, Page } from '@playwright/test';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { Locator, Page, Route } from '@playwright/test';
 import { DANGER_SOURCE, DANGER_TEXT_SOURCE, normalizeDangerText } from './danger.js';
 import { realNow } from './spec-clock.js';
+import { warn } from './capture/shared.js';
 import {
   assertSafeRecipeLabel,
   assertSafeRecipeSelector,
@@ -434,6 +436,150 @@ async function driveInteraction(page: Page, recipe: InteractionStateRecipe): Pro
   return liveLabel;
 }
 
+type RecipeRoute = { disarm: () => void; remove: () => Promise<void> };
+type RecipeScope = { closed: boolean; pending: Set<WeakRef<RecipeRoute>> };
+
+const captureRecipeRoutes = new AsyncLocalStorage<{ page: WeakRef<Page>; scope: RecipeScope }>();
+const surfaceRecipeScopes = new WeakMap<Page, RecipeScope>();
+const openCaptureScopes = new WeakMap<Page, RecipeScope>();
+// Playwright owns the handler. Once it drops the handler, the pending set
+// must not keep the registration alive.
+const releasedRecipeRoutes = new FinalizationRegistry<{
+  pending: RecipeScope['pending'];
+  reference: WeakRef<RecipeRoute>;
+}>(({ pending, reference }) => pending.delete(reference));
+const standaloneRecipeRoutes = new WeakMap<Page, RecipeScope>();
+
+function newRecipeScope(): RecipeScope {
+  return { closed: false, pending: new Set() };
+}
+
+async function closeRecipeScope(scope: RecipeScope): Promise<void> {
+  if (scope.closed) return;
+  scope.closed = true;
+  const routes = [...scope.pending].flatMap((reference) => reference.deref() ?? []);
+  for (const route of routes) route.disarm();
+  const removals = await Promise.allSettled(routes.map((route) => route.remove()));
+  for (const removal of removals) {
+    if (removal.status === 'rejected') throw removal.reason;
+  }
+}
+
+/** Clean up routes installed outside an expanded capture. */
+export async function cleanupStateRecipeRoutes(page: Page): Promise<void> {
+  const scope = standaloneRecipeRoutes.get(page);
+  if (!scope) return;
+  standaloneRecipeRoutes.delete(page);
+  await closeRecipeScope(scope);
+}
+
+/** Keep the surface scope visible to page events through the last teardown step. */
+export function withSurfaceRecipeScope<Args extends unknown[], Result>(
+  run: (page: Page, ...args: Args) => Promise<Result>,
+): (page: Page, ...args: Args) => Promise<Result> {
+  return async (page, ...args) => {
+    const scope = newRecipeScope();
+    surfaceRecipeScopes.set(page, scope);
+    try {
+      return await captureRecipeRoutes.run({ page: new WeakRef(page), scope }, () => run(page, ...args));
+    } finally {
+      // Setup can fail before the surface reaches its teardown block; then this is the route cleanup,
+      // and a failure warns like teardown does, without driver details, keeping the setup error.
+      await closeRecipeScope(scope).catch(() => warn('styleproof: route cleanup failed during surface setup'));
+      if (surfaceRecipeScopes.get(page) === scope) surfaceRecipeScopes.delete(page);
+    }
+  };
+}
+
+export async function closeSurfaceRecipeScope(page: Page): Promise<void> {
+  const scope = surfaceRecipeScopes.get(page);
+  if (scope) await closeRecipeScope(scope);
+}
+
+/** Associate recipes installed by navigation and setup with this capture. */
+export function scopeStateRecipeRoutes<Capture extends { go: (page: Page) => Promise<void> }>(
+  capture: Capture,
+): {
+  go: (page: Page) => Promise<void>;
+  goWithSetup: (page: Page, setup?: () => Promise<void>) => Promise<void>;
+  cleanup: (page: Page) => Promise<void>;
+} {
+  const scopes = new WeakMap<Page, RecipeScope>();
+  const cleanup = async (page: Page): Promise<void> => {
+    const scope = scopes.get(page);
+    if (!scope) return;
+    scopes.delete(page);
+    try {
+      await closeRecipeScope(scope);
+    } finally {
+      if (openCaptureScopes.get(page) === scope) openCaptureScopes.delete(page);
+    }
+  };
+  const goWithSetup = async (page: Page, setup?: () => Promise<void>): Promise<void> => {
+    if (scopes.has(page)) await cleanup(page);
+    const surfaceScope = surfaceRecipeScopes.get(page);
+    const scope = surfaceScope && !surfaceScope.closed ? surfaceScope : newRecipeScope();
+    scopes.set(page, scope);
+    openCaptureScopes.set(page, scope);
+    await captureRecipeRoutes.run({ page: new WeakRef(page), scope }, async () => {
+      if (setup) await setup();
+      await capture.go(page);
+    });
+  };
+  return { go: goWithSetup, goWithSetup, cleanup };
+}
+
+function recipeScopeFor(page: Page): RecipeScope {
+  const active = captureRecipeRoutes.getStore();
+  // Work inherited from a finished capture must not adopt a later capture's scope.
+  const capture =
+    active?.page.deref() === page ? active.scope : (openCaptureScopes.get(page) ?? surfaceRecipeScopes.get(page));
+  if (capture) return capture;
+  const scope = standaloneRecipeRoutes.get(page) ?? newRecipeScope();
+  standaloneRecipeRoutes.set(page, scope);
+  return scope;
+}
+
+/** Install a validated route recipe and retain its exact handler until it is consumed or removed. */
+export async function installStateRecipeRoute(page: Page, recipe: RouteStateRecipe): Promise<void> {
+  const scope = recipeScopeFor(page);
+  if (scope.closed) return;
+  const fulfill = { status: recipe.status, body: '', contentType: 'text/plain' };
+  let armed = true;
+  const handler = (route: Route): Promise<void> => {
+    if (!armed) return route.fallback();
+    registration.disarm();
+    return route.fulfill(fulfill);
+  };
+  const registration: RecipeRoute = {
+    disarm: () => {
+      armed = false;
+      scope.pending.delete(reference);
+      releasedRecipeRoutes.unregister(reference);
+    },
+    remove: async () => {
+      try {
+        await page.unroute(recipe.urlPattern, handler);
+      } catch {
+        throw new StateRecipeError(`state recipe cleanup failed (route key=${deriveValidatedStateRecipeKey(recipe)})`);
+      }
+    },
+  };
+  const reference = new WeakRef(registration);
+  scope.pending.add(reference);
+  releasedRecipeRoutes.register(registration, { pending: scope.pending, reference }, reference);
+  try {
+    await page.route(recipe.urlPattern, handler, { times: 1 });
+  } catch {
+    // The driver can install the handler before its interception update rejects.
+    registration.disarm();
+    await registration.remove().catch(() => undefined);
+    throw new StateRecipeError(`state recipe failed (route key=${deriveValidatedStateRecipeKey(recipe)})`);
+  }
+  // Registration can finish after teardown has already attempted to remove it.
+  if (scope.closed) await registration.remove();
+}
+
 /**
  * Apply a recipe on a live page: shape errors, a declared or live label matching the
  * destructive guard, and driver failures all throw `StateRecipeError`. Live target
@@ -448,8 +594,7 @@ export async function applyStateRecipe(page: Page, raw: unknown): Promise<Applie
   const recipe = classified.recipe;
   try {
     if (recipe.action === 'route') {
-      const fulfill = { status: recipe.status, body: '', contentType: 'text/plain' };
-      await page.route(recipe.urlPattern, (route) => route.fulfill(fulfill), { times: 1 });
+      await installStateRecipeRoute(page, recipe);
       return applied(recipe);
     }
     const liveLabel = await driveInteraction(page, recipe);

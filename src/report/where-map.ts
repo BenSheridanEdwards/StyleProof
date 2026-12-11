@@ -2,7 +2,8 @@ import { escapeHtmlAttribute } from '../code-span.js';
 import { PNG } from 'pngjs';
 import type { Rect } from '../capture.js';
 import { writeBudgetedPng } from './crop-budget.js';
-import type { Box } from './geometry.js';
+import { snapWindow } from './crop-snap.js';
+import { pad, union, type Box } from './geometry.js';
 import { cropStem } from './png.js';
 import type { RenderCtx } from './shared.js';
 
@@ -155,7 +156,12 @@ export function writeWhereMap(
   const page = { w: spec.page.width, h: spec.page.height };
   const boxes = pageBoxes(spec.rects, page);
   if (boxes.length === 0) return null;
-  const view = whereView(page, boxes);
+  // The map's top and bottom rest on plain background too, so it does not cut a line of text (#1593).
+  const view = snapWindow(whereView(page, boxes), pad(boxes.reduce(union), RING_PAD), [spec.page], {
+    maxW: page.w,
+    maxH: page.h,
+    maxArea: page.w * page.h,
+  });
   const image = `${cropStem(spec.surface, spec.suffix)}-where.png`;
   if (!writeBudgetedPng(ctx, image, drawWhereMap(spec.page, view, boxes))) {
     ctx.crops.omitted++;

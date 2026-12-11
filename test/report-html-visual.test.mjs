@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { renderReportHtml } from '../dist/report/html.js';
 import { encodeSectionMeta } from '../dist/report/section-meta.js';
 import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const title = (i) => `body > section:nth-child(1) > h2:nth-child(${i})`;
 
@@ -348,5 +351,39 @@ test('visual images share the remaining budget and preserve report text', (t) =>
     assert.match(html, /Every finding survives/);
     if (maxBytes < 2000000) assert.match(html, /images omitted/);
     else assert.equal(html.match(/data:image\/png;base64,/g)?.length, 2);
+  }
+});
+
+// #1593: a crop pair is written at each crop's own width, so report.html takes any width of one to
+// three digits as the pair the report wrote, and nothing else.
+test('report.html shows a crop pair at its own width, and only widths the report writes', () => {
+  const pair = (width) =>
+    renderReportHtml(
+      [
+        '## Changes',
+        '',
+        '### Button',
+        '',
+        '| Before | After |',
+        '| --- | --- |',
+        `| <img src="crops/home-1-before.png" width="${width}" alt="Before: the button"> | <img src="crops/home-1-after.png" width="${width}" alt="After: the button"> |`,
+        '',
+      ].join('\n'),
+    );
+  for (const width of ['302', '340', '96']) {
+    const html = pair(width);
+    assert.match(
+      html,
+      new RegExp(`<img class="shot" src="crops/home-1-before.png" width="${width}" alt="Before: the button">`),
+    );
+    assert.match(
+      html,
+      new RegExp(`<img class="shot" src="crops/home-1-after.png" width="${width}" alt="After: the button">`),
+    );
+  }
+  for (const width of ['1000', '0', '034']) {
+    const html = pair(width);
+    assert.doesNotMatch(html, /<img class="shot"/, width);
+    assert.match(html, /&lt;img src=&quot;crops\/home-1-before\.png&quot;/, width);
   }
 });

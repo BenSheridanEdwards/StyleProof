@@ -3,8 +3,17 @@
 // the exact property changes, as markdown ready for a PR comment.
 // Exit 0 = no changes, 1 = report generated, 2 = usage error.
 import fs from 'node:fs';
+import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
-import { renderArtifactHtml } from '../dist/report/html.js';
+import { renderArtifactHtmlChecked } from '../dist/report/html.js';
+import {
+  artifactHtml,
+  IDENTICAL_FOLDED_REPORT_MD,
+  isRegularFile,
+  replaceFile,
+  UNFOLDED_REPORT_MD,
+  writeEntry,
+} from '../dist/report/sections.js';
 import { defineCli, exitWhenDrained, number } from './cli.mjs';
 import { compareFlags, coverageExclusions, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 
@@ -21,20 +30,36 @@ const cli = defineCli({
     pad: { value: 'px', help: 'padding around changed rects when cropping (default: 12)' },
     'report-max-bytes': { value: 'bytes', help: 'combined HTML, Markdown and JSON byte ceiling (default: 2000000)' },
     'html-max-bytes': { value: 'bytes', help: 'self-contained HTML byte ceiling (default: 2000000)' },
-    'max-crops': { value: 'n', help: 'max crop regions per surface before collapsing (default: 8)' },
+    'max-crops': {
+      value: 'n',
+      help: "max crop regions per surface (default: 8). With more style regions than this: visual-first keeps every section and marks the crops past it cropOmitted: 'max-crops'; legacy collapses all of them into one union crop. Content and structure changes past it stay listed without a crop",
+    },
     'max-crop-files': { value: 'n', help: 'whole-report crop file ceiling (default: 60)' },
     'max-crop-bytes': { value: 'bytes', help: 'whole-report crop byte ceiling (default: 900000)' },
     'fold-details-at': {
       value: 'n',
-      help: "row count at which a crop's property tables fold under a <details> toggle (default: 0 = always; 'Infinity' = never)",
+      help: "legacy layout only: row count at which a crop's property tables fold under a <details> toggle (default: 0 = always; 'Infinity' = never)",
     },
-    'min-width': { value: 'px', help: 'minimum crop width, for context (default: 320)' },
-    'min-height': { value: 'px', help: 'minimum crop height, for context (default: 180)' },
+    'min-width': {
+      value: 'px',
+      help: 'crop width to start from, for context (default: 320); visual-first then moves the edges to plain background, so a crop can end narrower or wider',
+    },
+    'min-height': {
+      value: 'px',
+      help: 'crop height to start from, for context (default: 180); visual-first then moves the edges to plain background, so a crop can end shorter or taller',
+    },
     'include-layout-noise': {
       help: 'keep size/position-derived longhands (height, width, transform-origin, top…) that a reflow changes up the whole ancestor chain',
     },
     'include-content': {
       help: 'render the opt-in content layer: an advisory section of elements whose text changed, each with a before/after crop. Needs captures taken with captureText:true; never affects the check',
+    },
+    layout: {
+      value: 'name',
+      help: "report layout: 'visual-first' (default) or 'legacy'",
+    },
+    'allow-unasserted-completeness': {
+      help: "advisory mode (the Action passes it when mode is 'advisory'): when the spec declares no `expected` page list, open the report with one plain line naming the pages to declare, and record them in report.json as pageList",
     },
   },
   notes: [
@@ -44,6 +69,10 @@ const cli = defineCli({
 });
 
 const { opts, args } = cli.parse();
+if (opts.layout !== undefined && opts.layout !== 'visual-first' && opts.layout !== 'legacy') {
+  console.error('--layout must be visual-first or legacy');
+  process.exit(2);
+}
 const inputs = resolveCompareInputs(NAME, {
   opts,
   args,
@@ -102,6 +131,7 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
     minHeight: numeric('min-height'),
     includeLayoutNoise: Boolean(opts['include-layout-noise']),
     includeContent,
+    layout: opts.layout,
     requireStateIdentity: inputs.requireStateIdentity,
     changeReach: inputs.changeReach,
     diagnostic: binding.status !== 'bound',
@@ -111,6 +141,7 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
     criticalObligations: inputs.criticalObligations,
     criticalStatesArmed: inputs.criticalStatesArmed,
     coverageExclusions: inputs.criticalStatesArmed ? Object.keys(coverageExclusions(inputs.afterDir)) : [],
+    allowUnassertedCompleteness: Boolean(opts['allow-unasserted-completeness']),
   }),
 }));
 
@@ -121,28 +152,51 @@ fs.writeFileSync(
 );
 // An unverified source binding is a diagnostic, never a certification.
 const sourceBindingFailed = sourceBinding.status !== 'bound';
+// A report folded across pages keeps its unfolded twin (report.unfolded.md) the same as main's
+// report.md, and its identical-only twin (report.identical-folded.md) the same as that version.
+const twinPath = path.join(path.dirname(result.reportMdPath), UNFOLDED_REPORT_MD);
+const identicalPath = path.join(path.dirname(result.reportMdPath), IDENTICAL_FOLDED_REPORT_MD);
+const hasTwin = isRegularFile(twinPath);
+const hasIdentical = hasTwin && isRegularFile(identicalPath);
+const reportFiles = [result.reportMdPath, ...(hasTwin ? [twinPath] : []), ...(hasIdentical ? [identicalPath] : [])];
 if (sourceBindingFailed) {
-  const markdown = fs.readFileSync(result.reportMdPath, 'utf8');
-  const relabeled = markdown.replace(
-    /✓ No reviewable computed-style changes/g,
-    '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
-  );
-  const labeled =
-    relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
-  fs.writeFileSync(result.reportMdPath, labeled);
+  for (const file of reportFiles) {
+    const markdown = fs.readFileSync(file, 'utf8');
+    const relabeled = markdown.replace(
+      /✓ No reviewable computed-style changes/g,
+      '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
+    );
+    const labeled =
+      relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
+    // report.md is written as main writes it; a twin's entry is replaced, never written through.
+    if (file !== result.reportMdPath) replaceFile(file, labeled);
+    else fs.writeFileSync(file, labeled);
+  }
 }
-// Bindings and diagnostic labels change sibling sizes; use their final bytes.
+// Bindings and diagnostic labels change sibling sizes; use their final bytes. report.md and
+// report.html share the artifact budget: a folded report.md stays only when its HTML is not cut;
+// otherwise report.md becomes the identical-only twin when its HTML is not cut, else the unfolded
+// twin (main's, already labelled), before its HTML is rendered; a twin report.md no longer needs goes.
 
 try {
-  fs.writeFileSync(
-    result.reportHtmlPath,
-    renderArtifactHtml(fs.readFileSync(result.reportMdPath, 'utf8').replace(/\n$/, ''), {
+  const render = (markdown) => {
+    const rendered = renderArtifactHtmlChecked(markdown.replace(/\n$/, ''), {
       outDir: opts.out,
       htmlMaxBytes,
       maxBytes: maxArtifactBytes,
-      receiptBytes: fs.statSync(result.reportMdPath).size + fs.statSync(result.reportJsonPath).size,
-    }),
+      receiptBytes: Buffer.byteLength(markdown) + fs.statSync(result.reportJsonPath).size,
+    });
+    return { text: rendered.html, cut: rendered.cut };
+  };
+  const [markdown, twin, identical] = reportFiles.map((file) => fs.readFileSync(file, 'utf8'));
+  const html = artifactHtml(
+    render,
+    { md: result.reportMdPath, twin: twinPath, identical: identicalPath, html: result.reportHtmlPath },
+    markdown,
+    twin,
+    identical,
   );
+  writeEntry(result.reportHtmlPath, html);
 } catch (error) {
   console.error(`report-max-bytes: ${error.message}; increase the budget`);
   process.exit(2);

@@ -5,9 +5,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { ruleReachKey } from '../dist/reach-ledger.js';
 import { reachSummaryLine } from '../dist/report/reach.js';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { stampCertifyingFixture } from './certifying-fixture.mjs';
 import { fixtureCommitSha, makeMap, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const rule = (key, hash, extra = {}) => ({ key, hash, sheet: 0, ...extra });
 const map = (...rules) => ({
@@ -69,10 +72,12 @@ test('large reach detail leaves the global chrome block its display budget first
   for (const dir of [dirs.beforeDir, dirs.afterDir])
     for (const index of [0, 1]) fs.writeFileSync(path.join(dir, `surface-${index}@1280.png`), solidPng(1280, 400));
   const wide = report(dirs, { includeContent: true });
-  assert.match(wide.md, /## 🧱 Global chrome/);
-  assert.ok(wide.md.indexOf('## 🧱 Global chrome') < wide.md.indexOf('## Changed but never matched'));
+  assert.match(wide.md, /## 1 element added or removed on every page/);
+  assert.ok(
+    wide.md.indexOf('## 1 element added or removed on every page') < wide.md.indexOf('## Changed but never matched'),
+  );
   const bounded = report(dirs, { maxMarkdownBytes: 5000, includeContent: true });
-  assert.match(bounded.md, /## 🧱 Global chrome/);
+  assert.match(bounded.md, /## 1 element added or removed on every page/);
   assert.equal(bounded.json.reach.rules.length, 300);
 });
 
@@ -647,6 +652,45 @@ for (const changeReach of ['gate', 'warn']) {
     } else assert.equal(reach.blocking, 0);
   });
 }
+
+test('an unstable-ledger difference quoting authored CSS renders literally in report.md and report.html (#1565)', (t) => {
+  // A selector holding Markdown and HTML: emphasis, a code span, a tag and a link.
+  const selector = '[data-x="*a* _b_ `c` <b>bold</b> [l](u)"]';
+  const reason = `not reproducible across self-check reads: rule added: ${selector}`;
+  const unstable = () => ({
+    ...map(),
+    reach: { version: 2, scope: 'compared', sheets: [], rules: [], unknown: reason },
+  });
+  // The visual-first report.md names an unstable gap only where it holds the run (gate).
+  for (const [layout, changeReach] of [
+    ['legacy', 'warn'],
+    ['legacy', 'gate'],
+    ['visual-first', 'gate'],
+  ]) {
+    const label = `${layout} ${changeReach}`;
+    const output = report(fixture(t, [map()], [unstable()]), { layout, changeReach });
+    // report.json keeps the original text.
+    assert.ok(
+      output.json.reach.gaps.some((gap) => gap.kind === 'ledger' && gap.reason.endsWith(`: ${reason}`)),
+      label,
+    );
+    // report.md writes every special character escaped, so none of it is formatting or HTML.
+    assert.ok(
+      output.md.includes('rule added: \\[data-x="\\*a\\* \\_b\\_ \\`c\\` &lt;b&gt;bold&lt;/b&gt; \\[l\\](u)"\\]'),
+      label,
+    );
+    assert.ok(!output.md.includes('<b>bold</b>'), label);
+    // report.html shows the selector as text: no emphasis, code, tag or link made from it.
+    const literal = selector
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+    assert.ok(output.html.includes(literal), `${label}: ${literal}`);
+    for (const rendered of ['<b>bold</b>', '<em>a</em>', '<em>b</em>', '<code>c</code>', 'href="u"'])
+      assert.ok(!output.html.includes(rendered), `${label}: ${rendered}`);
+  }
+});
 
 test('script-only captures name unavailable map SHAs rather than inventing a source diff', async () => {
   const { assessReachMaps } = await import('../dist/report/reach.js');

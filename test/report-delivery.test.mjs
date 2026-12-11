@@ -6,10 +6,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
 import * as publicApi from '../dist/index.js';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { reportCommentSummary } from '../dist/report-comment.js';
 import { buildReportDelivery, buildArtifactReportDelivery } from '../dist/report-delivery.js';
 import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const actionYml = fs.readFileSync(path.join(root, 'action.yml'), 'utf8');
@@ -59,6 +62,7 @@ function actionCommentScript({
     ['steps.report.outputs.content-changes', '0'],
     ['inputs.base-capture-failed', 'false'],
     ['steps.context.outputs.untrusted-capture', 'false'],
+    ['steps.policy.outputs.note', ''],
   ]);
   let script = match[1]
     .split('\n')
@@ -523,13 +527,10 @@ test('legacy comment golden preserves the Action cut and wrappers', async () => 
     );
   }
 });
-test('public delivery exposes the commit-bound image directory', () => {
+test('branch delivery exposes the commit-bound image directory on public and private repositories', () => {
   for (const repositoryVisibility of ['public', 'private']) {
     const delivery = buildReportDelivery({ repository, publicationSha, prNumber, reportUrl, repositoryVisibility });
-    assert.equal(
-      delivery.imageBase,
-      repositoryVisibility === 'public' ? reportUrl.slice(0, -'report.md'.length) : null,
-    );
+    assert.equal(delivery.imageBase, reportUrl.slice(0, -'report.md'.length), repositoryVisibility);
   }
   assert.equal(
     buildArtifactReportDelivery({ repository, reportUrl: `https://github.com/${repository}/actions/runs/9001` })
@@ -601,34 +602,39 @@ test('a generated legacy report comment is byte-identical to main', async (t) =>
   assert.equal(body, `${MARKER}\n${legacySummary(reportMd)}${suffix}`);
 });
 
-test('a public branch-storage comment shows each section with commit-bound images', async () => {
-  const body = (await executeActionComment({ repositoryPrivate: false, reportMd: SECTION_REPORT })).created[0].body;
-  const base = `https://github.com/${repository}/blob/${publicationSha}/pr-42/`;
-  assert.match(body, /^### Card titles$/m);
-  assert.match(body, /^Both card titles \(Lamp, Chair\) change text colour from dark indigo to dark red\.$/m);
-  assert.ok(body.includes(`<img src="${base}crops/shop-1-before.png?raw=1"`));
-  assert.ok(body.includes(`<img src="${base}crops/shop-1-where.png?raw=1"`));
-  assert.doesNotMatch(body, /src="crops\/|raw\.githubusercontent|styleproof-section|^## Changes$/m);
-  assert.ok(body.startsWith(`${MARKER}\n## 🗺️ StyleProof report`));
-  assert.equal(body.split(reportUrl).length - 1, 1);
-  assert.match(body, /- \[ \] \*\*Approve all changes\*\*/);
-});
+for (const repositoryPrivate of [false, true]) {
+  const visibility = repositoryPrivate ? 'private' : 'public';
+  test(`a ${visibility} branch-storage comment shows each section with commit-bound images`, async () => {
+    const body = (await executeActionComment({ repositoryPrivate, reportMd: SECTION_REPORT })).created[0].body;
+    const base = `https://github.com/${repository}/blob/${publicationSha}/pr-42/`;
+    assert.match(body, /^### Card titles$/m);
+    assert.match(body, /^Both card titles \(Lamp, Chair\) change text colour from dark indigo to dark red\.$/m);
+    assert.ok(body.includes(`<img src="${base}crops/shop-1-before.png?raw=1"`));
+    assert.ok(body.includes(`<img src="${base}crops/shop-1-after.png?raw=1"`));
+    assert.ok(body.includes(`<img src="${base}crops/shop-1-where.png?raw=1"`));
+    assert.doesNotMatch(body, /src="crops\/|raw\.githubusercontent|styleproof-section|^## Changes$/m);
+    assert.doesNotMatch(body, /The crops are in the full report\./);
+    assert.ok(body.startsWith(`${MARKER}\n## 🗺️ StyleProof report`));
+    assert.equal(body.split(reportUrl).length - 1, 1);
+    assert.match(body, /- \[ \] \*\*Approve all changes\*\*/);
+  });
+}
 
-test('private and artifact-storage comments carry the sections as text, never a broken image', async () => {
-  const privateBody = (await executeActionComment({ repositoryPrivate: true, reportMd: SECTION_REPORT })).created[0]
-    .body;
-  const artifactBody = (
-    await executeActionComment({
-      url: `https://github.com/${repository}/actions/runs/9001/artifacts/4451`,
-      reportStorage: 'artifact',
-      reportMd: SECTION_REPORT,
-    })
-  ).created[0].body;
-  for (const body of [privateBody, artifactBody]) {
+test('artifact-storage comments carry the sections as text, never a broken image', async () => {
+  for (const repositoryPrivate of [false, true]) {
+    const body = (
+      await executeActionComment({
+        url: `https://github.com/${repository}/actions/runs/9001/artifacts/4451`,
+        reportStorage: 'artifact',
+        repositoryPrivate,
+        reportMd: SECTION_REPORT,
+      })
+    ).created[0].body;
     assert.match(body, /^### Card titles$/m);
     assert.match(body, /^Both card titles \(Lamp, Chair\) change text colour/m);
     assert.match(body, /<sub>Where: 2 card titles on shop @ 1280<\/sub>/);
     assert.doesNotMatch(body, /<img|crops\/|^\| Before \| After \|$/m);
+    assert.match(body, /^The crops are in the full report\.$/m);
     assert.match(body, /- \[ \] \*\*Approve all changes\*\*/);
   }
 });

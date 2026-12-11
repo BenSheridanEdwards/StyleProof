@@ -1,10 +1,10 @@
-import { formatSurfaceList, safeKey } from '../change-groups.js';
+import { countCapturedSurfaceBases, countChangedSurfaceScope, formatSurfaceList, safeKey } from '../change-groups.js';
 import { derivedLonghandCount } from '../findings-clean.js';
 import { codeValue } from '../code-span.js';
 import { describeElement, tokenIndex } from '../describe.js';
 import type { OneSidedStatus } from './headline.js';
 import { buildElementChanges, clipText } from './markdown.js';
-import { presentationMaps, type ChangeGroup, type RenderCtx } from './shared.js';
+import { capturedPagesLabel, presentationMaps, type ChangeGroup, type RenderCtx } from './shared.js';
 
 /** The "What changed" block: one row per one-sided surface and per change group, above the PR-comment cut. */
 
@@ -89,11 +89,26 @@ export function buildDigest(
   ];
 }
 
-function rowLine(row: DigestRow): string {
+/** Per shared-chrome group's surface, how many captured pages its change is on ("2 of 3 captured pages"). */
+export function chromePageLabels(
+  chrome: ChangeGroup[],
+  captureKeys: Iterable<string>,
+  surfaceKeyOf?: (captureKey: string) => string | undefined,
+): Map<string, string> {
+  const total = countCapturedSurfaceBases(captureKeys, surfaceKeyOf);
+  return new Map(
+    chrome.map((cg) => [
+      cg.rep.sd.surface,
+      capturedPagesLabel(countChangedSurfaceScope([cg], surfaceKeyOf).bases, total),
+    ]),
+  );
+}
+
+function rowLine(row: DigestRow, chromePages: ReadonlyMap<string, string>): string {
   const surface = codeValue(formatSurfaceList([safeKey(row.surface)]));
   if (row.status !== 'changed') return `- ${surface} — ${ONE_SIDED_TEXT[row.status]}`;
   const where = row.chrome
-    ? `${surface} · 🧱 global chrome, changed on every surface base that renders it`
+    ? `${surface} · the same change on ${chromePages.get(row.surface) ?? 'more than one captured page'}`
     : row.otherSurfaces
       ? `${surface} +${row.otherSurfaces} more surface(s)`
       : surface;
@@ -105,10 +120,13 @@ function rowLine(row: DigestRow): string {
   return `- ${where} — ${parts.join(' · ')}`;
 }
 
-/** The block's Markdown, rows capped with a count of what is left out; empty when nothing changed. */
-export function digestLines(rows: DigestRow[]): string[] {
+/**
+ * The block's Markdown, rows capped with a count of what is left out; empty when nothing changed.
+ * `chromePages` says, per shared-chrome row's surface, how many captured pages its change is on.
+ */
+export function digestLines(rows: DigestRow[], chromePages: ReadonlyMap<string, string> = new Map()): string[] {
   if (rows.length === 0) return [];
-  const shown = rows.slice(0, MAX_ROWS).map(rowLine);
+  const shown = rows.slice(0, MAX_ROWS).map((row) => rowLine(row, chromePages));
   const rest = rows.length - shown.length;
   if (rest > 0) shown.push(`- …and ${rest} more ${rest === 1 ? 'change' : 'changes'}`);
   return ['**What changed**', '', ...shown];

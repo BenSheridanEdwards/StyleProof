@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test, { after } from 'node:test';
 import os from 'node:os';
+import { READ_ONLY_RUN_NOTICE } from '../dist/action-context.js';
 
 const checkout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), 'styleproof-provenance-'));
@@ -49,6 +50,7 @@ async function context(payload, eventName = 'pull_request', associated = [], com
   const comparisons = [];
   if (comparisonBase === undefined) delete process.env.STYLEPROOF_COMPARISON_BASE;
   else process.env.STYLEPROOF_COMPARISON_BASE = comparisonBase;
+  const warnings = [];
   await executeContext(
     { eventName, payload, repo },
     {
@@ -72,9 +74,10 @@ async function context(payload, eventName = 'pull_request', associated = [], com
       },
       info() {},
       notice() {},
+      warning: (line) => warnings.push(line),
     },
   );
-  return { outputs, calls, comparisons };
+  return { outputs, calls, comparisons, warnings };
 }
 function fixture(name, beforeSha, afterSha = H, beforeState = identity, afterState = identity) {
   const root = fs.mkdtempSync(path.join(evidence, `${name}-`));
@@ -317,13 +320,15 @@ for (const state of [null, { id: 'home-loading', revision: 'fixture-v1' }]) {
   });
 }
 test('merge-base fork provenance still needs manual approval, even for clean maps', async () => {
-  const { outputs } = await context(
+  const { outputs, warnings } = await context(
     { pull_request: pullRequest(B, H, 'contributor/demo') },
     'pull_request',
     [],
     'merge-base',
   );
   assert.equal(outputs['untrusted-capture'], 'true');
+  // A fork's pull_request run says in its output why it usually cannot post (#1592).
+  assert.deepEqual(warnings, [READ_ONLY_RUN_NOTICE]);
   const captures = fixture('opt-in-fork', A);
   for (const kind of ['diff', 'report']) {
     const result = run(kind, captures, outputs);

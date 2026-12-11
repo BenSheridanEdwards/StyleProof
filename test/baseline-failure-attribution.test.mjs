@@ -16,6 +16,7 @@ import { runInNewContext } from 'node:vm';
 import {
   baselineFailureReceipts,
   formatDegradedBaselineComment,
+  formatBaseCaptureFailedReport,
   formatDegradedBaselineFailEcho,
   formatDegradedBaselineStatusDescription,
   formatPartialBaselineComment,
@@ -26,8 +27,11 @@ import {
   parseBaselineFailureReceipts,
 } from '../dist/map-store.js';
 import { classifyStyleProofVerdict } from '../dist/verdict.js';
-import { generateStructuralStyleMapReportForTesting as generateStyleMapReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { mkTmp, rmTmp, makeMap, solidPng, fixtureCompatibilityKey, fixtureCommitSha } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DIFF = path.join(here, '..', 'bin', 'styleproof-diff.mjs');
@@ -277,13 +281,29 @@ test('Action DEGRADED_BASELINE / head-only copy claims recapture only when the f
     assert.doesNotMatch(text, /base capture failed/i);
   }
 
+  // #1615: a base that could not be captured is said plainly — nothing was compared — and the
+  // reader is sent to the log and to a step that fixes it, not told to re-run.
   const recaptureComment = formatDegradedBaselineComment(true);
   const recaptureStatus = formatDegradedBaselineStatusDescription(true);
   const recaptureFail = formatDegradedBaselineFailEcho(true);
-  for (const text of [recaptureComment, recaptureStatus, recaptureFail]) {
-    assert.match(text, /base capture failed/i);
-    assert.match(text, /head-only/i);
+  const recaptureReport = formatBaseCaptureFailedReport('0123456789abcdef0123456789abcdef01234567');
+  for (const text of [recaptureStatus, recaptureFail, recaptureReport]) {
+    assert.match(text, /could not capture the base commit/);
+    assert.match(text, /nothing was compared/);
   }
+  for (const text of [recaptureComment, recaptureStatus, recaptureFail, recaptureReport]) {
+    assert.doesNotMatch(text, /head-only|re-?run|new surface/i);
+  }
+  assert.ok(
+    recaptureStatus.length <= 140,
+    `commit-status description must fit GitHub's 140-char limit: ${recaptureStatus}`,
+  );
+  assert.match(recaptureFail, /above the line "styleproof-ci: base capture failed"/);
+  assert.match(recaptureReport, /base commit `0123456`/);
+  assert.match(recaptureReport, /above the line `styleproof-ci: base capture failed`/);
+  assert.match(recaptureComment, /^_Next: fix what that log shows\./);
+  assert.match(recaptureComment, /`webServer\.command` in `playwright\.styleproof\.config\.ts`/);
+  assert.doesNotMatch(formatBaseCaptureFailedReport('not a sha'), /`not a sha`/, 'only a commit SHA is quoted');
 
   const actionYml = fs.readFileSync(ACTION_YML, 'utf8');
   assert.match(actionYml, /formatDegradedBaselineComment\(baseCaptureFailed\)/);

@@ -1,0 +1,356 @@
+{
+  "gateMode": "certify",
+  "counts": {
+    "dom": 0,
+    "style": 4,
+    "state": 0
+  },
+  "rawCounts": {
+    "dom": 0,
+    "style": 4,
+    "state": 0
+  },
+  "reviewableCounts": {
+    "dom": 0,
+    "style": 4,
+    "state": 0
+  },
+  "comparison": {
+    "rawCounts": {
+      "dom": 0,
+      "style": 4,
+      "state": 0
+    },
+    "reviewableCounts": {
+      "dom": 0,
+      "style": 4,
+      "state": 0
+    },
+    "newSurfaces": 0,
+    "removedSurfaces": 0,
+    "rawChangedSurfaces": 2,
+    "reviewableChangedSurfaces": 2,
+    "hasReviewableEvidence": true,
+    "rawOnlyNoReviewable": false,
+    "contentGeometryUncertain": false,
+    "liveTextFreezeViolated": false,
+    "incomparableSurfaces": 0,
+    "unprovenSurfaces": 2,
+    "requiredUnprovenSurfaces": 0,
+    "globalRequiredUnprovenSurfaces": 0,
+    "status": "unproven",
+    "requireStateIdentity": false,
+    "blocksCertification": false,
+    "counts": {
+      "comparable": 0,
+      "incomparable": 0,
+      "unproven": 2,
+      "notRequired": 0,
+      "requiredUnproven": 0,
+      "globalRequiredUnproven": 0
+    }
+  },
+  "comparability": [
+    {
+      "surface": "home@1280",
+      "status": "unproven",
+      "required": false,
+      "reason": "state-identity-missing"
+    },
+    {
+      "surface": "pricing@1280",
+      "status": "unproven",
+      "required": false,
+      "reason": "state-identity-missing"
+    }
+  ],
+  "reportConsistency": {
+    "ok": true,
+    "reason": "aligned"
+  },
+  "baselineFailures": [],
+  "partialBaseline": false,
+  "content": {
+    "evaluated": false,
+    "changes": 0,
+    "advisory": true
+  },
+  "surfaces": [
+    {
+      "surfaces": [
+        "home@1280"
+      ],
+      "representative": "home@1280",
+      "regions": [
+        {
+          "paths": [
+            "body > button"
+          ],
+          "before": {
+            "x": 8,
+            "y": 8,
+            "w": 124,
+            "h": 54
+          },
+          "after": {
+            "x": 8,
+            "y": 8,
+            "w": 124,
+            "h": 54
+          },
+          "images": {
+            "before": "crops/home-1280-1-before.png",
+            "after": "crops/home-1280-1-after.png"
+          },
+          "size": {
+            "w": 320,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/home-1280-1-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  20,
+                  20,
+                  100,
+                  30
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "paths": [
+            "body > h1"
+          ],
+          "before": {
+            "x": 8,
+            "y": 208,
+            "w": 324,
+            "h": 64
+          },
+          "after": {
+            "x": 8,
+            "y": 208,
+            "w": 324,
+            "h": 64
+          },
+          "images": {
+            "before": "crops/home-1280-2-before.png",
+            "after": "crops/home-1280-2-after.png"
+          },
+          "size": {
+            "w": 324,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/home-1280-2-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  20,
+                  220,
+                  300,
+                  40
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "kind": "style",
+          "path": "body > button",
+          "cls": "btn",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "color",
+              "before": "#000000",
+              "after": "#ff0000"
+            }
+          ],
+          "contentLengthSignal": "unknown"
+        },
+        {
+          "kind": "style",
+          "path": "body > h1",
+          "cls": "",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "font-size",
+              "before": "16px",
+              "after": "20px"
+            }
+          ],
+          "contentLengthSignal": "unknown"
+        }
+      ],
+      "classification": "changed"
+    },
+    {
+      "surfaces": [
+        "pricing@1280"
+      ],
+      "representative": "pricing@1280",
+      "regions": [
+        {
+          "paths": [
+            "body > button"
+          ],
+          "before": {
+            "x": 8,
+            "y": 8,
+            "w": 124,
+            "h": 54
+          },
+          "after": {
+            "x": 8,
+            "y": 8,
+            "w": 124,
+            "h": 54
+          },
+          "images": {
+            "before": "crops/pricing-1280-3-before.png",
+            "after": "crops/pricing-1280-3-after.png"
+          },
+          "size": {
+            "w": 320,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/pricing-1280-3-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  20,
+                  20,
+                  100,
+                  30
+                ]
+              ]
+            }
+          ]
+        },
+        {
+          "paths": [
+            "body > p"
+          ],
+          "before": {
+            "x": 8,
+            "y": 208,
+            "w": 324,
+            "h": 64
+          },
+          "after": {
+            "x": 8,
+            "y": 208,
+            "w": 324,
+            "h": 64
+          },
+          "images": {
+            "before": "crops/pricing-1280-4-before.png",
+            "after": "crops/pricing-1280-4-after.png"
+          },
+          "size": {
+            "w": 324,
+            "h": 180
+          },
+          "where": [
+            {
+              "image": "crops/pricing-1280-4-1-where.png",
+              "side": "after",
+              "boxes": [
+                [
+                  20,
+                  220,
+                  300,
+                  40
+                ]
+              ]
+            }
+          ]
+        }
+      ],
+      "findings": [
+        {
+          "kind": "style",
+          "path": "body > button",
+          "cls": "btn",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "color",
+              "before": "#000000",
+              "after": "#ff0000"
+            }
+          ],
+          "contentLengthSignal": "unknown"
+        },
+        {
+          "kind": "style",
+          "path": "body > p",
+          "cls": "",
+          "pseudo": null,
+          "props": [
+            {
+              "prop": "font-size",
+              "before": "16px",
+              "after": "20px"
+            }
+          ],
+          "contentLengthSignal": "unknown"
+        }
+      ],
+      "classification": "changed"
+    }
+  ],
+  "confidence": {
+    "counts": {
+      "inaccessible": 0,
+      "unproven-determinism": 0,
+      "excluded-with-reason": 0,
+      "unknown": 0,
+      "captured": 0
+    },
+    "completeness": "unknown"
+  },
+  "digest": [
+    {
+      "surface": "home@1280",
+      "status": "changed",
+      "elements": [
+        {
+          "name": "button.btn",
+          "phrase": "text black (`#000000`) → red (`#ff0000`)"
+        },
+        {
+          "name": "h1",
+          "phrase": "text size 16px → 20px"
+        }
+      ],
+      "more": 0
+    },
+    {
+      "surface": "pricing@1280",
+      "status": "changed",
+      "elements": [
+        {
+          "name": "button.btn",
+          "phrase": "text black (`#000000`) → red (`#ff0000`)"
+        },
+        {
+          "name": "p",
+          "phrase": "text size 16px → 20px"
+        }
+      ],
+      "more": 0
+    }
+  ]
+}

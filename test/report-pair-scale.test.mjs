@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import { generateStructuralStyleMapReportForTesting as generateReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting as generateReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 
 import { makeMap, mkTmp, rmTmp, solidPng, writeCapture } from './helpers.mjs';
+
+const generateReport = withLegacyReportLayout(generateReportWithoutLayoutDefault);
 
 // RV2-03: only one side of this pair is over the 300 KB per-file cap (noise does not compress).
 // Halving that side alone would show a blur difference the change did not cause.
@@ -120,7 +123,7 @@ test('a pair whose sides differ in size records the size of each side (RV20-05)'
   assert.deepEqual(region.size, { w: aw, h: ah, base: { w: bw, h: bh } });
 });
 
-test('default and legacy retain identical main-shaped report artifacts', (t) => {
+test('the legacy layout writes one side-by-side composite crop per region, the same bytes on every run', (t) => {
   const root = mkTmp('styleproof-pair-legacy-');
   t.after(() => rmTmp(root));
   for (const side of ['before', 'after']) {
@@ -129,17 +132,19 @@ test('default and legacy retain identical main-shaped report artifacts', (t) => 
     };
     writeCapture(path.join(root, side), 'home@1280', makeMap({ elements }), solidPng(1280, 400));
   }
-  const reports = [undefined, 'legacy'].map((layout, i) => {
+  // Two runs into different folders: nothing in report.md, report.json or a crop may depend on the folder.
+  const reports = [0, 1].map((i) => {
     const outDir = path.join(root, `out-${i}`);
     generateReport({
       beforeDir: path.join(root, 'before'),
       afterDir: path.join(root, 'after'),
       outDir,
-      ...(layout ? { layout } : {}),
+      layout: 'legacy',
     });
     return outDir;
   });
   const crops = fs.readdirSync(path.join(reports[0], 'crops')).sort();
+  assert.deepEqual(fs.readdirSync(path.join(reports[1], 'crops')).sort(), crops);
   assert.ok(crops.some((name) => name.endsWith('-composite.png')));
   assert.ok(crops.every((name) => !/-(before|after)\.png$/.test(name)));
   for (const file of ['report.md', 'report.json', ...crops.map((name) => `crops/${name}`)]) {

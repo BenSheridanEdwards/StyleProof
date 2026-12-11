@@ -1995,6 +1995,16 @@ test('report accepts a single base ref and uses cached maps', () => {
 
 // -------------------------------------------------------------- styleproof-report
 
+test('report CLI rejects an invalid layout without writing a report', (t) => {
+  const { root, A, B } = identicalPair();
+  t.after(() => rmTmp(root));
+  const out = path.join(root, 'out');
+  const result = run(REPORT, [A, B, '--out', out, '--layout', 'legcay']);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--layout.*visual-first.*legacy/);
+  assert.equal(fs.existsSync(path.join(out, 'report.json')), false);
+});
+
 test('report CLI blocks an unverified empty report even when nothing changed', () => {
   const { root, A, B } = identicalPair();
   const out = path.join(root, 'out');
@@ -2365,10 +2375,10 @@ test('init scaffolds the out-of-the-box gate: cache-first maps + report workflow
       /"styleproof@\$STYLEPROOF_VERSION"/,
       'the exact-release pin lives inside styleproof-ci now',
     );
-    assert.doesNotMatch(ci, /BenSheridanEdwards\/StyleProof@v9/, 'capture workflow never holds the report action');
+    assert.doesNotMatch(ci, /BenSheridanEdwards\/StyleProof@v10/, 'capture workflow never holds the report action');
     assert.doesNotMatch(ci, /require-approval: true/, 'approval gate lives on the trusted report workflow');
     const report = fs.readFileSync(path.join(dir, '.github/workflows/styleproof-report.yml'), 'utf8');
-    assert.match(report, /BenSheridanEdwards\/StyleProof@v9/, 'report workflow uses the current report action');
+    assert.match(report, /BenSheridanEdwards\/StyleProof@v10/, 'report workflow uses the current report action');
     assert.match(report, /require-approval: true/, 'report workflow enables the approval report gate');
     assert.match(report, /base-capture-failed:/, 'report workflow forwards the durable base-capture-failed sidecar');
     assert.doesNotMatch(ci, /git add stylemaps/);

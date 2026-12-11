@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 /** Default bound for CLI-test children so a leaked handle cannot hang the suite forever. It sits
@@ -107,6 +107,7 @@ export function makeMap({ elements = {}, defaults = {}, states = {} } = {}) {
       tag: e.tag ?? 'div',
       cls: e.cls ?? '',
       ...(e.rect ? { rect: e.rect } : {}),
+      ...(e.screenshotRect ? { screenshotRect: e.screenshotRect } : {}),
       style: e.style ?? {},
       ...(e.computedValueStyle ? { computedValueStyle: e.computedValueStyle } : {}),
       ...(e.pseudo ? { pseudo: e.pseudo } : {}),
@@ -222,4 +223,80 @@ export function pairFixture({ surface, before, after, beforePng = null, afterPng
   writeCapture(dirs.beforeDir, surface, before, beforePng);
   writeCapture(dirs.afterDir, surface, after, afterPng);
   return dirs;
+}
+
+/** In-memory capture files and report output for synchronous renderer tests. */
+export function memoryReportFixture(t, surface, [before, after], [beforePng, afterPng]) {
+  const root = path.resolve(`.memory-report-${randomUUID()}`);
+  const beforeDir = path.join(root, 'before');
+  const afterDir = path.join(root, 'after');
+  const outDir = path.join(root, 'out');
+  const files = new Map([
+    [path.join(beforeDir, `${surface}.json`), Buffer.from(JSON.stringify(before))],
+    [path.join(afterDir, `${surface}.json`), Buffer.from(JSON.stringify(after))],
+    ...(beforePng ? [[path.join(beforeDir, `${surface}.png`), beforePng]] : []),
+    [path.join(afterDir, `${surface}.png`), afterPng],
+  ]);
+  const dirs = new Set([root, beforeDir, afterDir, outDir]);
+  const inFixture = (file) => typeof file === 'string' && (file === root || file.startsWith(root + path.sep));
+  const descriptors = new Map();
+  let nextDescriptor = -1;
+  const stat = (file) => {
+    if (!files.has(file) && !dirs.has(file))
+      throw Object.assign(new Error(`Missing fixture file ${file}`), { code: 'ENOENT' });
+    return {
+      isFile: () => files.has(file),
+      isDirectory: () => dirs.has(file),
+      isSymbolicLink: () => false,
+      size: files.get(file)?.length ?? 0,
+    };
+  };
+  const mock = (method, handler, matches = inFixture) => {
+    const original = fs[method];
+    t.mock.method(fs, method, (file, ...args) => (matches(file) ? handler(file, ...args) : original(file, ...args)));
+  };
+  mock('existsSync', (file) => files.has(file) || dirs.has(file));
+  mock('mkdirSync', (dir) => {
+    dirs.add(dir);
+  });
+  mock('readdirSync', (dir, options) =>
+    [...files.keys()]
+      .filter((file) => path.dirname(file) === dir)
+      .map((file) =>
+        options?.withFileTypes
+          ? { name: path.basename(file), isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false }
+          : path.basename(file),
+      ),
+  );
+  mock('writeFileSync', (file, data) => {
+    files.set(file, Buffer.from(data));
+  });
+  mock('readFileSync', (file, encoding) => (encoding ? files.get(file).toString(encoding) : files.get(file)));
+  mock('statSync', stat);
+  mock('lstatSync', stat);
+  mock('openSync', (file) => {
+    const descriptor = nextDescriptor--;
+    descriptors.set(descriptor, { file, offset: 0 });
+    return descriptor;
+  });
+  const isFixtureDescriptor = (fd) => descriptors.has(fd);
+  mock('fstatSync', (fd) => stat(descriptors.get(fd).file), isFixtureDescriptor);
+  mock(
+    'readSync',
+    (fd, buffer, offset, length) => {
+      const descriptor = descriptors.get(fd);
+      const count = files.get(descriptor.file).copy(buffer, offset, descriptor.offset, descriptor.offset + length);
+      descriptor.offset += count;
+      return count;
+    },
+    isFixtureDescriptor,
+  );
+  mock(
+    'closeSync',
+    (fd) => {
+      descriptors.delete(fd);
+    },
+    isFixtureDescriptor,
+  );
+  return { beforeDir, afterDir, outDir };
 }
