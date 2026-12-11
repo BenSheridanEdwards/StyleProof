@@ -327,8 +327,26 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const mapped = mapSectionLines(body, images, imageBase, keepUnverified);
   const raw = [title, ...mapped.filter((l): l is string => l !== null)];
   const filtered = filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact);
+  const textOnly = images ? filtered : withoutDroppedMaps(raw, filtered);
   // A folded section's "Shown on" label stays only over a page whose image the comment still shows (#1544).
-  return finalizeBlock(keepShownLabels(images ? filtered : withoutDroppedMaps(raw, filtered), showsImageMarkup));
+  const kept = keepShownLabels(oneSidedSurface && !images ? withImagePointer(textOnly) : textOnly, showsImageMarkup);
+  return finalizeBlock(kept);
+}
+
+/** The caption under a one-sided surface's image tile: `<sub>after · rows-html @ 1280</sub>`. */
+const ONE_SIDED_CAPTION = /^<sub>(?:after|before) · .*<\/sub>$/;
+
+/**
+ * A new, removed or repair-needed surface with its images dropped: one line says where the image
+ * is, in place of each tile's caption and the space the image left (#1611).
+ */
+function withImagePointer(lines: string[]): string[] {
+  const first = lines.findIndex((line) => ONE_SIDED_CAPTION.test(line));
+  if (first < 0) return lines;
+  return lines.flatMap((line, i) => {
+    if (i === first) return ['_Its image is in the full report._'];
+    return ONE_SIDED_CAPTION.test(line) || (line !== '' && line.trim() === '') ? [] : [line];
+  });
 }
 
 /** Re-strip comments and approval boxes after image tags have been removed, so fragments cannot join. */

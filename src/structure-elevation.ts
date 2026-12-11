@@ -1,10 +1,13 @@
 import { collectElevatedNavigableChromeAdds, type ElevatedNavigableChrome } from './chrome-navigable-gate.js';
 import type { DiffCounts } from './diff.js';
+import { andList } from './report/change-line.js';
 import { contentSurfaces } from './report/content-layer.js';
-import { structureGateRenderCtx } from './report/shared.js';
+import { sectionNoun } from './report/section-title.js';
+import { formatSurfaceWithContext, structureGateRenderCtx, type RenderCtx } from './report/shared.js';
 import {
   collectElevatedVisibleStructure,
   combinedStructureElevationCount,
+  structureChangeIdentity,
   withElevatedVisibleStructureCounts,
   type ElevatedVisibleStructureResult,
 } from './visible-structure-gate.js';
@@ -61,4 +64,21 @@ export function elevateReviewable(
     reviewableCounts: withElevatedVisibleStructureCounts(truth.reviewableCounts, elevation.dom),
     hasReviewableEvidence: truth.hasReviewableEvidence || elevation.dom > 0,
   };
+}
+
+/**
+ * Each element the elevation counts, named the way the report names a restyled element and with
+ * the pages it is on: "The Rows link was added on index @ 1280." (#1611). One line per counted element.
+ */
+export function namedStructureElevation(ctx: RenderCtx, elevation: StructureElevation): string[] {
+  const visibleIds = new Set(elevation.visible.elevated.map((e) => structureChangeIdentity(e.change)));
+  const chromeOnly = elevation.chrome.elevated.filter((e) => !visibleIds.has(structureChangeIdentity(e.change)));
+  return [...elevation.visible.elevated, ...chromeOnly].map(({ change, surfaces }) => {
+    const added = change.change === 'added';
+    const maps = surfaces.map((surface) => ({ surface, map: ctx.load(added ? ctx.afterDir : ctx.beforeDir, surface) }));
+    const entry = maps.map(({ map }) => map.elements[change.path]).find(Boolean);
+    const noun = sectionNoun({ tag: entry?.tag ?? '', cls: change.cls, path: change.path, texts: [entry?.text ?? ''] });
+    const pages = andList(maps.map(({ surface, map }) => formatSurfaceWithContext(surface, map)));
+    return `The ${noun} was ${added ? 'added on' : 'removed from'} ${pages}.`;
+  });
 }

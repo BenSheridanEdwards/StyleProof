@@ -44,6 +44,8 @@ export type HeadlineInput = {
   elevatedVisibleStructure?: number;
   /** Both elevations de-duplicated — the count that gates (`reviewableCounts.dom`). */
   elevatedStructureDom: number;
+  /** One plain sentence per element `elevatedStructureDom` counts, naming it and its pages (#1611). */
+  elevatedStructureNames?: string[];
   contentEvaluated: boolean;
   /** Any raw-vs-presentation contradiction: must not claim "identical". */
   reportConsistency: ReportConsistency;
@@ -286,10 +288,22 @@ function visibleStructureLine(n: number): string {
     : `🧱 **${n} visible elements were added or removed** — they need review.`;
 }
 
+/** Most added or removed elements named under the count; the rest are counted in one line. */
+const MAX_NAMED_STRUCTURE = 20;
+
+/** The count's elements by name, one list item each, right under the count line (#1611). */
+function namedStructureLines(names: string[] = []): string[] {
+  const more = names.length - MAX_NAMED_STRUCTURE;
+  return [
+    ...names.slice(0, MAX_NAMED_STRUCTURE).map((name) => `- ${name}`),
+    ...(more > 0 ? [`- …and ${more} more.`] : []),
+  ];
+}
+
 function elevatedStructureSummary(input: HeadlineInput, visualFirst = false): string[] | undefined {
   const n = input.elevatedStructureDom;
   if (n <= 0) return undefined;
-  if (visualFirst) return [visibleStructureLine(n)];
+  if (visualFirst) return [visibleStructureLine(n), ...namedStructureLines(input.elevatedStructureNames)];
   const title =
     n === 1
       ? '**1 visible element addition/removal needs review**'
@@ -374,7 +388,7 @@ function contentNoteLinesVisualFirst(input: HeadlineInput, structureSaid: boolea
   const chrome = input.globalChromeCount ?? 0;
   const structure =
     input.elevatedStructureDom > 0 && chrome === 0 && !structureSaid
-      ? ['', visibleStructureLine(input.elevatedStructureDom)]
+      ? ['', visibleStructureLine(input.elevatedStructureDom), ...namedStructureLines(input.elevatedStructureNames)]
       : [];
   const content =
     input.contentCount > 0 && (input.changeGroups.length > 0 || input.missing.length > 0)

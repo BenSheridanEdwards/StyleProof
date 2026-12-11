@@ -360,7 +360,8 @@ test('a new-surface section stops before a later group heading or Evidence fold'
   assert.doesNotMatch(comment, /State coverage|Evidence|hidden receipts/);
 });
 
-test('a generated new-surface section reaches the comment (visual-first)', (t) => {
+/** A visual-first report.md with one restyled card and a new `fresh@1280` page `freshHeight` px tall. */
+function generatedNewSurfaceReport(t, freshHeight = 400) {
   const root = mkTmp('styleproof-comment-new-');
   t.after(() => rmTmp(root));
   const png = new PNG({ width: 1280, height: 400 });
@@ -378,15 +379,20 @@ test('a generated new-surface section reaches the comment (visual-first)', (t) =
     };
     writeCapture(path.join(root, side), 'shop@1280', makeMap({ elements }), PNG.sync.write(png));
   }
+  const fresh = new PNG({ width: 1280, height: freshHeight });
+  fresh.data.fill(240);
   writeCapture(
     path.join(root, 'after'),
     'fresh@1280',
-    makeMap({
-      elements: {
-        'body > main:nth-child(1)': { tag: 'main', cls: 'page', rect: [0, 0, 1280, 400] },
-      },
-    }),
-    PNG.sync.write(png),
+    {
+      ...makeMap({
+        elements: {
+          'body > main:nth-child(1)': { tag: 'main', cls: 'page', rect: [0, 0, 1280, freshHeight] },
+        },
+      }),
+      viewport: { width: 1280, height: 400 },
+    },
+    PNG.sync.write(fresh),
   );
   const result = generateStyleMapReport({
     layout: 'visual-first',
@@ -394,12 +400,37 @@ test('a generated new-surface section reaches the comment (visual-first)', (t) =
     afterDir: path.join(root, 'after'),
     outDir: path.join(root, 'out'),
   });
-  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  return fs.readFileSync(result.reportMdPath, 'utf8');
+}
+
+test('a generated new-surface section reaches the comment (visual-first)', (t) => {
+  const md = generatedNewSurfaceReport(t);
   assert.match(md, /### `fresh@1280` · new surface <!-- styleproof-new -->/);
   const comment = reportCommentSummary(md, { imageBase: BASE });
   assert.match(comment, /^### `fresh@1280` · new surface$/m);
   assert.doesNotMatch(comment, /styleproof-new/);
   assert.match(comment, /### Card title/);
+});
+
+// #1611: without images, a new page's section was its heading and a caption around an empty line.
+test('a new page in a comment without images says in one line where its image is', (t) => {
+  for (const height of [400, 1000]) {
+    const md = generatedNewSurfaceReport(t, height);
+    assert.match(md, /<sub>after · fresh @ 1280/, 'the report keeps its tiles and captions');
+    if (height > 400) assert.match(md, /part 3 of 3/, 'a tall page has several tiles');
+    const comment = reportCommentSummary(md, {});
+    const section = comment.slice(comment.indexOf('### `fresh@1280` · new surface'));
+    const lines = section.slice(0, section.indexOf('\n### ')).trimEnd().split('\n');
+    assert.deepEqual(lines, [
+      '### `fresh@1280` · new surface',
+      '',
+      '_fresh @ 1280_',
+      '',
+      '_Its image is in the full report._',
+    ]);
+    // With the images shown, the captions stay under them.
+    assert.match(reportCommentSummary(md, { imageBase: BASE }), /^<sub>after · fresh @ 1280/m);
+  }
 });
 
 function wrapReceipt(depth) {
@@ -801,8 +832,9 @@ test('compact comments keep the retained summaries and report omission count', (
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'red' } } } },
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'blue' } } } },
   ]);
-  // 850 bytes, and 192 for the plain product-state warning that opens the report (#1594).
-  const markdown = mixedReport(t, { maxReportBytes: 1042 }, undefined, extra);
+  // 850 bytes, 192 for the plain product-state warning that opens the report (#1594), and 36 for
+  // the line naming the added element (#1611).
+  const markdown = mixedReport(t, { maxReportBytes: 1078 }, undefined, extra);
   // Read each line up to its first HTML comment, where the section markers sit.
   const retained = markdown
     .split('\n')

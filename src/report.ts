@@ -11,7 +11,12 @@ import { entryAt } from './report/entry.js';
 import type { ChangeReachLevel } from './config.js';
 import { captureKeysIn, mergeSurfaceKeyLookup, surfaceElementPaths } from './capture.js';
 import { withStyleMapReadScope } from './capture/map-io.js';
-import { collectStructureElevation, elevateReviewable, type StructureElevation } from './structure-elevation.js';
+import {
+  collectStructureElevation,
+  elevateReviewable,
+  namedStructureElevation,
+  type StructureElevation,
+} from './structure-elevation.js';
 import { structureChangeIdentity, type ElevatedVisibleStructure } from './visible-structure-gate.js';
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
 import {
@@ -655,6 +660,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     elevatedNavigableChromeAdds: elevation.chrome.count,
     elevatedVisibleStructure: elevation.visible.count,
     elevatedStructureDom: elevation.dom,
+    elevatedStructureNames: ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation) : [],
     contentEvaluated: includeContent,
     reportConsistency,
     rawCounts: comparison.rawCounts,

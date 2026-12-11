@@ -196,6 +196,13 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1611](https://github.com/BenSheridanEdwards/StyleProof/issues/1611), items 1, 2 and 4: a new user's first
+  advisory pull request reads true. The advisory `StyleProof` status no longer asks for a tick in a box the
+  comment does not have; the report and the comment name each visible element added or removed and its page;
+  a new page or story's section in a comment without images says where its image is. Item 3 (the width
+  probe's "(NON-deterministic)" log line) is left as it is: the probe's live load decides which widths are
+  captured and nothing repeats it, so the line is true. Items 5 and 6 stay open in the issue. Branch
+  `fix/advisory-first-pr-1611`.
 - Release 10.2.0, a minor: everything under `[Unreleased]` since 10.1.0, so a project on `styleproof@^10`
   and the `@v10` Action gets Storybook mode (#1601), opt-in images in the comment with
   `report-storage: release` (#1592), readable crops (#1593), plain wording in the report (#1594) and a new

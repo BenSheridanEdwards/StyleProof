@@ -15,6 +15,8 @@ type StructureChange = Extract<ContentChange, { kind: 'structure' }>;
 export type ElevatedVisibleStructure = {
   surface: string;
   change: StructureChange;
+  /** Every surface where this element was added or removed visibly; the report names them (#1611). */
+  surfaces: string[];
 };
 
 export type ElevatedVisibleStructureResult = {
@@ -132,7 +134,7 @@ export function collectElevatedVisibleStructure(opts: {
   const withContent = opts.withContent ?? contentSurfaces(ctx);
 
   const elevated: ElevatedVisibleStructure[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, ElevatedVisibleStructure>();
 
   for (const { surface, changes } of withContent) {
     let mapA: StyleMap;
@@ -149,9 +151,15 @@ export function collectElevatedVisibleStructure(opts: {
     for (const c of changes) {
       if (!isElevatableVisibleStructure(c, mapA, mapB, unfolded)) continue;
       const id = structureChangeIdentity(c);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      elevated.push({ surface, change: c });
+      const earlier = seen.get(id);
+      // Counted once; every surface it is on is kept for the report.
+      if (earlier) {
+        earlier.surfaces.push(surface);
+        continue;
+      }
+      const entry = { surface, change: c, surfaces: [surface] };
+      seen.set(id, entry);
+      elevated.push(entry);
     }
   }
 
