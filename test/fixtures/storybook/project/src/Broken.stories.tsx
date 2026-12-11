@@ -15,3 +15,10 @@ export const PlayThrows = {
     throw new Error('fixture play failure');
   },
 };
+
+export const NeverFinishes = {
+  args: { label: 'Wait' },
+  play: async () => {
+    await new Promise(() => {});
+  },
+};

@@ -29,6 +29,7 @@ function inherited(surface: Surface, variant?: SurfaceVariant): Omit<ExpandedSur
     popups: surface.popups,
     mediaStates: surface.mediaStates,
     ...(surface.frameCss ? { frameCss: surface.frameCss } : {}),
+    ...(surface.timeoutHint ? { timeoutHint: surface.timeoutHint } : {}),
     maxForcedStateElements:
       v.maxForcedStateElements === undefined ? surface.maxForcedStateElements : v.maxForcedStateElements,
     maxForcedStateScanWork:

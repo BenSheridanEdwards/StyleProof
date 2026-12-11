@@ -19,6 +19,8 @@ export type Surface = ForcedStateLimits & {
    * own `iframe.html` styles. Left out of the Change Reach ledger; the computed styles still hold their effect.
    */
   frameCss?: string[];
+  /** One more sentence for the navigate-timeout message, saying why this surface may never be reached. */
+  timeoutHint?: string;
   /** Viewport widths to sweep. Omit to detect the app's @media bands from the loaded CSSOM. */
   widths?: number[];
   /** Viewport height: a number, or a function of the width (default 800). */

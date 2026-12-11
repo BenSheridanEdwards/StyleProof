@@ -34,7 +34,8 @@ const ALLOWED_GITHUB = new Set([
   'github.com/vojtaholik/good-css',
 ]);
 // Generated lockfile: third-party registry metadata (funding links), not authored content.
-const GITHUB_URL_EXEMPT = new Set(['pnpm-lock.yaml']);
+// Generated licence notice: third-party licence texts, which must stay verbatim (some name their repository).
+const GITHUB_URL_EXEMPT = new Set(['pnpm-lock.yaml', 'test/fixtures/storybook/THIRD_PARTY_NOTICES.md']);
 
 function lineOf(text, index) {
   return text.slice(0, index).split('\n').length;

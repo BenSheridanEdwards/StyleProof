@@ -41,8 +41,12 @@ function fileFor(root, requestUrl) {
   if (pathname.includes('\0')) return undefined;
   let file = path.resolve(root, `.${pathname}`);
   if (file !== root && !file.startsWith(root + path.sep)) return undefined;
-  if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory()) file = path.join(file, 'index.html');
-  return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? file : undefined;
+  try {
+    if (fs.statSync(file, { throwIfNoEntry: false })?.isDirectory()) file = path.join(file, 'index.html');
+    return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? file : undefined;
+  } catch {
+    return undefined; // EACCES on a folder on the way, NUL and the like: not a file this server can serve
+  }
 }
 
 /** Start serving `dir`; resolves with the listening server. */
@@ -54,16 +58,32 @@ export function serveStatic(dir, { port = 0, host = '127.0.0.1' } = {}) {
       return;
     }
     const file = fileFor(root, req.url ?? '/');
-    if (!file || !fs.realpathSync(file).startsWith(root + path.sep)) {
+    let real;
+    try {
+      real = file && fs.realpathSync(file);
+    } catch {
+      real = undefined; // gone since the stat
+    }
+    if (!real || !real.startsWith(root + path.sep)) {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found');
       return;
     }
-    res.writeHead(200, {
-      'content-type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'cache-control': 'no-store',
+    // Open first: a file that cannot be read, or is gone by now, answers 500 and the server stays up.
+    const stream = fs.createReadStream(file);
+    stream.on('error', () => {
+      if (res.headersSent) res.destroy();
+      else res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }).end('could not read the file');
     });
-    if (req.method === 'HEAD') res.end();
-    else fs.createReadStream(file).pipe(res);
+    stream.once('open', () => {
+      res.writeHead(200, {
+        'content-type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+        'cache-control': 'no-store',
+      });
+      if (req.method === 'HEAD') {
+        stream.destroy();
+        res.end();
+      } else stream.pipe(res);
+    });
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);

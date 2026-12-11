@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineStyleMapCapture, diffStyleMapDirs, generateStyleMapReport, loadStyleMap } from '../dist/index.js';
 import { storybookSurfaces } from '../dist/storybook.js';
+import { captureSurface } from '../dist/runner/surface-capture.js';
+import { resolveSettings } from '../dist/runner/settings.js';
 // @ts-expect-error -- untyped bin module: the static server the generated server command runs.
 import { serveStatic } from '../bin/styleproof-serve.mjs';
 // @ts-expect-error -- untyped test helper module.
@@ -16,8 +18,10 @@ import { STORYBOOK_VERSIONS, unpackStorybook } from './helpers/storybook-fixture
 // own elements, and a Storybook upgrade alone changes nothing.
 test.describe.configure({ mode: 'serial' });
 
+// Every process that loads this file makes the folder (Playwright's runner loads it too, to list
+// the tests, and runs no hook there), so each removes its own on exit.
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'styleproof-storybook-e2e-'));
-test.afterAll(() => fs.rmSync(work, { recursive: true, force: true }));
+process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
 
 const [newest, older] = STORYBOOK_VERSIONS as string[];
 const builds: Record<string, string> = Object.fromEntries(
@@ -38,7 +42,7 @@ const editIndex = (dir: string, change: (entries: Record<string, Record<string, 
 };
 
 // The primary button's background changes in the served stylesheet: the button is rendered by
-// the Button Primary story and by both Card stories, and by no other.
+// the Button Primary story, both Card stories and the Größe/Кнопка story, and by no other.
 const changed = copyBuild(builds[newest], 'changed', (dir) => {
   const assets = path.join(dir, 'assets');
   const css = fs
@@ -79,6 +83,7 @@ const origin = (dir: string) => `http://127.0.0.1:${(servers[servedDirs.indexOf(
 const BROKEN = {
   'broken--render-throws': 'fails on purpose, tested below',
   'broken--play-throws': 'fails on purpose, tested below',
+  'broken--never-finishes': 'never finishes on purpose, tested below',
 };
 const PASSING = [
   'example-badge--default',
@@ -87,6 +92,9 @@ const PASSING = [
   'example-card--collapsed',
   'example-card--expanded',
   'example-dialog--open',
+  // Storybook keeps non-ASCII letters in ids.
+  'größe-кнопка--default',
+  '🎨-foundations-café--default',
 ];
 
 function capture(label: string, staticDir: string) {
@@ -115,7 +123,15 @@ const mapOf = (label: string, key: string) => loadStyleMap(path.join(work, label
 
 test('every story is one capture at 1280; docs pages and excluded stories are left out', () => {
   for (const version of STORYBOOK_VERSIONS) {
-    expect(mapsIn(`storybook-${version}`), version).toEqual(PASSING.map((key) => `${key}@1280.json.gz`));
+    expect(mapsIn(`storybook-${version}`), version).toEqual(PASSING.map((key) => `${key}@1280.json.gz`).sort());
+  }
+});
+
+test('a story whose id has non-ASCII letters or an emoji is captured like any other', () => {
+  for (const version of STORYBOOK_VERSIONS) {
+    const texts = (key: string) => Object.values(mapOf(`storybook-${version}`, key).elements).map((e) => e.text);
+    expect(texts('größe-кнопка--default'), version).toContain('Größe');
+    expect(texts('🎨-foundations-café--default'), version).toContain('Café');
   }
 });
 
@@ -179,6 +195,7 @@ test('a component style change is reported on the stories that render it and on 
     'example-button--primary@1280',
     'example-card--collapsed@1280',
     'example-card--expanded@1280',
+    'größe-кнопка--default@1280',
   ]);
   const report = generateStyleMapReport({
     beforeDir: before,
@@ -240,3 +257,26 @@ test.describe('basePath serves a build from a sub-path', () => {
     await expect(page.locator('#storybook-root button')).toHaveText('Save');
   });
 });
+
+for (const version of STORYBOOK_VERSIONS) {
+  test.describe(`a story that never finishes times out with Storybook's reason (Storybook ${version})`, () => {
+    test.use({ baseURL: origin(builds[version]) });
+    test('the navigate timeout names the two likely causes', async ({ page, baseURL }) => {
+      const surface = storybookSurfaces({ staticDir: builds[version] }).surfaces.find(
+        (s) => s.key === 'broken--never-finishes',
+      )!;
+      const settings = resolveSettings({
+        dir: `never-${version}`,
+        baseDir: work,
+        screenshots: false,
+        selfCheck: false,
+        navigateTimeoutMs: 3_000,
+      });
+      await expect(captureSurface(page, surface, 1280, settings, { index: 1, total: 1 }, baseURL)).rejects.toThrow(
+        "surface 'broken--never-finishes@1280' timed out after 3.0s with the 'navigate' phase in flight — one stuck " +
+          'surface must not silently consume the job budget. Storybook never signalled that this story finished. ' +
+          'The likely causes: a Storybook older than 8.5, which does not send that signal, or a play function that never ends.',
+      );
+    });
+  });
+}

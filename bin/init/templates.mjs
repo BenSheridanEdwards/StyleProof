@@ -195,7 +195,8 @@ defineStyleMapCapture({
   ...storybookSurfaces({
     staticDir: 'storybook-static', // where the server command's storybook build writes
     widths: [1280], // one viewport width for every story; add widths to capture each story at more
-    // Leave a story out with a reason (an id that is not a story fails the coverage guard):
+    // Leave a story out with a reason. An id that is not a story fails the coverage guard, a test
+    // that runs under npx playwright test -c playwright.styleproof.config.ts (not styleproof capture):
     //   exclude: { 'example-button--large': 'renders a live clock' },
   }),
   inventory: true, // also fail the diff when a link or control a story used to show disappears

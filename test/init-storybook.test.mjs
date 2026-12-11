@@ -130,6 +130,35 @@ test('--storybook keeps an explicit server choice', () => {
   }
 });
 
+test('--storybook on an install whose capture file crawls the app refuses, writes nothing, and says how', () => {
+  const root = project();
+  try {
+    assert.equal(init(root).status, 0);
+    const before = written(root);
+    const refusal =
+      'styleproof-init: Storybook mode was not applied: e2e/styleproof.spec.ts is not a Storybook capture file, so nothing was written.\n' +
+      'Next: rerun with --storybook --force to replace e2e/styleproof.spec.ts and playwright.styleproof.config.ts, ' +
+      'then run styleproof-init --upgrade --storybook to update the workflow.\n';
+    for (const args of [['--storybook'], ['--upgrade', '--storybook']]) {
+      const res = init(root, args);
+      assert.equal(res.status, 2, args.join(' '));
+      assert.equal(res.stderr, refusal, args.join(' '));
+      assert.deepEqual(written(root), before, `${args.join(' ')} wrote nothing`);
+    }
+    // --force replaces the capture file and the Playwright config; the upgrade then moves the workflow too.
+    const forced = init(root, ['--storybook', '--force']);
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.equal(read(root, 'e2e/styleproof.spec.ts'), storybookSpecTemplate());
+    assert.match(read(root, 'playwright.styleproof.config.ts'), /npx storybook build --output-dir storybook-static/);
+    assert.equal(init(root, ['--check', '--storybook']).status, 1, 'the workflow is still the app one');
+    const upgraded = init(root, ['--upgrade', '--storybook']);
+    assert.equal(upgraded.status, 0, upgraded.stderr);
+    assert.equal(init(root, ['--check', '--storybook']).status, 0);
+  } finally {
+    rmTmp(root);
+  }
+});
+
 test('styleproof setup --storybook passes the flag to the scaffold and its check', () => {
   const root = project();
   try {

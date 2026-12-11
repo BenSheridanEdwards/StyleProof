@@ -476,15 +476,17 @@ npx styleproof setup --storybook   # or, with StyleProof installed: npx stylepro
 - **Only the story.** Each map holds the story's own elements, including dialogs
   and menus it mounts on `body`, and none of Storybook's. Upgrading Storybook
   with no change to your components reports no change.
-- **One width.** Every story is captured at 1280px wide; pass `widths` to
-  `storybookSurfaces()` for more. Leave a story out with
+- **One width.** Every story is captured at 1280px wide; pass a non-empty
+  `widths` to `storybookSurfaces()` for more. Leave a story out with
   `exclude: { 'example-button--large': 'why' }`.
 
-Run against Storybook 8.6.19, 10.6.10 and 11.0.4 with React and the Vite
-builder. StyleProof has no dependency on Storybook. The full contract and its
-limits are in [the reference](docs/REFERENCE.md#storybook-every-story-from-storybooks-own-list).
+StyleProof's Storybook mode has been run against Storybook 8.6.19, 10.6.10 and
+11.0.4 (React, Vite builder); Storybook before 8.5 is not supported. StyleProof
+has no dependency on Storybook. The full contract and its limits are in
+[the reference](docs/REFERENCE.md#storybook-every-story-from-storybooks-own-list).
 Without the flag, a `.storybook` folder only earns a one-line hint from
-`styleproof-init`.
+`styleproof-init`; with the flag on an existing install whose capture file is not
+a Storybook one, `styleproof-init` writes nothing and says how to switch.
 
 ### Configuration
 

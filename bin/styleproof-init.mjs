@@ -151,6 +151,16 @@ if (opts.hook)
     NAME,
     'The pre-push hook was removed in 8.0.0. StyleProof runs in CI. Run `styleproof-init --upgrade` to remove an old hook.',
   );
+// Storybook mode on an existing install: the capture file, server command and workflow must change
+// together, so refuse rather than leave a workflow serving Storybook beside a spec that crawls the app.
+const existingSpec = storybook && !opts.check && !opts['validate-server'] ? readRegularTextFile(specPath) : undefined;
+if (existingSpec !== undefined && !existingSpec.includes('storybookSurfaces') && (opts.upgrade || !force))
+  fail(
+    NAME,
+    `Storybook mode was not applied: ${specPath} is not a Storybook capture file, so nothing was written.\n` +
+      `Next: rerun with --storybook --force to replace ${specPath} and playwright.styleproof.config.ts, ` +
+      'then run styleproof-init --upgrade --storybook to update the workflow.',
+  );
 let PM;
 try {
   PM = PACKAGE_MANAGERS[detectPackageManager(process.cwd(), { allowMissingManifest: true })];

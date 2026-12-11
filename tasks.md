@@ -203,7 +203,11 @@ breaks. Ordered by what a user meets first.
   stories fail by name; maps hold only the story's own elements; one width (1280); Storybook's own iframe
   styles stay out of the Change Reach ledger. Tested against recorded Storybook 11.0.4 and 8.6.19 builds
   (React, Vite), and 10.6.10 by hand. Proved on a real pull request in a private test repository
-  ([pull request #1602](https://github.com/BenSheridanEdwards/StyleProof/pull/1602)).
+  ([pull request #1602](https://github.com/BenSheridanEdwards/StyleProof/pull/1602)). After its independent
+  review: non-ASCII story ids are captured (only ids unsafe as a file name fail, excluded ids are never
+  checked), `widths: []` fails, `--storybook` on an existing app install refuses instead of half-switching,
+  `styleproof serve` answers read errors, a pre-8.5 build fails at the start, and the recorded builds carry
+  a licence notice.
 
 - [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
   words what the product-state warning and a change shared by every page mean for the reviewer, instead of

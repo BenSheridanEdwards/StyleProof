@@ -585,25 +585,48 @@ when the spec loads (Playwright starts the `webServer`, and so the build, before
 it loads specs) and returns `{ surfaces, expected, exclude }`, meant to be spread
 into `defineStyleMapCapture`:
 
-- one surface per entry of `type: 'story'`, keyed by its story id
-  (`example-button--primary`), sorted by id. Docs pages (`type: 'docs'`) and
+- one surface per entry of `type: 'story'`, keyed by its story id as Storybook
+  wrote it (`example-button--primary`, or `größe-кнопка--default` for a title
+  with non-ASCII letters), sorted by id. Docs pages (`type: 'docs'`) and
   entries whose `subtype` is not `story` (the test entries newer Storybooks list
   under a story) are left out;
 - `expected`: every story id, so the coverage guard holds the whole list;
 - `exclude`: the `exclude` you passed. An excluded story is not captured and stays
-  expected with its reason; an excluded id that is not a story fails the coverage
-  guard as a stale exclusion.
+  expected with its reason, and its id is never checked as a capture key. An
+  excluded id that is not a story fails the coverage guard as a stale exclusion.
+  That guard is a test in the spec, which runs when you run the spec with
+  Playwright (`npx playwright test -c playwright.styleproof.config.ts`);
+  `styleproof capture` runs only the capture tests, so it does not run the guard.
 
 Options: `staticDir` (default `storybook-static`, relative to `cwd`, which
 defaults to the working directory), `basePath` (the URL path the build is served
 under, default `/`), `widths` (default `[1280]`), `height`, `ignore` (extra
 selectors for every story) and `exclude`. To declare a `productState` or add
-variants, map over `surfaces` before passing them on.
+variants, map over `surfaces` before passing them on. `widths: []` fails, saying
+to give at least one width or leave the option out.
 
-`index.json` must be version 5, which Storybook 8 to 11 write. A missing,
-unreadable or malformed file, another version, an index with no stories, a story
-id that cannot name a capture file, or a build with no `iframe.html` fails with a
-message that says what to do. It never returns an empty list.
+`index.json` must be version 5 (Storybook 7 wrote version 4). A missing,
+unreadable or malformed file, another version, an index with no stories, an entry
+whose title or name is not text, or a build with no `iframe.html` fails with a
+message that says what to do; an index it cannot read never gives an empty list.
+Excluding every story does give `surfaces: []`: `styleproof capture` then
+captures nothing and prints "0 surfaces captured — no manifest written".
+
+A story id is used as Storybook wrote it, URL-encoded in the address. It fails,
+with the reason and both ways out (rename the story's title or name, or `exclude`
+it), only when it is unsafe as a file name: a path separator, a `.` or `..` name
+or `..` in it, a control character (NUL included), whitespace, a leading hyphen
+or dot, a trailing dot, one of `< > : " | ? *`, a JavaScript reserved name such
+as `__proto__`, or more than 255 bytes with the capture file's suffix. Two
+captured ids that differ only in case or in Unicode form (composed or decomposed
+`é`) would share one map file on a case-insensitive file system (macOS, Windows);
+they fail with a message naming both. These checks apply to captured stories
+only: an excluded id is never checked.
+
+If the build's `project.json` states its Storybook version as data
+(`storybookPackages.storybook.version`, which Storybook writes there), a version
+before 8.5 fails once, at the start, with a plain message. Without a readable
+version the capture goes on and does not guess.
 
 **How a story is captured.** Each surface opens
 `<basePath>iframe.html?id=<story id>&viewMode=story`, Storybook's own preview
@@ -618,9 +641,12 @@ run. It fails, naming the story id, title and name, when:
 | `storyErrored`, `storyThrewException`, a `storyFinished` with an error status, or shows its error page (`sb-show-errordisplay`) | story … showed Storybook's error page: `<Storybook's message>` |
 | `playFunctionThrewException` or `unhandledErrorsWhilePlaying` | the play function of story … threw: `<message>` |
 
-A story that never finishes fails at the navigate timeout (60 s, `navigateTimeoutMs`),
-which names it. The usual StyleProof settle (in-flight requests, fonts, frozen
-motion) runs after Storybook has finished.
+A story that never finishes fails at the navigate timeout (60 s, `navigateTimeoutMs`).
+The message names the story and adds: "Storybook never signalled that this story
+finished. The likely causes: a Storybook older than 8.5, which does not send that
+signal, or a play function that never ends." (Surfaces gain an optional
+`timeoutHint` for this sentence; no other surface sets one.) The usual StyleProof
+settle (in-flight requests, fonts, frozen motion) runs after Storybook has finished.
 
 **What a map holds.** The document (`html` and `body`, whose layout class and
 padding Storybook sets), `#storybook-root` and everything in it, and everything
@@ -642,22 +668,31 @@ Storybook 8 capture had "served CSS reach is unknown". Styles you add through
 frame CSS is not counted as a changed rule; its effect on the story (the body's
 padding, for example) still shows in the computed styles.
 
-**Widths.** One width, 1280, for every story unless you pass `widths`. Widths
-are never detected from the page, whose `@media` rules are Storybook's own
-(they gave 360, 501 and 701 for a plain Storybook).
+**Widths.** One width, 1280, for every story unless you pass a non-empty
+`widths`. Widths are never detected from the page, whose `@media` rules are
+Storybook's own (they gave 360, 501 and 701 for a plain Storybook): an empty list
+fails instead of falling through to detection.
 
-**Tested.** Storybook 8.6.19 (React 18, Vite 6), 10.6.10 and 11.0.4 (React 19,
-Vite 8), all with `@storybook/react-vite`. The repository's tests run against
-recorded static builds of 8.6.19 and 11.0.4 (`test/fixtures/storybook/`, rebuilt by
-`node scripts/build-storybook-fixtures.mjs`); 10.6.10 was run by hand. Upgrading
+**Supported versions.** StyleProof's Storybook mode has been run against
+Storybook 8.6.19, 10.6.10 and 11.0.4; Storybook before 8.5 is not supported.
+8.6.19 ran with React 18 and Vite 6, 10.6.10 and 11.0.4 with React 19 and Vite 8,
+all with `@storybook/react-vite`. The repository's tests run against recorded
+static builds of 8.6.19 and 11.0.4 (`test/fixtures/storybook/`, rebuilt by
+`node scripts/build-storybook-fixtures.mjs`, with the licences of the code they
+hold in `THIRD_PARTY_NOTICES.md` beside them); 10.6.10 was run by hand. Upgrading
 Storybook 8.6.19 to 11.0.4, 10.6.10 to 11.0.4, and 11.0.3 to 11.0.4 with no
 component change reported 0 DOM, 0 computed-style and 0 state differences.
 
 **Limits.**
 
-- Storybook before 8.5 does not send `storyFinished`; each story would fail at
-  the navigate timeout. Storybook 7 writes `index.json` version 4, which is
-  rejected.
+- Storybook before 8.5 is not supported: it does not send `storyFinished`. A
+  build whose `project.json` says so fails at the start; without that file each
+  story fails at the navigate timeout, with the message above. Storybook 7 writes
+  `index.json` version 4, which is rejected.
+- A story that changes by a timer after Storybook says it has finished (text
+  swapped two seconds after mount, with no play function) is captured in its
+  earlier state. Drive it to the state you want in a play function, which the
+  capture waits for.
 - Not run: the webpack builder, frameworks other than React (Vue, Svelte,
   Angular, web components), Storybook composition (`refs`), and stories that use
   the `.test()` syntax.
