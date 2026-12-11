@@ -392,7 +392,9 @@ runs:
         )
         # A base that could not be captured is not a comparison (#1615): keep its listing of every
         # head page or story as new out of the log. styleproof-diff.txt keeps it.
+        base_capture_failed=false
         if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then
+          base_capture_failed=true
           echo "StyleProof: the base could not be captured, so nothing was compared."
           exec 3>/dev/null
         else
@@ -402,6 +404,10 @@ runs:
         node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt >&3
         code=${PIPESTATUS[0]}
         set -e
+        # The head's own failed data requests need no base: their block stays in the log, as printed.
+        if [ "$base_capture_failed" = true ]; then
+          awk '/^Failed data request \(/ { show = 1; print; next } show && /^  / { print; next } { show = 0 }' styleproof-diff.txt
+        fi
         if [ "$code" -eq 2 ]; then echo "styleproof-diff usage/capture error" >&2; exit 2; fi
         # Fail CLOSED on anything the contract doesn't define (a node crash, OOM kill,
         # SIGTERM, missing dist → 127/137/143/…): an undefined exit must never read as
@@ -712,7 +718,12 @@ runs:
         for (const twin of ['report.unfolded.md', 'report.identical-folded.md', 'crops']) {
           fs.rmSync(`styleproof-report/${twin}`, { recursive: true, force: true });
         }
-        fs.writeFileSync('styleproof-report/report.md', formatBaseCaptureFailedReport(process.env.STYLEPROOF_EXPECTED_BASE_SHA));
+        const headReport = fs.readFileSync('styleproof-report/report.md', 'utf8');
+        fs.writeFileSync('styleproof-report/report.md', formatBaseCaptureFailedReport({
+          baseSha: process.env.STYLEPROOF_EXPECTED_BASE_SHA,
+          headReport,
+          split: process.env.GITHUB_EVENT_NAME === 'workflow_run',
+        }));
         NODE
 
     # Mirror the report onto the run page so the verdict and summary tables are
@@ -1138,7 +1149,7 @@ runs:
           // A base that could not be captured: the comment says so instead of summarising head-only maps (#1615).
           const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
           const baseCaptureFailedReport = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true'
-            ? formatBaseCaptureFailedReport().trim()
+            ? formatBaseCaptureFailedReport({ headReport: reportMd, split: context.eventName === 'workflow_run' }).trim()
             : null;
           const summaryWith = (imageBase) => baseCaptureFailedReport ?? (fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase, unfolded, identical }) : '## 🗺️ StyleProof report');
           let summary = summaryWith(delivery.imageBase ?? undefined);
@@ -1670,7 +1681,7 @@ runs:
         const { formatDegradedBaselineFailEcho } = await import(
           `${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`
         );
-        console.error(formatDegradedBaselineFailEcho(true));
+        console.error(formatDegradedBaselineFailEcho(true, process.env.GITHUB_EVENT_NAME === 'workflow_run'));
         process.exit(1);
         NODE
 

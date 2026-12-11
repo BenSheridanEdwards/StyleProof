@@ -1,32 +1,48 @@
 // #1615: when the base cannot be built or captured, styleproof-ci leaves a bare baseline and
 // sets base-capture-failed. The run must say the base could not be captured — in the log, the
-// report, the job summary and the comment — and never list every head page or story as new.
+// report, the job summary, the comment and the status — and never list every head page or story
+// as new. What the head's own captures prove without a base (a failed data request) stays shown.
+// These tests run the Action's own steps in order, so the trust state is the real verdict's.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import test, { after } from 'node:test';
+import { load as loadYaml } from 'js-yaml';
 import { COVERAGE_LEDGER } from '../dist/coverage.js';
-import { runActionComment } from './action-comment-harness.mjs';
+import { formatDegradedBaselineStatusDescription } from '../dist/map-store.js';
+import { classifyStyleProofVerdict } from '../dist/verdict.js';
+import { reviewRun } from './review-gate-test-harness.mjs';
 import { makeMap, mkTmp, rmTmp, solidPng, writeCapture } from './helpers.mjs';
 
 const checkout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const action = fs.readFileSync(path.join(checkout, 'action.yml'), 'utf8');
+const actionText = fs.readFileSync(path.join(checkout, 'action.yml'), 'utf8');
+const action = loadYaml(actionText);
+const nativeRequire = createRequire(import.meta.url);
 const evidence = mkTmp('styleproof-base-capture-failed-');
 after(() => rmTmp(evidence));
 const BASE = 'b'.repeat(40);
 const HEAD = 'c'.repeat(40);
 const STORIES = ['button--primary', 'button--small'];
+const ENDPOINT_LINE = /button--primary · \/api\/prices \(HTTP 503\), unacknowledged/;
+const MODES = ['advisory', 'review-gate', 'certify', 'migration'];
 
-/** A bare baseline (what styleproof-ci leaves when the base capture failed) and a captured head. */
-function fixture(name) {
+/** A bare baseline (what styleproof-ci leaves when the base capture failed) and a captured head,
+ *  optionally with one story whose data request failed under the default data gate. */
+function fixture(name, { residue = false } = {}) {
   const root = fs.mkdtempSync(path.join(evidence, `${name}-`));
   const before = path.join(root, 'before');
   const head = path.join(root, 'after');
   fs.mkdirSync(before);
   for (const story of STORIES) {
     const map = makeMap({ elements: { 'body > button': { tag: 'button', style: { color: 'black' } } } });
+    if (residue && story === 'button--primary') {
+      map.dataResidue = [
+        { key: 'button--primary·/api/prices', surface: 'button--primary', endpoint: '/api/prices', reason: 'HTTP 503' },
+      ];
+    }
     writeCapture(head, `${story}@1280`, map, solidPng(2, 2));
   }
   fs.writeFileSync(
@@ -49,131 +65,242 @@ function fixture(name) {
   );
   fs.writeFileSync(
     path.join(head, COVERAGE_LEDGER),
-    JSON.stringify({ version: 1, expected: STORIES, exclude: {}, determinism: 'self-checked' }),
+    JSON.stringify({ version: 1, expected: STORIES, exclude: {}, determinism: 'self-checked', dataResidue: 'gate' }),
   );
   return { root, before, head };
 }
 
-/** The literal body of one Action step, by its `- id:` or `- name:` line. */
-function stepBody(header) {
-  const start = action.indexOf(`\n    - ${header}\n`);
-  assert.notEqual(start, -1, `action.yml step: ${header}`);
-  const end = action.indexOf('\n    - ', start + 1);
-  return action.slice(start, end === -1 ? undefined : end);
+/** The Action inputs and earlier step outputs a run of `mode` has. */
+function runValues(captures, { mode, untrusted, baseCaptureFailed }) {
+  return {
+    'inputs.mode': mode,
+    'inputs.fail-on-diff': 'true',
+    'inputs.require-approval': 'false',
+    'inputs.base-capture-failed': String(baseCaptureFailed),
+    'inputs.baseline-dir': captures.before,
+    'inputs.fresh-dir': captures.head,
+    'inputs.require-state-identity': 'false',
+    'inputs.include-content': 'false',
+    'inputs.report-storage': 'artifact',
+    'inputs.report-max-bytes': '2000000',
+    'steps.context.outputs.base-sha': BASE,
+    'steps.context.outputs.head-sha': HEAD,
+    'steps.context.outputs.untrusted-capture': String(untrusted),
+    'steps.config.outputs.gate-inventory-removals': 'true',
+  };
 }
 
-function runShellStep(header, captures, baseCaptureFailed) {
-  const run = stepBody(header).split('      run: |\n')[1];
-  const file = path.join(captures.root, `${header.replace(/\W+/g, '-')}.sh`);
-  fs.writeFileSync(
-    file,
-    run
-      .split('\n')
-      .map((line) => line.replace(/^ {8}/, ''))
-      .join('\n'),
+/** A step's `${{ … }}` expression evaluated against `values`, as GitHub would. */
+function expression(source, values) {
+  return String(source).replace(/\$\{\{ (.+?) \}\}/g, (_, body) =>
+    String(
+      Function(
+        `return (${body.replace(/\b(?:inputs|steps|github)\.[\w.-]+/g, (key) => JSON.stringify(values[key] ?? ''))})`,
+      )(),
+    ),
   );
-  return spawnSync('bash', ['-e', '-o', 'pipefail', file], {
+}
+
+function findStep(header) {
+  const [key, value] = header.split(': ');
+  const step = action.runs.steps.find((entry) => entry[key] === value);
+  assert.ok(step, `action.yml step: ${header}`);
+  return step;
+}
+
+function stepEnvironment(step, captures, values) {
+  const environment = { GITHUB_ACTION_PATH: checkout, GITHUB_OUTPUT: path.join(captures.root, 'github-output') };
+  for (const [name, source] of Object.entries(step.env ?? {})) environment[name] = expression(source, values);
+  return environment;
+}
+
+/** Run one shell step of action.yml in the fixture's directory. */
+function runShellStep(header, captures, values) {
+  const step = findStep(header);
+  const file = path.join(captures.root, `${header.replace(/\W+/g, '-')}.sh`);
+  fs.writeFileSync(file, expression(step.run, values));
+  fs.writeFileSync(path.join(captures.root, 'github-output'), '');
+  const result = spawnSync('bash', ['-e', '-o', 'pipefail', file], {
     cwd: captures.root,
     encoding: 'utf8',
     timeout: 60_000,
-    env: {
-      ...process.env,
-      GITHUB_ACTION_PATH: checkout,
-      GITHUB_OUTPUT: path.join(captures.root, 'github-output'),
-      STYLEPROOF_BASE_CAPTURE_FAILED: String(baseCaptureFailed),
-      STYLEPROOF_EXPECTED_BASE_SHA: BASE,
-      STYLEPROOF_EXPECTED_HEAD_SHA: HEAD,
-      STYLEPROOF_BASELINE_DIR: captures.before,
-      STYLEPROOF_FRESH_DIR: captures.head,
-      STYLEPROOF_REQUIRE_STATE_IDENTITY: 'false',
-      STYLEPROOF_MODE: 'advisory',
-      STYLEPROOF_INCLUDE_CONTENT: 'false',
-      REPORT_STORAGE: 'artifact',
-      REPORT_MAX_BYTES: '2000000',
-    },
+    env: { ...process.env, ...stepEnvironment(step, captures, values) },
   });
+  for (const line of fs.readFileSync(path.join(captures.root, 'github-output'), 'utf8').split('\n')) {
+    const at = line.indexOf('=');
+    if (at > 0) values[`steps.${step.id}.outputs.${line.slice(0, at)}`] = line.slice(at + 1);
+  }
+  return result;
 }
 
-test('a failed base: the log, report and job summary say the base could not be captured, not that every story is new', () => {
-  const captures = fixture('failed');
-  const diff = runShellStep('id: diff', captures, true);
-  assert.equal(diff.status, 0, diff.stderr);
-  assert.match(diff.stdout, /^StyleProof: the base could not be captured, so nothing was compared\.$/m);
-  assert.doesNotMatch(diff.stdout, /new surface/);
-  assert.match(
-    fs.readFileSync(path.join(captures.root, 'styleproof-diff.txt'), 'utf8'),
-    /new surface/,
-    'kept in the file',
+/** Run the verdict step's script against the fixture's files. */
+async function runVerdictStep(captures, values) {
+  const step = findStep('id: verdict');
+  const outputs = {};
+  const inRoot = (file) => (path.isAbsolute(file) ? file : path.join(captures.root, file));
+  const files = {
+    ...fs,
+    existsSync: (file) => fs.existsSync(inRoot(file)),
+    readFileSync: (file, ...rest) => fs.readFileSync(inRoot(file), ...rest),
+    writeFileSync: (file, ...rest) => fs.writeFileSync(inRoot(file), ...rest),
+  };
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  await new AsyncFunction('require', 'core', 'process', expression(step.with.script, values))(
+    (name) => (name === 'fs' ? files : nativeRequire(name)),
+    { setOutput: (key, value) => (outputs[key] = value), info() {}, warning() {} },
+    { env: stepEnvironment(step, captures, values) },
   );
+  for (const [key, value] of Object.entries(outputs)) values[`steps.verdict.outputs.${key}`] = value;
+  return outputs;
+}
 
-  const report = runShellStep('id: report', captures, true);
+/** The Action's steps from diff to status, in order, on one fixture. */
+async function pipeline(name, { mode, untrusted = false, residue = false, baseCaptureFailed = true }) {
+  const captures = fixture(name, { residue });
+  const values = runValues(captures, { mode, untrusted, baseCaptureFailed });
+  const diff = runShellStep('id: diff', captures, values);
+  assert.equal(diff.status, 0, diff.stderr);
+  const report = runShellStep('id: report', captures, values);
   assert.equal(report.status, 0, report.stderr);
-  assert.doesNotMatch(report.stdout, /new surface/);
   const reportDir = path.join(captures.root, 'styleproof-report');
-  assert.match(
-    fs.readFileSync(path.join(reportDir, 'report.md'), 'utf8'),
-    /new surface/,
-    'what styleproof-report wrote',
-  );
-  assert.ok(fs.existsSync(path.join(reportDir, 'crops')), 'with its crops');
-
-  const say = stepBody('name: Say the base could not be captured');
-  assert.match(say, /if: inputs\.base-capture-failed == 'true'/);
-  const rewrite = runShellStep('name: Say the base could not be captured', captures, true);
-  assert.equal(rewrite.status, 0, rewrite.stderr);
+  const headReport = fs.readFileSync(path.join(reportDir, 'report.md'), 'utf8');
+  const rewrite = findStep('name: Say the base could not be captured');
+  if (expression(`\${{ ${rewrite.if} }}`, values) === 'true') {
+    const result = runShellStep('name: Say the base could not be captured', captures, values);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const verdict = await runVerdictStep(captures, values);
+  const size = runShellStep('name: Bound the artifact report size', captures, values);
+  assert.equal(size.status, 0, size.stderr);
   const markdown = fs.readFileSync(path.join(reportDir, 'report.md'), 'utf8');
-  assert.match(markdown, /StyleProof could not capture the base commit `bbbbbbb`, so nothing was compared\./);
-  assert.match(markdown, /above the line `styleproof-ci: base capture failed`/);
-  assert.doesNotMatch(markdown, /new surface|button--primary|button--small/);
-  assert.equal(fs.existsSync(path.join(reportDir, 'crops')), false, 'no head-only crops are published');
-  assert.ok(fs.existsSync(path.join(reportDir, 'report.json')), 'the machine receipt stays');
-  // The job summary is report.md, published after this step.
-  assert.ok(
-    action.indexOf('- name: Say the base could not be captured') <
-      action.indexOf('- name: Publish the report to the job summary'),
+  const html = fs.readFileSync(path.join(reportDir, 'report.html'), 'utf8');
+  const review = reviewRun({
+    mode,
+    existingComment: false,
+    untrustedCapture: untrusted,
+    changed: values['steps.diff.outputs.changed'] === 'true',
+    reportMarkdown: markdown,
+    reportJson: JSON.parse(fs.readFileSync(path.join(reportDir, 'report.json'), 'utf8')),
+  });
+  review.withdraw();
+  for (const key of ['steps.verdict.outputs.state', 'steps.verdict.outputs.diff-digest', 'inputs.base-capture-failed'])
+    review.values[key] = values[key];
+  await review.runStep('comment');
+  const statusRuns = review.stepEnabled('status');
+  if (statusRuns) await review.runStep('status');
+  return {
+    state: verdict.state,
+    log: diff.stdout + report.stdout,
+    headReport,
+    markdown,
+    html,
+    comment: review.comments.at(-1)?.body ?? '',
+    status: statusRuns ? review.statusWrites.at(-1) : undefined,
+  };
+}
+
+const NOTICE = /StyleProof could not capture the base commit, so nothing was compared\./;
+const FOOTER = /_Next: fix what that log shows\./;
+
+for (const mode of MODES) {
+  for (const untrusted of [false, true]) {
+    const who = untrusted ? 'fork' : 'same repository';
+    test(`${mode}, ${who}: a failed base with a failed data request on the head is red, says so, and names the endpoint`, async () => {
+      const run = await pipeline(`residue-${mode}-${untrusted}`, { mode, untrusted, residue: true });
+      assert.equal(run.state, 'DEGRADED_BASELINE', 'the failed base decides the state');
+
+      assert.match(run.log, /^StyleProof: the base could not be captured, so nothing was compared\.$/m);
+      assert.match(run.log, ENDPOINT_LINE, 'the log names the failed endpoint, as main does');
+      assert.match(run.log, /→ 1 unacknowledged failing endpoint\(s\): fixture each/, 'with its fix');
+      assert.doesNotMatch(run.log, /new surface/);
+
+      assert.match(run.headReport, /new surface/, 'what the report step wrote before the rewrite');
+      for (const text of [run.markdown, run.html]) {
+        assert.match(text, /could not capture the base commit/);
+        assert.match(text, /button--primary called (?:`|<code>)\/api\/prices/);
+        assert.match(text, /HTTP 503/);
+        assert.doesNotMatch(text, /new surface|button--small/);
+      }
+
+      assert.match(run.comment, NOTICE);
+      assert.match(run.comment, /button--primary called `\/api\/prices` \(HTTP 503\)/);
+      assert.match(run.comment, FOOTER);
+      assert.doesNotMatch(run.comment, /Captured data fallbacks are unacknowledged|new surface|changes to review/);
+      assert.doesNotMatch(run.comment, /- \[[ x]\] \*\*Approve all changes\*\*/);
+      const approvalWords = /Reviewer approval cannot clear this failure\./;
+      if (mode === 'review-gate' || mode === 'migration') assert.match(run.comment, approvalWords);
+      else assert.doesNotMatch(run.comment, approvalWords);
+
+      if (mode === 'certify') {
+        assert.equal(
+          run.status,
+          undefined,
+          'certify on a pull_request job sets no status; the failed job is the check',
+        );
+      } else {
+        assert.equal(run.status.state, 'failure');
+        assert.equal(run.status.description, formatDegradedBaselineStatusDescription(true));
+      }
+    });
+  }
+}
+
+test('a failed base with no failed data request: nothing from the head-only comparison is shown', async () => {
+  const run = await pipeline('plain', { mode: 'advisory' });
+  assert.equal(run.state, 'DEGRADED_BASELINE');
+  assert.equal(run.log, 'StyleProof: the base could not be captured, so nothing was compared.\n');
+  assert.match(run.markdown, /StyleProof could not capture the base commit `bbbbbbb`, so nothing was compared\./);
+  assert.match(run.markdown, /The log of this job's capture step says why it failed/);
+  assert.doesNotMatch(run.markdown, /Failed data request|new surface|button--primary/);
+  assert.equal(run.status.state, 'failure');
+});
+
+test('a base that was captured: the steps print and report what they always did', async () => {
+  const run = await pipeline('captured', { mode: 'advisory', residue: true, baseCaptureFailed: false });
+  assert.equal(run.state, 'DATA_RESIDUE_UNACKNOWLEDGED');
+  assert.match(run.log, /button--primary@1280: new surface/, 'an empty base with no failure is a real first capture');
+  assert.match(run.log, ENDPOINT_LINE);
+  assert.equal(run.markdown.split('<!-- styleproof-receipt')[0], run.headReport, 'the report is not rewritten');
+  assert.match(run.comment, /Captured data fallbacks are unacknowledged/);
+});
+
+test('verdict: a failed base ranks above data residue and a stale inventory acknowledgement', () => {
+  const receipt = {
+    dataResidue: { blocking: 1, unacknowledged: ['button--primary·/api/prices'] },
+    inventory: { removed: [], unacknowledged: [], staleAcknowledgements: ['nav:pricing'] },
+  };
+  const options = { gateInventoryRemovals: true, changed: true, certifyGate: false };
+  assert.equal(
+    classifyStyleProofVerdict(receipt, { ...options, baseCaptureFailed: false }).state,
+    'DATA_RESIDUE_UNACKNOWLEDGED',
+  );
+  assert.equal(
+    classifyStyleProofVerdict({ inventory: receipt.inventory }, { ...options, baseCaptureFailed: false }).state,
+    'INVENTORY_REMOVAL_UNACKNOWLEDGED',
+  );
+  // With no base nothing was removed and no acknowledgement can be judged: the failed base decides.
+  assert.equal(classifyStyleProofVerdict(receipt, { ...options, baseCaptureFailed: true }).state, 'DEGRADED_BASELINE');
+  assert.equal(
+    classifyStyleProofVerdict({ inventory: receipt.inventory }, { ...options, baseCaptureFailed: true }).state,
+    'DEGRADED_BASELINE',
   );
 });
 
-test('a base that was captured: the diff and report steps print what they always did', () => {
-  const captures = fixture('captured');
-  const diff = runShellStep('id: diff', captures, false);
-  assert.equal(diff.status, 0, diff.stderr);
-  assert.equal(diff.stdout, fs.readFileSync(path.join(captures.root, 'styleproof-diff.txt'), 'utf8'));
-  assert.match(diff.stdout, /new surface/, 'an empty base with no failure is a real first capture');
-  const report = runShellStep('id: report', captures, false);
-  assert.equal(report.status, 0, report.stderr);
-  assert.match(report.stdout, /new surface/);
+test('the split layout names the capture workflow run, not a step of this job', async () => {
+  const { formatBaseCaptureFailedReport, formatDegradedBaselineFailEcho } = await import('../dist/map-store.js');
+  assert.match(
+    formatBaseCaptureFailedReport({ split: true }),
+    /The log of the capture workflow's run that started this report says why/,
+  );
+  assert.match(
+    formatDegradedBaselineFailEcho(true, true),
+    /The log of the capture workflow's run that started this report says why/,
+  );
+  assert.match(formatDegradedBaselineFailEcho(true), /The log of this job's capture step says why/);
+  assert.match(
+    actionText,
+    /formatDegradedBaselineFailEcho\(true, process\.env\.GITHUB_EVENT_NAME === 'workflow_run'\)/,
+  );
+  assert.match(actionText, /split: process\.env\.GITHUB_EVENT_NAME === 'workflow_run'/);
+  assert.match(actionText, /split: context\.eventName === 'workflow_run'/);
 });
-
-for (const mode of ['advisory', 'review-gate', 'certify', 'migration']) {
-  test(`${mode}: the comment for a failed base says so and lists no new surfaces`, async () => {
-    const reportDir = fs.mkdtempSync(path.join(evidence, `comment-${mode}-`));
-    // What the report step leaves before the rewrite: a head-only report of new surfaces.
-    fs.writeFileSync(
-      path.join(reportDir, 'report.md'),
-      [
-        '## 🗺️ StyleProof report',
-        '',
-        '**2 changes to review**',
-        '',
-        ...STORIES.map((s) => `### \`${s}\` · new surface 🆕\n`),
-      ].join('\n'),
-    );
-    fs.writeFileSync(path.join(reportDir, 'report.json'), '{}');
-    const body = await runActionComment({
-      reportDir,
-      mode,
-      trustState: 'DEGRADED_BASELINE',
-      baseCaptureFailed: true,
-      storage: 'artifact',
-      changed: true,
-    });
-    assert.match(body, /StyleProof could not capture the base commit, so nothing was compared\./);
-    assert.match(body, /_Next: fix what that log shows\./);
-    assert.doesNotMatch(body, /new surface|button--primary|changes to review/);
-    assert.doesNotMatch(body, /- \[[ x]\] \*\*Approve all changes\*\*/);
-    const approvalWords = /Reviewer approval cannot clear this failure\./;
-    if (mode === 'review-gate' || mode === 'migration') assert.match(body, approvalWords);
-    else assert.doesNotMatch(body, approvalWords);
-  });
-}

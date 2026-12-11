@@ -356,9 +356,38 @@ function playwrightInstall(cwd, browserNames = ['chromium']) {
   return !result.error && (result.status ?? 1) === 0;
 }
 
-function exitWithBrowserRemedy(cwd, missing, cause, viaTestRunner) {
-  log(browserRemedyMessage({ cause, missing, viaTestRunner, packageManager: detectPackageManagerPlan(cwd).name }));
+function exitWithBrowserRemedy(cwd, missing, cause, testRunner) {
+  log(browserRemedyMessage({ cause, missing, ...testRunner, packageManager: detectPackageManagerPlan(cwd).name }));
   bail(1);
+}
+
+/** Say which Playwright copy the check read when it is not the one `@playwright/test` loads. */
+function logCheckedCopy(resolution) {
+  if (resolution.testRunner === 'used') return;
+  const why =
+    resolution.testRunner === 'absent'
+      ? '@playwright/test is not installed'
+      : `the playwright-core @playwright/test loads could not be loaded (${resolution.testRunnerFailure})`;
+  log(`browser preflight: checked ${resolution.checked} from the project, because ${why}`);
+}
+
+/** Resolve and check each browser build, or undefined when a path cannot be resolved. */
+function preflightVerdicts(cwd, browserNames, captureConfigText) {
+  const verdicts = [];
+  let testRunner = { testRunner: 'used' };
+  for (const browserName of browserNames) {
+    const resolution = resolveBrowserExecutablePath(cwd, browserName, captureConfigText);
+    if (resolution.kind === 'unresolvable') {
+      log(`browser preflight: cannot resolve the ${browserName} executable path (${resolution.reason})`);
+      return undefined;
+    }
+    if (testRunner.testRunner === 'used' && resolution.testRunner !== 'used') {
+      testRunner = { testRunner: resolution.testRunner, testRunnerFailure: resolution.testRunnerFailure };
+      logCheckedCopy(resolution);
+    }
+    verdicts.push(evaluateBrowserPreflight(browserName, resolution.executablePath));
+  }
+  return { verdicts, testRunner };
 }
 
 /** Verify the pinned Playwright browser builds before any capture and self-heal a
@@ -372,19 +401,13 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
   const browserNames = browsersRequiredByCaptureConfig(captureConfigText);
   if (browserNames.includes('webkit'))
     log('browser preflight: the capture Playwright config mentions webkit — checking chromium and webkit');
-  const verdicts = [];
-  let viaTestRunner = true;
-  for (const browserName of browserNames) {
-    const resolution = resolveBrowserExecutablePath(cwd, browserName, captureConfigText);
-    if (resolution.kind === 'unresolvable') {
-      log(`browser preflight: cannot resolve the ${browserName} executable path (${resolution.reason})`);
-      log('browser preflight skipped — running playwright install unconditionally');
-      if (!playwrightInstall(cwd, browserNames)) bail(1);
-      return;
-    }
-    viaTestRunner &&= resolution.viaTestRunner;
-    verdicts.push(evaluateBrowserPreflight(browserName, resolution.executablePath));
+  const preflight = preflightVerdicts(cwd, browserNames, captureConfigText);
+  if (!preflight) {
+    log('browser preflight skipped — running playwright install unconditionally');
+    if (!playwrightInstall(cwd, browserNames)) bail(1);
+    return;
   }
+  const { verdicts, testRunner } = preflight;
   const missing = verdicts.filter((verdict) => verdict.status === 'missing');
   for (const verdict of missing) {
     log(
@@ -392,10 +415,10 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
     );
   }
   if (missing.length && !playwrightInstall(cwd, browserNames))
-    exitWithBrowserRemedy(cwd, missing, 'install-failed', viaTestRunner);
+    exitWithBrowserRemedy(cwd, missing, 'install-failed', testRunner);
   const healed = missing.map((verdict) => evaluateBrowserPreflight(verdict.browserName, verdict.executablePath));
   const stillMissing = healed.filter((verdict) => verdict.status === 'missing');
-  if (stillMissing.length) exitWithBrowserRemedy(cwd, stillMissing, 'still-missing', viaTestRunner);
+  if (stillMissing.length) exitWithBrowserRemedy(cwd, stillMissing, 'still-missing', testRunner);
   for (const verdict of [...verdicts.filter((v) => v.status === 'verified'), ...healed]) {
     log(`browser preflight: verified ${verdict.browserName} ${verdict.revisionDirectory} at ${verdict.executablePath}`);
   }

@@ -12,26 +12,37 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - A project where another package pins an older `playwright-core` at the top of `node_modules` (a
   second visual-testing tool that is still installed, say) no longer fails the CI browser check right
   after a successful browser install. The check now asks the `playwright-core` that `@playwright/test`
-  loads, the copy StyleProof installs the browser for and captures with. When the check does fail,
-  its `Next:` line says what fixes that case instead of repeating the install that just ran: a failed
-  `playwright install` points at its own output and, for a system the project's Playwright does not
-  support, at updating `@playwright/test`; a build still missing when the check could not go through
-  `@playwright/test` says to add it. (#1615)
+  loads, the copy StyleProof installs the browser for and captures with. When it has to read another
+  copy instead (no `@playwright/test`, or one whose own `playwright-core` cannot be loaded), it logs
+  one line saying which copy it checked and why. When the check does fail, its `Next:` line says what
+  fixes that case instead of repeating the install that just ran: a failed `playwright install`
+  points at its own output and, for a system the project's Playwright does not support, at updating
+  `@playwright/test`; a build still missing says to add `@playwright/test` when it is not installed,
+  or, when it is installed but its `playwright-core` cannot be loaded, says so and to reinstall the
+  project's packages. (#1615)
 - A base that could not be built or captured no longer reads as a result. The comment, the report
   and the job summary say "StyleProof could not capture the base commit, so nothing was compared",
-  point at the log line `styleproof-ci: base capture failed` for why, and list no page or story as
-  new; the footer says what to do, including putting a step the project's own CI runs first at the
-  start of `webServer.command` in `playwright.styleproof.config.ts`. The job still fails in every
-  mode, and the `StyleProof` status is now red in advisory mode too (it was green, or pending on a fork
-  pull request, while saying the base capture failed), as for any failed capture. The status reads "StyleProof could not capture
-  the base commit, so nothing was compared — the capture log says why". `trust-state` stays
-  `DEGRADED_BASELINE`, and `report.json` keeps the head-only data. (#1615)
+  point at the log line `styleproof-ci: base capture failed` for why (with the split workflow, in the
+  capture workflow's run), and list no page or story as new. A failed data request on the pull
+  request's own captures needs no base, so its lines stay in the log, the report and the comment
+  under that notice. The footer says what to do, including putting a step the project's own CI runs
+  first at the start of `webServer.command` in `playwright.styleproof.config.ts`. `trust-state` is
+  `DEGRADED_BASELINE` whenever the base could not be captured, even when the head also has a failed
+  data request or a stale inventory acknowledgement, and `report.json` keeps the head-only data. The
+  job still fails in every mode. **In advisory mode the `StyleProof` status for a failed base changes
+  from green (pending on a fork pull request) to red**, in every mode that sets the status, as for
+  any failed capture; a branch protection rule that requires the `StyleProof` status now blocks such
+  a pull request. The status reads "StyleProof could not capture the base commit, so nothing was
+  compared — the capture log says why". (#1615)
 - When the server or Storybook build that StyleProof starts fails, the job log shows that command's
-  own output: its last 50 lines, then "styleproof-map: the server command did not start; its own
-  error is in its output above." Playwright drops a server's standard output by default, so before
-  this the log showed only "Broken build, fix the error above." with nothing above it. A run whose
-  server starts logs exactly what it did before, and a config that sets `webServer.stdout` keeps its
-  choice. (#1615)
+  own output: its last 50 lines (each cut at 500 characters, without escape sequences or other
+  control characters), then "styleproof-map: the server command did not start; its own error is in
+  its output above." ("… was not ready before its timeout; …" when it timed out). Playwright drops a
+  server's standard output by default, so before this the log showed only "Broken build, fix the
+  error above." with nothing above it. The capture keeps that output in a temporary file, so a run
+  whose server starts logs exactly what it did before, under any reporter and with or without `CI`
+  set. A config that sets `webServer.stdout` or `wait.stdout`, a `DEBUG` that turns on
+  `pw:webserver`, and Windows keep Playwright's own handling. (#1615)
 - A failed capture's `StyleProof` status reads "StyleProof capture failed — the capture's log says
   why" instead of "… — re-run for a verdict", which a re-run cannot give when the capture fails for a
   real reason. A cancelled run still says to re-run. A script or rule that matches the old status

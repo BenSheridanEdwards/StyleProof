@@ -286,7 +286,7 @@ test('Action DEGRADED_BASELINE / head-only copy claims recapture only when the f
   const recaptureComment = formatDegradedBaselineComment(true);
   const recaptureStatus = formatDegradedBaselineStatusDescription(true);
   const recaptureFail = formatDegradedBaselineFailEcho(true);
-  const recaptureReport = formatBaseCaptureFailedReport('0123456789abcdef0123456789abcdef01234567');
+  const recaptureReport = formatBaseCaptureFailedReport({ baseSha: '0123456789abcdef0123456789abcdef01234567' });
   for (const text of [recaptureStatus, recaptureFail, recaptureReport]) {
     assert.match(text, /could not capture the base commit/);
     assert.match(text, /nothing was compared/);
@@ -303,7 +303,11 @@ test('Action DEGRADED_BASELINE / head-only copy claims recapture only when the f
   assert.match(recaptureReport, /above the line `styleproof-ci: base capture failed`/);
   assert.match(recaptureComment, /^_Next: fix what that log shows\./);
   assert.match(recaptureComment, /`webServer\.command` in `playwright\.styleproof\.config\.ts`/);
-  assert.doesNotMatch(formatBaseCaptureFailedReport('not a sha'), /`not a sha`/, 'only a commit SHA is quoted');
+  assert.doesNotMatch(
+    formatBaseCaptureFailedReport({ baseSha: 'not a sha' }),
+    /`not a sha`/,
+    'only a commit SHA is quoted',
+  );
 
   const actionYml = fs.readFileSync(ACTION_YML, 'utf8');
   assert.match(actionYml, /formatDegradedBaselineComment\(baseCaptureFailed\)/);
@@ -318,7 +322,10 @@ test('Action DEGRADED_BASELINE / head-only copy claims recapture only when the f
     assert.match(step, /baseCaptureFailed = \(process\.env\.STYLEPROOF_BASE_CAPTURE_FAILED \|\| ''\)/);
   }
   assert.match(degradedGate[0], /inputs\.base-capture-failed == 'true'/);
-  assert.match(degradedGate[0], /formatDegradedBaselineFailEcho\(true\)/);
+  assert.match(
+    degradedGate[0],
+    /formatDegradedBaselineFailEcho\(true, process\.env\.GITHUB_EVENT_NAME === 'workflow_run'\)/,
+  );
   assert.match(degradedGate[0], /process\.exit\(1\)/);
   assert.doesNotMatch(degradedGate[0], /require-approval/);
 });

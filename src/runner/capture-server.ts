@@ -31,71 +31,139 @@ export function captureServerRefusal(output: string): string | undefined {
   );
 }
 
-/** Playwright's own prefix when a webServer has no `name`. */
-const DEFAULT_SERVER_NAME = 'WebServer';
 /** How many of the server command's last output lines a failed start shows. */
 const SERVER_OUTPUT_TAIL_LINES = 50;
+/** The longest a shown server line may be before it is cut. */
+const SERVER_OUTPUT_LINE_CHARS = 500;
+/** How much of the end of the server's output file is read for the tail. */
+const SERVER_OUTPUT_TAIL_BYTES = 256 * 1024;
 
-type WebServerOptions = { stdout?: unknown; name?: unknown };
+type WebServerOptions = { command?: unknown; stdout?: unknown; wait?: { stdout?: unknown } };
 
-/**
- * Inside the capture's Playwright config: pipe each server command's standard output, which
- * Playwright drops by default, so a server that fails to start can show its own error (#1615).
- * A config that sets `stdout` on any server keeps its choice for all of them. The prefixes of
- * the piped lines go to `heldPrefixesFile`, so the capture can hold those lines back and print
- * only the last of them when the start fails: a run that works logs what it always did.
- */
-export function pipeServerOutput<T>(webServer: T, heldPrefixesFile: string): T {
-  const servers = (Array.isArray(webServer) ? webServer : [webServer]) as unknown[];
-  const options = servers.filter((server): server is WebServerOptions => typeof server === 'object' && server !== null);
-  if (options.length === 0 || options.some((server) => server.stdout !== undefined)) return webServer;
-  const names = options.map((server) => server.name).filter((name): name is string => typeof name === 'string');
-  fs.writeFileSync(heldPrefixesFile, JSON.stringify([...new Set([...names, DEFAULT_SERVER_NAME])]));
-  const piped = options.map((server) => ({ ...server, stdout: 'pipe' }));
-  return (Array.isArray(webServer) ? piped : piped[0]) as T;
+/** True when `DEBUG` turns on Playwright's `pw:webserver` channel, which prints the server's output. */
+function webServerDebugEnabled(debug: string | undefined): boolean {
+  let enabled = false;
+  for (const pattern of (debug ?? '').split(/[\s,]+/).filter(Boolean)) {
+    const skip = pattern.startsWith('-');
+    const source = (skip ? pattern.slice(1) : pattern).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*');
+    if (new RegExp(`^${source}$`).test('pw:webserver')) {
+      if (skip) return false;
+      enabled = true;
+    }
+  }
+  return enabled;
 }
 
 /**
- * The capture side of {@link pipeServerOutput}: `hold` keeps a piped server output line out of
- * the log (true when it took the line), `see` notes Playwright's own webServer start failure, and
- * `failureLines` gives what to print once the capture has failed — the server command's last
- * lines and a one-line pointer — or nothing when the server started.
+ * Inside the capture's Playwright config: send each server command's standard output, which
+ * Playwright ignores by default, to `outputFile` instead, so a server that fails to start can
+ * show its own error (#1615). Nothing of it reaches Playwright's reporter, so a run whose server
+ * starts logs exactly what it always did. The config keeps its choice when any server sets
+ * `stdout` or waits on `wait.stdout`, when `DEBUG` makes Playwright print that output, and on
+ * Windows, whose shell is left as it is.
  */
-export function serverOutputTail(heldPrefixesFile: string) {
-  let prefixes: string[] | undefined;
-  const held: string[] = [];
-  let heldCount = 0;
-  let startFailed = false;
-  const heldPrefixes = (): string[] => {
-    if (prefixes) return prefixes;
-    try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(heldPrefixesFile, 'utf8'));
-      if (Array.isArray(parsed)) prefixes = parsed.filter((name): name is string => typeof name === 'string');
-    } catch {
-      // Not written yet, or this config sets stdout itself: hold nothing.
+export function captureServerOutput<T>(
+  webServer: T,
+  outputFile: string,
+  { platform = process.platform, debug = process.env.DEBUG }: { platform?: string; debug?: string } = {},
+): T {
+  const servers = (Array.isArray(webServer) ? webServer : [webServer]) as unknown[];
+  const options = servers.filter((server): server is WebServerOptions => typeof server === 'object' && server !== null);
+  const unchanged =
+    platform === 'win32' ||
+    webServerDebugEnabled(debug) ||
+    options.length === 0 ||
+    options.some(
+      (server) =>
+        typeof server.command !== 'string' || server.stdout !== undefined || server.wait?.stdout !== undefined,
+    );
+  if (unchanged) return webServer;
+  const quotedFile = `'${outputFile.replaceAll("'", "'\\''")}'`;
+  // A newline before the closing parenthesis ends any trailing comment in the command.
+  const redirected = options.map((server) => ({
+    ...server,
+    command: `(\n${String(server.command)}\n) >> ${quotedFile}`,
+  }));
+  return (Array.isArray(webServer) ? redirected : redirected[0]) as T;
+}
+
+/** C0 and C1 control characters other than tab: a terminal or log viewer may act on them. */
+function isControlCharacter(character: string): boolean {
+  const code = character.codePointAt(0) ?? 0;
+  return (code < 0x20 && code !== 0x09) || (code >= 0x7f && code <= 0x9f);
+}
+
+/** A server output line made safe to print: escape sequences and other control bytes out, length capped. */
+function printableServerLine(line: string): string {
+  const plain = [...stripVTControlCharacters(line)].filter((character) => !isControlCharacter(character)).join('');
+  return plain.length > SERVER_OUTPUT_LINE_CHARS
+    ? `${plain.slice(0, SERVER_OUTPUT_LINE_CHARS)}… (${plain.length - SERVER_OUTPUT_LINE_CHARS} more characters)`
+    : plain;
+}
+
+/** The last lines of the server's output file and how many lines it holds in all. */
+function serverOutputTailOf(outputFile: string): { lines: string[]; total: number } | undefined {
+  let descriptor: number;
+  try {
+    descriptor = fs.openSync(outputFile, 'r');
+  } catch {
+    return undefined;
+  }
+  try {
+    const { size } = fs.fstatSync(descriptor);
+    let total = 0;
+    const chunk = Buffer.alloc(64 * 1024);
+    let lastByte = 0x0a;
+    for (let position = 0; position < size; position += chunk.length) {
+      const read = fs.readSync(descriptor, chunk, 0, chunk.length, position);
+      for (let index = 0; index < read; index += 1) if (chunk[index] === 0x0a) total += 1;
+      if (read > 0) lastByte = chunk[read - 1];
     }
-    return prefixes ?? [];
-  };
+    if (lastByte !== 0x0a) total += 1;
+    const start = Math.max(0, size - SERVER_OUTPUT_TAIL_BYTES);
+    const tail = Buffer.alloc(size - start);
+    fs.readSync(descriptor, tail, 0, tail.length, start);
+    const lines = tail.toString('utf8').replace(/\n$/, '').split('\n');
+    if (start > 0) lines.shift(); // the first line read may be cut
+    return { lines: size === 0 ? [] : lines.slice(-SERVER_OUTPUT_TAIL_LINES), total: size === 0 ? 0 : total };
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+/**
+ * The capture side of {@link captureServerOutput}: `see` notes Playwright's own report that the
+ * server did not start or was not ready in time, and `failureLines` gives what to print once the
+ * capture has failed — the server command's last lines and a one-line pointer — or nothing when
+ * the server started or its output was left to Playwright.
+ */
+export function serverOutputTail(outputFile: string) {
+  let failure: 'start' | 'timeout' | undefined;
   return {
-    hold(line: string): boolean {
-      const prefix = /^\[([^\]\n]+)\] /.exec(stripVTControlCharacters(line))?.[1];
-      if (prefix === undefined || !heldPrefixes().includes(prefix)) return false;
-      held.push(line.endsWith('\n') ? line : `${line}\n`);
-      if (held.length > SERVER_OUTPUT_TAIL_LINES) held.shift();
-      heldCount += 1;
-      return true;
-    },
     see(line: string): void {
-      if (/\bfrom config\.webServer\b/.test(stripVTControlCharacters(line))) startFailed = true;
+      const plain = stripVTControlCharacters(line);
+      if (/\bTimed out waiting \d+ms from config\.webServer\b/.test(plain)) failure = 'timeout';
+      else if (/\bfrom config\.webServer (?:was not able to start|exited early)\b/.test(plain)) failure ??= 'start';
     },
     failureLines(command: string): string[] {
-      if (!startFailed || heldPrefixes().length === 0) return [];
-      const pointer = `${command}: the server command did not start; its own error is in its output above`;
-      if (heldCount === 0)
-        return [`${command}: the server command did not start and printed nothing on its standard output\n`];
-      const lines = `line${heldCount === 1 ? '' : 's'}`;
-      const shown = held.length < heldCount ? `last ${held.length} of ${heldCount} ${lines}` : `${heldCount} ${lines}`;
-      return [`${command}: the server command's output (${shown}):\n`, ...held, `${pointer}.\n`];
+      if (!failure) return [];
+      const tail = serverOutputTailOf(outputFile);
+      if (!tail) return [];
+      const what =
+        failure === 'timeout'
+          ? 'the server command was not ready before its timeout'
+          : 'the server command did not start';
+      if (tail.total === 0) return [`${command}: ${what} and printed nothing on its standard output\n`];
+      const lines = `line${tail.total === 1 ? '' : 's'}`;
+      const shown =
+        tail.lines.length < tail.total
+          ? `last ${tail.lines.length} of ${tail.total} ${lines}`
+          : `${tail.total} ${lines}`;
+      return [
+        `${command}: the server command's output (${shown}):\n`,
+        ...tail.lines.map((line) => `[WebServer] ${printableServerLine(line)}\n`),
+        `${command}: ${what}; its own error is in its output above.\n`,
+      ];
     },
   };
 }
