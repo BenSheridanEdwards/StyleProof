@@ -19,8 +19,11 @@ const STATES = [
 const ADVISORY_REVIEW = 'StyleProof found changes to review — advisory, the check stays green';
 const APPROVAL_WORDS = /tick|\bbox\b|sign-?off|approv/i;
 
-/** One run of the comment and status steps for this verdict, with no approval standing. */
-async function run(state, { mode, blocking = 'true', untrustedCapture = false, deliveryFailed = false }) {
+/** One run of the comment and status steps for this verdict, with no approval standing unless `approved`. */
+async function run(
+  state,
+  { mode, blocking = 'true', untrustedCapture = false, deliveryFailed = false, approved = false },
+) {
   const review = reviewRun({
     mode,
     existingComment: false,
@@ -28,7 +31,7 @@ async function run(state, { mode, blocking = 'true', untrustedCapture = false, d
     changed: state !== 'NO_REVIEWABLE_STYLE_CHANGES',
     reportJson: { actionTrustState: state },
   });
-  review.withdraw();
+  if (!approved) review.withdraw();
   review.values['steps.verdict.outputs.state'] = state;
   review.values['steps.config.outputs.blocking'] = blocking;
   if (deliveryFailed) {
@@ -77,6 +80,19 @@ test('advisory: a fork capture still waits for a maintainer, as its comment says
   assert.equal(status.state, 'pending');
   assert.equal(status.description, forkPendingDescription);
   assert.match(comment, /- \[ \] \*\*Approve all changes\*\*/);
+  // A fork is where approval exists in advisory mode, so its data-residue status keeps saying it cannot clear it.
+  const residue = await run('DATA_RESIDUE_UNACKNOWLEDGED', { mode: 'advisory', untrustedCapture: true });
+  assert.deepEqual(
+    [residue.status.state, residue.status.description],
+    ['pending', 'Data residue must be fixed or acknowledged — approval cannot clear it'],
+  );
+});
+
+test('advisory: an approval that stands for this commit keeps its receipt as the status', async () => {
+  for (const options of [{ mode: 'advisory' }, { mode: 'review-gate', blocking: 'advisory' }]) {
+    const { status } = await run('STYLE_REVIEW_REQUIRED', { ...options, approved: true });
+    assert.deepEqual([status.state, status.description], ['success', 'Approved by @reviewer (run 555)'], options.mode);
+  }
 });
 
 test('review-gate keeps every status description it had', async () => {

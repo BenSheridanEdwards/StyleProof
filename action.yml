@@ -1491,15 +1491,16 @@ runs:
           }
           const descriptions = {
             NO_REVIEWABLE_STYLE_CHANGES: 'No reviewable computed-style changes',
+            // A standing approval is a true receipt in every mode, and review-gate carries it forward.
             STYLE_REVIEW_REQUIRED: certify
               ? 'Style changes detected — certify mode fails on any diff'
-              : advisoryMode
-                ? 'StyleProof found changes to review — advisory, the check stays green'
-                : approved
-                  ? approval.description
+              : approved
+                ? approval.description
+                : advisoryMode
+                  ? 'StyleProof found changes to review — advisory, the check stays green'
                   : 'StyleProof changes need sign-off — tick the box in the report comment',
-            // Advisory comments never talk about approving, so neither does their status.
-            DATA_RESIDUE_UNACKNOWLEDGED: advisoryMode
+            // Where nobody can approve, the status does not talk about approving.
+            DATA_RESIDUE_UNACKNOWLEDGED: advisoryWithoutBox
               ? 'Data residue must be fixed or acknowledged'
               : 'Data residue must be fixed or acknowledged — approval cannot clear it',
             INVENTORY_REMOVAL_UNACKNOWLEDGED: 'Navigable removal must be fixed or acknowledged',

@@ -203,6 +203,9 @@ breaks. Ordered by what a user meets first.
   probe's "(NON-deterministic)" log line) is left as it is: the probe's live load decides which widths are
   captured and nothing repeats it, so the line is true. Items 5 and 6 stay open in the issue. Branch
   `fix/advisory-first-pr-1611` ([pull request #1612](https://github.com/BenSheridanEdwards/StyleProof/pull/1612)).
+  After its one independent review: a name holds on every page listed, the page list is bounded and goes
+  first under any size limit, a fork's and a standing approval's status read as on main, and identical
+  lines merge into one counted line in page order.
 - Release 10.2.0, a minor: everything under `[Unreleased]` since 10.1.0, so a project on `styleproof@^10`
   and the `@v10` Action gets Storybook mode (#1601), opt-in images in the comment with
   `report-storage: release` (#1592), readable crops (#1593), plain wording in the report (#1594) and a new

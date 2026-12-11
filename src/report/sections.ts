@@ -244,6 +244,11 @@ export class ReportMarkdown {
   private readonly blocks: Block[] = [];
   /** Whether the byte budget cut anything: a trimmed headline or a capped layout. */
   private trimmed = false;
+  /**
+   * Lines that add to the opening but are never worth a cut: they go first, as a whole, when the
+   * budget would cut anything else (the named added or removed elements, #1611).
+   */
+  optional: string[] = [];
   constructor(
     private readonly maxBytes: number,
     private readonly visualFirst = false,
@@ -282,6 +287,7 @@ export class ReportMarkdown {
       copy.blocks.push(twin);
     }
     copy.trimmed = this.trimmed;
+    copy.optional = this.optional;
     return copy;
   }
 
@@ -294,8 +300,18 @@ export class ReportMarkdown {
     for (const block of this.blocks) block.full = block.full.map(rewrite);
   }
 
+  /** Remove the optional lines, as a whole; true when they were there. */
+  private dropOptional(): boolean {
+    const n = this.optional.length;
+    const at = n ? this.lines.findIndex((_, i) => this.optional.every((line, j) => this.lines[i + j] === line)) : -1;
+    if (at < 0) return false;
+    this.lines.splice(at, n);
+    return true;
+  }
+
   /** Drop trailing lines until the headline itself fits the budget. */
   trimToBudget(): void {
+    if (markdownByteLength(this.lines) > this.maxBytes) this.dropOptional();
     while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) {
       this.lines.pop();
       this.trimmed = true;
@@ -305,7 +321,8 @@ export class ReportMarkdown {
   /** Lay out the queued sections, then the tail (the Evidence block), inside the budget. */
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
-    if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
+    const all = [...this.blocks.flatMap((b) => b.full), ...tail];
+    if (this.push(all, 0) || (this.dropOptional() && this.push(all, 0))) return;
     this.trimmed = true;
     const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.

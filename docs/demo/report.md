@@ -8,8 +8,9 @@
 🆕 **1 new surface** with no baseline to compare: `pricing @ 900`. Review it before it becomes part of the baseline.
 
 🧱 **2 visible elements were added or removed** — they need review.
-- The duplicate control was added on duplicate-insertion @ 900.
-- The scope switch was added on sibling-insertion @ 900.
+
+- The duplicate control was added on `duplicate-insertion` at 900px wide.
+- The scope switch was added on `sibling-insertion` at 900px wide.
 
 📝 _3 content/structure change(s) below._
 

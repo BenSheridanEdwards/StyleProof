@@ -471,17 +471,42 @@ function commentFor(markdown: string, options: CommentOptions): { text: string; 
     section: true,
   }));
   const opening = openingLines(top, imageBase, keepUnverified);
+  const omission = sections.find((section) => section.reportOmission)?.reportOmission;
+  const fit = {
+    sections: sectionBlocks,
+    maxChars: options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS,
+    suffix: omission ? `\n\n${omission}` : '',
+    dropsCrops: !images && changes.some(dropsCrop),
+  };
+  const full = fitComment(opening, fit);
+  if (!full.cut) return full;
+  // The named added or removed elements never cost anything else the comment carries (#1611).
+  const lean = withoutNamedElements(opening);
+  return lean.length === opening.length ? full : fitComment(lean, fit);
+}
+
+type CommentFit = { sections: Block[]; maxChars: number; suffix: string; dropsCrops: boolean };
+
+/** The opening and the sections inside the budget, with the crops notice when it costs no section. */
+function fitComment(opening: string[], fit: CommentFit): { text: string; cut: boolean } {
   const withOpening = (lines: string[]): Block[] => [
     ...lines.map((text) => ({ text, sep: '\n', section: false })),
-    ...sectionBlocks,
+    ...fit.sections,
   ];
-  const omission = sections.find((section) => section.reportOmission)?.reportOmission;
-  const suffix = omission ? `\n\n${omission}` : '';
-  const maxChars = options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS;
-  const plain = cutToBudget(withOpening(opening), maxChars, suffix);
-  const dropsCrops = !images && changes.some(dropsCrop);
-  if (!dropsCrops) return { text: plain.text, cut: plain.cut };
+  const plain = cutToBudget(withOpening(opening), fit.maxChars, fit.suffix);
+  if (!fit.dropsCrops) return { text: plain.text, cut: plain.cut };
   // Say once where the crops are, but never at the cost of a change section (a dropped notice is a cut).
-  const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), maxChars, suffix);
+  const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), fit.maxChars, fit.suffix);
   return noticed.omitted <= plain.omitted ? { text: noticed.text, cut: noticed.cut } : { text: plain.text, cut: true };
+}
+
+const STRUCTURE_COUNT = /^🧱 \*\*\d+ visible elements? (?:was|were) added or removed\*\*/;
+
+/** The opening without the list naming a 🧱 count's elements (the blank line and `- ` lines under it). */
+function withoutNamedElements(opening: string[]): string[] {
+  const at = opening.findIndex((line) => STRUCTURE_COUNT.test(line));
+  if (at < 0 || opening[at + 1] !== '' || !opening[at + 2]?.startsWith('- ')) return opening;
+  let end = at + 2;
+  while (opening[end]?.startsWith('- ')) end++;
+  return [...opening.slice(0, at + 1), ...opening.slice(end)];
 }

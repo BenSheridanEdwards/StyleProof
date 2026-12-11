@@ -12,13 +12,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - In advisory mode, the green `StyleProof` status no longer tells you to tick a box. The comment has
   no box, so the status now says what the comment says: with changes to review it reads "StyleProof
   found changes to review — advisory, the check stays green". With unacknowledged data residue it
-  no longer mentions approval, which advisory mode does not use. If the Action cannot confirm its own
-  report comment, the status still turns red, and now says so instead of asking for a tick.
-  Review-gate, migration and certify statuses read exactly as before, and so does a fork pull
-  request's, whose comment does have the box. (#1611)
+  no longer mentions approval, which nobody can give there. If the Action cannot confirm its own
+  report comment, the status still turns red, and now says so instead of asking for a tick. An
+  approval already given for the commit still shows as "Approved by …". Review-gate, migration and
+  certify statuses read exactly as before, and so does every status on a fork pull request, whose
+  comment does have the box. (#1611)
 - "1 visible element was added or removed" now says which one and where. The report, its HTML page
-  and the pull request comment list each added or removed element under the count, named the way a
-  restyled element is named, with its pages: "The Rows link was added on index @ 1280." The count,
+  and the pull request comment list the added or removed elements under the count, named the way a
+  restyled element is named, with their pages and widths: "The Rows link was added on `index` at
+  1280px wide." A name holds on every page listed; elements that read the same share one counted
+  line; past three pages or widths the line counts them. The list never costs the report or the
+  comment anything else they would show: when either would be cut, the list goes first. The count,
   the verdict and `report.json` are unchanged. (#1611)
 - In a comment without images (the default), the section for a new page or story says where its
   image is ("The image of rows-html @ 1280 is in the full report.") instead of showing a caption

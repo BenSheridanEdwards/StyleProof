@@ -276,8 +276,7 @@ test('a capped report keeps a text edit advisory when the reviewable addition is
     ...dirs,
     includeContent: true,
     layout: 'visual-first',
-    // 1200 bytes, and 80 for the line naming the added link and its pages (#1611).
-    maxReportBytes: 1280,
+    maxReportBytes: 1200,
     zoomBelow: 0,
   });
   const md = fs.readFileSync(result.reportMdPath, 'utf8');
