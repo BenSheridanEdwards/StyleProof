@@ -262,6 +262,14 @@ breaks. Ordered by what a user meets first.
   local run without commit SHAs opens with (the Action passes the SHAs, so a pull request never shows it).
   Seen on a real report from a small Vite app (one button's colour and padding)
   ([pull request #1598](https://github.com/BenSheridanEdwards/StyleProof/pull/1598)).
+- [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), third part: a new install
+  (`styleproof setup` or `styleproof-init` with no flags) gets one `pull_request` workflow with two jobs and
+  `report-storage: release`, so the first pull request's comment shows the before and after images. The capture
+  job, which runs the pull request's code, holds a read-only token; the report job holds the write permissions and
+  never checks out or installs the repository's code. It reads the project's StyleProof settings from a data-only
+  snapshot the capture job records, so acknowledgement files and `blocking` count as in the one-job layout.
+  Existing installs keep their layout and storage. The split layout's report stage ignores those settings today
+  (follow-up issue to file with a reproduction; the snapshot input is its intended fix).
 - [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), second part: opt-in
   `report-storage: release` (`styleproof-init --storage release`) shows the before and after crops and the Where
   map in the comment: the full report stays a workflow artifact and the images the comment shows are kept on one
