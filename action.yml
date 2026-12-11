@@ -761,10 +761,11 @@ runs:
       shell: bash
       env:
         STYLEPROOF_EXPECTED_BASE_SHA: ${{ steps.context.outputs.base-sha }}
+        STYLEPROOF_POLICY_DIR: ${{ inputs.policy-dir }}
       run: |
         node --input-type=module <<'NODE'
         import fs from 'node:fs';
-        const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
+        const { captureLogPlaceFor, formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
         for (const twin of ['report.unfolded.md', 'report.identical-folded.md', 'crops']) {
           fs.rmSync(`styleproof-report/${twin}`, { recursive: true, force: true });
         }
@@ -772,7 +773,7 @@ runs:
         fs.writeFileSync('styleproof-report/report.md', formatBaseCaptureFailedReport({
           baseSha: process.env.STYLEPROOF_EXPECTED_BASE_SHA,
           headReport,
-          split: process.env.GITHUB_EVENT_NAME === 'workflow_run',
+          place: captureLogPlaceFor({ eventName: process.env.GITHUB_EVENT_NAME, policyDir: process.env.STYLEPROOF_POLICY_DIR }),
         }));
         NODE
 
@@ -1199,10 +1200,11 @@ runs:
           // With the different-elements fold, the identical-only twin is tried before the unfolded one.
           const identicalPath = 'styleproof-report/report.identical-folded.md';
           const identical = unfolded !== undefined && isRegularFile(identicalPath) ? fs.readFileSync(identicalPath, 'utf8') : undefined;
-          // A base that could not be captured: the comment says so instead of summarising head-only maps (#1615).
+          // A base that could not be captured: the comment is the report the step "Say the base could not be
+          // captured" wrote, which says so and where its log is, instead of summarising head-only maps (#1615).
           const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
           const baseCaptureFailedReport = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true'
-            ? formatBaseCaptureFailedReport({ headReport: reportMd, split: context.eventName === 'workflow_run' }).trim()
+            ? (reportMd.replace(/\n*<!-- styleproof-receipt [^\n]*-->\s*$/, '') || formatBaseCaptureFailedReport()).trim()
             : null;
           const summaryWith = (imageBase) => baseCaptureFailedReport ?? (fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase, unfolded, identical }) : '## 🗺️ StyleProof report');
           let summary = summaryWith(delivery.imageBase ?? undefined);
@@ -1735,12 +1737,14 @@ runs:
     - name: Block on degraded baseline
       if: inputs.base-capture-failed == 'true'
       shell: bash
+      env:
+        STYLEPROOF_POLICY_DIR: ${{ inputs.policy-dir }}
       run: |
         node --input-type=module <<'NODE'
-        const { formatDegradedBaselineFailEcho } = await import(
+        const { captureLogPlaceFor, formatDegradedBaselineFailEcho } = await import(
           `${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`
         );
-        console.error(formatDegradedBaselineFailEcho(true, process.env.GITHUB_EVENT_NAME === 'workflow_run'));
+        console.error(formatDegradedBaselineFailEcho(true, captureLogPlaceFor({ eventName: process.env.GITHUB_EVENT_NAME, policyDir: process.env.STYLEPROOF_POLICY_DIR })));
         process.exit(1);
         NODE
 

@@ -26,8 +26,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   project's packages. (#1615)
 - A base that could not be built or captured no longer reads as a result. The comment, the report
   and the job summary say "StyleProof could not capture the base commit, so nothing was compared",
-  point at the log line `styleproof-ci: base capture failed` for why (with the split workflow, in the
-  capture workflow's run), and list no page or story as new. A failed data request on the pull
+  point at the log line `styleproof-ci: base capture failed` for why (naming where it is: this job's
+  capture step, the run's capture job in the two-job layout, or the capture workflow's run in the
+  split layout), and list no page or story as new. A failed data request on the pull
   request's own captures needs no base, so its lines stay in the log, the report and the comment
   under that notice. The footer says what to do, including putting a step the project's own CI runs
   first at the start of `webServer.command` in `playwright.styleproof.config.ts`. `trust-state` is

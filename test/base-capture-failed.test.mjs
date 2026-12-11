@@ -199,7 +199,7 @@ async function pipeline(name, { mode, untrusted = false, residue = false, baseCa
   };
 }
 
-const NOTICE = /StyleProof could not capture the base commit, so nothing was compared\./;
+const NOTICE = /StyleProof could not capture the base commit `bbbbbbb`, so nothing was compared\./;
 const FOOTER = /_Next: fix what that log shows\./;
 
 for (const mode of MODES) {
@@ -286,21 +286,32 @@ test('verdict: a failed base ranks above data residue and a stale inventory ackn
   );
 });
 
-test('the split layout names the capture workflow run, not a step of this job', async () => {
-  const { formatBaseCaptureFailedReport, formatDegradedBaselineFailEcho } = await import('../dist/map-store.js');
-  assert.match(
-    formatBaseCaptureFailedReport({ split: true }),
-    /The log of the capture workflow's run that started this report says why/,
+test('the failed-base text names where the capture ran in each layout', async () => {
+  const { captureLogPlaceFor, formatBaseCaptureFailedReport, formatDegradedBaselineFailEcho } =
+    await import('../dist/map-store.js');
+  // One job (no policy-dir), the two-job layout (its report job reads policy-dir), the split layout.
+  assert.equal(captureLogPlaceFor({ eventName: 'pull_request', policyDir: '' }), 'step');
+  assert.equal(
+    captureLogPlaceFor({ eventName: 'pull_request', policyDir: '/runner/temp/styleproof-maps/policy' }),
+    'job',
   );
-  assert.match(
-    formatDegradedBaselineFailEcho(true, true),
-    /The log of the capture workflow's run that started this report says why/,
-  );
-  assert.match(formatDegradedBaselineFailEcho(true), /The log of this job's capture step says why/);
-  assert.match(
-    actionText,
-    /formatDegradedBaselineFailEcho\(true, process\.env\.GITHUB_EVENT_NAME === 'workflow_run'\)/,
-  );
-  assert.match(actionText, /split: process\.env\.GITHUB_EVENT_NAME === 'workflow_run'/);
-  assert.match(actionText, /split: context\.eventName === 'workflow_run'/);
+  assert.equal(captureLogPlaceFor({ eventName: 'workflow_run', policyDir: '' }), 'run');
+  const where = {
+    step: "The log of this job's capture step says why",
+    job: "The log of this run's capture job says why",
+    run: "The log of the capture workflow's run that started this report says why",
+  };
+  for (const [place, words] of Object.entries(where)) {
+    assert.ok(formatBaseCaptureFailedReport({ place }).includes(words), place);
+    assert.ok(formatDegradedBaselineFailEcho(true, place).includes(words), place);
+  }
+  const rewrite = findStep('name: Say the base could not be captured');
+  const block = findStep('name: Block on degraded baseline');
+  for (const step of [rewrite, block]) {
+    assert.equal(step.env.STYLEPROOF_POLICY_DIR, '${{ inputs.policy-dir }}');
+    assert.match(
+      step.run,
+      /captureLogPlaceFor\(\{ eventName: process\.env\.GITHUB_EVENT_NAME, policyDir: process\.env\.STYLEPROOF_POLICY_DIR \}\)/,
+    );
+  }
 });

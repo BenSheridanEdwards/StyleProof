@@ -160,9 +160,20 @@ export function formatPartialBaselineFailEcho(receipts: unknown): string {
 /** The log line `styleproof-ci` prints when the base capture fails; the base-failure copy points at it. */
 const BASE_CAPTURE_FAILED_LOG_LINE = 'styleproof-ci: base capture failed';
 
-/** Where the capture's log is: this job's capture step, or the capture workflow's run with the split workflow. */
-function captureLogPlace(split: boolean): string {
-  return split ? "the capture workflow's run that started this report" : "this job's capture step";
+/** Where the capture ran: a step of this job (one-job layout), the capture job of this run
+ *  (two-job layout), or the capture workflow's run (split layout). */
+export type CaptureLogPlace = 'step' | 'job' | 'run';
+
+/** Which layout this report job is in: a `workflow_run` report is the split layout's, and a report
+ *  job reading the capture job's settings snapshot (`policy-dir`) is the two-job layout's. */
+export function captureLogPlaceFor(options: { eventName?: string; policyDir?: string }): CaptureLogPlace {
+  if (options.eventName === 'workflow_run') return 'run';
+  return options.policyDir ? 'job' : 'step';
+}
+
+function captureLogPlace(place: CaptureLogPlace): string {
+  if (place === 'run') return "the capture workflow's run that started this report";
+  return place === 'job' ? "this run's capture job" : "this job's capture step";
 }
 
 /** A head report's failed-data-request line, failing (✗) or recorded (⚠), as the Evidence block prints it. */
@@ -176,9 +187,9 @@ const FAILED_DATA_REQUEST_LINE = /^- \*\*Failed data request\*\*: [✗⚠] /;
  * report) shows for them stay, under the notice; nothing else from it does.
  */
 export function formatBaseCaptureFailedReport(
-  options: { baseSha?: string; headReport?: string; split?: boolean } = {},
+  options: { baseSha?: string; headReport?: string; place?: CaptureLogPlace } = {},
 ): string {
-  const { baseSha, headReport = '', split = false } = options;
+  const { baseSha, headReport = '', place = 'step' } = options;
   const commit = baseSha && /^[0-9a-f]{7,64}$/i.test(baseSha) ? ` \`${baseSha.slice(0, 7)}\`` : '';
   const failedDataRequests = headReport.split('\n').filter((line) => FAILED_DATA_REQUEST_LINE.test(line));
   return [
@@ -188,7 +199,7 @@ export function formatBaseCaptureFailedReport(
       'No page or story is listed: with no base, every one would read as new.',
     '',
     'StyleProof builds and captures the base in a fresh checkout of that commit, where only the package install runs. ' +
-      `The log of ${captureLogPlace(split)} says why it failed: look above the line \`${BASE_CAPTURE_FAILED_LOG_LINE}\`, ` +
+      `The log of ${captureLogPlace(place)} says why it failed: look above the line \`${BASE_CAPTURE_FAILED_LOG_LINE}\`, ` +
       "where the server or Storybook build's own output is printed.",
     '',
     ...(failedDataRequests.length
@@ -219,10 +230,10 @@ export function formatDegradedBaselineStatusDescription(baseCaptureFailed: boole
     : 'Head-only evidence cannot certify this change — not a base recapture failure';
 }
 
-/** Job-fail stderr for DEGRADED_BASELINE / head-only evidence; `split` names the capture workflow's run. */
-export function formatDegradedBaselineFailEcho(baseCaptureFailed: boolean, split = false): string {
+/** Job-fail stderr for DEGRADED_BASELINE / head-only evidence; `place` says where the capture's log is. */
+export function formatDegradedBaselineFailEcho(baseCaptureFailed: boolean, place: CaptureLogPlace = 'step'): string {
   return baseCaptureFailed
-    ? `StyleProof: could not capture the base commit, so nothing was compared. The log of ${captureLogPlace(split)} says why, above the line "${BASE_CAPTURE_FAILED_LOG_LINE}".`
+    ? `StyleProof: could not capture the base commit, so nothing was compared. The log of ${captureLogPlace(place)} says why, above the line "${BASE_CAPTURE_FAILED_LOG_LINE}".`
     : 'StyleProof: head-only evidence is not a base-vs-head certification — this is not a base recapture failure. Repair the missing baseline evidence and rerun.';
 }
 

@@ -322,10 +322,7 @@ test('Action DEGRADED_BASELINE / head-only copy claims recapture only when the f
     assert.match(step, /baseCaptureFailed = \(process\.env\.STYLEPROOF_BASE_CAPTURE_FAILED \|\| ''\)/);
   }
   assert.match(degradedGate[0], /inputs\.base-capture-failed == 'true'/);
-  assert.match(
-    degradedGate[0],
-    /formatDegradedBaselineFailEcho\(true, process\.env\.GITHUB_EVENT_NAME === 'workflow_run'\)/,
-  );
+  assert.match(degradedGate[0], /formatDegradedBaselineFailEcho\(\s*true,\s*captureLogPlaceFor\(/);
   assert.match(degradedGate[0], /process\.exit\(1\)/);
   assert.doesNotMatch(degradedGate[0], /require-approval/);
 });
