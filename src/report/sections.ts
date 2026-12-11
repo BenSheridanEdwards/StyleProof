@@ -7,7 +7,7 @@ import { captureKeysIn } from '../capture.js';
 import type { DiffCounts } from '../diff.js';
 import type { BaselineProvenance, SurfaceCaptureFailure } from '../map-store.js';
 import type { ReportOptions, ReportResult } from '../report.js';
-import { chromeSpanLabel, safeKey, surfaceBase } from '../change-groups.js';
+import { safeKey, surfaceBase } from '../change-groups.js';
 import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
@@ -19,6 +19,7 @@ import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
 import { renderChangeGroup } from './regions.js';
 import {
+  capturedPagesLabel,
   formatSurfaceWithContext,
   presentationMaps,
   type ChangeGroup,
@@ -160,16 +161,26 @@ function renderOneSided(
   return { md, json };
 }
 
-/** The shared-chrome banner (#193), emitted once above the promoted groups. */
-function chromeCalloutLines(nChrome: number, chromeBases: number, totalBases: number, landmark: boolean): string[] {
-  const one = nChrome === 1;
+/**
+ * The shared-chrome banner (#193), emitted once above the promoted groups. It names only the pages
+ * each group changed the same way on: another page can show the element with a different change, so
+ * the union of the groups' pages is named only when every group is on every captured page.
+ */
+function chromeCalloutLines(groupBases: number[], totalBases: number, landmark: boolean): string[] {
+  const one = groupBases.length === 1;
+  const where = one
+    ? capturedPagesLabel(groupBases[0], totalBases)
+    : groupBases.every((bases) => bases >= totalBases)
+      ? capturedPagesLabel(totalBases, totalBases)
+      : undefined;
+  const subject = one ? 'This change is' : `These ${groupBases.length} changes are each`;
   return [
     '',
     '---',
     '',
-    `## ${one ? 'The same change' : 'The same changes'} on ${chromeSpanLabel(chromeBases, totalBases)} captured pages`,
+    `## ${one ? 'The same change' : 'The same changes'} on ${where ?? 'more than one captured page'}`,
     '',
-    `_${one ? 'This change is' : `These ${nChrome} changes are each`} the same on every captured page that shows the element` +
+    `_${subject} the same on ${where ?? 'more than one captured page'}` +
       `${landmark ? ` (${one ? 'it sits' : 'they sit'} in a nav, header or footer)` : ''}, so ` +
       `${one ? 'it is' : 'each is'} shown once here, not once per page._`,
   ];
@@ -391,7 +402,12 @@ function chromeBannerFor(
   totalSurfaceBases: number,
 ): (groups: Array<{ surfaces: string[] }>) => string[] {
   const landmark = chrome.every((group) => group.findings.every((finding) => isChromeLandmarkPath(finding.path)));
-  return (groups) => chromeCalloutLines(groups.length, chromeSurfaceBases(groups), totalSurfaceBases, landmark);
+  return (groups) =>
+    chromeCalloutLines(
+      groups.map((group) => chromeSurfaceBases([group])),
+      totalSurfaceBases,
+      landmark,
+    );
 }
 
 export function renderChangedSections(

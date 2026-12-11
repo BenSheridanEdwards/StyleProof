@@ -275,7 +275,8 @@ test('report promotes a frame-wide change to a chrome callout, leaves a one-view
   assert.match(md, /## The same change on/, md.slice(0, 1200));
   // The promoted group spans settings and reports; home renders in place (#752).
   assert.match(md, /on 2 of 3 captured pages/);
-  assert.match(md, /the same on every captured page that shows the element \(it sits in a nav, header or footer\)/);
+  assert.match(md, /This change is the same on 2 of 3 captured pages \(it sits in a nav, header or footer\)/);
+  assert.doesNotMatch(md, /every captured page that shows the element/);
   // The home h1 restyle is still shown — never hidden under the banner.
   assert.match(md, /title/);
   // Counts and exit-relevant results are unchanged by the presentational tier.
@@ -304,7 +305,7 @@ test('report headline and global chrome use surface-base counts with variant det
   assert.match(summary, /2 changed surface bases \(4 variants\) with an existing baseline/);
   assert.doesNotMatch(summary, /Surface base.*@width/);
   assert.match(summary, /changes need review|change needs review/);
-  assert.match(md, /## The same change on all 2 captured pages/);
+  assert.match(md, /## The same change on both captured pages\n\n_This change is the same on both captured pages /);
   rmTmp(root);
 });
 

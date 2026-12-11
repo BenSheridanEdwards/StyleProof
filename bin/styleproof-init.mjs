@@ -30,7 +30,7 @@ const NAME = 'styleproof-init';
 const DEFAULT_SPEC_PATH = 'e2e/styleproof.spec.ts';
 const AXES = {
   workflow: ['single', 'split'],
-  storage: ['artifact', 'branch'],
+  storage: ['artifact', 'branch', 'release'],
   gate: ['advisory', 'certify', 'review-gate'],
 };
 
@@ -53,7 +53,7 @@ const cli = defineCli({
     },
     storage: {
       value: 'mode',
-      help: 'artifact (default): maps live and die in the job. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI',
+      help: "artifact (default): maps live and die in the job. release: as artifact, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project; it needs contents: write, which --workflow single gives to the job that runs the pull request's code, so prefer --workflow split. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
     },
     mode: {
       value: 'gate',
@@ -205,7 +205,7 @@ const MARKERS = {
 const hasMarker = (file, marker) => Boolean(readRegularTextFile(file)?.includes(marker));
 const BRANCH_NAME = '[A-Za-z0-9._/-]+';
 const SCAFFOLD_MARKER_RE = new RegExp(
-  `^# styleproof-scaffold: workflow=(single|split) storage=(artifact|branch) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
+  `^# styleproof-scaffold: workflow=(single|split) storage=(artifact|branch|release) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
   'm',
 );
 const stripScaffoldMarker = (text) => text?.replace(/^# styleproof-scaffold:[^\n]*\n/m, '');
@@ -599,8 +599,22 @@ if (scaffold.storage === 'branch') {
   console.log(`  publish-base publishes each commit pushed to '${scaffold.branch}' to styleproof-maps;`);
   console.log('  to use another default branch, edit branch= in the workflow marker and run --upgrade.');
   console.log('  Reports publish to the styleproof-reports branch — the comment links a rendered report.');
-} else {
+} else if (scaffold.storage === 'artifact') {
   console.log('  Reports upload as bounded-retention workflow artifacts — nothing enters git history.');
+} else {
+  console.log('  Reports upload as bounded-retention workflow artifacts.');
+  // Only about a workflow this run wrote or found current, never an owner-managed one.
+  const actionFile = scaffold.workflow === 'split' ? REPORT_PATH : CI_PATH;
+  const entry = machineOwnedFiles().find((owned) => owned.file === actionFile);
+  if (touched.includes(actionFile) || (entry && ownedFileState(entry) === 'current')) {
+    console.log(
+      '  The comment shows each change\'s before and after, kept on one "StyleProof report images" pre-release.',
+    );
+    if (scaffold.workflow === 'single')
+      console.log(
+        "  Its contents: write token is in the job that runs your pull requests' code; --workflow split keeps it in the report stage, which never runs that code.",
+      );
+  }
 }
 console.log(`  Gate mode: ${scaffold.gate} — ${GATE_NOTE[scaffold.gate]}`);
 console.log('');
