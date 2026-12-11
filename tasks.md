@@ -200,7 +200,8 @@ breaks. Ordered by what a user meets first.
   and 4), so workflows on the `@v10` Action get the advisory status that no longer asks for a tick, the named
   added or removed elements and the one-line image note for a new page or story. Wording only: no state,
   verdict, exit code, `report.json` field, map field, exported type, CLI flag or Action input changes. Branch
-  `chore/release-10-2-1`; merging publishes through `release.yml`. T3 thread:
+  `chore/release-10-2-1` ([pull request #1613](https://github.com/BenSheridanEdwards/StyleProof/pull/1613)); merging
+  publishes through `release.yml`. T3 thread:
   [StyleProof release 10.2.0 pull request](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
 - [#1611](https://github.com/BenSheridanEdwards/StyleProof/issues/1611), items 1, 2 and 4: a new user's first
   advisory pull request reads true. The advisory `StyleProof` status no longer asks for a tick in a box the
