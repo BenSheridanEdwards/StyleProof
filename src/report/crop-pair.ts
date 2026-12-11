@@ -1,10 +1,10 @@
 import { escapeHtmlAttribute } from '../code-span.js';
 import type { PNG } from 'pngjs';
 import type { Rect } from '../capture.js';
-import { pad, unionRects, type Box } from './geometry.js';
+import { pad, union, unionRects, type Box } from './geometry.js';
 import { annotateCrop, compositePair, cropPng, cropStem, cutRect, zoomCrop, type Crop } from './png.js';
 import { cropBudgetNote, cropBudgetOpen, writeBudgetedPair, writeBudgetedPng } from './crop-budget.js';
-import { snapWindow } from './crop-snap.js';
+import { snapWindow, type Sheet } from './crop-snap.js';
 import type { RenderCtx } from './shared.js';
 
 /** Relative paths of the images written for one crop region (the report.json sidecar). */
@@ -117,17 +117,46 @@ type CutSpec = Pick<CropPairSpec, 'box' | 'sideBoxes' | 'pngA' | 'pngB'>;
 
 /** Each side's frame and crop size, as the pair cuts them. */
 function pairCuts(ctx: RenderCtx, { box, pngA, pngB, sideBoxes }: CutSpec): [PNG, Box, number, number][] {
-  if (sideBoxes) {
-    return ([pngA, pngB] as const).map((png, side): [PNG, Box, number, number] => {
-      const { w, h } = cropWindow(ctx, sideBoxes[side], png, png);
-      return [png, sideBoxes[side], w, h];
-    });
-  }
+  if (sideBoxes) return sideCuts(ctx, sideBoxes, pngA, pngB);
   const { aligned, inCommon, w, h } = cropWindow(ctx, box, pngA, pngB);
   const frame = inCommon ? aligned : box;
   return [
     [pngA, frame, w, h],
     [pngB, frame, w, h],
+  ];
+}
+
+/**
+ * A pair cut at each side's own place (the member sits elsewhere on each screenshot): each side is
+ * main's crop centred on its own box. In the visual-first layout, when both crops have one size and
+ * hold the member at one offset, they are snapped as one window, each screenshot read at its own
+ * place, so each edge sits where the snap put it and both crops keep one size and one offset.
+ */
+function sideCuts(ctx: RenderCtx, sideBoxes: [Box, Box], pngA: PNG, pngB: PNG): [PNG, Box, number, number][] {
+  const pngs = [pngA, pngB] as const;
+  const sizes = sideBoxes.map((side) => windowSize(ctx, side));
+  const main = pngs.map((png, side): [PNG, Box, number, number] => [
+    png,
+    sideBoxes[side],
+    sizes[side].w,
+    sizes[side].h,
+  ]);
+  if (ctx.layout !== 'visual-first') return main;
+  const [cutA, cutB] = main.map(([png, frame, w, h]) => cutRect(png, frame, w, h));
+  const [boxA, boxB] = sideBoxes;
+  // The before side, as the after side's window sees it: (dx, dy) moves the window onto it.
+  const [dx, dy] = [cutA.x - cutB.x, cutA.y - cutB.y];
+  const sameFrame = cutA.w === cutB.w && cutA.h === cutB.h && boxA.x - boxB.x === dx && boxA.y - boxB.y === dy;
+  if (!sameFrame) return main;
+  const keep = union(boxB, { ...boxA, x: boxA.x - dx, y: boxA.y - dy });
+  const sheets: Sheet[] = [
+    { png: pngA, dx, dy },
+    { png: pngB, dx: 0, dy: 0 },
+  ];
+  const snap = snappedWindow(ctx, cutB, keep, sheets);
+  return [
+    [pngA, { ...snap, x: snap.x + dx, y: snap.y + dy }, snap.w, snap.h],
+    [pngB, snap, snap.w, snap.h],
   ];
 }
 
@@ -208,23 +237,69 @@ export function renderCropPair(
 /** Snapped windows already worked out for a pair of screenshots: a section asks for the same one many times. */
 const snapped = new WeakMap<PNG, WeakMap<PNG, Map<string, Box>>>();
 
-/** The window with its edges moved off the neighbouring content (#1593), once per pair of screenshots. */
-function snappedWindow(ctx: RenderCtx, window: Box, keep: Box, pngA: PNG, pngB: PNG): Box {
-  const byB = snapped.get(pngA) ?? snapped.set(pngA, new WeakMap()).get(pngA)!;
-  const known = byB.get(pngB) ?? byB.set(pngB, new Map()).get(pngB)!;
-  const key = [window.x, window.y, window.w, window.h, keep.x, keep.y, keep.w, keep.h, ctx.maxHeight].join();
+/**
+ * The window with its edges moved off the neighbouring content (#1593), once per pair of screenshots
+ * and offsets. The crop keeps `keep` and every pixel inside `window` that differs between the two
+ * screenshots, so an edge never moves in past the change on either side: where the element was on
+ * the before screenshot as well as where it is on the after one.
+ */
+function snappedWindow(ctx: RenderCtx, window: Box, keep: Box, sheets: Sheet[]): Box {
+  const [a, b = a] = sheets;
+  const byB = snapped.get(a.png) ?? snapped.set(a.png, new WeakMap()).get(a.png)!;
+  const known = byB.get(b.png) ?? byB.set(b.png, new Map()).get(b.png)!;
+  const key = [window.x, window.y, window.w, window.h, keep.x, keep.y, keep.w, keep.h, ctx.maxHeight]
+    .concat(sheets.flatMap((sheet) => [sheet.dx, sheet.dy]))
+    .join();
   const hit = known.get(key);
   if (hit) return hit;
   const limits = { maxW: MAX_CROP_W, maxH: ctx.maxHeight, maxArea: MAX_CROP_AREA };
-  const out = snapWindow(window, keep, pngA === pngB ? [pngA] : [pngA, pngB], limits);
+  const changed = a.png === b.png ? null : differingBox(window, a, b);
+  const out = snapWindow(window, changed ? union(keep, changed) : keep, a.png === b.png ? [a] : [a, b], limits);
   known.set(key, out);
   return out;
 }
 
-/** Shared crop geometry for section context and rendered pairs. */
-export function cropWindow(ctx: RenderCtx, box: Box, pngA: PNG, pngB: PNG) {
+/** The first and last column of row `y`, from `x0` up to `x1`, where two sheets differ; null when none does. */
+function differingSpan(a: Sheet, b: Sheet, y: number, [x0, x1]: [number, number]): [number, number] | null {
+  const rowA = (y + a.dy) * a.png.width + a.dx;
+  const rowB = (y + b.dy) * b.png.width + b.dx;
+  const differs = (x: number) => a.png.data.readUInt32LE((rowA + x) * 4) !== b.png.data.readUInt32LE((rowB + x) * 4);
+  let first = x0;
+  while (first < x1 && !differs(first)) first++;
+  if (first === x1) return null;
+  let last = x1 - 1;
+  while (!differs(last)) last--;
+  return [first, last];
+}
+
+/** The smallest box inside `window` holding every pixel that differs between two sheets, or null. */
+function differingBox(window: Box, a: Sheet, b: Sheet): Box | null {
+  // Only the part of the window both sheets hold: a window larger than a screenshot is never snapped.
+  const columns: [number, number] = [
+    Math.max(window.x, -a.dx, -b.dx),
+    Math.min(window.x + window.w, a.png.width - a.dx, b.png.width - b.dx),
+  ];
+  const y1 = Math.min(window.y + window.h, a.png.height - a.dy, b.png.height - b.dy);
+  let box: Box | null = null;
+  for (let y = Math.max(window.y, -a.dy, -b.dy); y < y1; y++) {
+    const span = differingSpan(a, b, y, columns);
+    if (!span) continue;
+    const row = { x: span[0], y, w: span[1] - span[0] + 1, h: 1 };
+    box = box ? union(box, row) : row;
+  }
+  return box;
+}
+
+/** The crop size main uses for a box: at least the minimum crop, at most the size limits. */
+function windowSize(ctx: RenderCtx, box: Box): { w: number; h: number } {
   const w = Math.min(Math.max(ctx.minWidth, box.w), MAX_CROP_W);
   const h = Math.min(ctx.maxHeight, Math.max(ctx.minHeight, box.h), Math.floor(MAX_CROP_AREA / w));
+  return { w, h };
+}
+
+/** Shared crop geometry for section context and rendered pairs. */
+export function cropWindow(ctx: RenderCtx, box: Box, pngA: PNG, pngB: PNG) {
+  const { w, h } = windowSize(ctx, box);
   // When the box lies in the area both screenshots cover, crop one origin clamped to the
   // smaller screenshot so both sides show the SAME page rectangle even when the change grew
   // or shrank the page. A box past the shorter page's end (content added at the bottom)
@@ -243,6 +318,9 @@ export function cropWindow(ctx: RenderCtx, box: Box, pngA: PNG, pngB: PNG) {
   // The visual-first pair is the evidence a reviewer reads, so its window is moved off the content
   // next to the change. The result is a window both sides cut exactly: it lies on the shared canvas.
   if (ctx.layout !== 'visual-first' || !inCommon) return { aligned, inCommon, w, h };
-  const snap = snappedWindow(ctx, aligned, box, pngA, pngB);
+  const snap = snappedWindow(ctx, aligned, box, [
+    { png: pngA, dx: 0, dy: 0 },
+    { png: pngB, dx: 0, dy: 0 },
+  ]);
   return { aligned: snap, inCommon, w: snap.w, h: snap.h };
 }

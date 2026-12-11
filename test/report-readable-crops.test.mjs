@@ -150,3 +150,131 @@ test('report.json records the crop’s new size, and every other field is main�
   }
   assert.deepEqual(json, main);
 });
+
+/** A white page `height` tall with ink and coloured blocks, each `[[x, y, w, h], rgb]`. */
+function pageWith(height, blocks) {
+  const png = new PNG({ width: 800, height });
+  png.data.fill(255);
+  for (const [[x0, y0, w, h], rgb] of blocks)
+    for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) png.data.set([...rgb, 255], (y * 800 + x) * 4);
+  return png;
+}
+
+/** Report one surface from captures `[before, after]` (`elements`, `png`), and read its first region's crops. */
+function reportOf(t, sides) {
+  const root = mkTmp('styleproof-readable-');
+  t.after(() => rmTmp(root));
+  for (const [i, side] of ['before', 'after'].entries())
+    writeCapture(
+      path.join(root, side),
+      'home@800',
+      makeMap({ elements: sides[i].elements }),
+      PNG.sync.write(sides[i].png),
+    );
+  const outDir = path.join(root, 'out');
+  const result = generateStyleMapReport({
+    beforeDir: path.join(root, 'before'),
+    afterDir: path.join(root, 'after'),
+    outDir,
+    layout: 'visual-first',
+  });
+  const region = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8')).surfaces[0].regions[0];
+  const read = (side) => PNG.sync.read(fs.readFileSync(path.join(outDir, region.images[side])));
+  return { region, crops: [read('before'), read('after')] };
+}
+
+/** The rows of a crop holding a pixel whose red channel is `red`. */
+function rowsWith(png, red) {
+  const rows = [];
+  for (let y = 0; y < png.height; y++)
+    for (let x = 0; x < png.width; x++)
+      if (png.data[(y * png.width + x) * 4] === red) {
+        rows.push(y);
+        break;
+      }
+  return rows;
+}
+
+// Two cards change the same way. Card 1 sits at y=5400 on the before page and at y=80 on the after
+// page, so each side is cut at its own place. A dark block starts 30px below card 1.
+for (const blockOn of ['after', 'both']) {
+  test(`a pair cut at each side's own place is snapped as one window (block on ${blockOn})`, (t) => {
+    const INK = [20, 20, 20];
+    const cards = [
+      [
+        [224, 5400, 100, 40],
+        [224, 3010, 100, 30],
+      ],
+      [
+        [224, 80, 100, 40],
+        [224, 3010, 100, 30],
+      ],
+    ];
+    const block = [
+      [150, 5470, 200, 80],
+      [150, 150, 200, 80],
+    ];
+    const side = (i) => {
+      const red = i ? 150 : 100;
+      const blocks = cards[i].map((rect) => [rect, [red, 0, 0]]);
+      if (i || blockOn === 'both') blocks.unshift([block[i], INK]);
+      const elements = Object.fromEntries(
+        cards[i].map((rect, k) => [
+          `body > article:nth-child(${k + 1})`,
+          { tag: 'article', cls: 'card', rect, style: { 'background-color': `rgb(${red}, 0, 0)` } },
+        ]),
+      );
+      return { elements, png: pageWith([7500, 5200][i], blocks) };
+    };
+    const { region, crops } = reportOf(t, [side(0), side(1)]);
+    const [before, after] = crops;
+    // One size, the card at one offset, and the size report.json records has no second size.
+    assert.deepEqual([before.width, before.height], [after.width, after.height]);
+    assert.equal(rowsWith(before, 100)[0], rowsWith(after, 150)[0], 'the card sits on the same row of both crops');
+    assert.deepEqual(region.size, { w: after.width, h: after.height });
+    // No edge runs through the block: each crop holds all of it or none of it.
+    for (const crop of crops) assert.ok([0, 80].includes(rowsWith(crop, 20).length), `${rowsWith(crop, 20).length}`);
+    if (blockOn === 'both') assert.equal(rowsWith(after, 20).length, 0, 'the edge moved in to the plain gap');
+  });
+}
+
+// The button moves 190px right. Main's 320x180 window round its new place holds the right 18 columns of
+// its old place on the before screenshot (648 of its 3456 pixels); no edge may move in past them.
+test('an edge never moves in past where the element was on the before screenshot', (t) => {
+  const button = 'body > main:nth-child(1) > a:nth-child(2)';
+  const BLUE = [37, 99, 235];
+  const PURPLE = [124, 58, 237];
+  const rects = [
+    [230, 260, 96, 36],
+    [420, 260, 96, 36],
+  ];
+  const side = (i) => ({
+    elements: {
+      'body > main:nth-child(1)': { tag: 'main', cls: 'hero', rect: [0, 0, 800, 600] },
+      [button]: {
+        tag: 'a',
+        cls: 'btn',
+        text: 'Get started',
+        rect: rects[i],
+        style: { 'background-color': `rgb(${(i ? PURPLE : BLUE).join(', ')})` },
+      },
+    },
+    png: pageWith(600, [[rects[i], i ? PURPLE : BLUE]]),
+  });
+  const { crops } = reportOf(t, [side(0), side(1)]);
+  const count = (png, [r, g, b]) => {
+    let n = 0;
+    for (let i = 0; i < png.data.length; i += 4)
+      if (png.data[i] === r && png.data[i + 1] === g && png.data[i + 2] === b) n++;
+    return n;
+  };
+  assert.ok(count(crops[0], BLUE) >= 648, `the before crop holds ${count(crops[0], BLUE)} button pixels`);
+  assert.equal(count(crops[1], PURPLE), 96 * 36);
+});
+
+// The crop keeps the changed element with its padding, not only the element's middle: a heading
+// that ends inside the button's 12px padding leaves no plain line an edge may move in to.
+test('an edge never moves in past the changed element’s padding', (t) => {
+  const { crops } = report(t, [300, 260, 96, 36], [200, 100, 240, 151]);
+  for (const crop of crops) assert.deepEqual([crop.width, crop.height], [320, 180]);
+});

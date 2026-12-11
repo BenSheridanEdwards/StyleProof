@@ -574,7 +574,8 @@ const LIGHT =
 const DARK =
   '--bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038; --link: #8ab4ff; --focus: #8ab4ff; --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --ring: #e0119d; --dim: rgb(255 255 255 / .5);';
 
-// The Where map is a small block of its own beside the title, not a column over the After crop; the
+// The Where map is a small block of its own beside the title, not a column over the After crop (a
+// second Where map stays in that column, at the same size); the
 // Before and After crops are two framed panels of one width, each shown at its captured size: a crop
 // stretched to its column blurs (#1593).
 const EVIDENCE_STYLE = `
@@ -586,6 +587,7 @@ figcaption { margin-bottom: 8px; font-size: .9rem; }
 .map, svg.shot { display: block; width: 100%; height: auto; }
 img.shot { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
 .side { font-weight: bold; }
+@media (min-width: 721px) { .head > figure.where { grid-column: 2; } }
 @media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
 img { max-width: 100%; }
 `;

@@ -147,3 +147,77 @@ test('the same screenshots give the same window', () => {
   const first = snapWindow(WINDOW, KEEP, [png, png], LIMITS);
   assert.deepEqual(snapWindow({ ...WINDOW }, { ...KEEP }, [png, png], LIMITS), first);
 });
+
+/** `png` with each `[x, y, w, h]` painted `rgb`. */
+function paint(png, rects, rgb = WHITE) {
+  for (const [bx, by, bw, bh] of rects)
+    for (let y = by; y < by + bh; y++)
+      for (let x = bx; x < bx + bw; x++) png.data.set([...rgb, 255], (y * png.width + x) * 4);
+  return png;
+}
+
+test('the top and bottom edges move in as far as the kept box, never into it', () => {
+  // Only the kept box's own rows are plain: the edges come in to its first and last row.
+  const png = paint(busy(800, 600), [[0, 260, 800, 60]]);
+  assert.deepEqual(snapWindow(WINDOW, KEEP, [png, png], LIMITS), { x: 200, y: 260, w: 320, h: 60 });
+  // Plain only inside the kept box's first and last row: no edge may move in to it.
+  const inside = paint(busy(800, 600), [[0, 261, 800, 58]]);
+  assert.deepEqual(snapWindow(WINDOW, KEEP, [inside, inside], LIMITS), WINDOW);
+});
+
+test('the left and right edges move in as far as the kept box, never into it', () => {
+  const png = paint(busy(800, 600), [[300, 0, 120, 600]]);
+  assert.deepEqual(snapWindow(WINDOW, KEEP, [png, png], LIMITS), { x: 300, y: 200, w: 120, h: 180 });
+  const inside = paint(busy(800, 600), [[301, 0, 118, 600]]);
+  assert.deepEqual(snapWindow(WINDOW, KEEP, [inside, inside], LIMITS), WINDOW);
+});
+
+test('the height limit, and the area limit on the height, stop an edge moving out', () => {
+  // Unlimited, the top edge moves up 10 rows to take the heading (196..235) whole: 190 rows tall.
+  const png = page(800, 600, [BUTTON, [220, 196, 200, 40]]);
+  assert.deepEqual(snapWindow(WINDOW, KEEP, [png, png], LIMITS), { x: 200, y: 190, w: 320, h: 190 });
+  // At most 185 rows, by either limit: it moves down past the heading instead.
+  const below = { x: 200, y: 236, w: 320, h: 144 };
+  assert.deepEqual(snapWindow(WINDOW, KEEP, [png, png], { ...LIMITS, maxH: 185 }), below);
+  assert.deepEqual(snapWindow(WINDOW, KEEP, [png, png], { ...LIMITS, maxArea: 320 * 185 }), below);
+});
+
+test('a small window may still move an edge 48 pixels out, and no more', () => {
+  // 30% of a 60-row window is 18 rows; the reach is at least 48. A block over the top edge whose
+  // plain background starts 45 rows out is reached; one 56 rows out is not.
+  const small = { x: 200, y: 200, w: 100, h: 60 };
+  const keep = { x: 230, y: 220, w: 40, h: 20 };
+  const at = (top) => {
+    const png = page(800, 600, [
+      [230, 220, 40, 20],
+      [200, top, 100, 220 - top],
+    ]);
+    return snapWindow(small, keep, [png, png], LIMITS);
+  };
+  assert.deepEqual(at(161), { x: 194, y: 155, w: 112, h: 105 });
+  assert.deepEqual(at(150), { x: 194, y: 200, w: 112, h: 60 });
+});
+
+test('a moved edge that ends on content another edge uncovered goes back', () => {
+  // The left edge moves out to x=188 and uncovers a block that runs down past the window; the
+  // bottom edge had moved out to row 403, which runs through that block in the final window.
+  const png = page(800, 600, [
+    [194, 319, 102, 79],
+    [222, 395, 10, 107],
+    [618, 191, 110, 15],
+  ]);
+  const out = snapWindow({ x: 240, y: 210, w: 320, h: 180 }, { x: 340, y: 270, w: 120, h: 60 }, [png, png], LIMITS);
+  assert.deepEqual(out, { x: 188, y: 210, w: 372, h: 180 });
+});
+
+test('screenshots read at their own offsets are snapped as one window', () => {
+  // The same heading, 300 rows lower on the second screenshot: read at that offset, it is cut the
+  // same way on both, so the top edge moves down past it on both.
+  const first = page(800, 600, [BUTTON, [220, 180, 200, 30]]);
+  const second = page(800, 900, [
+    [BUTTON[0], BUTTON[1] + 300, BUTTON[2], BUTTON[3]],
+    [220, 480, 200, 30],
+  ]);
+  const out = snapWindow(WINDOW, KEEP, [first, { png: second, dx: 0, dy: 300 }], LIMITS);
+  assert.deepEqual(out, { x: 200, y: 210, w: 320, h: 170 });
+});

@@ -12,9 +12,18 @@ const PASSES = 3;
 
 export type SnapLimits = { maxW: number; maxH: number; maxArea: number };
 
-/** Whether every pixel of one row (`across`) or column of `png`, from `from` up to `to`, has one colour. */
-function plainLine(png: PNG, across: boolean, at: number, from: number, to: number): boolean {
-  const offset = (along: number) => (across ? at * png.width + along : along * png.width + at) * 4;
+/**
+ * A screenshot as the window sees it: window point (x, y) is this screenshot's pixel (x + dx, y + dy).
+ * A pair cut at each side's own place reads each side at its own offset, so both crops are one window.
+ */
+export type Sheet = { png: PNG; dx: number; dy: number };
+
+const sheetOf = (png: PNG | Sheet): Sheet => ('png' in png ? png : { png, dx: 0, dy: 0 });
+
+/** Whether every pixel of one row (`across`) or column of a sheet, from `from` up to `to`, has one colour. */
+function plainLine({ png, dx, dy }: Sheet, across: boolean, at: number, from: number, to: number): boolean {
+  const offset = (along: number) =>
+    (across ? (at + dy) * png.width + along + dx : (along + dy) * png.width + at + dx) * 4;
   const first = png.data.readUInt32LE(offset(from));
   for (let along = from + 1; along < to; along++) {
     if (png.data.readUInt32LE(offset(along)) !== first) return false;
@@ -34,52 +43,67 @@ type Edge = {
   in: number;
 };
 
+/** Whether an edge at `at` cuts nothing: it is the canvas end, or it and the QUIET - 1 lines inside it are plain. */
+function cleanAt(edge: Pick<Edge, 'inward' | 'canvasEnd'>, at: number, plain: (line: number) => boolean): boolean {
+  if (at === edge.canvasEnd) return true;
+  for (let n = 0; n < QUIET; n++) if (!plain(at + n * edge.inward)) return false;
+  return true;
+}
+
 /**
- * The nearest place for an edge that cuts through nothing: at the canvas end, or where the edge and
- * the QUIET - 1 lines inside it are plain background. An equal move in beats a move out; with no such
- * place in reach, the edge stays.
+ * The nearest place for an edge that cuts through nothing. An equal move in beats a move out; with no
+ * such place in reach, the edge stays.
  */
 function settle(edge: Edge, plain: (line: number) => boolean): number {
-  const clean = (at: number): boolean => {
-    if (at === edge.canvasEnd) return true;
-    for (let n = 0; n < QUIET; n++) if (!plain(at + n * edge.inward)) return false;
-    return true;
-  };
   for (let moved = 0; moved <= Math.max(edge.in, edge.out); moved++) {
-    if (moved <= edge.in && clean(edge.at + moved * edge.inward)) return edge.at + moved * edge.inward;
-    if (moved > 0 && moved <= edge.out && clean(edge.at - moved * edge.inward)) return edge.at - moved * edge.inward;
+    if (moved <= edge.in && cleanAt(edge, edge.at + moved * edge.inward, plain)) return edge.at + moved * edge.inward;
+    if (moved > 0 && moved <= edge.out && cleanAt(edge, edge.at - moved * edge.inward, plain))
+      return edge.at - moved * edge.inward;
   }
   return edge.at;
 }
 
+type Sides = [left: number, top: number, right: number, bottom: number];
+type Canvas = { left: number; top: number; right: number; bottom: number };
+type PlainIn = (across: boolean, from: number, to: number) => (line: number) => boolean;
+
 /**
  * Move each edge of a crop window to the nearest line of plain background, so the crop does not cut
  * through the text or the component next to the change (#1593). The window always keeps `keep` (the
- * changed element with its padding), stays on the canvas both screenshots share and inside
- * `limits`; an edge with no plain line in reach stays where it was. A pure function of the pixels:
+ * changed element with its padding), stays on the canvas every screenshot shares and inside
+ * `limits`; an edge with no plain line in reach stays where it was, and a moved edge that no longer
+ * rests on plain background once the others have moved goes back. A pure function of the pixels:
  * the same screenshots give the same window.
  */
-export function snapWindow(window: Box, keep: Box, pngs: PNG[], limits: SnapLimits): Box {
-  const canvasW = pngs.reduce((least, png) => Math.min(least, png.width), Infinity);
-  const canvasH = pngs.reduce((least, png) => Math.min(least, png.height), Infinity);
-  const fits = window.x >= 0 && window.y >= 0 && window.x + window.w <= canvasW && window.y + window.h <= canvasH;
+export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Sheet>, limits: SnapLimits): Box {
+  const sheets = screenshots.map(sheetOf);
+  // The canvas every sheet covers, in window coordinates.
+  const canvas: Canvas = {
+    left: Math.max(...sheets.map((sheet) => -sheet.dx)),
+    top: Math.max(...sheets.map((sheet) => -sheet.dy)),
+    right: Math.min(...sheets.map((sheet) => sheet.png.width - sheet.dx)) - 1,
+    bottom: Math.min(...sheets.map((sheet) => sheet.png.height - sheet.dy)) - 1,
+  };
+  const start: Sides = [window.x, window.y, window.x + window.w - 1, window.y + window.h - 1];
+  const fits =
+    start[0] >= canvas.left && start[1] >= canvas.top && start[2] <= canvas.right && start[3] <= canvas.bottom;
   if (!fits || window.w < 2 * QUIET || window.h < 2 * QUIET) return window;
   const reach = {
     w: Math.max(MIN_REACH, Math.round(window.w * REACH_SHARE)),
     h: Math.max(MIN_REACH, Math.round(window.h * REACH_SHARE)),
   };
-  let [left, top, right, bottom] = [window.x, window.y, window.x + window.w - 1, window.y + window.h - 1];
-  const plainIn = (across: boolean, from: number, to: number) => {
+  const plainIn: PlainIn = (across, from, to) => {
     const known = new Map<number, boolean>();
-    return (line: number): boolean => {
+    return (line) => {
       if (!known.has(line))
         known.set(
           line,
-          pngs.every((png) => plainLine(png, across, line, from, to)),
+          sheets.every((sheet) => plainLine(sheet, across, line, from, to)),
         );
       return known.get(line)!;
     };
   };
+  let [left, top, right, bottom] = start;
   for (let pass = 0; pass < PASSES; pass++) {
     const before = [left, top, right, bottom].join();
     const rows = plainIn(true, left, right + 1);
@@ -91,8 +115,8 @@ export function snapWindow(window: Box, keep: Box, pngs: PNG[], limits: SnapLimi
       {
         at: top,
         inward: 1,
-        canvasEnd: 0,
-        out: grow(bottom - top + 1, tallest, top, reach.h - (window.y - top)),
+        canvasEnd: canvas.top,
+        out: grow(bottom - top + 1, tallest, top - canvas.top, reach.h - (start[1] - top)),
         in: Math.max(0, Math.floor(keep.y) - top),
       },
       rows,
@@ -101,8 +125,8 @@ export function snapWindow(window: Box, keep: Box, pngs: PNG[], limits: SnapLimi
       {
         at: bottom,
         inward: -1,
-        canvasEnd: canvasH - 1,
-        out: grow(bottom - top + 1, tallest, canvasH - 1 - bottom, reach.h - (bottom - (window.y + window.h - 1))),
+        canvasEnd: canvas.bottom,
+        out: grow(bottom - top + 1, tallest, canvas.bottom - bottom, reach.h - (bottom - start[3])),
         in: Math.max(0, bottom - (Math.ceil(keep.y + keep.h) - 1)),
       },
       rows,
@@ -114,8 +138,8 @@ export function snapWindow(window: Box, keep: Box, pngs: PNG[], limits: SnapLimi
       {
         at: left,
         inward: 1,
-        canvasEnd: 0,
-        out: grow(right - left + 1, widest, left, reach.w - (window.x - left)),
+        canvasEnd: canvas.left,
+        out: grow(right - left + 1, widest, left - canvas.left, reach.w - (start[0] - left)),
         in: Math.max(0, Math.floor(keep.x) - left),
       },
       cols,
@@ -124,13 +148,46 @@ export function snapWindow(window: Box, keep: Box, pngs: PNG[], limits: SnapLimi
       {
         at: right,
         inward: -1,
-        canvasEnd: canvasW - 1,
-        out: grow(right - left + 1, widest, canvasW - 1 - right, reach.w - (right - (window.x + window.w - 1))),
+        canvasEnd: canvas.right,
+        out: grow(right - left + 1, widest, canvas.right - right, reach.w - (right - start[2])),
         in: Math.max(0, right - (Math.ceil(keep.x + keep.w) - 1)),
       },
       cols,
     );
     if ([left, top, right, bottom].join() === before) break;
   }
-  return { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
+  return checked([left, top, right, bottom], start, canvas, plainIn, limits);
+}
+
+/** Left, top, right, bottom: which canvas end each edge rests on, and whether its line is a row. */
+const EDGES = [
+  { inward: 1, end: 'left', across: false },
+  { inward: 1, end: 'top', across: true },
+  { inward: -1, end: 'right', across: false },
+  { inward: -1, end: 'bottom', across: true },
+] as const;
+
+/**
+ * The snapped edges, each move checked against the final window: once every edge has moved, a moved
+ * edge must still cut nothing along the other edges as they ended. A move that does not goes back to
+ * where the edge started. When the edges left still do not all hold, or the window is past the size
+ * limits, it is the window it started as.
+ */
+function checked(sides: Sides, start: Sides, canvas: Canvas, plainIn: PlainIn, limits: SnapLimits): Box {
+  const cuts = (at: Sides) =>
+    EDGES.flatMap(({ inward, end, across }, i) => {
+      if (at[i] === start[i]) return [];
+      const plain = across ? plainIn(true, at[0], at[2] + 1) : plainIn(false, at[1], at[3] + 1);
+      return cleanAt({ inward, canvasEnd: canvas[end] }, at[i], plain) ? [] : [i];
+    });
+  const out = [...sides] as Sides;
+  for (let round = 0; round < EDGES.length; round++) {
+    const bad = cuts(out);
+    if (!bad.length) break;
+    for (const i of bad) out[i] = start[i];
+  }
+  const box = ([l, t, r, b]: Sides): Box => ({ x: l, y: t, w: r - l + 1, h: b - t + 1 });
+  const final = box(out);
+  const tooBig = final.w > limits.maxW || final.h > limits.maxH || final.w * final.h > limits.maxArea;
+  return cuts(out).length || tooBig ? box(start) : final;
 }

@@ -115,3 +115,60 @@ test('a visual-first section shows sharp crops and a separate Where map', async 
     rmTmp(root);
   }
 });
+
+// #1593: a section with two Where maps (a member past the after screenshot's end gets a map on the
+// before page) shows both in the narrow column at one size, not the second across the wide column.
+test('two Where maps in one section render at the same size', async ({ page }) => {
+  const root = mkTmp();
+  try {
+    const rects = [
+      [
+        [100, 100, 96, 36],
+        [100, 400, 96, 36],
+      ],
+      [
+        [100, 100, 96, 36],
+        [100, 700, 96, 36],
+      ],
+    ];
+    for (const [i, side] of ['before', 'after'].entries()) {
+      const elements = Object.fromEntries(
+        rects[i].map((rect, k) => [
+          `body > main:nth-child(1) > button:nth-child(${k + 1})`,
+          {
+            tag: 'button',
+            cls: 'btn',
+            text: 'Save',
+            rect,
+            style: { 'background-color': i ? 'rgb(124, 58, 237)' : 'rgb(37, 99, 235)' },
+          },
+        ]),
+      );
+      writeCapture(
+        path.join(root, side),
+        'home@800',
+        makeMap({ elements }),
+        solidPng(800, 600, i ? [250, 250, 250] : [255, 255, 255]),
+      );
+    }
+    const outDir = path.join(root, 'out');
+    generateStyleMapReport({
+      beforeDir: path.join(root, 'before'),
+      afterDir: path.join(root, 'after'),
+      outDir,
+      layout: 'visual-first',
+    });
+    await page.goto(pathToFileURL(path.join(outDir, 'report.html')).href);
+    const where = page.locator('figure.where');
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(where).toHaveCount(2, { timeout: 2000 });
+      const [first, second] = [(await where.nth(0).boundingBox())!, (await where.nth(1).boundingBox())!];
+      expect(second.width).toBeCloseTo(first.width, 0);
+      expect(second.x).toBeCloseTo(first.x, 0);
+      if (width === 1280) expect(first.width).toBeLessThanOrEqual(320);
+    }
+  } finally {
+    rmTmp(root);
+  }
+});
