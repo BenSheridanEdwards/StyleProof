@@ -196,6 +196,7 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1429](https://github.com/BenSheridanEdwards/StyleProof/pull/1429): Verify the capture source-map flag and preserve explicit opt-outs.
 - [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
   project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so
   another package's older top-level copy no longer fails it, and its `Next:` line fits the case; a base that
