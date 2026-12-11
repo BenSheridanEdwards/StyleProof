@@ -11,8 +11,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 > **StyleProof 10.2.0: Storybook mode, and a new page no longer fails an advisory job**
 >
-> A minor release of the 10.x line: no breaking changes and no migration steps. Install
-> `styleproof@^10`; workflows on `@v10` get this release once the alias moves.
+> A minor release of the 10.x line: no breaking changes and no migration steps. Workflows on `@v10`
+> get the report changes (the new wording, the crops and the image file names) once the alias moves.
+> The capture changes (a new page or story proving itself, and the `styleproof-init` options for
+> Storybook mode and release storage) come from the StyleProof installed in your project, so a project
+> with a lockfile gets them only after updating it: run `npm install --save-dev styleproof@^10` (or
+> `pnpm add -D styleproof@^10`, or `yarn add -D styleproof@^10`) and commit the lockfile.
 >
 > **New for you:**
 >
@@ -23,15 +27,18 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 >   and the pull request comment shows each change's before and after crops and Where map, on public
 >   and private repositories. The default stays `artifact`; read the release storage entry below
 >   before you turn it on, since the workflow then asks for `contents: write`.
-> - **Readable crops.** A crop's edges move to plain background, so it no longer cuts through the
->   text or card next to the change, and `report.html` shows each crop at its real size.
+> - **Readable crops.** A crop's edges move to plain background where there is some in reach, so a
+>   crop cuts through the text or card next to the change far less often; content that the change
+>   itself moves can still be cut. `report.html` shows each crop at its real size.
 > - **A new page or story no longer fails an advisory job.** It is shown for review and the job
 >   stays green. Certify mode still fails it, and review-gate mode waits for **Approve all changes**.
 >
 > **What changes without you asking:**
 >
-> - Report images get new file names for pages or stories whose names hold `_`, capitals or other
->   characters the old file name replaced. Ordinary lower-case names keep their file names.
+> - Report images get new file names for any page or story whose name is not made only of lower-case
+>   letters, digits and `-` (a capital, `_`, a non-ASCII letter or any other character): the file name
+>   gains a short mark, so `About-1280` becomes `About-1280-h…`. Names made only of lower-case letters,
+>   digits and `-` keep their file names.
 > - A capture with no base recording to replay (a new page or story, a new width of a page, a popup
 >   of such a capture, or a page whose recording is missing) now costs one extra capture and checks
 >   itself. If the two captures differ, the capture fails and names the page.
