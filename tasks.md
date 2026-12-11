@@ -202,7 +202,8 @@ breaks. Ordered by what a user meets first.
   side runs), and an unstable new surface still fails and is named. In certify and review-gate mode a new
   surface still has to be accepted, and the comment's last line names it and the one thing to do. Confirmed
   first on a real pull request that adds one page to a small Vite app on `main`'s build (red job,
-  `determinism NOT proven — base self-checked, head unproven`).
+  `determinism NOT proven — base self-checked, head unproven`)
+  ([pull request #1604](https://github.com/BenSheridanEdwards/StyleProof/pull/1604)).
 - [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
   words what the product-state warning and a change shared by every page mean for the reviewer, instead of
   "Product-state identity is unproven", "Global chrome change" and "surface base". Wording only: verdicts,
