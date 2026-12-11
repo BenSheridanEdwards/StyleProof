@@ -196,6 +196,14 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1601](https://github.com/BenSheridanEdwards/StyleProof/issues/1601): Storybook mode.
+  `styleproof-init --storybook` (and `styleproof setup --storybook`) writes a capture file that reads every
+  story from the static build's `index.json` through the new `storybookSurfaces()` helper, and a server
+  command that runs `storybook build` and serves it with `styleproof serve`. Broken, missing and play-failing
+  stories fail by name; maps hold only the story's own elements; one width (1280); Storybook's own iframe
+  styles stay out of the Change Reach ledger. Tested against recorded Storybook 11.0.4 and 8.6.19 builds
+  (React, Vite), and 10.6.10 by hand.
+
 - [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
   words what the product-state warning and a change shared by every page mean for the reviewer, instead of
   "Product-state identity is unproven", "Global chrome change" and "surface base". Wording only: verdicts,

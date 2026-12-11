@@ -14,6 +14,11 @@ export type Surface = ForcedStateLimits & {
   productState?: ProductStateIdentity;
   /** Selectors for nondeterministic regions; skipped entirely. */
   ignore?: string[];
+  /**
+   * Exact texts of stylesheets that belong to a host frame around the surface, such as Storybook's
+   * own `iframe.html` styles. Left out of the Change Reach ledger; the computed styles still hold their effect.
+   */
+  frameCss?: string[];
   /** Viewport widths to sweep. Omit to detect the app's @media bands from the loaded CSSOM. */
   widths?: number[];
   /** Viewport height: a number, or a function of the width (default 800). */

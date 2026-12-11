@@ -1,0 +1,232 @@
+import { expect, test } from '@playwright/test';
+import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { defineStyleMapCapture, diffStyleMapDirs, generateStyleMapReport, loadStyleMap } from '../dist/index.js';
+import { storybookSurfaces } from '../dist/storybook.js';
+// @ts-expect-error -- untyped bin module: the static server the generated server command runs.
+import { serveStatic } from '../bin/styleproof-serve.mjs';
+// @ts-expect-error -- untyped test helper module.
+import { STORYBOOK_VERSIONS, unpackStorybook } from './helpers/storybook-fixture.mjs';
+
+// Storybook mode against real Storybook builds (test/fixtures/storybook, recorded by
+// scripts/build-storybook-fixtures.mjs from test/fixtures/storybook/project): every
+// story is one surface, a broken story fails by name, the maps hold only the story's
+// own elements, and a Storybook upgrade alone changes nothing.
+test.describe.configure({ mode: 'serial' });
+
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'styleproof-storybook-e2e-'));
+test.afterAll(() => fs.rmSync(work, { recursive: true, force: true }));
+
+const [newest, older] = STORYBOOK_VERSIONS as string[];
+const builds: Record<string, string> = Object.fromEntries(
+  STORYBOOK_VERSIONS.map((version: string) => [version, unpackStorybook(version, work)]),
+);
+
+function copyBuild(from: string, name: string, edit: (dir: string) => void): string {
+  const dir = path.join(work, name);
+  fs.cpSync(from, dir, { recursive: true });
+  edit(dir);
+  return dir;
+}
+const editIndex = (dir: string, change: (entries: Record<string, Record<string, unknown>>) => void) => {
+  const file = path.join(dir, 'index.json');
+  const index = JSON.parse(fs.readFileSync(file, 'utf8'));
+  change(index.entries);
+  fs.writeFileSync(file, JSON.stringify(index));
+};
+
+// The primary button's background changes in the served stylesheet: the button is rendered by
+// the Button Primary story and by both Card stories, and by no other.
+const changed = copyBuild(builds[newest], 'changed', (dir) => {
+  const assets = path.join(dir, 'assets');
+  const css = fs
+    .readdirSync(assets)
+    .find(
+      (name) =>
+        name.endsWith('.css') && fs.readFileSync(path.join(assets, name), 'utf8').includes('.fx-button--primary{'),
+    );
+  if (!css) throw new Error('fixture stylesheet not found');
+  const file = path.join(assets, css);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('background:#1e5ac8', 'background:#c8285a'));
+});
+// The same build before the Badge story existed.
+const withoutBadge = copyBuild(builds[newest], 'without-badge', (dir) =>
+  editIndex(dir, (entries) => delete entries['example-badge--default']),
+);
+// Per version, an index that lists a story the build does not have.
+const stale: Record<string, string> = Object.fromEntries(
+  STORYBOOK_VERSIONS.map((version: string) => [
+    version,
+    copyBuild(builds[version], `stale-${version}`, (dir) =>
+      editIndex(dir, (entries) => {
+        entries['example-button--ghost'] = {
+          ...entries['example-button--primary'],
+          id: 'example-button--ghost',
+          name: 'Ghost',
+        };
+      }),
+    ),
+  ]),
+);
+
+const servedDirs = [...Object.values(builds), changed, withoutBadge, ...Object.values(stale)];
+const servers = await Promise.all(servedDirs.map((dir) => serveStatic(dir)));
+test.afterAll(() => servers.forEach((server) => server.close()));
+const origin = (dir: string) => `http://127.0.0.1:${(servers[servedDirs.indexOf(dir)].address() as AddressInfo).port}`;
+
+const BROKEN = {
+  'broken--render-throws': 'fails on purpose, tested below',
+  'broken--play-throws': 'fails on purpose, tested below',
+};
+const PASSING = [
+  'example-badge--default',
+  'example-button--primary',
+  'example-button--secondary',
+  'example-card--collapsed',
+  'example-card--expanded',
+  'example-dialog--open',
+];
+
+function capture(label: string, staticDir: string) {
+  test.describe(label, () => {
+    test.use({ baseURL: origin(staticDir) });
+    defineStyleMapCapture({
+      ...storybookSurfaces({ staticDir, exclude: BROKEN }),
+      baseDir: work,
+      dir: label,
+      parallel: false,
+      captureReach: true,
+      inventory: true,
+    });
+  });
+}
+for (const version of STORYBOOK_VERSIONS) capture(`storybook-${version}`, builds[version]);
+capture('changed', changed);
+capture('without-badge', withoutBadge);
+
+const mapsIn = (label: string) =>
+  fs
+    .readdirSync(path.join(work, label))
+    .filter((name) => name.endsWith('.json.gz'))
+    .sort();
+const mapOf = (label: string, key: string) => loadStyleMap(path.join(work, label, `${key}@1280.json.gz`));
+
+test('every story is one capture at 1280; docs pages and excluded stories are left out', () => {
+  for (const version of STORYBOOK_VERSIONS) {
+    expect(mapsIn(`storybook-${version}`), version).toEqual(PASSING.map((key) => `${key}@1280.json.gz`));
+  }
+});
+
+test("each map holds the story's own elements and none of Storybook's", () => {
+  for (const version of STORYBOOK_VERSIONS) {
+    const label = `storybook-${version}`;
+    const button = mapOf(label, 'example-button--primary');
+    expect(
+      Object.values(button.elements).map((element) => `${element.tag}.${element.cls}`),
+      version,
+    ).toEqual(['html.', `body.${button.elements.body.cls}`, 'div.', 'button.fx-button fx-button--primary']);
+    for (const key of PASSING) {
+      const storybookOwn = Object.entries(mapOf(label, key).elements).filter(
+        ([elementPath, element]) => elementPath !== 'body' && /(^|\s)sb-/.test(element.cls),
+      );
+      expect(storybookOwn, `${version} ${key}`).toEqual([]);
+    }
+    // The dialog mounts on body, outside the story root, and is still the story's.
+    const dialog = Object.entries(mapOf(label, 'example-dialog--open').elements).find(([, element]) =>
+      element.cls.includes('fx-dialog'),
+    );
+    expect(dialog?.[0], version).toMatch(/^body > div:sp-key\(\w+\)$/);
+  }
+});
+
+test('the capture waits for the play function', () => {
+  for (const version of STORYBOOK_VERSIONS) {
+    const texts = Object.values(mapOf(`storybook-${version}`, 'example-card--expanded').elements).map((e) => e.text);
+    expect(texts, version).toContain('More about this card.');
+    expect(texts, version).toContain('Less');
+  }
+});
+
+test('every capture records which served CSS rules it matched', () => {
+  for (const label of [...STORYBOOK_VERSIONS.map((version: string) => `storybook-${version}`), 'changed']) {
+    for (const file of mapsIn(label)) {
+      const { reach } = loadStyleMap(path.join(work, label, file));
+      expect([reach?.scope, reach?.unknown], `${label} ${file}`).toEqual(['compared', undefined]);
+    }
+  }
+});
+
+test(`a Storybook upgrade (${older} to ${newest}) with no component change reports no change`, () => {
+  const result = diffStyleMapDirs(path.join(work, `storybook-${older}`), path.join(work, `storybook-${newest}`), {
+    includeStructure: true,
+  });
+  expect(result.counts).toEqual({ dom: 0, style: 0, state: 0 });
+  expect(result.compared).toBe(PASSING.length);
+  expect(result.surfaces.filter((surface) => surface.findings.length || surface.missing)).toEqual([]);
+});
+
+test('a component style change is reported on the stories that render it and on no other', () => {
+  const before = path.join(work, `storybook-${newest}`);
+  const after = path.join(work, 'changed');
+  const result = diffStyleMapDirs(before, after);
+  const changedSurfaces = result.surfaces
+    .filter((surface) => surface.findings.length > 0)
+    .map((surface) => surface.surface)
+    .sort();
+  expect(changedSurfaces).toEqual([
+    'example-button--primary@1280',
+    'example-card--collapsed@1280',
+    'example-card--expanded@1280',
+  ]);
+  const report = generateStyleMapReport({
+    beforeDir: before,
+    afterDir: after,
+    outDir: path.join(work, 'report-changed'),
+  });
+  const md = fs.readFileSync(report.reportMdPath, 'utf8');
+  expect(md).toContain('1 changed CSS rule');
+  expect(md).not.toContain('served CSS reach is unknown');
+});
+
+test('a story added in the pull request is a new surface; a removed story is reported as removed', () => {
+  const full = path.join(work, `storybook-${newest}`);
+  const trimmed = path.join(work, 'without-badge');
+  const added = generateStyleMapReport({ beforeDir: trimmed, afterDir: full, outDir: path.join(work, 'report-added') });
+  expect(fs.readFileSync(added.reportMdPath, 'utf8')).toContain(
+    '🆕 **1 new surface** with no baseline to compare: `example-badge--default @ 1280`',
+  );
+  const removed = generateStyleMapReport({
+    beforeDir: full,
+    afterDir: trimmed,
+    outDir: path.join(work, 'report-removed'),
+  });
+  expect(fs.readFileSync(removed.reportMdPath, 'utf8')).toContain(
+    '🗑️ **1 removed surface** — in the baseline, not captured on head: `example-badge--default @ 1280`',
+  );
+});
+
+for (const version of STORYBOOK_VERSIONS) {
+  test.describe(`a broken story fails with its name (Storybook ${version})`, () => {
+    // The stale copy serves the same build, with one extra index entry.
+    test.use({ baseURL: origin(stale[version]) });
+    const surface = (key: string) =>
+      storybookSurfaces({ staticDir: stale[version] }).surfaces.find((s) => s.key === key)!;
+    test('a story whose render throws', async ({ page }) => {
+      await expect(surface('broken--render-throws').go(page)).rejects.toThrow(
+        "story 'broken--render-throws' (Broken › Render Throws) showed Storybook's error page: fixture render failure",
+      );
+    });
+    test('a story whose play function throws', async ({ page }) => {
+      await expect(surface('broken--play-throws').go(page)).rejects.toThrow(
+        "the play function of story 'broken--play-throws' (Broken › Play Throws) threw: fixture play failure",
+      );
+    });
+    test('a story Storybook cannot find', async ({ page }) => {
+      await expect(surface('example-button--ghost').go(page)).rejects.toThrow(
+        "Storybook could not find story 'example-button--ghost' (Example/Button › Ghost)",
+      );
+    });
+  });
+}
