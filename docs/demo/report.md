@@ -9,6 +9,9 @@
 
 🧱 **2 visible elements were added or removed** — they need review.
 
+- The duplicate control was added on `duplicate-insertion` at 900px wide.
+- The scope switch was added on `sibling-insertion` at 900px wide.
+
 📝 _3 content/structure change(s) below._
 
 ## One-sided pages, states, or surfaces — review first

@@ -44,6 +44,8 @@ export type HeadlineInput = {
   elevatedVisibleStructure?: number;
   /** Both elevations de-duplicated — the count that gates (`reviewableCounts.dom`). */
   elevatedStructureDom: number;
+  /** The elements `elevatedStructureDom` counts, by name and pages, one line per name (#1611). */
+  elevatedStructureNames?: Array<{ line: string; elements: number }>;
   contentEvaluated: boolean;
   /** Any raw-vs-presentation contradiction: must not claim "identical". */
   reportConsistency: ReportConsistency;
@@ -286,10 +288,24 @@ function visibleStructureLine(n: number): string {
     : `🧱 **${n} visible elements were added or removed** — they need review.`;
 }
 
+/** Most lines naming added or removed elements under the count; the elements past them are counted. */
+const MAX_NAMED_STRUCTURE = 20;
+
+/**
+ * The count's elements by name, after a blank line so the count stays the report's one-line verdict
+ * (#1611). The report and the comment drop these lines first when their size limits would cut anything.
+ */
+export function namedStructureLines(names: Array<{ line: string; elements: number }> = []): string[] {
+  if (names.length === 0) return [];
+  const shown = names.slice(0, MAX_NAMED_STRUCTURE);
+  const more = names.slice(MAX_NAMED_STRUCTURE).reduce((sum, name) => sum + name.elements, 0);
+  return ['', ...shown.map(({ line }) => `- ${line}`), ...(more > 0 ? [`- …and ${more} more.`] : [])];
+}
+
 function elevatedStructureSummary(input: HeadlineInput, visualFirst = false): string[] | undefined {
   const n = input.elevatedStructureDom;
   if (n <= 0) return undefined;
-  if (visualFirst) return [visibleStructureLine(n)];
+  if (visualFirst) return [visibleStructureLine(n), ...namedStructureLines(input.elevatedStructureNames)];
   const title =
     n === 1
       ? '**1 visible element addition/removal needs review**'
@@ -374,7 +390,7 @@ function contentNoteLinesVisualFirst(input: HeadlineInput, structureSaid: boolea
   const chrome = input.globalChromeCount ?? 0;
   const structure =
     input.elevatedStructureDom > 0 && chrome === 0 && !structureSaid
-      ? ['', visibleStructureLine(input.elevatedStructureDom)]
+      ? ['', visibleStructureLine(input.elevatedStructureDom), ...namedStructureLines(input.elevatedStructureNames)]
       : [];
   const content =
     input.contentCount > 0 && (input.changeGroups.length > 0 || input.missing.length > 0)
@@ -488,7 +504,10 @@ export function reportOpening(
   if (!productState.length) return headline;
   if (!summarised) return headline.length ? [...productState, '', ...headline] : productState;
   const end = headline.indexOf('');
-  const lead = end < 0 ? headline : headline.slice(0, end);
+  // The elements a 🧱 count line names stay right under it (#1611).
+  const named = headline[0]?.startsWith('🧱 **') && headline[end + 1]?.startsWith('- ');
+  const leadEnd = named ? headline.findIndex((line, i) => i > end && !line.startsWith('- ')) : end;
+  const lead = leadEnd < 0 ? headline : headline.slice(0, leadEnd);
   return [...lead, '', ...productState, ...headline.slice(lead.length)];
 }
 

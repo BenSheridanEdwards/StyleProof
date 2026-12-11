@@ -1465,10 +1465,14 @@ runs:
           const approved = approval.approved;
           const decision = decideReviewStatus({ trustState, approved, advisoryMode, untrustedCapture, certify });
           const approvalRequired = decision.approvable && (untrustedCapture || !advisoryMode);
+          // An advisory same-repo comment has no approval box, so its status never asks for a tick (#1611).
+          const advisoryWithoutBox = advisoryMode && !untrustedCapture;
           const signOffRequired = {
             ...context.repo, sha, context: process.env.STYLEPROOF_STATUS_CONTEXT,
             state: 'failure',
-            description: 'StyleProof changes need sign-off — tick the box in the report comment',
+            description: advisoryWithoutBox
+              ? 'StyleProof could not confirm its report comment — re-run for a verdict'
+              : 'StyleProof changes need sign-off — tick the box in the report comment',
             ...(url ? { target_url: url } : {}),
           };
           const approvalMissing = untrustedCapture
@@ -1487,12 +1491,18 @@ runs:
           }
           const descriptions = {
             NO_REVIEWABLE_STYLE_CHANGES: 'No reviewable computed-style changes',
+            // A standing approval is a true receipt in every mode, and review-gate carries it forward.
             STYLE_REVIEW_REQUIRED: certify
               ? 'Style changes detected — certify mode fails on any diff'
               : approved
                 ? approval.description
-                : 'StyleProof changes need sign-off — tick the box in the report comment',
-            DATA_RESIDUE_UNACKNOWLEDGED: 'Data residue must be fixed or acknowledged — approval cannot clear it',
+                : advisoryMode
+                  ? 'StyleProof found changes to review — advisory, the check stays green'
+                  : 'StyleProof changes need sign-off — tick the box in the report comment',
+            // Where nobody can approve, the status does not talk about approving.
+            DATA_RESIDUE_UNACKNOWLEDGED: advisoryWithoutBox
+              ? 'Data residue must be fixed or acknowledged'
+              : 'Data residue must be fixed or acknowledged — approval cannot clear it',
             INVENTORY_REMOVAL_UNACKNOWLEDGED: 'Navigable removal must be fixed or acknowledged',
             CERTIFICATION_FAILED: 'Evidence incomplete on named surface+SHA — not a base recapture failure',
             PARTIAL_BASELINE: formatPartialBaselineStatusDescription(baselineFailures),
