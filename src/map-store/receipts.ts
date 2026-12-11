@@ -157,13 +157,40 @@ export function formatPartialBaselineFailEcho(receipts: unknown): string {
   );
 }
 
+/** The log line `styleproof-ci` prints when the base capture fails; the base-failure copy points at it. */
+const BASE_CAPTURE_FAILED_LOG_LINE = 'styleproof-ci: base capture failed';
+
+/**
+ * The report, PR-comment summary and job summary when the base could not be captured
+ * (`base-capture-failed=true`, #1615): it says so instead of listing every page or story the
+ * head captured as new, and points at the log line under which the build's own error sits.
+ */
+export function formatBaseCaptureFailedReport(baseSha?: string): string {
+  const commit = baseSha && /^[0-9a-f]{7,64}$/i.test(baseSha) ? ` \`${baseSha.slice(0, 7)}\`` : '';
+  return [
+    '## 🗺️ StyleProof report',
+    '',
+    `⚠ **StyleProof could not capture the base commit${commit}, so nothing was compared.** ` +
+      'No page or story is listed: with no base, every one would read as new.',
+    '',
+    'StyleProof builds and captures the base in a fresh checkout of that commit, where only the package install runs. ' +
+      `The capture's log says why it failed: look above the line \`${BASE_CAPTURE_FAILED_LOG_LINE}\`, ` +
+      "where the server or Storybook build's own output is printed.",
+    '',
+  ].join('\n');
+}
+
 /** PR-comment footer for DEGRADED_BASELINE / head-only evidence; recapture language only when true. */
 export function formatDegradedBaselineComment(baseCaptureFailed: boolean): string {
   return wrapActionComment(
     baseCaptureFailed
-      ? `${honestBaselineCompareAttribution({ baseCaptureFailed: true }).summary} Reviewer approval cannot clear this failure.`
-      : 'This is a head-only receipt rather than a comparison — not a base recapture failure ' +
-          '(`base-capture-failed=false`). Repair the missing baseline evidence and rerun; ' +
+      ? 'Next: fix what that log shows. If the base commit does not build, fix it on the base branch. ' +
+          'If the build needs a step your own CI runs first (building a local package or generated files, say), ' +
+          'add that step to the start of `webServer.command` in `playwright.styleproof.config.ts` and merge it: ' +
+          'the base is built from its own commit, so pull requests on a base that has it are compared. ' +
+          'Reviewer approval cannot clear this failure.'
+      : 'This is a head-only receipt rather than a comparison — not a base recapture failure. ' +
+          'Repair the missing baseline evidence and rerun; ' +
           'reviewer approval cannot clear this failure.',
   );
 }
@@ -171,14 +198,14 @@ export function formatDegradedBaselineComment(baseCaptureFailed: boolean): strin
 /** Commit-status description for DEGRADED_BASELINE / head-only evidence. */
 export function formatDegradedBaselineStatusDescription(baseCaptureFailed: boolean): string {
   return baseCaptureFailed
-    ? 'Base capture failed — head-only evidence cannot certify this change'
+    ? 'StyleProof could not capture the base commit, so nothing was compared — the capture log says why'
     : 'Head-only evidence cannot certify this change — not a base recapture failure';
 }
 
 /** Job-fail stderr for DEGRADED_BASELINE / head-only evidence. */
 export function formatDegradedBaselineFailEcho(baseCaptureFailed: boolean): string {
   return baseCaptureFailed
-    ? 'StyleProof: base capture failed — the published report is head-only degraded evidence, not a base-vs-head certification. Repair the base capture and rerun.'
+    ? `StyleProof: could not capture the base commit, so nothing was compared. The capture's log says why, above the line "${BASE_CAPTURE_FAILED_LOG_LINE}".`
     : 'StyleProof: head-only evidence is not a base-vs-head certification — this is not a base recapture failure. Repair the missing baseline evidence and rerun.';
 }
 

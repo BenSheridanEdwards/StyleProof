@@ -9,6 +9,8 @@ import type { CDPSession, Page } from '@playwright/test';
 import type { ServedRule, ServedRules, StyleMap } from './types.js';
 import { GENERATED_PSEUDOS } from '../pseudo-references.js';
 
+type FrameTree = { frame: { id: string; parentId?: string }; childFrames?: FrameTree[] };
+
 type UsedRange = { startOffset: number; endOffset: number };
 type SheetHeader = {
   styleSheetId: string;
@@ -899,17 +901,38 @@ async function readSheets(
   client: CDPSession,
   headers: Iterable<SheetHeader>,
   ownCss: readonly string[],
-  browserOwned: ReadonlySet<number>,
+  owners: ReturnType<typeof stylesheetOwners>,
+  mainFrame: string,
+  navigatedSheets: ReadonlySet<string>,
+  sheetsWithUsage: ReadonlySet<string>,
 ): Promise<{ read: ReadSheet[]; unreadable: number }> {
   const read: ReadSheet[] = [];
   let unreadable = 0;
   for (const header of headers) {
     if (header.origin !== 'regular') continue;
-    if (header.ownerNode !== undefined && browserOwned.has(header.ownerNode)) continue;
+    if (header.ownerNode !== undefined && owners.browser.has(header.ownerNode)) continue;
     const text = await client
       .send('CSS.getStyleSheetText', { styleSheetId: header.styleSheetId })
       .then((r) => r.text)
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // Chromium can invalidate a sheet on navigation without emitting styleSheetRemoved.
+        // Keep read failures for sheets with recorded usage, live owners, and unverifiable frames.
+        const liveOwner = header.ownerNode !== undefined && owners.present.has(header.ownerNode);
+        const adopted = owners.adopted.has(header.styleSheetId);
+        if (
+          error instanceof Error &&
+          error.message.endsWith('No style sheet with given id found') &&
+          !sheetsWithUsage.has(header.styleSheetId) &&
+          !liveOwner &&
+          !adopted &&
+          (navigatedSheets.has(header.styleSheetId) ||
+            (header.frameId === mainFrame &&
+              (header.ownerNode !== undefined || (header.isConstructed && owners.adopted.size > 0))))
+        )
+          return null;
+        return undefined;
+      });
+    if (text === null) continue;
     const label = sheetLabel(header);
     // Chromium keeps a linked sheet's text only when the CSS domain was enabled before it loaded.
     if (text === undefined || (!text && label !== 'inline' && label !== 'constructed')) unreadable++;
@@ -927,23 +950,30 @@ type DocumentNode = {
   nodeName?: string;
   attributes?: string[];
   backendNodeId?: number;
+  adoptedStyleSheets?: string[];
   children?: DocumentNode[];
   shadowRoots?: DocumentNode[];
   shadowRootType?: string;
   contentDocument?: DocumentNode;
 };
 
-function userAgentOwned(root: DocumentNode): Set<number> {
-  const owned = new Set<number>();
+function stylesheetOwners(root: DocumentNode): { present: Set<number>; browser: Set<number>; adopted: Set<string> } {
+  const present = new Set<number>();
+  const browser = new Set<number>();
+  const adopted = new Set<string>();
   const visit = (node: DocumentNode, inside: boolean): void => {
-    const browser = inside || node.shadowRootType === 'user-agent';
-    if (browser && node.backendNodeId !== undefined) owned.add(node.backendNodeId);
-    node.children?.forEach((child) => visit(child, browser));
-    node.shadowRoots?.forEach((child) => visit(child, browser));
-    if (node.contentDocument) visit(node.contentDocument, browser);
+    const inBrowserTree = inside || node.shadowRootType === 'user-agent';
+    if (node.backendNodeId !== undefined) {
+      present.add(node.backendNodeId);
+      if (inBrowserTree) browser.add(node.backendNodeId);
+    }
+    node.adoptedStyleSheets?.forEach((sheet) => adopted.add(sheet));
+    node.children?.forEach((child) => visit(child, inBrowserTree));
+    node.shadowRoots?.forEach((child) => visit(child, inBrowserTree));
+    if (node.contentDocument) visit(node.contentDocument, inBrowserTree);
   };
   visit(root, false);
-  return owned;
+  return { present, browser, adopted };
 }
 
 function hasShadowRoot(node: DocumentNode): boolean {
@@ -1029,10 +1059,75 @@ export async function trackServedRules(
 ): Promise<ServedRuleTracker> {
   const client = registerStyleProofSession(await page.context().newCDPSession(page));
   const sheets = new Map<string, SheetHeader>();
-  client.on('CSS.styleSheetAdded', ({ header }) => sheets.set(header.styleSheetId, header));
-  client.on('CSS.styleSheetRemoved', ({ styleSheetId }) => sheets.delete(styleSheetId));
+  const navigatedSheets = new Set<string>();
+  // Order of sheet announcements and navigation starts, so a commit marks only older sheets.
+  let sequence = 0;
+  const addedAt = new Map<string, number>();
+  const navigationStartedAt = new Map<string, number>();
+  client.on('CSS.styleSheetAdded', ({ header }) => {
+    navigatedSheets.delete(header.styleSheetId);
+    sheets.set(header.styleSheetId, header);
+    addedAt.set(header.styleSheetId, ++sequence);
+  });
+  client.on('CSS.styleSheetRemoved', ({ styleSheetId }) => {
+    navigatedSheets.delete(styleSheetId);
+    sheets.delete(styleSheetId);
+    addedAt.delete(styleSheetId);
+  });
+  const parents = new Map<string, string>();
+  const rememberFrame = (id: string, parentId?: string): void => {
+    if (parentId) parents.set(id, parentId);
+  };
+  const rememberTree = ({ frame, childFrames }: FrameTree): void => {
+    rememberFrame(frame.id, frame.parentId);
+    childFrames?.forEach(rememberTree);
+  };
+  // `before` is the sequence number of the navigation's start; sheets announced after it are live.
+  const markSubtree = (frameId: string, before: number | undefined): void => {
+    const subtree = new Set([frameId]);
+    const visit = (parent: string): void => {
+      for (const [id, ancestor] of parents) {
+        if (ancestor !== parent) continue;
+        subtree.add(id);
+        visit(id);
+      }
+    };
+    visit(frameId);
+    for (const [id, header] of sheets) {
+      if (!header.frameId || !subtree.has(header.frameId)) continue;
+      // Without the start, an import has no owner to show which document announced it: keep main's count.
+      if (
+        before === undefined
+          ? header.ownerNode === undefined && !header.isConstructed
+          : (addedAt.get(id) ?? 0) >= before
+      )
+        continue;
+      navigatedSheets.add(id);
+    }
+  };
+  client.on('Page.frameAttached', ({ frameId, parentFrameId }) => rememberFrame(frameId, parentFrameId));
+  client.on('Page.frameDetached', ({ frameId, reason }) => {
+    if (reason !== 'remove') return;
+    markSubtree(frameId, Infinity);
+    parents.delete(frameId);
+  });
+  client.on('Page.frameStartedNavigating', ({ frameId, navigationType }) => {
+    if (navigationType === 'sameDocument' || navigationType === 'historySameDocument') return;
+    navigationStartedAt.set(frameId, ++sequence);
+  });
+  client.on('Page.frameNavigated', ({ frame }) => {
+    rememberFrame(frame.id, frame.parentId);
+    // Restore can announce the live sheets before frameNavigated. When the navigation's
+    // start was seen, only sheets announced before it belong to the previous document;
+    // a sheet announced after it is live, so a failed read of it still counts unreadable.
+    // Without the start, only sheets with an owner node or a constructed sheet are marked.
+    markSubtree(frame.id, navigationStartedAt.get(frame.id));
+    navigationStartedAt.delete(frame.id);
+  });
   const dispose = (): Promise<void> => client.detach().catch(() => undefined);
   try {
+    await client.send('Page.enable');
+    rememberTree((await client.send('Page.getFrameTree')).frameTree);
     await client.send('DOM.enable');
     await client.send('CSS.enable');
     // Armed before navigation, a caller may need this session to carry state across process swaps.
@@ -1048,6 +1143,7 @@ export async function trackServedRules(
   };
   const stop: ServedRuleTracker['stop'] = async (ownCss, compared, captured) => {
     const { ruleUsage } = await client.send('CSS.stopRuleUsageTracking');
+    const sheetsWithUsage = new Set(ruleUsage.map((rule) => rule.styleSheetId));
     const comparedPaths = new Set(compared);
 
     // Form forcing is optional and can be omitted after a partial read. Only relax
@@ -1060,9 +1156,17 @@ export async function trackServedRules(
 
     const readLedger = async (): Promise<ServedRules> => {
       const { root } = await client.send('DOM.getDocument', { depth: -1, pierce: true });
-      const { read, unreadable } = await readSheets(client, [...sheets.values()], ownCss, userAgentOwned(root));
-      read.forEach((sheet) => guardAmbiguousURLs(sheet.text));
       const { frameTree } = await client.send('Page.getFrameTree');
+      const { read, unreadable } = await readSheets(
+        client,
+        [...sheets.values()],
+        ownCss,
+        stylesheetOwners(root),
+        frameTree.frame.id,
+        navigatedSheets,
+        sheetsWithUsage,
+      );
+      read.forEach((sheet) => guardAmbiguousURLs(sheet.text));
       const shadow = hasShadowRoot(root);
       const rules: ServedRule[] = [];
       const probes: (string | null)[] = [];

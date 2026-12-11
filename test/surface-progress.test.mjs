@@ -359,3 +359,27 @@ test('own-page undrained timeout stays ledgered and tolerated so survivors can c
     { key: 'stuck@1280', reason: surfaceTimeoutErrorMessage('stuck@1280', 'navigate', 10), kind: 'capture' },
   ]);
 });
+
+test('a surface timeout hint is added to the navigate-phase message only; without one the message is unchanged', async () => {
+  const plain = surfaceTimeoutErrorMessage('story--a@1280', 'navigate', 3_000, 'navigate');
+  assert.equal(
+    surfaceTimeoutErrorMessage('story--a@1280', 'navigate', 3_000, 'navigate', undefined),
+    plain,
+    'no hint, no change',
+  );
+  const hinted = surfaceTimeoutErrorMessage('story--a@1280', 'navigate', 3_000, 'navigate', 'Why it may hang.');
+  assert.equal(hinted, plain.replace('job budget. ', 'job budget. Why it may hang. '));
+  assert.equal(
+    surfaceTimeoutErrorMessage('story--a@1280', 'settle', 3_000, 'surface', 'Why it may hang.'),
+    surfaceTimeoutErrorMessage('story--a@1280', 'settle', 3_000, 'surface'),
+    'the hint is about reaching the surface, so it stays out of later phases',
+  );
+  const never = () => new Promise(() => {});
+  await assert.rejects(
+    runWithSurfaceTimeout('story--a@1280', 60_000, () => 'navigate', never, {
+      navigateTimeoutMs: 25,
+      timeoutHint: 'Why it may hang.',
+    }),
+    (error) => error.message.includes('job budget. Why it may hang. If this surface'),
+  );
+});

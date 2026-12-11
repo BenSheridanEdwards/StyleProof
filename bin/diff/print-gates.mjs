@@ -121,11 +121,17 @@ export function printCoverageVerdict(v, allowUnasserted) {
   });
 }
 
-export function printDeterminismVerdict(v, allowUnasserted) {
+/** The head's basis as captured: a `replayed` head may hold captures with no recording that self-checked. */
+function headBasis(v, live) {
+  if (v.head !== 'replayed' || !live?.liveSelfChecked) return `head ${v.head}`;
+  return `head: ${live.total - live.liveSelfChecked} replayed, ${live.liveSelfChecked} with no recording captured live and self-checked`;
+}
+
+export function printDeterminismVerdict(v, allowUnasserted, headLiveCaptures) {
   return printVerdict(v.status, allowUnasserted, {
     ok: 'proven',
     unknown: 'unknown',
-    okLine: `\n✓ determinism proven — base ${v.base}, head ${v.head}`,
+    okLine: `\n✓ determinism proven — base ${v.base}, ${headBasis(v, headLiveCaptures)}`,
     unknownDiagnostic:
       '\n⚠ determinism basis unknown — diagnostic mode (--allow-unasserted): comparing as-is.\n' +
       '  This run does NOT certify fully. Spec-driven captures self-check and record the basis.',
@@ -272,6 +278,14 @@ export function printUncomparedWarnings({
       '⚠ report consistency: raw certification delta(s) have no reviewable rendering — the visual ' +
         'report would show nothing for a gating change. Failing closed as a certification inconsistency ' +
         '(not STYLE_REVIEW_REQUIRED, not a base recapture failure). Re-run with styleproof-report --include-layout-noise to inspect.',
+    );
+  }
+}
+
+export function printReachAudit(reach) {
+  for (const key of reach?.audit?.staleAcknowledgements ?? []) {
+    console.log(
+      `  ✗ stale reach acknowledgement: ${key} — prune it from styleproof.reach.json; if the range is still unreached, add a new entry keyed by file/sheet plus the hash of the current changed range, mapped to a reason.`,
     );
   }
 }

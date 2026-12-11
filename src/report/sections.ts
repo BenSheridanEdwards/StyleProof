@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
@@ -6,16 +7,25 @@ import { captureKeysIn } from '../capture.js';
 import type { DiffCounts } from '../diff.js';
 import type { BaselineProvenance, SurfaceCaptureFailure } from '../map-store.js';
 import type { ReportOptions, ReportResult } from '../report.js';
-import { chromeSpanLabel, safeKey, surfaceBase } from '../change-groups.js';
+import { safeKey, surfaceBase } from '../change-groups.js';
 import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
-import { renderArtifactHtml } from './html.js';
+import { COMPACT_SECTION_MARKER, moreSectionsLine, SECTION_END, TEXT_SECTION_START } from './section-meta.js';
+import { renderArtifactHtmlChecked } from './html.js';
+import { entryAt, writeEntry } from './entry.js';
 import type { DigestRow } from './digest.js';
-import type { ReportReach } from './reach.js';
+import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
 import { renderChangeGroup } from './regions.js';
-import { formatSurfaceWithContext, type ChangeGroup, type PreparedSurface, type RenderCtx } from './shared.js';
+import {
+  capturedPagesLabel,
+  formatSurfaceWithContext,
+  presentationMaps,
+  type ChangeGroup,
+  type PreparedSurface,
+  type RenderCtx,
+} from './shared.js';
 
 /** Section loops, the report.md byte budget, and the report.json writer. */
 
@@ -143,21 +153,36 @@ function renderOneSided(
       `_Captured only in the **${side}** set; no screenshot saved (run captures with \`screenshots: true\`)._`,
     );
   }
-  md.push('', text.note(key));
+  if (ctx.layout !== 'visual-first') md.push('', text.note(key));
+  else if (status !== 'new') {
+    md.splice(1, 0, TEXT_SECTION_START);
+    md.push('', SECTION_END);
+  }
   return { md, json };
 }
 
-/** The shared-chrome banner (#193), emitted once above the promoted groups. */
-function chromeCalloutLines(nChrome: number, chromeBases: number, totalBases: number, landmark: boolean): string[] {
+/**
+ * The shared-chrome banner (#193), emitted once above the promoted groups. It names only the pages
+ * each group changed the same way on: another page can show the element with a different change, so
+ * the union of the groups' pages is named only when every group is on every captured page.
+ */
+function chromeCalloutLines(groupBases: number[], totalBases: number, landmark: boolean): string[] {
+  const one = groupBases.length === 1;
+  const where = one
+    ? capturedPagesLabel(groupBases[0], totalBases)
+    : groupBases.every((bases) => bases >= totalBases)
+      ? capturedPagesLabel(totalBases, totalBases)
+      : undefined;
+  const subject = one ? 'This change is' : `These ${groupBases.length} changes are each`;
   return [
     '',
     '---',
     '',
-    `## 🧱 Global chrome ${nChrome === 1 ? 'change' : 'changes'} — across ${chromeSpanLabel(chromeBases, totalBases)} captured surface base(s)`,
+    `## ${one ? 'The same change' : 'The same changes'} on ${where ?? 'more than one captured page'}`,
     '',
-    `_${nChrome} change(s): the affected element changed on every surface base that renders it` +
-      `${landmark ? ' (inside a nav, header or footer)' : ''}, so it reads as ONE global change, not a ` +
-      `per-view one. The detail is folded beneath — review it once._`,
+    `_${subject} the same on ${where ?? 'more than one captured page'}` +
+      `${landmark ? ` (${one ? 'it sits' : 'they sit'} in a nav, header or footer)` : ''}, so ` +
+      `${one ? 'it is' : 'each is'} shown once here, not once per page._`,
   ];
 }
 
@@ -186,14 +211,10 @@ function omittedNoticeLines(budget: number): string[] {
 /** One-liner for a budget-capped change group: name · change count · crop link. */
 function compactChangeSummary(ctx: RenderCtx, cg: ChangeGroup, json: Record<string, unknown>): string {
   const more = cg.surfaces.length > 1 ? ` (+${cg.surfaces.length - 1} more)` : '';
-  const composite = (json.regions as Array<{ images?: { composite?: string } }> | undefined)?.[0]?.images?.composite;
+  const images = (json.regions as Array<{ images?: { composite?: string; after?: string } }> | undefined)?.[0]?.images;
+  const composite = images?.composite ?? images?.after;
   const link = composite ? ` — [crop](${ctx.img(composite)})` : '';
   return `- \`${safeKey(cg.rep.sd.surface)}\`${more} · ${cg.rep.findings.length} change(s)${link}`;
-}
-
-/** The closing count for summaries that no longer fit (#953). */
-function moreSectionsLines(n: number): string[] {
-  return ['', `_…and ${n} more section(s) not listed here — use the original diff input for full data._`];
 }
 
 /** Stands in for an Evidence block too large for the budget, so it is never dropped silently. */
@@ -205,7 +226,9 @@ const markdownByteLength = (lines: string[]): number => Buffer.byteLength(`${lin
 // What appending these lines adds to report.md.
 const addedBytes = (lines: string[]): number => (lines.length === 0 ? 0 : markdownByteLength(lines));
 
-type Block = { full: string[]; summary?: string };
+/** One queued Markdown block: its full lines, and the one-line summary that replaces them past the budget. */
+export type ReportBlock = { full: string[]; summary?: string };
+type Block = ReportBlock;
 
 /**
  * The report.md accumulator with its byte budget: GitHub refuses to render markdown
@@ -219,11 +242,28 @@ type Block = { full: string[]; summary?: string };
 export class ReportMarkdown {
   readonly lines: string[] = [];
   private readonly blocks: Block[] = [];
-  constructor(private readonly maxBytes: number) {}
+  /** Whether the byte budget cut anything: a trimmed headline or a capped layout. */
+  private trimmed = false;
+  /**
+   * Lines that add to the opening but are never worth a cut: they go first, as a whole, when the
+   * budget would cut anything else (the named added or removed elements, #1611).
+   */
+  optional: string[] = [];
+  constructor(
+    private readonly maxBytes: number,
+    private readonly visualFirst = false,
+  ) {}
+
+  private compactLine(line: string): string {
+    return this.visualFirst ? `${line}${COMPACT_SECTION_MARKER}` : line;
+  }
 
   /** Queue lines kept in either layout while they fit: a heading or a closing note. */
-  append(lines: string[]): void {
-    if (lines.length > 0) this.blocks.push({ full: lines });
+  append(lines: string[]): Block | undefined {
+    if (!lines.length) return undefined;
+    const block = { full: lines };
+    this.blocks.push(block);
+    return block;
   }
 
   /** Queue full detail and the one-line summary that replaces it past the budget. */
@@ -234,23 +274,64 @@ export class ReportMarkdown {
     return block;
   }
 
+  /**
+   * A copy with the same lines and queued blocks (each block's lines copied), not yet laid out.
+   * `blocks`, when given, gets each queued block's copy.
+   */
+  clone(blocks?: Map<Block, Block>): ReportMarkdown {
+    const copy = new ReportMarkdown(this.maxBytes, this.visualFirst);
+    for (const line of this.lines) copy.lines.push(line);
+    for (const block of this.blocks) {
+      const twin = { ...block, full: block.full.slice() };
+      blocks?.set(block, twin);
+      copy.blocks.push(twin);
+    }
+    copy.trimmed = this.trimmed;
+    copy.optional = this.optional;
+    return copy;
+  }
+
+  /** Whether the byte budget cut anything, once finish() has laid the report out. */
+  cut(): boolean {
+    return this.trimmed;
+  }
+
+  mapQueued(rewrite: (line: string) => string): void {
+    for (const block of this.blocks) block.full = block.full.map(rewrite);
+  }
+
+  /** Remove the optional lines, as a whole; true when they were there. */
+  private dropOptional(): boolean {
+    const n = this.optional.length;
+    const at = n ? this.lines.findIndex((_, i) => this.optional.every((line, j) => this.lines[i + j] === line)) : -1;
+    if (at < 0) return false;
+    this.lines.splice(at, n);
+    return true;
+  }
+
   /** Drop trailing lines until the headline itself fits the budget. */
   trimToBudget(): void {
-    while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) this.lines.pop();
+    if (markdownByteLength(this.lines) > this.maxBytes) this.dropOptional();
+    while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) {
+      this.lines.pop();
+      this.trimmed = true;
+    }
   }
 
   /** Lay out the queued sections, then the tail (the Evidence block), inside the budget. */
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
-    if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
-    const count = addedBytes(moreSectionsLines(this.summariesFrom(0)));
+    const all = [...this.blocks.flatMap((b) => b.full), ...tail];
+    if (this.push(all, 0) || (this.dropOptional() && this.push(all, 0))) return;
+    this.trimmed = true;
+    const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
     if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes)) + count)) {
       tail = [...notices, ...evidenceOmittedLines(this.maxBytes)];
     }
     const closing = count + addedBytes(tail);
     const dropped = this.layOutCapped(closing);
-    if (dropped > 0) this.push(moreSectionsLines(dropped), addedBytes(tail));
+    if (dropped > 0) this.push(['', this.compactLine(moreSectionsLine(dropped))], addedBytes(tail));
     this.push(tail, 0);
   }
 
@@ -270,7 +351,7 @@ export class ReportMarkdown {
     // Then one-liners (and headings) until one does not fit; the rest are counted.
     for (let j = i; j < this.blocks.length; j++) {
       const { full, summary } = this.blocks[j];
-      if (!this.push(summary === undefined ? full : [summary], closing)) return this.summariesFrom(j);
+      if (!this.push(summary === undefined ? full : [this.compactLine(summary)], closing)) return this.summariesFrom(j);
     }
     return 0;
   }
@@ -312,35 +393,83 @@ export function renderOneSidedSections(
   return { greenfieldNewSurfaces };
 }
 
+/**
+ * A change block, in render order, for folding across pages: the block of one group of pages that
+ * changed the same way, shown for `surface`. `surfaces` are every page of the group, in its order,
+ * and `labels` each as its sections label it; `chrome` marks the shared-chrome tier.
+ */
+export type FoldPage = {
+  block: ReportBlock;
+  surface: string;
+  surfaces: string[];
+  labels: string[];
+  chrome?: true;
+};
+
+/**
+ * The shared-chrome banner, for a fold that changes which pages the chrome block covers: the block
+ * whose first `size` lines it is, and the banner for chrome groups on these pages.
+ */
+export type ChromeBanner = { block: ReportBlock; size: number; lines: (groups: string[][]) => string[] };
+
+/** The chrome banner for chrome groups on these pages. */
+function chromeBannerFor(
+  chrome: ChangeGroup[],
+  chromeSurfaceBases: (groups: Array<{ surfaces: string[] }>) => number,
+  totalSurfaceBases: number,
+): (groups: Array<{ surfaces: string[] }>) => string[] {
+  const landmark = chrome.every((group) => group.findings.every((finding) => isChromeLandmarkPath(finding.path)));
+  return (groups) =>
+    chromeCalloutLines(
+      groups.map((group) => chromeSurfaceBases([group])),
+      totalSurfaceBases,
+      landmark,
+    );
+}
+
 export function renderChangedSections(
   ctx: RenderCtx,
   out: SectionState,
   groups: { chrome: ChangeGroup[]; rest: ChangeGroup[] },
-  chromeSurfaceBases: number,
+  chromeSurfaceBases: (groups: Array<{ surfaces: string[] }>) => number,
   totalSurfaceBases: number,
-): { totalFindings: number } {
+): { totalFindings: number; pages: FoldPage[]; banner?: ChromeBanner } {
   const ordered = [...groups.chrome, ...groups.rest];
+  // Each page's change block in render order, the shared-chrome tier first, for folding across pages.
+  const pages: FoldPage[] = [];
   if (ordered.length > 0) out.md.append(['', '## Changes']);
+  const bannerFor = chromeBannerFor(groups.chrome, chromeSurfaceBases, totalSurfaceBases);
   // The chrome banner rides on the first promoted group only.
-  let banner =
-    groups.chrome.length > 0
-      ? chromeCalloutLines(
-          groups.chrome.length,
-          chromeSurfaceBases,
-          totalSurfaceBases,
-          groups.chrome.every((group) => group.findings.every((finding) => isChromeLandmarkPath(finding.path))),
-        )
-      : [];
+  const banner = groups.chrome.length > 0 ? bannerFor(groups.chrome) : [];
+  let chromeBanner: ChromeBanner | undefined;
   let totalFindings = 0;
   for (const group of ordered) {
     const rendered = renderChangeGroup(ctx, group, out.seq);
     out.json.push(rendered.json);
     totalFindings += rendered.findingCount;
-    const detail = groups.chrome.includes(group) ? [...banner, ...rendered.md] : rendered.md;
-    if (groups.chrome.includes(group)) banner = [];
-    out.md.detail(detail, compactChangeSummary(ctx, group, rendered.json));
+    const first = group === groups.chrome[0];
+    const block = out.md.detail(
+      first ? [...banner, ...rendered.md] : rendered.md,
+      compactChangeSummary(ctx, group, rendered.json),
+    );
+    if (!block) continue;
+    if (first)
+      chromeBanner = { block, size: banner.length, lines: (s) => bannerFor(s.map((surfaces) => ({ surfaces }))) };
+    const chrome = groups.chrome.includes(group) ? { chrome: true as const } : {};
+    pages.push({ block, surface: group.rep.sd.surface, ...groupPages(ctx, group), ...chrome });
   }
-  return { totalFindings };
+  return { totalFindings, pages, ...(chromeBanner ? { banner: chromeBanner } : {}) };
+}
+
+/** A group's pages in its own order, each labelled as its sections label it. */
+function groupPages(ctx: RenderCtx, group: ChangeGroup): { surfaces: string[]; labels: string[] } {
+  return {
+    surfaces: group.surfaces,
+    labels: group.surfaces.map((surface) => {
+      const [before, after] = presentationMaps(ctx, surface);
+      return formatSurfaceWithContext(surface, before, after);
+    }),
+  };
 }
 
 const inRange = (v: unknown, lo: number, hi: number): v is number =>
@@ -403,6 +532,13 @@ export type ReportArtifacts = Pick<
   | 'criticalStates'
 > & {
   outDir: string;
+  /** The unfolded report.md when report.md is folded across pages (gap 4); otherwise absent. */
+  unfoldedMd?: string[];
+  /**
+   * The report.md with only identical sections folded, when report.md also folds the same change
+   * on different elements (#1512) and the identical-only one folds too; otherwise absent.
+   */
+  identicalMd?: string[];
   htmlMaxBytes?: number;
   deferHtml?: boolean;
   maxJsonBytes?: number;
@@ -485,7 +621,7 @@ export function buildReportJson(a: ReportArtifacts) {
   const script = budgetScriptReach(a.reach, capped.json.reach, maxBytes - jsonBytes(capped.json));
   return {
     ...capped,
-    json: { ...capped.json, ...(script.reach ? { reach: script.reach } : {}) },
+    json: { ...capped.json, ...(script.reach ? { reach: publishedReach(script.reach) } : {}) },
     scriptUnitsOmitted: script.omitted,
     scriptDetailsOmitted: script.detailsOmitted,
   };
@@ -532,26 +668,177 @@ function capFindings<T extends Pick<ReportArtifacts, 'surfaces'>>(json: T, maxBy
   };
 }
 
-/** Write the three siblings within one artifact budget. */
+export { writeEntry };
+
+/** The unfolded report.md beside a folded one (gap 4), for outputs cut to a budget of their own. */
+export const UNFOLDED_REPORT_MD = 'report.unfolded.md';
+/**
+ * The report.md with only identical sections folded (#1519's fold), beside a report.md that also
+ * folds the same change on different elements (#1512): the first fallback for outputs cut to a
+ * budget of their own, before the unfolded one.
+ */
+export const IDENTICAL_FOLDED_REPORT_MD = 'report.identical-folded.md';
+
+/** Whether a regular file is at `file`: a directory or symlink with the twin's name is never a twin. */
+export function isRegularFile(file: string): boolean {
+  return entryAt(file)?.isFile() ?? false;
+}
+
+/**
+ * Replace `file`'s directory entry with `content`: written to a new temporary file in the same
+ * directory, then renamed over it, so nothing is written through an existing file (a hard link to
+ * another report file, say).
+ */
+export function replaceFile(file: string, content: string): void {
+  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
+  // `wx` creates the temp file or fails; once it exists it is ours, so any later failure removes it.
+  const fd = fs.openSync(temp, 'wx');
+  try {
+    try {
+      fs.writeFileSync(fd, content);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temp, file);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/**
+ * report.html for the report.md already on disk (gap 4). report.md and report.html share the
+ * artifact budget, so they fold together or not at all. With a twin (`twin`, main's report.md),
+ * the folded HTML is kept only when its budget cuts nothing. Otherwise, including when it throws,
+ * the identical-only twin (`identical`, #1519's fold), when given, is tried the same way: kept, it
+ * replaces report.md and the unfolded twin stays. Otherwise report.md is replaced by the unfolded
+ * twin, no twin is left, and the HTML is rendered from it: main's HTML, and should that render
+ * throw, main's error with main's report.md on disk. `render` takes a whole report.md and counts it
+ * as the receipts, so they are the report.md shipped.
+ */
+export function artifactHtml(
+  render: (markdown: string) => { text: string; cut: boolean },
+  files: { md: string; twin: string; identical?: string; html: string },
+  markdown: string,
+  twin: string | undefined,
+  identical?: string,
+): string {
+  if (twin !== undefined) {
+    const uncut = (text: string): string | undefined => {
+      try {
+        const rendered = render(text);
+        return rendered.cut ? undefined : rendered.text;
+      } catch {
+        // This folded report.html could not fit its budget at all: the next version decides.
+        return undefined;
+      }
+    };
+    const folded = uncut(markdown);
+    if (folded !== undefined) return folded;
+    if (identical !== undefined && files.identical !== undefined) {
+      const kept = uncut(identical);
+      // The identical-only twin on disk becomes report.md in one rename; the unfolded twin stays.
+      if (kept !== undefined) {
+        fs.renameSync(files.identical, files.md);
+        return kept;
+      }
+      fs.unlinkSync(files.identical);
+    }
+    // The unfolded twin on disk becomes report.md in one rename: no new entry is needed.
+    fs.renameSync(files.twin, files.md);
+  }
+  try {
+    return render(twin ?? markdown).text;
+  } catch (error) {
+    // No report.html for this run: remove an earlier run's entry (a file or a link, never its
+    // target), so it never sits beside this report.md. A directory with its name is left alone.
+    const earlier = entryAt(files.html);
+    if (earlier && !earlier.isDirectory()) fs.unlinkSync(files.html);
+    throw error;
+  }
+}
+
+/** Whether a twin can be written at `file`: nothing is there, or a regular file is. */
+const twinFree = (file: string): boolean => !entryAt(file) || isRegularFile(file);
+
+/**
+ * The report.md versions to write. Folded across pages, report.md has its unfolded twin for outputs
+ * with a budget of their own, and with the different-elements fold also its identical-only twin. A
+ * twin can be written only where no directory or link has its name: otherwise report.md is the
+ * version after it.
+ */
+function artifactVersions(a: Pick<ReportArtifacts, 'outDir' | 'md' | 'unfoldedMd' | 'identicalMd'>) {
+  const twinPath = path.join(a.outDir, UNFOLDED_REPORT_MD);
+  const identicalPath = path.join(a.outDir, IDENTICAL_FOLDED_REPORT_MD);
+  const text = (lines: string[] | undefined) => (lines ? `${lines.join('\n')}\n` : undefined);
+  const folded = text(a.md.length > 0 ? a.md : undefined) ?? '';
+  const unfolded = text(a.unfoldedMd);
+  const identicalText = unfolded === undefined ? undefined : text(a.identicalMd);
+  let markdown = folded;
+  if (unfolded !== undefined && !twinFree(twinPath)) markdown = unfolded;
+  else if (identicalText !== undefined && !twinFree(identicalPath)) markdown = identicalText;
+  return {
+    markdown,
+    twin: markdown === unfolded ? undefined : unfolded,
+    identical: markdown === folded ? identicalText : undefined,
+    twinPath,
+    identicalPath,
+  };
+}
+
+/** Write the three siblings within one artifact budget: report.md and report.json first, as main. */
 export function writeReportArtifacts(a: ReportArtifacts, json = buildReportJson(a).json) {
   const reportMdPath = path.join(a.outDir, 'report.md');
   const reportJsonPath = path.join(a.outDir, 'report.json');
   const reportHtmlPath = path.join(a.outDir, 'report.html');
-  const markdown = a.md.length > 0 ? `${a.md.join('\n')}\n` : '';
   const serialized = JSON.stringify(json, null, 2);
+  const versions = artifactVersions(a);
+  const { twinPath, identicalPath } = versions;
+  let { markdown, twin, identical } = versions;
 
-  fs.writeFileSync(reportMdPath, markdown);
-  fs.writeFileSync(reportJsonPath, serialized);
+  // Each file replaces its entry, never written through a link an earlier folder left: a later
+  // fallback or cleanup then changes only this run's files.
+  writeEntry(reportMdPath, markdown);
+  writeEntry(reportJsonPath, serialized);
+  // Each twin replaces its entry too; a report with no such twin unlinks a stale twin file an
+  // earlier report left, and leaves anything else with its name alone. A twin that cannot be
+  // created here (a folder that takes no new entries) makes report.md the version after it.
+  if (twin !== undefined) {
+    try {
+      writeEntry(twinPath, twin);
+    } catch {
+      [markdown, twin, identical] = [twin, undefined, undefined];
+      writeEntry(reportMdPath, markdown);
+    }
+  } else if (isRegularFile(twinPath)) fs.unlinkSync(twinPath);
+  if (identical !== undefined) {
+    try {
+      writeEntry(identicalPath, identical);
+    } catch {
+      [markdown, identical] = [identical, undefined];
+      writeEntry(reportMdPath, markdown);
+    }
+  } else if (isRegularFile(identicalPath)) fs.unlinkSync(identicalPath);
 
   if (!a.deferHtml) {
-    fs.writeFileSync(
-      reportHtmlPath,
-      renderArtifactHtml(a.md.join('\n'), {
+    const render = (text: string) => {
+      const rendered = renderArtifactHtmlChecked(text.replace(/\n$/, ''), {
         outDir: a.outDir,
         maxBytes: a.maxArtifactBytes ?? DEFAULT_MAX_ARTIFACT_BYTES,
         htmlMaxBytes: a.htmlMaxBytes,
-        receiptBytes: Buffer.byteLength(markdown) + Buffer.byteLength(serialized) + 256,
-      }),
+        receiptBytes: Buffer.byteLength(text) + Buffer.byteLength(serialized) + 256,
+      });
+      return { text: rendered.html, cut: rendered.cut };
+    };
+    writeEntry(
+      reportHtmlPath,
+      artifactHtml(
+        render,
+        { md: reportMdPath, twin: twinPath, identical: identicalPath, html: reportHtmlPath },
+        markdown,
+        twin,
+        identical,
+      ),
     );
   }
   return { reportMdPath, reportJsonPath, reportHtmlPath };

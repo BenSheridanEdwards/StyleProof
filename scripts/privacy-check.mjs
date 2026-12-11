@@ -31,6 +31,8 @@ const ALLOWED_GITHUB = new Set([
   'github.com/eslint-stylistic/eslint-stylistic',
   'github.com/gitleaks/gitleaks',
   'github.com/humanlayer/skills',
+  // Named in lodash's licence text, kept verbatim in test/fixtures/storybook/THIRD_PARTY_NOTICES.md.
+  'github.com/lodash/lodash',
   'github.com/vojtaholik/good-css',
 ]);
 // Generated lockfile: third-party registry metadata (funding links), not authored content.

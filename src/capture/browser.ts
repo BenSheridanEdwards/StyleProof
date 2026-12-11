@@ -259,6 +259,23 @@ export function capturePage({
   };
   const adopted = (document as Document & { adoptedStyleSheets?: CSSStyleSheet[] }).adoptedStyleSheets ?? [];
   const readFirstBoxes = [...Array.from(document.styleSheets), ...adopted].some(sheetMayStyleFirstBoxes);
+  const keyframes: [string, string][] = [];
+  const collectKeyframes = (sheet: CSSStyleSheet | null): void => {
+    if (!sheet) return;
+    const visit = (rules: CSSRuleList): void => {
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSKeyframesRule) keyframes.push([rule.name, rule.cssText]);
+        else if (rule instanceof CSSImportRule) collectKeyframes(rule.styleSheet);
+        else if ('cssRules' in rule) visit((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    try {
+      visit(sheet.cssRules);
+    } catch {
+      // Cross-origin sheets, including imports, expose no body; shadow-root sheets are out of scope.
+    }
+  };
+  for (const sheet of [...Array.from(document.styleSheets), ...adopted]) collectKeyframes(sheet);
   const generates = (el: Element, pseudo: string, display: string): boolean => {
     if (pseudo === '::backdrop') return matchesSafely(el, ':modal') || matchesSafely(el, ':popover-open');
     if (pseudo === '::file-selector-button') return el instanceof HTMLInputElement && el.type === 'file';
@@ -353,6 +370,19 @@ export function capturePage({
       cls: el.getAttribute('class') || '',
       style: snap(usedStyle, defaultFor(tag)),
     };
+    if (el.tagName.toLowerCase() === 'img' && 'currentSrc' in el) {
+      const source = String(el.currentSrc);
+      const u = source ? new URL(source) : null;
+      entry.style['currentSrc'] =
+        u?.protocol === 'blob:' ? 'blob:' : u && u.origin === location.origin ? `${u.pathname}${u.search}` : source;
+    }
+    const animationNames = (usedStyle.animationName ?? 'none').split(',').map((name) => name.trim());
+    if (animationNames.some((name) => name !== 'none')) {
+      entry.style['animation-keyframes'] = keyframes
+        .filter(([name]) => animationNames.includes(name))
+        .map(([, body]) => body)
+        .join('\n');
+    }
     if (!motionOnly) {
       const typedComputedStyle = el.computedStyleMap?.();
       if (typedComputedStyle) {
@@ -1002,3 +1032,14 @@ export function capturePageTokens(): Record<string, string> {
   probe.remove();
   return tokens;
 }
+
+// Stable callback identities survive function renaming and browser serialization.
+Object.defineProperty(freezeMotion, 'captureCallbackTag', { value: 'freezeMotion' });
+Object.defineProperty(unfreezeMotion, 'captureCallbackTag', { value: 'unfreezeMotion' });
+Object.defineProperty(capturePage, 'captureCallbackTag', { value: 'capturePage' });
+Object.defineProperty(capturePageChanges, 'captureCallbackTag', { value: 'capturePageChanges' });
+Object.defineProperty(detectLiveCandidates, 'captureCallbackTag', { value: 'detectLiveCandidates' });
+Object.defineProperty(detectOverlayCandidates, 'captureCallbackTag', { value: 'detectOverlayCandidates' });
+Object.defineProperty(capturePageTokens, 'captureCallbackTag', { value: 'capturePageTokens' });
+Object.defineProperty(installHoverSink, 'captureCallbackTag', { value: 'installHoverSink' });
+Object.defineProperty(injectPathOf, 'captureCallbackTag', { value: 'injectPathOf' });

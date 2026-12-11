@@ -7,8 +7,12 @@
 
 /** `styleproof-affected` inputs a consumer can pin once instead of per-invocation. */
 export type AffectedConfig = {
-  /** Capture key → surface entry module path (repo-relative, as in the graph). */
-  surfaces?: Record<string, string>;
+  /**
+   * Capture key → surface entry module path (repo-relative, as in the graph), or the path of a JSON
+   * file holding that map, resolved from the config file's folder. Selective remap trusts an inline
+   * map only in `styleproof.config.json`: a config that runs code can read other files.
+   */
+  surfaces?: Record<string, string> | string;
   /** Path to a dependency-cruiser JSON for the source tree. */
   graph?: string;
   /** Default git base ref for changed-file derivation (e.g. "origin/main"). */
@@ -185,7 +189,13 @@ const SCHEMA: Fields = {
   remote: string,
   roots: stringArray,
   affected: block(
-    { surfaces: stringMap('an entry module path'), graph: string, base: string, selectiveRemap: boolean },
+    {
+      surfaces: (v, key, file) =>
+        typeof v === 'string' ? string(v, key, file) : stringMap('an entry module path')(v, key, file),
+      graph: string,
+      base: string,
+      selectiveRemap: boolean,
+    },
     true,
   ),
   crawl: block(

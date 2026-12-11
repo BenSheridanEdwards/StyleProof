@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import type { CaptureMetadata, ForcedStateLimits, MediaState, ProductStateIdentity } from '../capture/types.js';
 import type { LiveTextDeclaration, LiveTextInput } from '../live-text.js';
-import type { LinkMatch } from '../crawl.js';
+import type { CrawlLink, LinkMatch } from '../crawl.js';
 import type { StateRecipe } from '../state-recipes.js';
 
 /** One deterministic page state worth certifying, captured at one viewport width per @media band. */
@@ -14,6 +14,13 @@ export type Surface = ForcedStateLimits & {
   productState?: ProductStateIdentity;
   /** Selectors for nondeterministic regions; skipped entirely. */
   ignore?: string[];
+  /**
+   * Exact texts of stylesheets that belong to a host frame around the surface, such as Storybook's
+   * own `iframe.html` styles. Left out of the Change Reach ledger; the computed styles still hold their effect.
+   */
+  frameCss?: string[];
+  /** One more sentence for the navigate-timeout message, saying why this surface may never be reached. */
+  timeoutHint?: string;
   /** Viewport widths to sweep. Omit to detect the app's @media bands from the loaded CSSOM. */
   widths?: number[];
   /** Viewport height: a number, or a function of the width (default 800). */
@@ -132,6 +139,9 @@ export type Settings = Required<
 export type ExpandedSurface = Omit<Surface, 'variants' | 'liveStates' | 'stateRecipes' | 'productState'> & {
   metadata?: CaptureMetadata;
   requiredVisibleState?: { selector: string; stateKey: string };
+  goWithSetup?: (page: Page, setup: () => Promise<void>) => Promise<void>;
+  /** Release runner-owned setup, including unconsumed one-shot recipe routes. */
+  cleanup?: (page: Page) => Promise<void>;
 };
 
 /** Static heartbeat ordinal of one capture unit (assigned at define time, stable across workers). */
@@ -155,6 +165,12 @@ export type CrawlOptions = CaptureConfig & {
   liveStates?: SurfaceLiveState[];
   stateRecipes?: StateRecipe[];
   popups?: boolean | PopupCaptureOptions;
+  /**
+   * Explicit consumer-owned product-state identity for every crawled surface, or a function
+   * of the discovered link. As for a declared surface's `productState`, a pair is comparable
+   * only when base and head carry the same identity.
+   */
+  productState?: ProductStateIdentity | ((link: CrawlLink) => ProductStateIdentity | undefined);
   /** Max ms to wait for the crawl root's links to render (default 15000). */
   linkTimeout?: number;
   /** Also capture routes observed through the history API (default true; bounded to 64 routes / 3 passes). */

@@ -20,8 +20,11 @@ import {
   readBaselineProvenance,
   writeBaselineProvenance,
 } from '../dist/map-store.js';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, mkTmp, rmTmp, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 // ── Nearest-ancestor baseline reuse (#367, conservative variant) ────────────────
 // The reuse rule must be wrong only in the safe direction: reuse fires ONLY when
@@ -533,6 +536,12 @@ test('report: an ancestor-reused baseline is stated in report.md and report.json
     assert.equal(reportJson.baselineProvenance.baseline, 'ancestor-reuse');
     assert.equal(reportJson.baselineProvenance.restoredSha, 'a'.repeat(40));
     assert.equal(reportJson.baselineProvenance.changedPathCount, 2);
+    const visual = generateStyleMapReport({ beforeDir, afterDir, outDir, layout: 'visual-first' });
+    assert.doesNotMatch(fs.readFileSync(visual.reportMdPath, 'utf8'), /\*\*Baseline\*\*/);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(visual.reportJsonPath, 'utf8')).baselineProvenance,
+      reportJson.baselineProvenance,
+    );
   } finally {
     rmTmp(root);
   }

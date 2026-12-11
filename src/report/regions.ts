@@ -1,15 +1,34 @@
+import { SECTION_END, TEXT_SECTION_START } from './section-meta.js';
+import { andList, sectionLine } from './change-line.js';
 import type { PNG } from 'pngjs';
 import { STATE_LAYER_NAMES, type ElementEntry, type Rect, type StyleMap } from '../capture.js';
 import type { DiffCounts, Finding } from '../diff.js';
 import { tokenIndex, type DescribeCtx } from '../describe.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
-import { groupBySignature as groupByWidth, summarizeProps, surfaceWidth } from '../change-groups.js';
+import {
+  groupBySignature as groupByWidth,
+  safeKey,
+  summarizeProps,
+  surfaceBase,
+  surfaceWidth,
+} from '../change-groups.js';
+import {
+  SURFACE_SUBJECT,
+  visualPresentation,
+  buildChangeSections,
+  cssDetailLines,
+  renderChangeSection,
+  subjectPath,
+} from './change-sections.js';
 import { annotationPaths } from './annotation-paths.js';
+import type { FoldResult } from './fold.js';
 import { claimSpacing, siblingSpacingChanges, spacingLines, type SiblingSpacingChange } from './sibling-spacing.js';
 import {
+  containerOf,
   intersects,
   outermost,
   paddedRect,
+  rectToBox,
   screenshotRectOf,
   union,
   unionVisibleBoxes,
@@ -17,9 +36,9 @@ import {
   isSameOrDescendant,
   type Box,
 } from './geometry.js';
-import { cropNote, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
+import { cropNote, keepWith, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
 import { codeValue } from '../code-span.js';
-import { oneSidedDomPaths, propertyGlanceLine, regionHeading, renderCropChanges } from './markdown.js';
+import { cropChangeParts, oneSidedDomPaths, regionHeading, type CropChanges } from './markdown.js';
 import {
   formatSurfaceListWithContext,
   formatSurfaceWithContext,
@@ -35,7 +54,7 @@ import {
 
 /** Crop regions for one change group, rendered top-to-bottom with their crops. */
 
-type Group = { paths: string[]; before: Box | null; after: Box | null };
+type Group = { title?: string; findings?: Finding[]; paths: string[]; before: Box | null; after: Box | null };
 
 function groupForPath(pathKey: string, a: StyleMap, b: StyleMap, padBy: number): Group {
   return {
@@ -45,10 +64,55 @@ function groupForPath(pathKey: string, a: StyleMap, b: StyleMap, padBy: number):
   };
 }
 
+/** The crop box for one element: its padded box on both sides, so size changes read directly. */
+function elementBox(ctx: RenderCtx, maps: [StyleMap, StyleMap], p: string): Box | null {
+  const a = paddedRect(maps[0].elements[p], ctx.padBy);
+  const b = paddedRect(maps[1].elements[p], ctx.padBy);
+  return visible(a) && visible(b) ? union(a, b) : visible(b) ? b : visible(a) ? a : null;
+}
+
+/** A crop frame larger than this is not "the element's card": keep the element's own frame. */
+const MAX_FRAME = { w: 640, h: 480 };
+
+/**
+ * The crop frame for a changed element. When the element alone is smaller than the crop
+ * window, the window would cut through whatever surrounds it, so frame the largest
+ * enclosing box (a card or component) that still fits a crop; otherwise the element.
+ */
+function frameBox(ctx: RenderCtx, maps: [StyleMap, StyleMap], p: string): Box | null {
+  const own = elementBox(ctx, maps, p);
+  if (!own || (own.w >= ctx.minWidth && own.h >= ctx.minHeight)) return own;
+  let frame = own;
+  for (let ancestor = containerOf(p); ancestor; ancestor = containerOf(ancestor)) {
+    const box = elementBox(ctx, maps, ancestor);
+    if (!box) continue;
+    // An ancestor painted elsewhere (the element sits in an inner scroller) cannot frame it.
+    if (
+      !encloses(box, own) ||
+      box.w > Math.max(MAX_FRAME.w, ctx.minWidth) ||
+      box.h > Math.max(MAX_FRAME.h, ctx.minHeight)
+    ) {
+      break;
+    }
+    frame = box;
+  }
+  return frame;
+}
+
+function encloses(outer: Box, inner: Box): boolean {
+  return (
+    outer.x <= inner.x &&
+    outer.y <= inner.y &&
+    outer.x + outer.w >= inner.x + inner.w &&
+    outer.y + outer.h >= inner.y + inner.h
+  );
+}
+
 const boxesOverlap = (l: Box | null, r: Box | null): boolean => visible(l) && visible(r) && intersects(l, r);
 
 function mergeInto(left: Group, right: Group): void {
   right.paths.forEach((appended) => left.paths.push(appended));
+  if (right.findings) left.findings = [...(left.findings ?? []), ...right.findings];
   left.before = unionVisibleBoxes(left.before, right.before);
   left.after = unionVisibleBoxes(left.after, right.after);
 }
@@ -72,7 +136,7 @@ function groupRegions(paths: string[], a: StyleMap, b: StyleMap, padBy: number):
 /** Collapse every group into one merged frame (past maxCrops). */
 function collapseGroups(groups: Group[]): Group[] {
   const [first, ...rest] = groups;
-  const acc: Group = { paths: [...first.paths], before: first.before, after: first.after };
+  const acc: Group = { ...first, title: undefined, paths: [...first.paths], before: first.before, after: first.after };
   for (const g of rest) mergeInto(acc, g);
   return [acc];
 }
@@ -112,7 +176,10 @@ export function groupBySignature(ctx: RenderCtx, prepared: PreparedSurface[]): C
 
   const signatures = prepared.map((p) => ({ surface: p.sd.surface, findings: p.findings, folded: p.folded }));
 
-  return groupByWidth(signatures).map((g) => {
+  return groupByWidth(
+    signatures,
+    ctx.layout === 'visual-first' ? (p) => visualPresentation(presentationMaps(ctx, p.surface), p.findings) : undefined,
+  ).map((g) => {
     const members = g.surfaces.map((s) => bySurface.get(s)!);
     const rep = members.reduce((best, p) => (isBetterRepresentative(score(p), score(best)) ? p : best));
 
@@ -135,9 +202,11 @@ export function countShownChanges(changeGroups: ChangeGroup[]): DiffCounts {
 }
 
 type Pngs = [PNG | null, PNG | null];
+const flat = (changes: CropChanges): string[] => [...changes.summary, ...changes.details];
 type RegionArgs = {
   ctx: RenderCtx;
   g: Group;
+  groups: Group[];
   cg: ChangeGroup;
   mapA: StyleMap;
   mapB: StyleMap;
@@ -148,12 +217,14 @@ type RegionArgs = {
   seq: { crop: number };
   /** Sibling spacing changes whose run this region shows (#755). */
   spacing: SiblingSpacingChange[];
-  changes: (findings: Finding[]) => string[];
+  cropsAllowed?: boolean;
+  changes: (findings: Finding[]) => CropChanges;
 };
 
 type CropPack = {
   md: string[];
   images: CropImages;
+  size?: import('./crop-pair.js').PairSize;
   omitted?: boolean;
   visualEvidence?: 'not-rendered';
   reason?: string;
@@ -178,22 +249,56 @@ function regionCrop(a: RegionArgs, findings: Finding[], [pngA, pngB]: Pngs, stat
   const entries = [...marked.before.map((p) => mapA.elements[p]), ...marked.after.map((p) => mapB.elements[p])];
   const changedNames = [...new Set(entries.filter((e): e is ElementEntry => !!e).map(shortElementName))].slice(0, 3);
   const changedLabel = changedNames.length ? ` — changed: ${changedNames.map(codeValue).join(', ')}` : '';
+  const box = visible(g.before) && visible(g.after) ? union(g.before, g.after) : region;
   return renderCropPair(a.ctx, {
     surface: cg.rep.sd.surface,
     suffix: String(a.seq.crop),
     // The SAME page rectangle on both sides, so the reviewer compares like-for-like.
-    box: visible(g.before) && visible(g.after) ? union(g.before, g.after) : region,
+    box,
     pngA,
     pngB,
     rectsA: rectsOf(marked.before, mapA),
     rectsB: rectsOf(marked.after, mapB),
     labels: state ? { left: `base :${state}`, right: `head :${state}` } : undefined,
+    alsoInView: (windows) => foreignChangeCaption(a, windows, state ?? 'rest'),
     captions: {
-      pair: state ? `both sides are :${state}` : formatSurfaceWithContext(cg.rep.sd.surface, mapA, mapB),
       annotated: `magenta boxes mark each change${changedLabel}`,
       zoom: (factor) => `magnified ${factor}× — change too small to see at 1:1${changedLabel}`,
     },
   })!;
+}
+
+/**
+ * Whether a finding can show in a crop of this state. A state finding shows only in its own
+ * state. A resting change is kept in every crop: which hover owner paints a target is decided
+ * by the cascade, which capture does not record, so a state crop cannot rule it out.
+ */
+function showsInState(finding: Finding, state: string): boolean {
+  return finding.kind !== 'state' || finding.state === state;
+}
+
+/** Name other sections whose changed pixels share this crop window. */
+function foreignChangeCaption(a: RegionArgs, windows: [Box, Box], state: string): string | undefined {
+  const names = a.groups
+    .filter((other) => other !== a.g)
+    .flatMap((other) => {
+      const findings = (other.findings ?? []).filter((f) => showsInState(f, state));
+      const counts = new Map<string, number>();
+      for (const path of new Set(findings.map(subjectPath))) {
+        const inView = [a.mapA, a.mapB].some((map, side) => {
+          const rect = screenshotRectOf(map.elements[path]);
+          return rect && intersects(windows[side], rectToBox(rect));
+        });
+        const entry = a.mapB.elements[path] ?? a.mapA.elements[path];
+        if (!inView || !entry) continue;
+        const name = shortElementName(entry);
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      return [...counts].map(
+        ([name, count]) => `${codeValue(name)}${count > 1 ? ` ×${count}` : ''} (${other.title ?? 'another section'})`,
+      );
+    });
+  return names.length ? `Also in view: ${names.join(', ')}` : undefined;
 }
 
 function stateSections(a: RegionArgs, regionFindings: Finding[], firstHeadingUsesAll: boolean) {
@@ -204,20 +309,19 @@ function stateSections(a: RegionArgs, regionFindings: Finding[], firstHeadingUse
     if (!sf.length) continue;
     const headingFindings = firstHeadingUsesAll && md.length === 0 ? regionFindings : sf;
     const heading = headingFindings.filter((f) => a.cg.rep.findings.includes(f));
-    md.push('', `### ${regionHeading(a.g.paths, heading)} \`:${state}\``, '', a.surfaceList);
-    md.push('', `_Both sides are :${state}. Left is the old :${state}. Right is the new :${state}._`);
-    const glance = propertyGlanceLine(sf);
-    if (glance) md.push('', glance);
+    md.push('', `### ${a.g.title ?? regionHeading(a.g.paths, heading)} \`:${state}\``, '', a.surfaceList);
+    const changes = a.changes(sf);
+    changes.summary.forEach((appended) => md.push(appended));
     const layers = screenshotPair(a.ctx, a.cg.rep.sd.surface, `.${state}`);
     if (layers[0] && layers[1]) {
       const packed = regionCrop(a, sf, layers, state);
       packed.md.forEach((appended) => md.push(appended));
-      if (packed.images.composite) stateImages[state] = packed.images;
+      if (packed.images.composite ?? packed.images.before) stateImages[state] = packed.images;
     } else {
       md.push('', `_No :${state} screenshot in these capture sets (re-capture to compare both sides in :${state})._`);
     }
 
-    a.changes(sf).forEach((appended) => md.push(appended));
+    changes.details.forEach((appended) => md.push(appended));
   }
   return { md, stateImages };
 }
@@ -227,19 +331,25 @@ const spacingJson = (spacing: SiblingSpacingChange[]) => (spacing.length ? { spa
 type RestingSection = { md: string[]; pack: CropPack; trailing: string[] };
 
 /**
- * The resting section: heading, glance line, spacing lines, crop, then the property
- * changes. A region without one still names its spacing, once, at its end (`trailing`).
+ * The resting section: heading, plain-English summary, spacing lines, crop, then the
+ * folded property tables. A region without one still names its spacing, once, at its end (`trailing`).
  */
 function restingSection(a: RegionArgs, cropFindings: Finding[], shown: boolean): RestingSection {
   if (!shown) return { md: [], pack: { md: [], images: {} }, trailing: spacingLines(a.spacing) };
   const heading = cropFindings.filter((f) => a.cg.rep.findings.includes(f));
-  const md = ['', `### ${regionHeading(a.g.paths, heading)}`, '', a.surfaceList];
-  const glance = propertyGlanceLine(cropFindings);
-  if (glance) md.push('', glance);
+  const md = ['', `### ${a.g.title ?? regionHeading(a.g.paths, heading)}`, '', a.surfaceList];
+  if (a.g.title) {
+    for (const section of buildChangeSections(a.g.findings ?? cropFindings, [a.mapA, a.mapB])) {
+      const line = sectionLine(section, [a.mapA, a.mapB]);
+      if (line) md.push('', line);
+    }
+  }
+  const changes = a.changes(cropFindings);
+  changes.summary.forEach((appended) => md.push(appended));
   spacingLines(a.spacing).forEach((appended) => md.push(appended));
   const pack = regionCrop(a, cropFindings, a.pngs);
   pack.md.forEach((appended) => md.push(appended));
-  a.changes(cropFindings).forEach((appended) => md.push(appended));
+  (a.g.title ? cssDetailLines(cropFindings) : changes.details).forEach((appended) => md.push(appended));
   return { md, pack, trailing: [] };
 }
 
@@ -253,13 +363,55 @@ function regionVisibility(cg: ChangeGroup, regionFindings: Finding[]) {
   return { rest, shownRest, hasDom, stateOnly };
 }
 
+function regionImages(stateOnly: boolean, resting: CropImages, states: Record<string, CropImages>): CropImages {
+  return stateOnly && !(resting.composite ?? resting.before) ? (Object.values(states)[0] ?? {}) : resting;
+}
+
+function renderTitledRegion(a: RegionArgs, findings: Finding[]) {
+  const section = buildChangeSections(a.g.findings ?? findings, [a.mapA, a.mapB], true)[0];
+  const rendered = renderChangeSection(a.ctx, {
+    section,
+    cropsAllowed: a.cropsAllowed,
+    surface: a.cg.rep.sd.surface,
+    maps: [a.mapA, a.mapB],
+    pngs: a.pngs,
+    seq: a.seq,
+    box: a.region,
+    details: a.changes(findings.filter((f) => !a.cg.rep.findings.includes(f))).details,
+    alsoInView: (windows, state) => foreignChangeCaption(a, windows, state),
+    otherChanges: a.groups.filter((other) => other !== a.g).flatMap((other) => (other.findings ?? []).map(subjectPath)),
+  });
+  // Spacing rows go inside the section, before its closing marker.
+  const at = rendered.md.at(-1) === SECTION_END ? rendered.md.length - 1 : rendered.md.length;
+  return {
+    md: [...rendered.md.slice(0, at), ...spacingLines(a.spacing), ...rendered.md.slice(at)],
+    regionJson: { ...rendered.region, ...spacingJson(a.spacing) },
+  };
+}
+
 /** One crop region: heading, resting crop, then each forced-state crop. */
 function renderRegion(a: RegionArgs) {
   const { g, cg, surfaceList, region, pngs } = a;
 
-  const regionFindings = [...cg.rep.findings, ...(cg.rep.folded ?? [])].filter((f) =>
-    g.paths.some((root) => isSameOrDescendant(f.path, root)),
-  );
+  const regionFindings = g.findings
+    ? [
+        ...g.findings,
+        ...(cg.rep.folded ?? []).filter((f) =>
+          g.paths.some(
+            (root) =>
+              isSameOrDescendant(f.path, root) &&
+              !a.groups.some((other) =>
+                other.paths.some(
+                  (candidate) =>
+                    candidate !== root && isSameOrDescendant(candidate, root) && isSameOrDescendant(f.path, candidate),
+                ),
+              ),
+          ),
+        ),
+      ]
+    : [...cg.rep.findings, ...(cg.rep.folded ?? [])].filter((f) =>
+        g.paths.some((root) => isSameOrDescendant(f.path, root)),
+      );
 
   const { rest, shownRest, hasDom, stateOnly } = regionVisibility(cg, regionFindings);
   const md: string[] = [];
@@ -271,14 +423,14 @@ function renderRegion(a: RegionArgs) {
   states.md.forEach((appended) => md.push(appended));
 
   if (stateOnly && rest.length) {
-    a.changes(rest).forEach((appended) => md.push(appended));
+    flat(a.changes(rest)).forEach((appended) => md.push(appended));
   }
-  const images = stateOnly && !resting.images.composite ? (Object.values(states.stateImages)[0] ?? {}) : resting.images;
+  const images = regionImages(stateOnly, resting.images, states.stateImages);
   if (!md.length) {
     md.push('', `### ${regionHeading(g.paths, regionFindings)}`, '', surfaceList);
     const note = cropNote(region, ...pngs);
     if (note) md.push('', note);
-    a.changes(regionFindings).forEach((appended) => md.push(appended));
+    flat(a.changes(regionFindings)).forEach((appended) => md.push(appended));
   }
   section.trailing.forEach((appended) => md.push(appended));
   const { visualEvidence, reason } = resting;
@@ -290,6 +442,7 @@ function renderRegion(a: RegionArgs) {
       before: g.before,
       after: g.after,
       images,
+      ...(resting.size ? { size: resting.size } : {}),
       ...(Object.keys(states.stateImages).length ? { stateImages: states.stateImages } : {}),
       ...(visualEvidence ? { visualEvidence, reason } : {}),
       ...spacingJson(a.spacing),
@@ -299,6 +452,25 @@ function renderRegion(a: RegionArgs) {
   if (resting.omitted) Object.assign(rendered.regionJson, { cropOmitted: 'budget' });
 
   return rendered;
+}
+
+function foldedInRegion(finding: Finding, group: Group): boolean {
+  return group.title
+    ? group.paths.includes(subjectPath(finding))
+    : group.paths.some((root) => isSameOrDescendant(finding.path, root));
+}
+
+function renderRoutedRegion(a: RegionArgs) {
+  if (a.g.title && a.ctx.layout === 'visual-first') {
+    const findings = [...(a.g.findings ?? []), ...(a.cg.rep.folded ?? []).filter((f) => foldedInRegion(f, a.g))];
+    return renderTitledRegion(a, findings);
+  }
+  return renderRegion(a);
+}
+
+function textChange(ctx: RenderCtx, lines: string[]): string[] {
+  if (ctx.layout !== 'visual-first' || lines.length === 0) return lines;
+  return ['', TEXT_SECTION_START, ...lines.slice(1), SECTION_END];
 }
 
 export type RenderedGroup = { md: string[]; json: Record<string, unknown>; findingCount: number };
@@ -314,8 +486,8 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   const shownSet = new Set(findings);
   const foldedSet = new Set(folded);
 
-  const changes = (shown: Finding[]): string[] =>
-    renderCropChanges(
+  const changes = (shown: Finding[]): CropChanges =>
+    cropChangeParts(
       shown.filter((f) => shownSet.has(f)),
       ctx.foldDetailsAt,
       describeCtx,
@@ -334,11 +506,12 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
 
   if (!findings.length && folded.length) {
     const label = regionHeading([...new Set(folded.map((f) => f.path))], folded, true);
-    const md = ['', `### ${label}`, '', surfaceList, ...changes(folded)];
+    const md = textChange(ctx, ['', `### ${label}`, '', surfaceList, ...flat(changes(folded))]);
 
     return { md, json, findingCount };
   }
   if (
+    ctx.layout !== 'visual-first' &&
     !hasExposedChangedEntry(mapA, mapB, changedPaths, pngs) &&
     !STATE_LAYER_NAMES.some((state) => {
       const statePaths = findings.filter((f) => f.kind === 'state' && f.state === state).map((f) => f.path);
@@ -360,7 +533,7 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
         `_${reason}_`,
         ...spacingLines(spacing),
         '',
-        ...changes([...findings, ...folded]),
+        ...flat(changes([...findings, ...folded])),
       ],
       json: {
         ...json,
@@ -372,30 +545,134 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
       findingCount,
     };
   }
-  let groups = groupRegions(changedPaths, mapA, mapB, ctx.padBy);
-  if (groups.length > ctx.maxCrops) groups = collapseGroups(groups);
+  let groups =
+    ctx.layout === 'visual-first'
+      ? buildChangeSections(findings, [mapA, mapB], true).map((section) => ({
+          ...collapseGroups(
+            section.paths.map((p) => ({
+              paths: [p],
+              before: frameBox(ctx, [mapA, mapA], p),
+              after: frameBox(ctx, [mapB, mapB], p),
+            })),
+          )[0],
+          findings: section.findings,
+          title: section.title,
+        }))
+      : groupRegions(changedPaths, mapA, mapB, ctx.padBy);
+  if (ctx.layout !== 'visual-first' && groups.length > ctx.maxCrops) groups = collapseGroups(groups);
   const topY = (g: Group) => (visible(g.after) ? g.after.y : visible(g.before) ? g.before.y : Infinity);
   groups.sort((l, r) => topY(l) - topY(r));
   const claimed = new Set<SiblingSpacingChange>();
-  const rendered = groups.map((g) => {
-    const region = visible(g.after) ? g.after : g.before;
+  const rendered = groups.map((g, index) => {
+    // The crop is cut round the after-side box; the element's before-side box is kept in it too.
+    const region = visible(g.after) ? (visible(g.before) ? keepWith(g.after, g.before) : g.after) : g.before;
     const own = claimSpacing(spacing, g.paths, claimed);
 
-    return renderRegion({ ctx, g, cg, mapA, mapB, describeCtx, surfaceList, region, pngs, seq, spacing: own, changes });
+    return renderRoutedRegion({
+      ctx,
+      g,
+      groups,
+      cg,
+      mapA,
+      mapB,
+      describeCtx,
+      surfaceList,
+      region,
+      pngs,
+      seq,
+      cropsAllowed: index < ctx.maxCrops,
+      spacing: own,
+      changes,
+    });
   });
   const regions = rendered.map((r) => r.regionJson);
   // Keep reflow ancestors in one capped table outside the crop budget.
-  const outside = folded.filter((f) => !groups.some((g) => g.paths.some((root) => isSameOrDescendant(f.path, root))));
+  const outside = folded.filter((f) => !groups.some((g) => foldedInRegion(f, g)));
 
   const outsideMd = outside.length
-    ? ['', '### Folded size/position rows outside the crops', '', surfaceList, ...changes(outside)]
+    ? textChange(ctx, [
+        '',
+        '### Folded size/position rows outside the crops',
+        '',
+        surfaceList,
+        ...flat(changes(outside)),
+      ])
     : [];
 
   // A changed run no crop region shows is still named, once, under the group.
   const unclaimed = spacing.filter((change) => !claimed.has(change));
   return {
-    md: [...rendered.flatMap((r) => r.md), ...outsideMd, ...spacingLines(unclaimed)],
+    md: [...rendered.flatMap((r) => r.md), ...outsideMd, ...textChange(ctx, spacingLines(unclaimed))],
     json: { ...json, regions, ...spacingJson(unclaimed), classification: sd.classification },
     findingCount,
+  };
+}
+
+/**
+ * " on `index` at 1280px wide: 9 elements, 4 changed CSS rules." The summary never states a count of 0:
+ * with no element the scope is pages and widths only, and a rule count of 0 is left out (RV22-01).
+ */
+function scopeText(keys: string[], base: (key: string) => string, elements: number, changedRules?: number): string {
+  const where = pagesAndWidths(keys, base);
+  if (!elements) return ` on ${where}.`;
+  const rules = changedRules ? `, ${changedRules} changed CSS rule${changedRules === 1 ? '' : 's'}` : '';
+  return ` on ${where}: ${elements} element${elements === 1 ? '' : 's'}${rules}.`;
+}
+
+/**
+ * The pages and widths of these capture keys, bounded however many there are: "`about` and `index`
+ * at 390 and 1280px wide", or "12 pages at 4 widths" past three of either.
+ */
+export function pagesAndWidths(keys: string[], base: (key: string) => string): string {
+  const bases = [...new Set(keys.map(base))].sort();
+  const widths = [...new Set(keys.map(surfaceWidth))].filter(Boolean).sort((a, b) => a - b);
+  const where = bases.length <= 3 ? andList(bases.map((name) => codeValue(safeKey(name)))) : `${bases.length} pages`;
+  const wide =
+    widths.length === 0
+      ? ''
+      : widths.length <= 3
+        ? ` at ${andList(widths.map(String))}px wide`
+        : ` at ${widths.length} widths`;
+  return `${where}${wide}`;
+}
+
+/**
+ * How many change sections the report shows, and the summary's scope phrase for them, after
+ * sections identical across pages are folded (`fold`). The scope also names the new and removed
+ * surfaces (`oneSided`), since the summary's count includes them (RV19-05).
+ */
+export function sectionSummary(
+  ctx: RenderCtx,
+  groups: ChangeGroup[],
+  changedRules?: number,
+  surfaceKeyOf: (captureKey: string) => string | undefined = () => undefined,
+  oneSided: string[] = [],
+  fold: Pick<FoldResult, 'sections' | 'duplicateElements'> = { sections: 0, duplicateElements: 0 },
+): { sectionCount: number; scope: string } {
+  let sectionCount = 0;
+  let elements = 0;
+  for (const cg of groups) {
+    // A group with only folded size/position rows renders one block.
+    const sections = cg.rep.findings.length
+      ? buildChangeSections(cg.rep.findings, presentationMaps(ctx, cg.rep.sd.surface), ctx.layout === 'visual-first')
+      : [];
+    sectionCount += Math.max(1, sections.length);
+    // A state layer captured on one side is a change to review, but not an element.
+    elements += sections.reduce((n, s) => n + (s.paths[0] === SURFACE_SUBJECT ? 0 : s.paths.length), 0);
+  }
+  // Sections folded into another page's copy show once, and their elements count once.
+  sectionCount -= fold.sections;
+  elements -= fold.duplicateElements;
+  return {
+    sectionCount,
+    scope:
+      groups.length || oneSided.length
+        ? scopeText(
+            [...groups.flatMap((g) => g.surfaces), ...oneSided],
+            (key) => surfaceKeyOf(key) ?? surfaceBase(key),
+            elements,
+            changedRules,
+          )
+        : '',
   };
 }

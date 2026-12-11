@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reportHeadline } from '../dist/report/headline.js';
+import { headlineParts, reportHeadline } from '../dist/report/headline.js';
 
 function baseInput(overrides = {}) {
   return {
@@ -93,4 +93,50 @@ test('elevated structure headline counts visible and navigable-chrome elevations
   ).join('\n');
   assert.match(md, /\*\*2 visible element additions\/removals need review\*\*/);
   assert.match(md, /🧱 \*\*2 visible element addition\(s\)\/removal\(s\)\*\* need review/, 'the note agrees');
+});
+
+for (const sectionCount of [1, 2]) {
+  test(`visual-first verdict counts ${sectionCount} review sections`, () => {
+    const { lines } = headlineParts(
+      baseInput({ changeGroups: [stubGroup()], sectionCount, scope: ' on `home`' }),
+      true,
+    );
+    assert.ok(lines.includes(`**${sectionCount} change${sectionCount === 1 ? '' : 's'} to review** on ` + '`home`'));
+  });
+}
+
+test('visual-first still names visible structure when a reach gate opens the report', () => {
+  const input = baseInput({ elevatedStructureDom: 2, reachBlocking: 3, contentEvaluated: true });
+  const { lines: visual } = headlineParts(input, true);
+  const vf = visual.join('\n');
+  assert.match(vf, /Reach gate/);
+  assert.match(vf, /2 visible elements were added or removed\*\* — they need review/);
+  assert.equal(vf.split('visible elements were added or removed').length - 1, 1, 'the structure fact is said once');
+  const { lines: legacy } = headlineParts(input, false);
+  const def = legacy.join('\n');
+  assert.match(def, /Reach gate/);
+  assert.match(def, /2 visible element addition\(s\)\/removal\(s\)/);
+  assert.doesNotMatch(def, /visible elements were added or removed/);
+});
+
+test('visual-first baseline capture wording still holds when a consistency failure opens the report', () => {
+  const input = baseInput({
+    reportConsistency: { ok: false, reason: 'raw_only_no_reviewable' },
+    rawCounts: { dom: 1, style: 0, state: 0 },
+    baseline: {
+      surfaceFailures: [{ key: 'home@1280', reason: 'timeout', kind: 'capture' }],
+      failures: [{ key: 'home@1280', reason: 'capture_failed', sha: 'b'.repeat(40) }],
+      undeclaredOnBase: [],
+    },
+  });
+  const { lines: visual } = headlineParts(input, true);
+  const vf = visual.join('\n');
+  assert.match(vf, /Report consistency failure/);
+  assert.match(vf, /1 surface failed to capture on the base/);
+  assert.doesNotMatch(vf, /do not approve indefinitely/);
+  const { lines: legacy } = headlineParts(input, false);
+  const def = legacy.join('\n');
+  assert.match(def, /Report consistency failure/);
+  assert.match(def, /do not approve indefinitely/);
+  assert.doesNotMatch(def, /failed to capture on the base/);
 });

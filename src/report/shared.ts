@@ -1,3 +1,4 @@
+import type { SectionRegistry } from './section-meta.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
@@ -5,7 +6,13 @@ import type { ElementEntry, LiveRegionCandidate, StyleMap } from '../capture.js'
 import { loadSharedStyleMap } from '../capture/map-io.js';
 import type { Finding, SurfaceDiff } from '../diff.js';
 import { isMapFile } from '../map-store.js';
-import { formatSurfaceList, pushSurfaceWidth, renderSurfaceGroups, surfaceBase } from '../change-groups.js';
+import {
+  chromeSpanLabel,
+  formatSurfaceList,
+  pushSurfaceWidth,
+  renderSurfaceGroups,
+  surfaceBase,
+} from '../change-groups.js';
 import { emptyLiveTextAudit, type LiveTextAudit } from '../live-text.js';
 import { isSameOrDescendant, rectToBox, screenshotRectOf, visible } from './geometry.js';
 import { readPng } from './png.js';
@@ -34,8 +41,29 @@ export function createMapLoader(): MapLoader {
   };
 }
 
+/**
+ * The crop-gap place of an element added or removed on every page. The missing-crops line counts
+ * such gaps as elements ("1 element added or removed on every page …"), never as one per page.
+ */
+export const EVERY_PAGE = 'every page';
+
+/** "1 element added or removed on every page that shows its container", or "3 elements … their container". */
+export function everyPageElementsLabel(n: number): string {
+  return `${n === 1 ? '1 element' : `${n} elements`} added or removed on every page that shows ${n === 1 ? 'its' : 'their'} container`;
+}
+
+/** How many of the captured pages a shared change is on: "both", "all 3" or "2 of 3" captured pages. */
+export function capturedPagesLabel(pages: number, totalPages: number): string {
+  return `${pages >= totalPages && totalPages === 2 ? 'both' : chromeSpanLabel(pages, totalPages)} captured pages`;
+}
+
 /** Dirs, dimensions and loaders threaded through every render helper. */
+/** @internal Not public API: not in the docs, the CLI or the Action */
+export type ReportLayout = 'legacy' | 'visual-first';
+
 export type RenderCtx = {
+  sections?: SectionRegistry;
+  layout: ReportLayout;
   beforeDir: string;
   afterDir: string;
   outDir: string;
@@ -47,6 +75,7 @@ export type RenderCtx = {
   maxHeight: number;
   zoomBelow: number;
   maxCrops: number;
+  cropGaps?: { reason: 'budget' | 'size' | 'max-crops'; where: string }[];
   crops: CropBudget;
   foldDetailsAt: number;
   liveText: LiveTextAudit;
@@ -153,7 +182,7 @@ function isBehindActiveModal(map: StyleMap, changedPath: string): boolean {
   return (map.overlays ?? []).some((o) => o.ariaModal === 'true' && !isSameOrDescendant(changedPath, o.path));
 }
 
-const isExposed = (map: StyleMap, p: string, bottom: number): boolean =>
+export const isExposed = (map: StyleMap, p: string, bottom: number): boolean =>
   isPaintedEntry(map, map.elements[p], bottom) && !isBehindActiveModal(map, p);
 
 /** Each side's full-page screenshot bounds its canvas below; without one the canvas is unbounded. */
@@ -171,11 +200,17 @@ export function hasExposedChangedEntry(
 export const hasActiveModal = (...maps: StyleMap[]): boolean =>
   maps.some((m) => (m.overlays ?? []).some((o) => o.ariaModal === 'true'));
 
+/** A state capture may have a map alongside its screenshot. */
+export function stateLocationMap(ctx: RenderCtx, dir: string, surface: string): StyleMap | undefined {
+  if (['.json.gz', '.json'].some((ext) => fs.existsSync(path.join(dir, surface + ext)))) return ctx.load(dir, surface);
+}
+
 /** Minimal RenderCtx for structure-elevation collectors (maps only; no crops). */
 export function structureGateRenderCtx(beforeDir: string, afterDir: string): RenderCtx {
   return {
     beforeDir,
     afterDir,
+    layout: 'legacy',
     outDir: afterDir,
     img: (rel) => rel,
     load: createMapLoader(),

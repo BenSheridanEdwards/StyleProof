@@ -6,6 +6,7 @@ export type ReportDelivery = Readonly<{
   access: 'public-github-view' | 'authenticated-github-view' | 'authenticated-artifact-download';
   url: string;
   markdown: string;
+  imageBase: string | null;
 }>;
 
 export type BuildReportDeliveryOptions = {
@@ -40,6 +41,9 @@ export function buildReportDelivery(options: BuildReportDeliveryOptions): Report
     mode: 'linked-report',
     cropDelivery: 'relative-paths-in-committed-report',
     access: repositoryVisibility === 'private' ? 'authenticated-github-view' : 'public-github-view',
+    // The comment's crops stay github.com blob URLs, which GitHub does not route through its
+    // anonymous image proxy, so a reviewer who can read a private repository sees them too.
+    imageBase: canonicalUrl.slice(0, -'report.md'.length),
     url: canonicalUrl,
     markdown,
   });
@@ -73,6 +77,7 @@ export function buildArtifactReportDelivery(options: BuildArtifactReportDelivery
     mode: 'workflow-artifact',
     cropDelivery: 'inside-workflow-artifact',
     access: 'authenticated-artifact-download',
+    imageBase: null,
     url: reportUrl,
     markdown,
   });

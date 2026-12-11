@@ -74,6 +74,11 @@ test('styleproof-init: Next.js app → routes-aware spec wires surfaces + the co
     assert.equal(res.status, 0, res.stderr);
     const spec = readSpec(root);
     assert.match(spec, /import \{ defineStyleMapCapture, discoverNextRoutes, type Surface \}/);
+    // The productState example sits in each surface object, after its ignore list, with a link to the contract.
+    assert.match(
+      spec,
+      /\.map\(\(r\) => \(\{\n {2}key: r\.key,\n[\s\S]*?\n {2}ignore: \[\],[^\n]*\n {2}\/\/ [^\n]*\n {2}\/\/ https:\/\/github\.com\/BenSheridanEdwards\/StyleProof\/blob\/main\/docs\/product-state-comparability\.md\n {2}\/\/ {3}productState: \{ id: 'demo', revision: 'v1' \},\n[\s\S]*?\n\}\)\);/,
+    );
     assert.match(spec, /const ROUTES = discoverNextRoutes\(\);/);
     assert.match(spec, /expected: ROUTES\.map\(\(r\) => r\.key\)/);
     assert.match(spec, /exclude: Object\.fromEntries/);
@@ -111,6 +116,11 @@ test('styleproof-init: non-Next project → crawl-by-default spec (nothing to ha
     const spec = readSpec(root);
     assert.doesNotMatch(spec, /discoverNextRoutes/); // not auto-wired, not called
     assert.match(spec, /import \{ defineCrawlCapture \} from 'styleproof'/);
+    // The productState example sits in the defineCrawlCapture options, after ignore, with a link to the contract.
+    assert.match(
+      spec,
+      /\ndefineCrawlCapture\(\{\n[\s\S]*?\n {2}ignore: \[\],[^\n]*\n {2}\/\/ [^\n]*\n {2}\/\/ https:\/\/github\.com\/BenSheridanEdwards\/StyleProof\/blob\/main\/docs\/product-state-comparability\.md\n {2}\/\/ {3}productState: \{ id: 'demo', revision: 'v1' \},\n {2}dir: process\.env\.STYLEMAP_DIR,\n[\s\S]*?\n\}\);/,
+    );
     assert.match(spec, /defineCrawlCapture\(\{/);
     assert.match(spec, /from: '\/'/); // crawl the whole nav from the root
     assert.match(spec, /settle,/); // scroll-reveal hook wired
@@ -140,7 +150,7 @@ for (const manager of [
       /--no-upload/,
       /path: \$\{\{ runner\.temp \}\}\/styleproof-maps/,
     ],
-    workflowAbsent: [/npx styleproof-map/, /STYLEPROOF_MAP_STORE_TOKEN/, /BenSheridanEdwards\/StyleProof@v9/],
+    workflowAbsent: [/npx styleproof-map/, /STYLEPROOF_MAP_STORE_TOKEN/, /BenSheridanEdwards\/StyleProof@v10/],
   },
   {
     name: 'Yarn v1 lockfile',
@@ -157,7 +167,7 @@ for (const manager of [
     workflowAbsent: [
       /npx -y yarn@1\.22\.22 styleproof-map/,
       /STYLEPROOF_MAP_STORE_TOKEN/,
-      /BenSheridanEdwards\/StyleProof@v9/,
+      /BenSheridanEdwards\/StyleProof@v10/,
     ],
   },
   {
@@ -173,7 +183,7 @@ for (const manager of [
       /--no-upload/,
     ],
     absent: [/npm ci/],
-    workflowAbsent: [/pnpm exec styleproof-map/, /STYLEPROOF_MAP_STORE_TOKEN/, /BenSheridanEdwards\/StyleProof@v9/],
+    workflowAbsent: [/pnpm exec styleproof-map/, /STYLEPROOF_MAP_STORE_TOKEN/, /BenSheridanEdwards\/StyleProof@v10/],
   },
   {
     name: 'Bun lockfile',
@@ -182,7 +192,7 @@ for (const manager of [
     config: /bun run build && bun run start/,
     workflow: [/oven-sh\/setup-bun@v2/, /bun install --frozen-lockfile/, /actions\/upload-artifact@/, /--no-upload/],
     absent: [/npm ci/],
-    workflowAbsent: [/bunx styleproof-map/, /STYLEPROOF_MAP_STORE_TOKEN/, /BenSheridanEdwards\/StyleProof@v9/],
+    workflowAbsent: [/bunx styleproof-map/, /STYLEPROOF_MAP_STORE_TOKEN/, /BenSheridanEdwards\/StyleProof@v10/],
   },
 ]) {
   test(`styleproof-init: generated commands follow ${manager.name}`, () => {
@@ -208,7 +218,7 @@ for (const manager of [
       for (const pattern of manager.workflow) assert.match(workflow, pattern);
       for (const pattern of manager.absent ?? []) assert.doesNotMatch(workflow, pattern);
       for (const pattern of manager.workflowAbsent ?? []) assert.doesNotMatch(prJobs, pattern);
-      assert.match(reportWorkflow, /BenSheridanEdwards\/StyleProof@v9/);
+      assert.match(reportWorkflow, /BenSheridanEdwards\/StyleProof@v10/);
       assert.match(reportWorkflow, /workflow_run:/);
       // #706: the scaffold must not emit action pins behind the majors the
       // repository itself runs (checkout@v7, artifacts@v6, github-script@v9).
@@ -299,7 +309,7 @@ test('styleproof-init: default scaffold is one workflow, no map-store branch, ad
     // and publishes in place. Advisory mode never blocks the PR.
     assert.match(workflow, /--no-store/);
     assert.match(workflow, /--no-upload/);
-    assert.match(workflow, /BenSheridanEdwards\/StyleProof@v9/);
+    assert.match(workflow, /BenSheridanEdwards\/StyleProof@v10/);
     assert.match(workflow, /mode: advisory/);
     assert.doesNotMatch(workflow, /require-approval/);
     assert.doesNotMatch(workflow, /fail-on-diff/);
@@ -363,6 +373,105 @@ test('styleproof-init: split + artifact storage keeps the fork-safe layout with 
     // --check honours the marker: the emitted pair compares current.
     const checked = runInit(root, [...SPLIT, '--check', '--dir', 'e2e/styleproof.spec.ts']);
     assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: split + release storage gives only the trusted report stage contents: write (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, [...SPLIT, '--storage', 'release', '--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    const capture = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(capture, /# styleproof-scaffold: workflow=split storage=release gate=advisory/);
+    assert.match(capture, /--no-upload --no-store/);
+    // The untrusted capture stays read-only; the trusted stage stores the comment's images.
+    assert.doesNotMatch(capture, /contents:\s*write/);
+    const report = readFile(root, '.github/workflows/styleproof-report.yml');
+    assert.match(report, /report-storage: release/);
+    assert.match(report, /^ {2}contents: write # keep the before and after images the comment shows/m);
+    assert.doesNotMatch(report, /report-branch|styleproof-reports/);
+    assert.match(res.stdout, /The comment shows each change's before and after/);
+    // Split keeps the token away from pull request code, so there is nothing to warn about.
+    assert.doesNotMatch(res.stdout, /runs your pull requests' code/);
+    assert.doesNotMatch(res.stdout, /nothing enters git history/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: one-job release storage is opt-in and says where its write token goes (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, ['--storage', 'release', '--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    const workflow = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=release gate=advisory/);
+    assert.match(workflow, /report-storage: release/);
+    assert.match(
+      workflow,
+      /^ {6}contents: write # keep the before and after images the comment shows on the "StyleProof report images" pre-release$/m,
+    );
+    assert.equal(workflow.match(/contents:/g).length, 1);
+    assert.match(res.stdout, /^ {2}Reports upload as bounded-retention workflow artifacts\.$/m);
+    assert.doesNotMatch(res.stdout, /nothing enters git history/);
+    assert.match(res.stdout, /The comment shows each change's before and after/);
+    assert.match(
+      res.stdout,
+      /Its contents: write token is in the job that runs your pull requests' code; --workflow split keeps it in the report stage, which never runs that code\./,
+    );
+
+    // A workflow its owner took over (no StyleProof marker) is not described as release storage.
+    const owned = path.join(root, '.github/workflows/styleproof.yml');
+    fs.writeFileSync(owned, workflow.replace('# StyleProof CI workflow', '# Our CI workflow'));
+    const rerun = runInit(root, ['--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(rerun.status, 0, rerun.stdout + rerun.stderr);
+    assert.doesNotMatch(rerun.stdout, /The comment shows each change's before and after|runs your pull requests' code/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: a no-flag install keeps artifact storage and says nothing enters git history (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const res = runInit(root, ['--dir', 'e2e/styleproof.spec.ts']);
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Reports upload as bounded-retention workflow artifacts — nothing enters git history\./);
+    assert.doesNotMatch(res.stdout, /pre-release|runs your pull requests' code/);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('styleproof-init: an existing artifact install keeps artifact storage until its owner asks (#1592)', () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, ['--storage', 'artifact', ...dir]).status, 0);
+    const marked = readFile(root, '.github/workflows/styleproof.yml');
+    // An install from before the scaffold marker is an artifact install too.
+    fs.writeFileSync(
+      path.join(root, '.github/workflows/styleproof.yml'),
+      marked.replace(/^# styleproof-scaffold:[^\n]*\n/m, ''),
+    );
+    for (const command of [['--check'], ['--upgrade']]) {
+      const result = runInit(root, [...command, ...dir]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
+    const upgraded = readFile(root, '.github/workflows/styleproof.yml');
+    assert.equal(upgraded, marked);
+    assert.match(upgraded, /report-storage: artifact/);
+    assert.doesNotMatch(upgraded, /contents:\s*write/);
+
+    const moved = runInit(root, ['--upgrade', '--storage', 'release', ...dir]);
+    assert.equal(moved.status, 0, moved.stdout + moved.stderr);
+    const workflow = readFile(root, '.github/workflows/styleproof.yml');
+    assert.match(workflow, /# styleproof-scaffold: workflow=single storage=release gate=advisory/);
+    assert.match(workflow, /report-storage: release/);
+    assert.match(workflow, /contents: write # keep the before and after images/);
+    assert.equal(runInit(root, ['--check', ...dir]).status, 0);
   } finally {
     rmTmp(root);
   }
@@ -758,7 +867,7 @@ test('styleproof-init: untrusted PR capture never receives write credentials', (
     assert.doesNotMatch(captureJob, /statuses:\s*write/);
     assert.match(captureJob, /persist-credentials:\s*false/);
     assert.match(captureJob, /styleproof-ci\.mjs[\s\S]*--no-upload/);
-    assert.doesNotMatch(captureJob, /BenSheridanEdwards\/StyleProof@v9/);
+    assert.doesNotMatch(captureJob, /BenSheridanEdwards\/StyleProof@v10/);
     assert.match(captureJob, /actions\/upload-artifact@/);
     assert.match(captureJob, /name: styleproof-stylemaps/);
 
@@ -776,7 +885,7 @@ test('styleproof-init: untrusted PR capture never receives write credentials', (
     assert.match(report, /statuses:\s*write/);
     assert.match(report, /actions:\s*read/);
     assert.match(report, /actions\/download-artifact@/);
-    assert.match(report, /BenSheridanEdwards\/StyleProof@v9/);
+    assert.match(report, /BenSheridanEdwards\/StyleProof@v10/);
     assert.match(report, /base-capture-failed:/);
     assert.match(report, /styleproof-ci-outputs\.json/);
     assert.doesNotMatch(report, /actions\/checkout@/);
@@ -918,7 +1027,7 @@ test('styleproof-init: installs the approval workflow so require-approval is not
     assert.match(approve, /types: \[edited\]/);
     assert.match(
       approve,
-      /uses: BenSheridanEdwards\/StyleProof\/\.github\/workflows\/styleproof-approve-reusable\.yml@v9/,
+      /uses: BenSheridanEdwards\/StyleProof\/\.github\/workflows\/styleproof-approve-reusable\.yml@v10/,
     );
     assert.match(approve, /status-context: StyleProof/);
     assert.match(approve, /allow-self-approval: false/);
@@ -1990,3 +2099,22 @@ test('styleproof-init: scaffolds the lint-artifacts workflow to block committed 
     rmTmp(root);
   }
 });
+
+for (const mode of ['advisory', 'review-gate', 'certify']) {
+  test(`styleproof-init: config respects --mode ${mode}`, () => {
+    const root = mkTmp();
+    try {
+      const result = runInit(root, ['--mode', mode, '--dir', 'e2e/styleproof.spec.ts']);
+      assert.equal(result.status, 0, result.stderr);
+      const config = readFile(root, 'styleproof.config.ts');
+      const advisory = /^\s*blocking: 'advisory',/m;
+      if (mode === 'advisory') assert.match(config, advisory);
+      else assert.doesNotMatch(config, advisory);
+      if (mode === 'review-gate') {
+        assert.match(readFile(root, '.github/workflows/styleproof.yml'), /require-approval: true/);
+      }
+    } finally {
+      rmTmp(root);
+    }
+  });
+}

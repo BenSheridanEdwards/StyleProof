@@ -5,10 +5,125 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { renderArtifactHtml, renderReportHtml } from '../dist/report/html.js';
+import { encodeSectionMeta } from '../dist/report/section-meta.js';
 import { writeReportArtifacts } from '../dist/report/sections.js';
 import { createCropBudget } from '../dist/report/crop-budget.js';
+import { assessReachMaps, reachSectionLines } from '../dist/report/reach.js';
+import { makeMap, solidPng } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+test('visual-first report captions separate the side from its state label', () => {
+  const pair = { before: 'crops/base.png', after: 'crops/head.png', width: 10, height: 10, what: 'button' };
+  const html = renderReportHtml(
+    [
+      '## 🗺️ StyleProof report',
+      '',
+      '### Example change',
+      '',
+      encodeSectionMeta({
+        v: 1,
+        id: 'example',
+        paths: [],
+        more: 0,
+        pairs: [
+          { ...pair, state: 'hover' },
+          { ...pair, state: 'rest' },
+        ],
+        where: [],
+        pages: [{ ...pair, state: 'rest' }],
+      }),
+      '',
+      'A change.',
+      '',
+      '<!-- styleproof-section-end -->',
+    ].join('\n'),
+  );
+  const captions = Array.from(html.matchAll(/<figcaption>(.*?)<\/figcaption>/g), ([, caption]) => caption);
+  assert.deepEqual(captions, [
+    '<span class="side before">Before</span> <span class="state">while hovered</span>',
+    '<span class="side after">After</span> <span class="state">while hovered</span>',
+    '<span class="side before">Before</span>',
+    '<span class="side after">After</span>',
+    '<span class="side before">Before</span> <span class="state">whole page</span>',
+    '<span class="side after">After</span> <span class="state">whole page</span>',
+  ]);
+});
+
+test('HTML tables keep semantics without repeated property labels or explicit tab stops', () => {
+  const tables = [
+    '| Property | Before | After |\n| --- | --- | --- |\n| `color` | `red` | `blue` |',
+    '| Property | Value |\n| --- | --- |\n| `color` | `red` |',
+    '| State | Property | Before → After |\n| --- | --- | --- |\n| `:hover` | `color` | `red` → `blue` |',
+    '| State | Property | Value |\n| --- | --- | --- |\n| `:hover` | `color` | `red` |',
+    '| Rule | Change | Gated by | Source | Why |\n| --- | --- | --- | --- | --- |\n| `.overlay` | changed | — | `/styles.css` | never matched |',
+  ];
+  const html = renderReportHtml(tables.join('\n\n'));
+  assert.equal((html.match(/<table\b/g) ?? []).length, tables.length);
+  assert.equal((html.match(/<table class="table-scroll" role="table"/g) ?? []).length, tables.length);
+  assert.doesNotMatch(html, /tabindex=/);
+  assert.doesNotMatch(html, /aria-label="(?:Property|State),/);
+  assert.match(html, /aria-label="Rule, Change, Gated by, Source, Why"/);
+  const repeated = renderReportHtml(Array(100).fill(tables[0]).join('\n\n'));
+  assert.equal((repeated.match(/aria-label=/g) ?? []).length, 0);
+});
+
+test('wide table labels escape header text without rewriting cell HTML', () => {
+  const html = renderReportHtml(
+    '| " onfocus="alert(1) | Change | Source | Why |\n| --- | --- | --- | --- |\n| `red` | changed | — | example |',
+  );
+  assert.match(html, /aria-label="&quot; onfocus=&quot;alert\(1\), Change, Source, Why"/);
+  assert.doesNotMatch(html, / onfocus="/);
+  assert.match(html, /<code>red<\/code>/);
+});
+
+test('long code-like link targets do not acquire markup attributes', () => {
+  const value = 'a'.repeat(70);
+  const html = renderReportHtml(`| Property | Value |\n| --- | --- |\n| link | [x](\`${value}\`) |`);
+  assert.match(html, /<a href="[^"]*">x<\/a>/);
+});
+
+test('long code-like image alt text still participates in the HTML image budget', (t) => {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'styleproof-table-alt-'));
+  t.after(() => fs.rmSync(outDir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(outDir, 'crops'));
+  const png = solidPng(1, 1);
+  fs.writeFileSync(path.join(outDir, 'crops/a.png'), png);
+  const value = 'a'.repeat(70);
+  const markdown = `| Property | Value |\n| --- | --- |\n| image | ![\`${value}\`](crops/a.png) |`;
+  const html = renderReportHtml(markdown, { outDir });
+  assert.ok(html.includes(`src="data:image/png;base64,${png.toString('base64')}"`));
+  assert.match(html, new RegExp(`alt="[^"]*${value}[^"]*" loading="lazy">`));
+  fs.unlinkSync(path.join(outDir, 'crops/a.png'));
+  assert.match(renderReportHtml(markdown, { outDir }), /1 image omitted/);
+});
+
+test('script reach input without source keys reports an evidence gap', () => {
+  const capture = {
+    ...makeMap(),
+    scriptReach: {
+      version: 1,
+      window: 'navigation',
+      status: 'measured',
+      scripts: [
+        {
+          url: '/assets/app.js',
+          status: 'mapped',
+          files: [{ source: '/src/app.ts', executed: [[1, 0, 20]], mixed: [], unexecuted: [[2, 0, 20]] }],
+        },
+      ],
+    },
+  };
+  const reach = assessReachMaps([capture], [capture], 'warn');
+  const markdown = reachSectionLines(reach).join('\n');
+  assert.match(
+    reach.gaps.find((gap) => gap.join === 'J2').reason,
+    /base script evidence: project-relative sourceKey absent/,
+  );
+  assert.match(markdown, /Script change reach \(J2\)/);
+  const html = renderReportHtml(markdown);
+  assert.match(html, /<table class="table-scroll" role="table" aria-label="Rule, Change, Gated by, Source, Why">/);
+});
 
 test('report.html covers the report Markdown grammar (#698)', () => {
   const html = renderReportHtml(
@@ -109,23 +224,6 @@ test('report.html only accepts exact trailing paragraph breaks and escapes other
   assert.doesNotMatch(html, /<script\b|<strong\b/i);
 });
 
-test('report.html stacks a generated multi-property glance line with real line breaks', async () => {
-  const { propertyGlanceLine } = await import('../dist/report/markdown.js');
-  const md = propertyGlanceLine([
-    {
-      kind: 'style',
-      path: 'h2',
-      props: [
-        { prop: 'border-color', before: '#1e3c78', after: '#961e3c' },
-        { prop: 'color', before: '#1e3c78', after: '#961e3c' },
-      ],
-    },
-  ]);
-  const html = renderReportHtml(md);
-  assert.doesNotMatch(html, /&lt;br&gt;/);
-  assert.match(html, /<code>#961e3c<\/code><br> <code>color<\/code>/);
-});
-
 test('report.html never interprets untrusted text as markup (#698)', () => {
   const html = renderReportHtml(
     [
@@ -175,12 +273,29 @@ test('the committed demo report renders completely (#698)', () => {
   const md = fs.readFileSync(path.join(here, '..', 'docs/demo/report.md'), 'utf8');
   const html = renderReportHtml(md, { outDir: path.join(here, '..', 'docs/demo') });
   assert.equal(html, fs.readFileSync(path.join(here, '..', 'docs/demo/report.html'), 'utf8'));
-  assert.match(html, /<h2>🗺️ StyleProof report<\/h2>/);
+  assert.match(html, /<h1>StyleProof report<\/h1>/);
   for (const crop of fs.readdirSync(path.join(here, '..', 'docs/demo/crops')).filter((f) => f.endsWith('.png'))) {
-    assert.ok(
-      html.includes(
-        `src="data:image/png;base64,${fs.readFileSync(path.join(here, '..', 'docs/demo/crops', crop)).toString('base64')}"`,
+    const data = `"data:image/png;base64,${fs.readFileSync(path.join(here, '..', 'docs/demo/crops', crop)).toString('base64')}"`;
+    // Visual-first draws a section's Where map as SVG over the inlined whole-page image; its PNG is the fallback.
+    // The map counts as rendered only when its target embeds, byte for byte, a whole-page screenshot
+    // of the same surface from the demo's crops (`<surface>-page-base.png` or `-page-head.png`).
+    const svgWhere = html.match(
+      new RegExp(
+        `<svg [^>]*class="map" data-fallback="crops/${crop.replaceAll('.', '\\.')}"><defs>.*?<use href="#(sp-page-\\d+)"`,
       ),
+    );
+    const surface = crop.replace(/-\d+-\d+-where\.png$/, '');
+    const pages = ['base', 'head']
+      .map((side) => path.join(here, '..', 'docs/demo/crops', `${surface}-page-${side}.png`))
+      .filter((file) => fs.existsSync(file))
+      .map((file) => fs.readFileSync(file).toString('base64'));
+    const whereShown =
+      svgWhere &&
+      pages.some(
+        (page) => page.length > 0 && html.includes(`<image id="${svgWhere[1]}" href="data:image/png;base64,${page}"`),
+      );
+    assert.ok(
+      html.includes(`src=${data}`) || html.includes(`href=${data}`) || whereShown,
       `every demo crop must be inlined in report.html — missing crops/${crop}`,
     );
   }
@@ -189,11 +304,9 @@ test('the committed demo report renders completely (#698)', () => {
 });
 
 test('report.html keeps an author-controlled comment inside a double-fenced value inert', async () => {
-  const { propertyGlanceLine } = await import('../dist/report/markdown.js');
+  const { codeValue } = await import('../dist/code-span.js');
   const after = '"`<!--><img src=x onerror=alert(1)>-->"';
-  const md = propertyGlanceLine([
-    { kind: 'style', path: 'p', props: [{ prop: 'font-family', before: 'serif', after }] },
-  ]);
+  const md = `${codeValue('font-family')} ${codeValue('serif')} → ${codeValue(after)}`;
   const html = renderReportHtml(md);
   assert.doesNotMatch(html, /<img src=x/, 'a CSS value must never become live markup');
   assert.doesNotMatch(html, /<!-->/);

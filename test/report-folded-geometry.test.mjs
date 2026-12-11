@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { generateStructuralStyleMapReportForTesting as generateStyleMapReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { foldedGeometryFindings, renderCropChanges } from '../dist/report/markdown.js';
 import { cleanFindingsForDisplay, derivedLonghandCount } from '../dist/findings-clean.js';
 import { makeMap, pairFixture, rmTmp, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const element = (tag, rect, style, cls = tag) => ({ tag, cls, rect, style });
 const prop = (prop, before = '10px', after = '20px') => ({ prop, before, after });
@@ -205,4 +208,14 @@ test('a hover geometry-only surface remains beside a visible colour surface', (t
   assert.match(md.split(/^### /m).slice(1).join('\n'), /geometry[\s\S]*\+1 size\/position row folded/);
   assert.match(md, /`:hover` \| `width` \| `240px` → `280px`/);
   assert.match(md, /color/);
+});
+
+test('visual-first resting CSS detail is available without forced-state rows', async () => {
+  const { cssDetailLines } = await import('../dist/report/change-sections.js');
+  const md = cssDetailLines([
+    { kind: 'style', path: 'p', props: [{ prop: 'padding-top', before: '4px', after: '8px' }] },
+  ]).join('\n');
+  assert.match(md, /Show the CSS/);
+  assert.match(md, /`padding-top`.*`4px`.*`8px`/);
+  assert.doesNotMatch(md, /:hover/);
 });

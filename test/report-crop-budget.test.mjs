@@ -4,8 +4,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { PNG } from 'pngjs';
 import { createCropBudget, cropBudgetNote, writeBudgetedPng } from '../dist/report/crop-budget.js';
-import { generateStructuralStyleMapReportForTesting as generateStyleMapReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { tmpDirs, makeMap, writeCapture, solidPng, rmTmp } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 function noisePng(width, height, seed) {
   const png = new PNG({ width, height });
@@ -220,4 +223,58 @@ test('zero crop bytes skips encoding and reports an exhausted budget', () => {
   assert.equal(writeBudgetedPng({ crops }, 'disabled.png', png), false);
   assert.equal(crops.exhausted, true);
   assert.match(cropBudgetNote(crops), /reached its crop budget/);
+});
+
+test('advisory content crops do not take the crop budget from reviewable style crops', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const map = (color, text) =>
+    makeMap({
+      elements: {
+        'body > div:nth-child(1)': { tag: 'div', cls: 'card', rect: [10, 20, 200, 40], style: { color } },
+        'body > p:nth-child(2)': { tag: 'p', cls: 'lead', rect: [10, 300, 200, 40], text },
+      },
+    });
+  writeCapture(dirs.beforeDir, 'home@1280', map('rgb(0, 0, 0)', 'Original demo copy'), noisePng(400, 400, 1));
+  writeCapture(dirs.afterDir, 'home@1280', map('rgb(255, 0, 0)', 'Updated demo copy'), noisePng(400, 400, 2));
+  const isContent = (file) => file.includes('content');
+  const full = report(dirs, 'full', { includeContent: true, maxCropBytes: Number.MAX_SAFE_INTEGER });
+  const styleFiles = full.files.filter((file) => !isContent(file));
+  assert.ok(styleFiles.length > 0 && full.files.some(isContent), 'the fixture renders style and content crops');
+  const styleBytes = styleFiles.reduce((sum, file) => sum + fs.statSync(path.join(full.outDir, 'crops', file)).size, 0);
+
+  const capped = report(dirs, 'capped', { includeContent: true, maxCropBytes: styleBytes });
+  assert.deepEqual(capped.files, styleFiles, 'the budget goes to the reviewable style change first');
+  assert.equal(capped.json.cropBudget.omitted, 1, 'the advisory content crop is the one left out');
+  assert.match(capped.md, /Updated demo copy/, 'the content change is still listed');
+});
+
+test('a section with a resting and a hover pair counts as one change missing crops (RV11-02)', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const link = 'body > a.docs';
+  for (const [dir, color, hover, fill] of [
+    [dirs.beforeDir, 'rgb(0, 0, 0)', 'rgb(255, 255, 255)', [20, 120, 60]],
+    [dirs.afterDir, 'rgb(200, 30, 30)', 'rgb(40, 40, 120)', [160, 40, 40]],
+  ]) {
+    const map = makeMap({
+      elements: { [link]: { tag: 'a', cls: 'docs', text: 'Docs', rect: [20, 20, 80, 20], style: { color } } },
+      states: { [link]: { hover: { [link]: { 'background-color': hover } } } },
+    });
+    writeCapture(dir, 'docs@1280', map, solidPng(1280, 400, fill));
+    fs.writeFileSync(path.join(dir, 'docs@1280.hover.png'), solidPng(1280, 400, fill));
+  }
+  for (const limits of [
+    { maxCropFiles: 0, layout: 'visual-first' },
+    { maxCropBytes: 10, layout: 'visual-first' },
+  ]) {
+    const capped = report(dirs, `pairs-${Object.keys(limits)[0]}`, limits);
+    assert.match(capped.md, /\*\*1 change (?:needs|to) review\*\*/);
+    // The count of changes, whatever the wording: never the 2 image pairs.
+    const line = capped.md.match(
+      /\*\*(\d+) changes? (?:is missing crops|are missing crops|has no crop|have no crop)\*\*/,
+    );
+    assert.ok(line, capped.md.slice(0, 600));
+    assert.equal(Number(line[1]), 1, line[0]);
+  }
 });

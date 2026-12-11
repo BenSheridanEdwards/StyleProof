@@ -271,10 +271,15 @@ test('decideReviewStatus never turns a fork capture green automatically', () => 
     'DATA_RESIDUE_UNACKNOWLEDGED',
     'INVENTORY_REMOVAL_UNACKNOWLEDGED',
     'PARTIAL_BASELINE',
-    'DEGRADED_BASELINE',
   ]) {
     assert.equal(decide(trustState, { advisoryMode: true }).state, 'pending', trustState);
   }
+  // #1615: a base that could not be captured is a failed capture, red in every mode, as a failed capture is.
+  assert.deepEqual(decide('DEGRADED_BASELINE', { advisoryMode: true }), {
+    state: 'failure',
+    approvable: false,
+    awaitingMaintainer: false,
+  });
   // Only a maintainer approval turns it green.
   assert.equal(decide('NO_REVIEWABLE_STYLE_CHANGES', { approved: true }).state, 'success');
   assert.equal(decide('STYLE_REVIEW_REQUIRED', { approved: true }).state, 'success');

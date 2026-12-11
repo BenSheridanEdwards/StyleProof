@@ -33,11 +33,18 @@
 import type { SourceCorroboration } from './script-join.js';
 import type { ServedRule, StyleMap } from './capture/types.js';
 
+/**
+ * How a ledger the two self-check reads disagreed on is marked unknown (#1565): this prefix, then
+ * the difference. The capture goes on; a report treats the ledger as an evidence gap.
+ */
+export const UNSTABLE_REACH = 'not reproducible across self-check reads';
+
 export type RuleReachStatus = 'reached' | 'never-rendered' | 'unmeasured' | 'blind-channel';
 
 export type RuleReach = {
   /** The ledger key: at-rule chain and prelude (`@media (prefers-color-scheme: dark) > .panel`). */
   key: string;
+  hash?: string;
   /** Corroboration conservatively matches the changed-token range. Served-rule ledgers do not currently supply source provenance. */
   sourceRange?: Omit<SourceCorroboration, 'join' | 'status'>;
   change: 'added' | 'removed' | 'changed';
@@ -46,6 +53,8 @@ export type RuleReach = {
   why: string;
   /** The at-rules a never-rendered rule sits inside, when any. */
   condition?: string;
+  consumer?: string;
+  referrer?: string;
   /** Where the rule was served from (URL path, `inline`, `constructed`). */
   sheet?: string;
 };
@@ -283,8 +292,8 @@ function tokenShortfall(
   side: Side,
   before: readonly Variant[],
   ctx: Context,
-): Pick<RuleReach, 'status' | 'why'> | undefined {
-  let unmeasured: Pick<RuleReach, 'status' | 'why'> | undefined;
+): Pick<RuleReach, 'status' | 'why' | 'consumer'> | undefined {
+  let unmeasured: Pick<RuleReach, 'status' | 'why' | 'consumer'> | undefined;
   for (const prop of changedVars(v, before, ctx)) {
     const closure = tokenClosure(side, prop);
     const idle = side.sorted.filter(
@@ -304,10 +313,12 @@ function tokenShortfall(
       if (!side.outside.has(consumer.id))
         return {
           status: 'never-rendered',
+          consumer: consumer.key,
           why: `${prop} changed${through}, and its consumer ${consumer.key} never matched`,
         };
       unmeasured ??= {
         status: 'unmeasured',
+        consumer: consumer.key,
         why: `${prop} changed${through}, and its consumer ${consumer.key} matched only elements StyleProof does not compare`,
       };
     }
@@ -358,6 +369,7 @@ function shortfall(
     if (referrer)
       return {
         status: 'blind-channel',
+        referrer: referrer.key,
         why: `referenced by ${referrer.key}, which matched a captured element`,
         ...sheet,
       };
@@ -393,7 +405,10 @@ function classifyKey(key: string, base: Side, head: Side, ctx: Context): RuleRea
     (base.used.has(removed[0].id) ||
       (base.mapCount === head.mapCount && base.common.has(removed[0].id) && head.common.has(added[0].id)));
   const results = [
-    ...added.map((v) => shortfall(v, head, was, ctx)),
+    ...added.map((v) => {
+      const r = shortfall(v, head, was, ctx);
+      return r ? { ...r, hash: v.hash } : r;
+    }),
     ...(inPlace ? [] : removed.map((v) => shortfall(v, base, now, ctx))),
   ];
   const verdict =

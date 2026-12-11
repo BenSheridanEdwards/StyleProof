@@ -20,6 +20,7 @@ function reviewRun({
   mode = 'review-gate',
   reportStorage = 'artifact',
   reportMarkdown,
+  reportJson,
 } = {}) {
   let clock = Date.parse('2026-11-04T10:00:00Z');
   let currentHeadCommit = headCommit;
@@ -38,6 +39,7 @@ function reviewRun({
   const messages = [];
   const environments = {};
   const files = reportMarkdown === undefined ? {} : { 'styleproof-report/report.md': reportMarkdown };
+  if (reportJson !== undefined) files['styleproof-report/report.json'] = JSON.stringify(reportJson);
 
   function addStatus(parameters) {
     const status = {

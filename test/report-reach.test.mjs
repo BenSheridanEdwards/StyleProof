@@ -3,10 +3,14 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
+import { ruleReachKey } from '../dist/reach-ledger.js';
 import { reachSummaryLine } from '../dist/report/reach.js';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { stampCertifyingFixture } from './certifying-fixture.mjs';
 import { fixtureCommitSha, makeMap, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const rule = (key, hash, extra = {}) => ({ key, hash, sheet: 0, ...extra });
 const map = (...rules) => ({
@@ -68,10 +72,12 @@ test('large reach detail leaves the global chrome block its display budget first
   for (const dir of [dirs.beforeDir, dirs.afterDir])
     for (const index of [0, 1]) fs.writeFileSync(path.join(dir, `surface-${index}@1280.png`), solidPng(1280, 400));
   const wide = report(dirs, { includeContent: true });
-  assert.match(wide.md, /## 🧱 Global chrome/);
-  assert.ok(wide.md.indexOf('## 🧱 Global chrome') < wide.md.indexOf('## Changed but never matched'));
+  assert.match(wide.md, /## 1 element added or removed on every page/);
+  assert.ok(
+    wide.md.indexOf('## 1 element added or removed on every page') < wide.md.indexOf('## Changed but never matched'),
+  );
   const bounded = report(dirs, { maxMarkdownBytes: 5000, includeContent: true });
-  assert.match(bounded.md, /## 🧱 Global chrome/);
+  assert.match(bounded.md, /## 1 element added or removed on every page/);
   assert.equal(bounded.json.reach.rules.length, 300);
 });
 
@@ -112,10 +118,7 @@ test('gate holds never-rendered changes without claiming a clean computed-style 
   const output = report(fixture(t, [side('h1')], [side('h2')]), { changeReach: 'gate' });
   assert.match(output.md, /✗ \*\*Reach gate\*\* — 2 changed CSS rule\(s\) or reach evidence gap\(s\)/);
   assert.doesNotMatch(output.md, /✓ No reviewable/);
-  assert.match(
-    output.md,
-    /these findings hold the verdict: certify mode fails \(`CERTIFICATION_FAILED`\); review-gate mode needs approval/,
-  );
+  assert.match(output.md, /these findings hold the verdict: certify mode fails; review-gate mode needs approval/);
   assert.ok(output.md.includes("The findings above are held by `changeReach: 'gate'`; the unchecked items are not."));
   assert.equal(output.json.reach.level, 'gate');
   assert.equal(output.json.reach.blocking, 2);
@@ -172,7 +175,7 @@ test('unscoped ledgers retain side-specific gaps and cannot certify legacy match
   ]) {
     const output = report(fixture(t, [base], [head]), { changeReach: 'gate' });
     assert.equal(output.json.reach.ledger, 'missing');
-    assert.deepEqual(output.json.reach.rules, []);
+    assert.equal(output.json.reach.rules, undefined);
     assert.equal(output.json.reach.blocking, sides.length);
     assert.deepEqual(
       output.json.reach.gaps.filter((gap) => gap.kind === 'ledger').map((gap) => gap.side),
@@ -218,7 +221,8 @@ test('gate holds blind-channel changes and incomplete ledger evidence', (t) => {
   head.reach.unreadable = 2;
   const output = report(fixture(t, [side('k1')], [head]), { changeReach: 'gate' });
   assert.equal(output.json.reach.blocking, 2);
-  assert.equal(output.json.reach.counts['blind-channel'], 1);
+  assert.equal(output.json.reach.counts, undefined);
+  assert.equal(output.json.reach.rules.filter((r) => r.status === 'blind-channel').length, 1);
   assert.equal(output.json.reach.gaps.filter((gap) => gap.kind === 'ledger').length, 1);
   assert.match(output.md, /changed in a channel computed styles cannot hold/);
   assert.match(output.md, /2 unreadable stylesheet\(s\) on head/);
@@ -226,12 +230,12 @@ test('gate holds blind-channel changes and incomplete ledger evidence', (t) => {
 });
 
 test('directory reach assessment agrees with the report and does not depend on capture or rule order', async (t) => {
-  const { assessReachDirs, assessReachMaps } = await import('../dist/report/reach.js');
+  const { assessReachDirs, assessReachMaps, publishedReach } = await import('../dist/report/reach.js');
   const base = [map(rule('.zeta', 'h1'), rule('.alpha', 'h1')), withoutReach(map())];
   const head = [map(rule('.zeta', 'h2'), rule('.alpha', 'h2')), map()];
   const dirs = fixture(t, base, head);
   const output = report(dirs, { changeReach: 'gate' });
-  assert.deepEqual(assessReachDirs(dirs.beforeDir, dirs.afterDir, 'gate'), output.json.reach);
+  assert.deepEqual(publishedReach(assessReachDirs(dirs.beforeDir, dirs.afterDir, 'gate')), output.json.reach);
   const reversed = (maps) =>
     [...maps]
       .reverse()
@@ -241,12 +245,14 @@ test('directory reach assessment agrees with the report and does not depend on c
           : capture,
       );
   assert.deepEqual(
-    assessReachMaps(
-      reversed(base),
-      reversed(head),
-      'gate',
-      undefined,
-      base.map((capture, index) => ({ base: capture, head: head[index] })),
+    publishedReach(
+      assessReachMaps(
+        reversed(base),
+        reversed(head),
+        'gate',
+        undefined,
+        base.map((capture, index) => ({ base: capture, head: head[index] })),
+      ),
     ),
     output.json.reach,
   );
@@ -303,7 +309,7 @@ test('missing and pre-version-2 ledgers name the affected side and the recapture
   assert.match(output.md, /\*\*Reach incomplete\*\* — base: missing base ledger on 2 capture\(s\)/);
   assert.match(output.md, /Reach evidence gaps/);
   assert.equal(output.json.reach.ledger, 'missing');
-  assert.deepEqual(output.json.reach.rules, []);
+  assert.equal(output.json.reach.rules, undefined);
   assert.equal(output.json.reach.complete, false);
   assert.deepEqual(output.json.reach.gaps[0], {
     join: 'J1',
@@ -316,7 +322,7 @@ test('missing and pre-version-2 ledgers name the affected side and the recapture
 });
 
 test('missing captures produce an explicit reach gap and an empty head still refuses a report', async (t) => {
-  const { assessReach } = await import('../dist/report/reach.js');
+  const { assessReach, publishedReach } = await import('../dist/report/reach.js');
   const { createMapLoader } = await import('../dist/report/shared.js');
   for (const side of ['base', 'head']) {
     const dirs = fixture(t, side === 'base' ? [] : [map()], side === 'head' ? [] : [map()]);
@@ -341,7 +347,7 @@ test('missing captures produce an explicit reach gap and an empty head still ref
           '- base: no base captures; changed rules cannot be listed — capture both sides with `captureReach`',
         ),
       );
-      assert.deepEqual(output.json.reach, reach);
+      assert.deepEqual(output.json.reach, publishedReach(reach));
     }
   }
 });
@@ -555,7 +561,7 @@ test('reach gate headline and CLI lines name matched rules and the current secti
   const output = report(dirs, { changeReach: 'gate' });
   assert.ok(
     output.md.includes(
-      '✗ **Reach gate** — 1 changed CSS rule(s) or reach evidence gap(s) were never matched in a captured state (see **Changed but never matched**). Not a clean no-change: certify mode fails (`CERTIFICATION_FAILED`); review-gate mode needs approval.',
+      '✗ **Reach gate** — 1 changed CSS rule(s) or reach evidence gap(s) were never matched in a captured state (see **Changed but never matched**). Not a clean no-change: certify mode fails; review-gate mode needs approval.',
     ),
   );
   stampCertifyingFixture(dirs.beforeDir, fixtureCommitSha('base'));
@@ -647,6 +653,45 @@ for (const changeReach of ['gate', 'warn']) {
   });
 }
 
+test('an unstable-ledger difference quoting authored CSS renders literally in report.md and report.html (#1565)', (t) => {
+  // A selector holding Markdown and HTML: emphasis, a code span, a tag and a link.
+  const selector = '[data-x="*a* _b_ `c` <b>bold</b> [l](u)"]';
+  const reason = `not reproducible across self-check reads: rule added: ${selector}`;
+  const unstable = () => ({
+    ...map(),
+    reach: { version: 2, scope: 'compared', sheets: [], rules: [], unknown: reason },
+  });
+  // The visual-first report.md names an unstable gap only where it holds the run (gate).
+  for (const [layout, changeReach] of [
+    ['legacy', 'warn'],
+    ['legacy', 'gate'],
+    ['visual-first', 'gate'],
+  ]) {
+    const label = `${layout} ${changeReach}`;
+    const output = report(fixture(t, [map()], [unstable()]), { layout, changeReach });
+    // report.json keeps the original text.
+    assert.ok(
+      output.json.reach.gaps.some((gap) => gap.kind === 'ledger' && gap.reason.endsWith(`: ${reason}`)),
+      label,
+    );
+    // report.md writes every special character escaped, so none of it is formatting or HTML.
+    assert.ok(
+      output.md.includes('rule added: \\[data-x="\\*a\\* \\_b\\_ \\`c\\` &lt;b&gt;bold&lt;/b&gt; \\[l\\](u)"\\]'),
+      label,
+    );
+    assert.ok(!output.md.includes('<b>bold</b>'), label);
+    // report.html shows the selector as text: no emphasis, code, tag or link made from it.
+    const literal = selector
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+    assert.ok(output.html.includes(literal), `${label}: ${literal}`);
+    for (const rendered of ['<b>bold</b>', '<em>a</em>', '<em>b</em>', '<code>c</code>', 'href="u"'])
+      assert.ok(!output.html.includes(rendered), `${label}: ${rendered}`);
+  }
+});
+
 test('script-only captures name unavailable map SHAs rather than inventing a source diff', async () => {
   const { assessReachMaps } = await import('../dist/report/reach.js');
   const capture = {
@@ -659,3 +704,187 @@ test('script-only captures name unavailable map SHAs rather than inventing a sou
   assert.match(reach?.gaps.find((gap) => gap.join === 'J2')?.reason ?? '', /base map SHA unavailable/);
   assert.equal(assessReachMaps([withoutReach(map())], [withoutReach(map())], 'warn'), undefined);
 });
+
+test('served-CSS record on one side only → report.json reach has no counts, keeps ledger, complete:false, named gap', (t) => {
+  for (const side of ['base', 'head'])
+    for (const changeReach of ['warn', 'gate']) {
+      const capture = map(rule('.fault', 'h1'));
+      const output = report(
+        fixture(
+          t,
+          [side === 'base' ? withoutReach(capture) : capture],
+          [side === 'head' ? withoutReach(capture) : capture],
+        ),
+        { changeReach },
+      );
+      assert.equal(Object.hasOwn(output.json.reach, 'counts'), false);
+      assert.equal(Object.hasOwn(output.json.reach, 'rules'), false);
+      assert.equal(Object.hasOwn(output.result.reach, 'counts'), false);
+      assert.equal(output.json.reach.ledger, 'missing');
+      assert.equal(output.json.reach.complete, false);
+      assert.deepEqual(
+        output.json.reach.gaps.filter((g) => g.kind === 'ledger'),
+        [
+          {
+            join: 'J1',
+            status: 'unknown',
+            side,
+            kind: 'ledger',
+            reason: `missing ${side} ledger on 1 capture(s); changed rules cannot be listed`,
+            remedy: 'recapture with `captureReach`',
+          },
+        ],
+      );
+      if (changeReach === 'gate') assert.equal(output.json.reach.blocking, 1);
+      assert.doesNotMatch(JSON.stringify(output.json.reach), /"counts"/);
+    }
+});
+
+test('unreadable stylesheet publishes listed rules without counts', (t) => {
+  const head = map(rule('.fault', 'h2'));
+  head.reach.unreadable = 2;
+  const { json } = report(fixture(t, [map(rule('.fault', 'h1'))], [head]));
+  assert.equal(json.reach.counts, undefined);
+  assert.ok(json.reach.rules.length > 0);
+  assert.equal(json.reach.ledger, 'partial');
+  assert.equal(json.reach.unreadableSheets, 2);
+});
+
+test('complete records retain zero-filled counts and empty rules', (t) => {
+  const { json } = report(fixture(t));
+  assert.deepEqual(json.reach.counts, { reached: 0, 'never-rendered': 0, unmeasured: 0, 'blind-channel': 0 });
+  assert.deepEqual(json.reach.rules, []);
+});
+
+test('diff receipt retains counts on a missing record', (t) => {
+  const dirs = fixture(t, [withoutReach(map())], [map(rule('.fault', 'h1'))]);
+  for (const [dir, sha] of [
+    [dirs.beforeDir, 'base-sha'],
+    [dirs.afterDir, 'head-sha'],
+  ])
+    stampCertifyingFixture(dir, fixtureCommitSha(sha));
+  fs.writeFileSync(path.join(dirs.root, 'styleproof.config.json'), JSON.stringify({ changeReach: 'gate' }));
+  const jsonPath = path.join(dirs.root, 'diff.json');
+  const run = spawnSync(
+    process.execPath,
+    [
+      path.resolve('bin/styleproof-diff.mjs'),
+      dirs.beforeDir,
+      dirs.afterDir,
+      '--expected-before-sha',
+      fixtureCommitSha('base-sha'),
+      '--expected-after-sha',
+      fixtureCommitSha('head-sha'),
+      '--json',
+      jsonPath,
+    ],
+    { cwd: dirs.root, encoding: 'utf8' },
+  );
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  const receipt = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  assert.deepEqual(receipt.reach.counts, { reached: 0, 'never-rendered': 0, unmeasured: 0, 'blind-channel': 0 });
+  assert.equal(receipt.reach.ledger, 'missing');
+  assert.equal(receipt.reach.blocking, 1);
+});
+
+test('missing record summary avoids zero rule counts', (t) => {
+  const { md } = report(fixture(t, [withoutReach(map())], [map()]), { maxReportBytes: 3000 });
+  const line = md;
+  assert.match(line, /not every changed rule could be listed, 1 evidence gap\(s\)/);
+  assert.doesNotMatch(line, /0 rule\(s\)/);
+});
+
+test('reached font-face changes recommend pixels', (t) => {
+  const side = (hash) =>
+    map(rule('@font-face', hash, { refs: ['Brand'] }), rule('.badge', 'b', { used: true, refs: ['Brand'] }));
+  const output = report(fixture(t, [side('f1')], [side('f2')]));
+  assert.match(output.md, /--pixels/);
+});
+
+test('report publishes acknowledgement reasons and stale remedies', (t) => {
+  const dirs = fixture(t, [map()], [map(rule('.held', 'head'))]);
+  const ledger = path.join(dirs.root, 'reach.json');
+  const initial = report(dirs).json.reach;
+  const held = initial.rules.find((row) => row.status !== 'reached');
+  const key = ruleReachKey(held);
+  const stale = `old.css·${'a'.repeat(64)}`;
+  fs.writeFileSync(ledger, JSON.stringify({ [key]: 'Reviewed <reason>', [stale]: 'Old reason' }));
+  const previous = process.env.STYLEPROOF_REACH;
+  process.env.STYLEPROOF_REACH = ledger;
+  t.after(() => {
+    if (previous === undefined) delete process.env.STYLEPROOF_REACH;
+    else process.env.STYLEPROOF_REACH = previous;
+  });
+  const output = report(dirs, { changeReach: 'gate' });
+  assert.equal(output.json.reach.acknowledged[key], 'Reviewed <reason>');
+  assert.deepEqual(output.json.reach.staleAcknowledgements, [stale]);
+  assert.ok(output.md.includes(key));
+  assert.ok(output.md.includes('Old reason'));
+  assert.match(output.md, /prune.*styleproof\.reach\.json/i);
+  assert.match(output.md, /hash of the current changed range/);
+  assert.ok(output.json.reach.blocking > 0);
+});
+
+test('visual-first Reach gate retains stale-only and mixed acknowledgements', (t) => {
+  const dirs = fixture(t, [map()], [map(rule('.held', 'head'))]);
+  const key = ruleReachKey(report(dirs).json.reach.rules[0]);
+  const stale = `old.css·${'a'.repeat(64)}`;
+  const ledger = path.join(dirs.root, 'reach.json');
+  fs.writeFileSync(ledger, JSON.stringify({ [key]: 'Reviewed reason', [stale]: 'Old reason' }));
+  const previous = process.env.STYLEPROOF_REACH;
+  process.env.STYLEPROOF_REACH = ledger;
+  t.after(() => {
+    if (previous === undefined) delete process.env.STYLEPROOF_REACH;
+    else process.env.STYLEPROOF_REACH = previous;
+  });
+  const mixed = report(dirs, { layout: 'visual-first', changeReach: 'gate' });
+  assert.ok(mixed.md.includes(key));
+  assert.match(mixed.md, /## Acknowledged reach items/);
+  assert.ok(mixed.md.includes(stale));
+  const { md, json } = report(fixture(t), { layout: 'visual-first', changeReach: 'gate' });
+  assert.ok(json.reach.blocking > 0);
+  assert.equal(json.reach.rules.length, 0);
+  assert.equal(json.reach.gaps.filter((gap) => gap.kind === 'ledger').length, 0);
+  assert.equal((md.match(/✗ \*\*Reach gate\*\*/g) ?? []).length, 1);
+  assert.match(md, /## Stale reach acknowledgements/);
+  assert.ok(md.includes(stale));
+  assert.match(md, /Prune.*styleproof\.reach\.json/);
+});
+
+test('visual-first warn names unmatched rules without the reach strip', (t) => {
+  const dirs = fixture(t, [map(rule('.panel', 'old'))], [map(rule('.panel', 'new'))]);
+  const { md, json } = report(dirs, { layout: 'visual-first' });
+  assert.match(md, /⚠️ \*\*1 changed CSS rule never matched on a captured page:/);
+  assert.doesNotMatch(md.split('## Changed but never matched')[0], /\*\*Reach incomplete\*\*|\*\*J[23]/);
+  assert.ok(json.reach.gaps.length);
+});
+
+test('visual-first warn combines missing records in reviewer words', (t) => {
+  const old = { ...map(), reach: { ...map().reach, version: 1 } };
+  const dirs = fixture(t, [old], [old]);
+  const { md } = report(dirs, { layout: 'visual-first' });
+  assert.equal(md.split('Change Reach could not check every changed CSS rule:').length - 1, 1);
+  assert.match(md, /1 capture on each side has a missing or out-of-date record/);
+  assert.doesNotMatch(
+    md.split('Change Reach could not check every changed CSS rule:')[1].split('\n')[0],
+    /ledger|\(s\)/,
+  );
+});
+
+for (const hasChanges of [false, true]) {
+  test(`visual-first Reach gate says once that findings hold the check (changes: ${hasChanges})`, (t) => {
+    const base = map(rule('.unopened', 'base'));
+    const head = map(rule('.unopened', 'head'));
+    if (hasChanges) head.elements.body.style.color = 'rgb(255, 0, 0)';
+    const dirs = fixture(t, [base], [head]);
+    const { md, json } = report(dirs, { layout: 'visual-first', changeReach: 'gate' });
+    assert.equal((md.match(/✗ \*\*Reach gate\*\*/g) ?? []).length, 1);
+    assert.ok(md.includes(hasChanges ? 'They hold the check.' : 'Not a clean no-change: they hold the check.'));
+    if (hasChanges) assert.ok(!md.includes('Not a clean no-change'));
+    assert.ok(md.includes('| `.unopened` |'));
+    assert.ok(!md.includes('**Reach incomplete**'));
+    assert.ok(!md.includes('J2:'));
+    assert.ok(!md.includes('J3:'));
+    assert.equal(json.reach.blocking, 1);
+  });
+}

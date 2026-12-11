@@ -1,3 +1,5 @@
+import { closeSurfaceRecipeScope, withSurfaceRecipeScope } from '../state-recipes.js';
+import { teardownCapture } from './teardown.js';
 import { test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { trackScriptReach } from '../capture/script-reach.js';
@@ -48,11 +50,14 @@ export async function passLiveStreams(page: Page, url: string): Promise<void> {
 /**
  * Replay the baseline's recorded data (or record ours) for the data URLs only, then freeze the clock.
  * Marks inputs live when replay was requested but no HAR exists; stop finalizes recording.
+ * `selfChecked`: a live capture here gets a repeat capture (a style capture; detection does not).
  */
 async function pinInputs(
   page: Page,
   harName: string,
   s: Settings,
+  captureKey: string,
+  selfChecked = false,
 ): Promise<{ intercepting: boolean; stop: () => Promise<void> }> {
   let stop = async (): Promise<void> => {};
   let intercepting = true;
@@ -65,7 +70,10 @@ async function pinInputs(
   } else {
     // A new width must really run live, not inherit an earlier width's replay router.
     await page.unroute(s.replayUrl);
-    warn(`styleproof: no replay HAR at ${path.join(s.replayFrom, harName)} — capturing live (NON-deterministic)`);
+    warn(
+      `styleproof: no replay HAR at ${path.join(s.replayFrom, harName)} — capturing live` +
+        (selfChecked ? '; a repeat capture checks it is repeatable' : ' (NON-deterministic)'),
+    );
     intercepting = false;
   }
 
@@ -76,8 +84,7 @@ async function pinInputs(
 
     return { intercepting, stop };
   } catch (error) {
-    await stop();
-
+    await teardownCapture(captureKey, true, [['HAR finalization', stop]]);
     throw error;
   }
 }
@@ -97,7 +104,7 @@ function autoHarName(key: string, viewport: { width: number; height: number } | 
  * detect live at that viewport, never at a narrower capture width that could hide a new band.
  * Failed data requests reject detection: a fallback state may omit bands even when go() resolves.
  */
-export async function detectSurfaceWidths(
+export const detectSurfaceWidths = withSurfaceRecipeScope(async function (
   page: Page,
   surface: ExpandedSurface,
   s: Settings,
@@ -118,8 +125,9 @@ export async function detectSurfaceWidths(
   const residue = trackDataResidue(page, s.replayUrl, surface.metadata?.surfaceKey ?? surface.key, baseURL);
   let stop = async (): Promise<void> => {};
 
+  let detectionFailed = false;
   try {
-    ({ stop } = await pinInputs(page, autoHarName(surface.key, viewport), s));
+    ({ stop } = await pinInputs(page, autoHarName(surface.key, viewport), s, surface.key));
     await surface.go(page);
     const widths = await detectViewportWidths(page);
     const failures = residue.residue();
@@ -131,13 +139,19 @@ export async function detectSurfaceWidths(
       );
     }
     return widths;
+  } catch (error) {
+    detectionFailed = true;
+    throw error;
   } finally {
-    residue.dispose();
-    await stop();
-    // Drop every route on the replay URL (other URL patterns' routes survive); each width pins its own HAR.
-    await page.unroute(s.replayUrl);
+    await teardownCapture(surface.key, detectionFailed, [
+      ['route cleanup', () => closeSurfaceRecipeScope(page)],
+      ['route cleanup', () => surface.cleanup?.(page)],
+      ['data residue tracking cleanup', () => residue.dispose()],
+      ['HAR finalization', stop],
+      ['replay unroute', () => page.unroute(s.replayUrl)],
+    ]);
   }
-}
+});
 
 /** One heartbeat unit per declared surface×width; an auto-width surface is ONE unit. */
 export function heartbeatUnitCount(surfaces: ReadonlyArray<{ widths?: number[] }>): number {
@@ -163,7 +177,7 @@ function attachDataResidue(map: StyleMap, residue: DataResidueEntry[]): void {
  * The per-surface ceiling enforced HERE names the surface and phase when one hangs; each
  * completed capture logs one heartbeat line. The caller owns the Playwright test timeout.
  */
-export async function captureSurface(
+export const captureSurface = withSurfaceRecipeScope(async function (
   page: Page,
   declared: ExpandedSurface,
   width: number,
@@ -194,15 +208,20 @@ export async function captureSurface(
   let selfCheckMs: number | undefined;
   let stop = async (): Promise<void> => {};
 
+  let captureFailed = false;
   try {
-    const inputs = await pinInputs(page, `${declared.key}@${width}.har`, s);
+    const inputs = await pinInputs(page, `${captureKey}.har`, s, captureKey, true);
 
     stop = inputs.stop;
 
-    // A missing replay HAR stamps this capture and its popups as live.
+    // A missing replay HAR (a page or story the base never had) stamps this capture and its popups
+    // as live. With no recording to replay, each proves itself the way a recording capture does: it
+    // is captured twice, the run fails naming it when the two differ, and only a map whose own repeat
+    // capture matched is stamped `selfChecked`.
     const surface = inputs.intercepting
       ? declared
       : { ...declared, metadata: { ...declared.metadata, inputs: 'live' as const } };
+    const checks = inputs.intercepting ? s : { ...s, selfCheck: true };
 
     await runWithSurfaceTimeout(
       captureKey,
@@ -241,10 +260,11 @@ export async function captureSurface(
           metadata: surface.metadata,
         }).catch(() => undefined);
 
-        if (s.selfCheck) {
+        if (checks.selfCheck) {
           phase = 'self-check';
           const selfCheckStartedAtMs = realNow();
-          await assertDeterministic(page, surface, map, s, requests.pending, servedRules);
+          await assertDeterministic(page, surface, map, s, requests.pending, servedRules, captureKey);
+          if (!inputs.intercepting) map.metadata = { ...map.metadata, selfChecked: true };
           selfCheckMs = realNow() - selfCheckStartedAtMs;
           phase = 'capture';
         }
@@ -258,35 +278,52 @@ export async function captureSurface(
         saveStyleMap(`${stem}.json.gz`, map);
         if (s.screenshots) await captureSurfaceScreenshots(page, stem, { ignore: surface.ignore ?? [] });
       },
-      { navigateTimeoutMs: s.navigateTimeoutMs, pageIsShared: options.pageIsShared },
+      {
+        navigateTimeoutMs: s.navigateTimeoutMs,
+        pageIsShared: options.pageIsShared,
+        ...(surface.timeoutHint ? { timeoutHint: surface.timeoutHint } : {}),
+      },
     );
     // One stable, greppable line per completed capture (failures already name themselves).
     process.stderr.write(
       `${formatSurfaceHeartbeat({ ...ordinal, captureKey, captureMs: realNow() - startedAtMs, selfCheckMs })}\n`,
     );
     // Popup discovery runs OUTSIDE the per-surface window; each interaction is bounded by `popups.timeoutMs`.
-    await capturePopupSurfaces(page, surface, { width, height }, s);
+    await capturePopupSurfaces(page, surface, { width, height }, checks);
+  } catch (error) {
+    captureFailed = true;
+    throw error;
   } finally {
-    requests.dispose();
-    residue.dispose();
-    await servedRules?.dispose();
-    // Screenshot and rule-tracking CDP sessions can clear Chromium's print emulation on detach.
-    // Best-effort on cleanup: a closed page must not replace the capture's own error or skip unrouting.
-    await restoreDeclaredMediaState(page, declared.metadata).catch(() => undefined);
-    await stop();
-    await page.unroute(s.replayUrl);
+    await teardownCapture(captureKey, captureFailed, [
+      ['route cleanup', () => declared.cleanup?.(page)],
+      ['request tracking cleanup', () => requests.dispose()],
+      ['route cleanup', () => closeSurfaceRecipeScope(page)],
+      ['data residue tracking cleanup', () => residue.dispose()],
+      ['served rules cleanup', () => servedRules?.dispose()],
+      // Detaching a CDP session can clear Chromium's print emulation.
+      [
+        'media restoration',
+        () =>
+          restoreDeclaredMediaState(page, declared.metadata).catch(() => {
+            warn(`styleproof: media restoration failed for ${captureKey}`);
+          }),
+      ],
+      ['HAR finalization', stop],
+      ['replay unroute', () => page.unroute(s.replayUrl)],
+    ]);
   }
-}
+});
 
 /**
  * Emit a test that records the coverage ledger so the GATE can state its completeness
- * basis. `expected: null` records that the spec declared no registry.
+ * basis. `expected: null` records that the spec declared no registry; `discovery` marks a crawl.
  */
 export function writeCoverageLedgerTest(
   settings: Settings,
   expected: string[] | null,
   exclude: Record<string, string>,
   captureSurfaces: ReadonlyArray<{ key: string; metadata?: CaptureMetadata }>,
+  discovery?: 'crawl',
 ): void {
   test('styleproof coverage ledger', () => {
     fs.mkdirSync(settings.outDir, { recursive: true });
@@ -303,6 +340,7 @@ export function writeCoverageLedgerTest(
       exclude,
       determinism,
       dataResidue: settings.dataResidue,
+      ...(discovery ? { discovery } : {}),
     };
     fs.writeFileSync(path.join(settings.outDir, COVERAGE_LEDGER), JSON.stringify(ledger, null, 2));
   });

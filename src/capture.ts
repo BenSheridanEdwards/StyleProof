@@ -84,12 +84,35 @@ export {
   surfaceKeyByCaptureKey,
 } from './capture/map-io.js';
 
+// Captured at load: a consumer can replace them before an identity error is built.
+const { defineProperty, setPrototypeOf } = Reflect;
+
+/** Every reason `validateProductStateIdentity` can give: fixed text, never derived from the identity. */
+export const PRODUCT_STATE_IDENTITY_REASONS = Object.freeze([
+  'expected an object with id and revision identifiers',
+  'identity could not be read safely',
+  'only id and revision are allowed',
+  'id and revision must be plain values',
+  'id and revision must be 1–128 character opaque identifiers using letters, numbers, dot, underscore, colon, or hyphen',
+] as const);
+
 export class ProductStateIdentityError extends Error {
   constructor(message: string) {
     super(`styleproof: invalid productState — ${message}`);
-    this.name = 'ProductStateIdentityError';
+    // Defined, not assigned: assigning would run any `name` setter on the prototype chain.
+    const name: PropertyDescriptor = {
+      value: 'ProductStateIdentityError',
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    };
+    setPrototypeOf(name, null);
+    defineProperty(this, 'name', name);
   }
 }
+// `super()` calls the class's current prototype, so a consumer that swapped it could build every
+// identity error itself; a non-extensible class keeps its prototype.
+Object.preventExtensions(ProductStateIdentityError);
 
 const PRODUCT_STATE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
@@ -97,21 +120,21 @@ const PRODUCT_STATE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 export function validateProductStateIdentity(value: unknown): ProductStateIdentity | undefined {
   if (value === undefined) return undefined;
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new ProductStateIdentityError('expected an object with id and revision identifiers');
+    throw new ProductStateIdentityError(PRODUCT_STATE_IDENTITY_REASONS[0]);
   }
   let descriptors: PropertyDescriptorMap;
   try {
     descriptors = Object.getOwnPropertyDescriptors(value);
   } catch {
-    throw new ProductStateIdentityError('identity could not be read safely');
+    throw new ProductStateIdentityError(PRODUCT_STATE_IDENTITY_REASONS[1]);
   }
   const fields = Reflect.ownKeys(descriptors);
   if (fields.length !== 2 || !fields.includes('id') || !fields.includes('revision')) {
-    throw new ProductStateIdentityError('only id and revision are allowed');
+    throw new ProductStateIdentityError(PRODUCT_STATE_IDENTITY_REASONS[2]);
   }
   const { id, revision } = descriptors;
   if (!('value' in id) || !('value' in revision)) {
-    throw new ProductStateIdentityError('id and revision must be plain values');
+    throw new ProductStateIdentityError(PRODUCT_STATE_IDENTITY_REASONS[3]);
   }
   if (
     typeof id.value !== 'string' ||
@@ -119,9 +142,7 @@ export function validateProductStateIdentity(value: unknown): ProductStateIdenti
     !PRODUCT_STATE_IDENTIFIER.test(id.value) ||
     !PRODUCT_STATE_IDENTIFIER.test(revision.value)
   ) {
-    throw new ProductStateIdentityError(
-      'id and revision must be 1–128 character opaque identifiers using letters, numbers, dot, underscore, colon, or hyphen',
-    );
+    throw new ProductStateIdentityError(PRODUCT_STATE_IDENTITY_REASONS[4]);
   }
   return { id: id.value, revision: revision.value };
 }
@@ -247,20 +268,32 @@ async function stabilizePage(
     // Best-effort cleanup also covers a failed poll or a page that closed mid-settle.
     settled = quiet
       ? await page
-          .evaluate((key) => {
-            // SAFETY: install() owns this random key and each poll stores a PageCapture there.
-            const store = Object.getOwnPropertyDescriptor(window, key)?.value as { last?: PageCapture } | undefined;
-            Reflect.deleteProperty(window, key);
+          .evaluate(
+            Object.assign(
+              (key: string) => {
+                // SAFETY: install() owns this random key and each poll stores a PageCapture there.
+                const store = Object.getOwnPropertyDescriptor(window, key)?.value as { last?: PageCapture } | undefined;
+                Reflect.deleteProperty(window, key);
 
-            return store?.last;
-          }, key)
+                return store?.last;
+              },
+              { captureCallbackTag: 'settleCleanup' },
+            ),
+            key,
+          )
           .catch(() => undefined)
       : await page
-          .evaluate((key) => {
-            Reflect.deleteProperty(window, key);
+          .evaluate(
+            Object.assign(
+              (key: string) => {
+                Reflect.deleteProperty(window, key);
 
-            return undefined;
-          }, key)
+                return undefined;
+              },
+              { captureCallbackTag: 'settleCleanup' },
+            ),
+            key,
+          )
           .catch(() => undefined);
   }
 
@@ -473,7 +506,11 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
 
   if (recipeAction !== 'focus' && recipeAction !== 'press') {
     // SAFETY: only the optional blur method is used; null and elements without it are skipped.
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    await page.evaluate(
+      Object.assign(() => (document.activeElement as HTMLElement | null)?.blur?.(), {
+        captureCallbackTag: 'blurFocus',
+      }),
+    );
   }
 
   await page.evaluate(injectPathOf, GENERATED_ID_SOURCES);
@@ -534,7 +571,9 @@ export async function captureStyleMap(page: Page, options: CaptureOptions = {}):
       map.metadata = { ...map.metadata, settleTimedOutWithRequestsInFlight: inFlightAtTimeout };
     }
     // Matches outside the compared elements do not count as reached (#993).
-    const result = reach ? { ...map, reach: await reach.stop([FREEZE_CSS], Object.keys(map.elements), map) } : map;
+    const result = reach
+      ? { ...map, reach: await reach.stop([FREEZE_CSS, ...(options.frameCss ?? [])], Object.keys(map.elements), map) }
+      : map;
     await attachScriptReach(result, options);
     // Validate before returning, outside best-effort cleanup: a page can replace its adopted sheets.
     await page.evaluate(unfreezeMotion, true);

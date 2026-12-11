@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { persistServerCoverage } from './server-coverage.mjs';
 // Capture this branch's computed-style map by running Playwright against the
 // StyleProof spec (or restore a published map by SHA), stamp the manifest, and
 // optionally publish the bundle to the map store branch.
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { capturePlaywrightConfig, captureServerRefusal } from '../dist/runner/capture-server.js';
+import { capturePlaywrightConfig, captureServerRefusal, serverOutputTail } from '../dist/runner/capture-server.js';
 import { projectPlaywrightAsync } from './project-playwright.mjs';
 import { selectCaptureWorkers } from '../dist/capture-workers.js';
 import { missingSpecMessage, nonLinuxUploadWarning, playwrightMissingMessage } from '../dist/cli-errors.js';
@@ -281,7 +282,8 @@ function runVariantCrawl(captureEnvironment) {
   if (crawl.strict) crawlArgs.push('--strict');
   const command = process.platform === 'win32' ? 'styleproof-variants.cmd' : 'styleproof-variants';
   let result = spawnSync(command, crawlArgs, { stdio: 'inherit', env: captureEnvironment });
-  if (result.error?.code === 'ENOENT') result = runBin('styleproof-variants', crawlArgs, { env: captureEnvironment });
+  if (result.error?.code === 'ENOENT' || (process.platform === 'win32' && result.error?.code === 'EINVAL'))
+    result = runBin('styleproof-variants', crawlArgs, { env: captureEnvironment });
   if (result.error) fail(NAME, `could not run styleproof-variants\n${result.error.message}`);
   return result.status ?? 1;
 }
@@ -454,11 +456,15 @@ if (selectedConfig) {
   }
 }
 const runCapture = async (label, extraEnv = {}) => {
+  const runDir = path.normalize(path.isAbsolute(label) ? label : path.join(baseDir, label));
   const wrapper = selectedConfig
     ? path.join(path.dirname(selectedConfig), `.styleproof-capture-${process.pid}-${randomUUID()}.config.mjs`)
     : undefined;
+  const heldServerPrefixes = path.join(os.tmpdir(), `styleproof-server-output-${process.pid}-${randomUUID()}.json`);
+  const serverOutput = serverOutputTail(heldServerPrefixes);
   const cleanup = () => {
     if (wrapper) fs.rmSync(wrapper, { force: true });
+    fs.rmSync(heldServerPrefixes, { force: true });
   };
   process.once('SIGINT', cleanup);
   process.once('SIGTERM', cleanup);
@@ -466,6 +472,8 @@ const runCapture = async (label, extraEnv = {}) => {
   let foreignServer = false;
   let interruptedSignal;
   const emit = (stream, line) => {
+    if (stream === 'stdout' && serverOutput.hold(line)) return;
+    serverOutput.see(line);
     const displayLine = wrapper
       ? line
           .replaceAll(wrapper, () => selectedConfig)
@@ -483,10 +491,13 @@ const runCapture = async (label, extraEnv = {}) => {
         fs.writeFileSync(
           wrapper,
           `import imported from ${JSON.stringify(pathToFileURL(selectedConfig).href)};
+import { serverCoverageConfig } from ${JSON.stringify(new URL('./server-coverage.mjs', import.meta.url).href)};
+import { pipeServerOutput } from ${JSON.stringify(new URL('../dist/runner/capture-server.js', import.meta.url).href)};
 const config = await (imported?.default ?? imported);
-export default config && typeof config === 'object' ? { ...config, webServer: config.webServer && (Array.isArray(config.webServer)
-  ? config.webServer.map(server => ({ ...server, reuseExistingServer: ${externalServer} }))
-  : { ...config.webServer, reuseExistingServer: ${externalServer} }) } : config;
+const instrument = server => serverCoverageConfig(server, ${JSON.stringify(path.join(runDir, 'server-v8'))}, ${externalServer});
+export default config && typeof config === 'object' ? { ...config, webServer: config.webServer && pipeServerOutput(Array.isArray(config.webServer)
+  ? config.webServer.map(instrument)
+  : instrument(config.webServer), ${JSON.stringify(heldServerPrefixes)}) } : config;
 `,
         );
       } catch (error) {
@@ -516,8 +527,10 @@ export default config && typeof config === 'object' ? { ...config, webServer: co
         }
       },
     );
+    persistServerCoverage(runDir, process.cwd());
     interruptedSignal = result.interruptedSignal;
     for (const stream of ['stdout', 'stderr']) if (pending[stream]) emit(stream, pending[stream]);
+    if (result.status !== 0) for (const line of serverOutput.failureLines(NAME)) process.stderr.write(line);
     return { ...result, foreignServer, status: foreignServer ? 2 : result.status };
   } finally {
     cleanup();

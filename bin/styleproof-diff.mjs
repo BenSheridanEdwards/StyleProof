@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { printReachAudit } from './diff/print-gates.mjs';
 // Diff two computed-style map captures and apply every certification gate.
 // Per surface: DOM changes, computed-style changes (incl. pseudo elements), and
 // :hover/:focus/:active deltas. Custom properties (--*) are inputs, not outcomes.
@@ -19,6 +20,12 @@ import { honestBaselineCompareAttribution, readMapManifest, MAP_MANIFEST } from 
 import { applyLegacyPairReceipts, auditLegacyPairs } from '../dist/legacy-pairs.js';
 import { applyCriticalObligationReceipts, auditCriticalObligations } from '../dist/critical-obligations.js';
 import { AUDIT_FILE_NAME, createAudit } from '../dist/audit.js';
+import {
+  formatUndeclaredPageListBlock,
+  formatUndeclaredPageListKeys,
+  formatUndeclaredPageListLine,
+  readUndeclaredPageList,
+} from '../dist/page-list.js';
 import { defineCli, errorMessage, exitWhenDrained, fail, number } from './cli.mjs';
 import { compareFlags, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 import { readCompareEvidence } from './diff/read.mjs';
@@ -57,6 +64,9 @@ const cli = defineCli({
     'allow-unasserted': {
       help: 'diagnostic mode: permit unasserted completeness / unknown determinism without exit 1 (JSON marks certifiesFully=false)',
     },
+    'allow-unasserted-completeness': {
+      help: "advisory mode (the Action passes it when mode is 'advisory'): a spec with no `expected` page list alone does not exit 1, and the output says which pages to declare; unknown determinism and every other gate still exit 1 (JSON marks certifiesFully=false and records pageList)",
+    },
     pixels: {
       help: 'arm the pixel gate: also compare the captured screenshots (rest and :hover/:focus/:active layers) and attribute every changed region to the elements under it; any region, or a layer captured on one side only, exits 1',
     },
@@ -83,6 +93,7 @@ const { opts, args } = cli.parse();
 const MAX = number(NAME, 'max', opts.max);
 const jsonOut = opts.json ?? null;
 const allowUnasserted = Boolean(opts['allow-unasserted']);
+const allowUnassertedCompleteness = Boolean(opts['allow-unasserted-completeness']);
 const pixels = Boolean(opts.pixels);
 const migration = Boolean(opts.migration);
 const inputs = resolveCompareInputs(NAME, {
@@ -112,7 +123,8 @@ const read = withCaptureDirs(NAME, inputs, () => {
     surfacePaths: evidence.surfacePaths,
     surfaceKeyOf: evidence.surfaceKeyOf,
   });
-  return { ...evidence, elevation };
+  const pageList = allowUnassertedCompleteness ? readUndeclaredPageList(inputs.afterDir, inputs.beforeDir) : null;
+  return { ...evidence, elevation, pageList };
 });
 const {
   result,
@@ -130,6 +142,9 @@ const {
   sourceBinding,
   evidenceBinding,
 } = read;
+// Advisory: an undeclared page list alone is flagged in plain words, not failed; every other gate stands.
+const pageListUndeclared = allowUnassertedCompleteness && coverageVerdict?.basis === 'unasserted';
+const pageList = pageListUndeclared ? read.pageList : null;
 const {
   surfaces,
   counts,
@@ -144,6 +159,7 @@ const {
 } = result;
 const pixelSurfaces = result.pixels ?? [];
 const reach = read.reach;
+printReachAudit(reach);
 const reachBlocking = reach?.blocking ?? 0;
 
 // ── declared ledgers: legacy pairs and critical obligations ────────────────────
@@ -204,8 +220,20 @@ printChangeGroups({ surfaces, displayComparability, requireStateIdentity, surfac
 const invRemovals = printInventoryAudit(inventoryAudit);
 printStructureElevation(elevation);
 const residueFails = printResidueAudit(residueAudit);
-const coverageFails = printCoverageVerdict(coverageVerdict, allowUnasserted);
-const determinismFails = printDeterminismVerdict(determinismVerdict, allowUnasserted);
+function printUndeclaredPageList() {
+  printSection(
+    '⚠ completeness NOT asserted — advisory (--allow-unasserted-completeness): not failed, but this run does NOT certify fully.' +
+      (pageList ? `\n  ${formatUndeclaredPageListLine(pageList)}` : '') +
+      (pageList && formatUndeclaredPageListBlock(pageList).length
+        ? `\n  All ${pageList.pages.length} page keys: ${formatUndeclaredPageListKeys(pageList)}`
+        : ''),
+  );
+  return false;
+}
+const coverageFails = pageListUndeclared
+  ? printUndeclaredPageList()
+  : printCoverageVerdict(coverageVerdict, allowUnasserted);
+const determinismFails = printDeterminismVerdict(determinismVerdict, allowUnasserted, read.headLiveCaptures);
 const inaccessible = confidenceSummary?.counts.inaccessible ?? 0;
 if (inaccessible > 0) {
   printSection(
@@ -288,6 +316,7 @@ function criticalNote() {
   return failing ? ` + ${failing} non-certifying critical obligation(s)` : '';
 }
 function coverageNote() {
+  if (pageListUndeclared) return ' + no page list declared (advisory, does not certify fully)';
   if (!coverageBlocks) return '';
   if (coverageVerdict?.basis === 'unasserted') return ' + completeness unasserted';
   return ` + ${coverageVerdict.uncovered.length} uncaptured registered surface(s)`;
@@ -314,7 +343,7 @@ const GATES = [
   { blocks: legacyPairFails > 0, note: legacyNote(), alwaysNote: true },
   { blocks: criticalFails > 0, note: criticalNote(), alwaysNote: true },
   { blocks: inaccessible > 0, note: ` + ${inaccessible} inaccessible incomplete-UI surface(s)` },
-  { blocks: coverageBlocks, note: coverageNote() },
+  { blocks: coverageBlocks, note: coverageNote(), alwaysNote: pageListUndeclared },
   {
     blocks: determinismBlocks,
     note: determinismVerdict?.status === 'unknown' ? ' + determinism unknown' : ' + determinism unproven',
@@ -432,6 +461,7 @@ if (jsonOut) {
             : null,
           certifiesFully,
           diagnostic: allowUnasserted,
+          ...(pageList ? { pageList } : {}),
           liveTextFreeze: { violated: liveTextFreezeViolated },
           inventory: inventoryReceipt,
           ...(inventoryAudit ? {} : { inventoryNote: INVENTORY_NOTE }),
@@ -481,6 +511,7 @@ function summaryLine() {
     return `⚠ UNVERIFIED DIAGNOSTIC (not certified: unbound): ${diagnostic}; trusted source SHAs were not supplied, so this result is not certification`;
   }
   if (newSurfaces > 0) return `ℹ ${diagnostic}${repairDebtOnly ? ' (see callout above)' : ''}`;
+  if (pageListUndeclared) return `⚠ ${diagnostic}; no page list declared, so this does not certify fully`;
   return declaredLegacyPairs
     ? `⚠ pair(s) with no product-state declared (acknowledged) — ${diagnostic}; advisory, not certified`
     : `✓ ${diagnostic}`;
@@ -513,6 +544,7 @@ try {
       baseCaptureFailed: false,
       changed: exitCode === 1 || exitCode === 3,
       certifyGate: !migration,
+      allowUnassertedCompleteness,
     },
   );
   const observedBaseSha = expectedBeforeSha || sourceBinding.before?.observed || null;

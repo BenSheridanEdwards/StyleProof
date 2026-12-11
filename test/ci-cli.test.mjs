@@ -545,6 +545,7 @@ test(
         `#!/bin/sh
 if [ "$1" = "install" ]; then exit 0; fi
 git rev-parse HEAD >> "$STYLEPROOF_TEST_CAPTURE_LOG"
+env | grep -Ei '^STYLEPROOF_(ONLY_SURFACES|REUSE_FROM)=' > "$STYLEPROOF_TEST_CAPTURE_LOG.$STYLEMAP_DIR"
 mkdir -p "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR"
 printf '{}' > "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/home@900.json"
 `,
@@ -573,8 +574,20 @@ exit 0
         STYLEPROOF_TEST_PLAYWRIGHT_SHIM: playwrightShim,
       };
       const coldOutput = path.join(root, 'cold-output');
-      const cold = runCi(args, { ...sharedEnv, GITHUB_OUTPUT: coldOutput }, repo);
+      const cold = runCi(
+        args,
+        {
+          ...sharedEnv,
+          GITHUB_OUTPUT: coldOutput,
+          STYLEPROOF_ONLY_SURFACES: 'home',
+          StyleProof_Reuse_From: path.join(root, 'inherited-maps'),
+        },
+        repo,
+      );
       assert.equal(cold.status, 0, cold.stderr + cold.stdout);
+      for (const side of ['base', 'head']) {
+        assert.equal(fs.readFileSync(`${captureLog}.${side}`, 'utf8'), '', `${side} capture inherited filters`);
+      }
       const coldBefore = readMapManifest(path.join(mapRoot, 'base'));
       const coldAfter = readMapManifest(path.join(mapRoot, 'head'));
       assert.notEqual(coldBefore.lockfileHash, coldAfter.lockfileHash, 'the original lockfile hashes remain evidence');
@@ -611,6 +624,8 @@ test('styleproof-ci: refuses to run outside CI without --force (it force-checkou
   const res = runCi(['--base', 'a'.repeat(40), '--head', 'b'.repeat(40)]);
   assert.equal(res.status, 2);
   assert.match(res.stderr, /refusing to run outside CI/);
+  assert.match(res.stderr, /on --head and\nuses ephemeral worktrees for --base/);
+  assert.doesNotMatch(res.stderr, /\\n/);
   assert.match(res.stderr, /--force/);
 });
 
@@ -3171,7 +3186,14 @@ exit 0
       const failed = runCi(ciArgs, { ...sharedEnv, STYLEPROOF_TEST_CHROMIUM_EXECUTABLE: missingExecutable }, repo);
       assert.equal(failed.status, 1, failed.stderr + failed.stdout);
       assert.match(failed.stderr, /chromium_headless_shell-9999/, 'the failure names the missing revision');
-      assert.match(failed.stderr, /npx playwright install chromium/, 'the failure names the exact remedy command');
+      // No @playwright/test here: the install ran the PATH shim while the check read the top-level
+      // playwright-core, so the fix is one Playwright for both (#1615), not the install that just ran.
+      assert.match(
+        failed.stderr,
+        /Next: `npm install --save-dev @playwright\/test`, so the browser install and the capture use one Playwright/,
+        'the failure names a remedy that fixes this case',
+      );
+      assert.doesNotMatch(failed.stderr, /npx playwright install chromium/);
       assert.match(fs.readFileSync(installLog, 'utf8'), /install/, 'the self-heal attempted a playwright install');
       assert.equal(fs.existsSync(path.join(mapRoot, 'base', 'home@900.json')), false, 'no base capture ran');
       assert.equal(fs.existsSync(path.join(mapRoot, 'head', 'home@900.json')), false, 'no head capture ran');

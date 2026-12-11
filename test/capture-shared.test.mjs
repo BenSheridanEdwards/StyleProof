@@ -3,14 +3,7 @@ import assert from 'node:assert/strict';
 import { createContext, runInContext } from 'node:vm';
 import { GENERATED_ID_SOURCES } from '../dist/generated-id.js';
 import { captureStyleMap } from '../dist/capture.js';
-import {
-  capturePage,
-  capturePageChanges,
-  freezeMotion,
-  injectPathOf,
-  snapSessionBaseline,
-  snapSubtree,
-} from '../dist/capture/browser.js';
+import { capturePage, capturePageChanges, freezeMotion, injectPathOf, snapSubtree } from '../dist/capture/browser.js';
 import { PSEUDO_REFERENCES } from '../dist/pseudo-references.js';
 import { skipSelector } from '../dist/capture/shared.js';
 import { captureForcedStates, resolveForcedStateLimits } from '../dist/capture/forced-states.js';
@@ -25,7 +18,8 @@ test('skipSelector: nothing ignored is the empty selector', () => {
   assert.equal(skipSelector([]), '');
 });
 
-// Execute the serialized callbacks in an isolated page realm; no browser or timing races.
+// Bookkeeping-only page realm: CSSStyleSheet does not implement the browser cascade.
+// Real motion effects and restoration are proved in capture-motion.e2e.spec.ts.
 function capturePageHarness() {
   const appSheet = { cssRules: [] };
   const document = {
@@ -62,7 +56,7 @@ function capturePageHarness() {
     evaluate: async (fn, arg) => {
       if (typeof fn === 'string') return runInContext(fn, context);
       let result;
-      switch (fn.name) {
+      switch (fn.captureCallbackTag) {
         case 'collectMediaTexts':
         case 'freezeMotion':
         case 'unfreezeMotion':
@@ -87,22 +81,41 @@ function capturePageHarness() {
         case 'injectPathOf':
         case 'restoreInnerScrollContainers':
           break;
-        case '': // focus blur or settle-store cleanup
+        case 'blurFocus':
+        case 'settleCleanup': // focus blur or settle-store cleanup
           if (typeof arg === 'string') result = run(fn, arg);
           break;
         default:
-          throw new Error(`Unexpected page callback: ${fn.name}`);
+          throw new Error(`Unexpected page callback: ${fn.captureCallbackTag}`);
       }
-      harness.afterRead(fn.name, arg);
+      harness.afterRead(fn.captureCallbackTag, arg);
       return result;
     },
   };
   return { ...harness, page, hooks: harness, context };
 }
 
+test('callback tags reject name collisions, missing tags, and unknown tags', async () => {
+  const { page } = capturePageHarness();
+  function detectLiveCandidates() {
+    return 42;
+  }
+  Object.defineProperty(detectLiveCandidates, 'captureCallbackTag', { value: 'freezeMotion' });
+  assert.equal(await page.evaluate(detectLiveCandidates), 42);
+  await assert.rejects(
+    page.evaluate(function freezeMotion() {}),
+    /Unexpected page callback/,
+  );
+  await assert.rejects(
+    page.evaluate(Object.assign(() => {}, { captureCallbackTag: 'unknown' })),
+    /Unexpected page callback/,
+  );
+});
+
 function computedStyle(properties) {
   const names = Object.keys(properties);
   return {
+    animationName: 'none',
     ...properties,
     length: names.length,
     item: (index) => names[index],
@@ -120,6 +133,7 @@ function forcedStateHarness({
   resetFailures = 0,
   replaceDocument = false,
   removeAfterReset,
+  mutateExpression = (expression) => expression,
 } = {}) {
   const { context, document, run } = capturePageHarness();
   const nodes = [];
@@ -168,6 +182,8 @@ function forcedStateHarness({
     return targets;
   };
   document.querySelector = (selector) => document.querySelectorAll(selector)[0] ?? null;
+  context.URL = URL;
+  context.location = new URL('http://localhost:3000/');
   context.HTMLInputElement = class {};
   context.HTMLTextAreaElement = class {};
   context.CSSImportRule = class {};
@@ -235,28 +251,35 @@ function forcedStateHarness({
         }
       }
       if (method !== 'Runtime.evaluate') return {};
-      const expression = params.expression;
+      const expression = mutateExpression(params.expression);
       assert.ok(expression.endsWith('\n//# sourceURL=styleproof://capture/forced-states\n'));
       const body = expression.replace(/\n\/\/# sourceURL=[^\r\n]*(?:\r?\n)?$/, '');
 
-      if (body.endsWith('getComputedStyle(element).display; return true; })()')) resetBarriers++;
-
-      const sessionBaseline = expression.startsWith(`(function ${snapSessionBaseline.name}(`);
+      const operation = expression.match(/^\/\* styleproof:cdp:([a-z-]+) \*\//)?.[1];
+      assert.ok(
+        ['settle', 'count', 'baseline', 'snapshot', 'session-baseline', 'install'].includes(operation),
+        `Unknown forced-state CDP operation: ${operation}`,
+      );
+      const sessionBaseline = operation === 'session-baseline';
       // Force the production legacy path; all per-target reads still run unmodified.
       if (legacy && sessionBaseline) return { result: { value: false } };
       // Count evaluations that reach the page, excluding the intercepted legacy probe.
       evaluates++;
 
-      if (replaceDocument && expression.includes('"saveBaseline":true')) {
+      if (replaceDocument && (operation === 'baseline' || sessionBaseline)) {
         document.querySelector = () => null;
 
         for (const key of Object.keys(context.window)) {
           if (key.startsWith('__spForcedStateBaseline')) delete context.window[key];
         }
       }
-      const value = runInContext(expression, context);
-      if (expression.includes('"countOnly":true')) counts++;
-      else if (expression.includes('"saveBaseline":true') && (!sessionBaseline || value)) baselines++;
+      const readsBefore = reads;
+      const value = runInContext(body, context);
+      // A standalone reset barrier performs one layout read and returns true.
+      // Count its observable work rather than the spelling of its statement.
+      if (value === true && reads - readsBefore === 1) resetBarriers++;
+      if (operation === 'count') counts++;
+      else if ((operation === 'baseline' || sessionBaseline) && (!sessionBaseline || value)) baselines++;
       return { result: { value } };
     },
   };
@@ -559,6 +582,8 @@ function pseudoPageHarness({ tag = 'p', display = 'block', host = {}, pseudos = 
     querySelectorAll: () => [],
   };
   const reads = [];
+  context.URL = URL;
+  context.location = new URL('http://localhost:3000/');
   context.HTMLInputElement = class {};
   context.HTMLTextAreaElement = class {};
   context.CSSImportRule = class {};
@@ -591,6 +616,31 @@ const pageCaptureArgs = {
   captureText: false,
   pseudoReferences: PSEUDO_REFERENCES,
 };
+
+for (const tag of ['p', 'img']) {
+  test(`capture records ${tag} without HTMLImageElement in the VM`, () => {
+    const { context, document, run } = pseudoPageHarness({ tag });
+    assert.equal(runInContext('typeof HTMLImageElement', context), 'undefined');
+    if (tag === 'img') document.querySelector().currentSrc = 'https://example.com/image.png';
+    const map = run(capturePage, pageCaptureArgs);
+    assert.equal(map.elements.target.style.currentSrc, tag === 'img' ? 'https://example.com/image.png' : undefined);
+  });
+}
+
+for (const [source, expected] of [
+  ['http://localhost:3000/img/a.png?v=1#x', '/img/a.png?v=1'],
+  ['https://cdn.example.com/a.png', 'https://cdn.example.com/a.png'],
+  ['', ''],
+  ['blob:http://localhost:3000/12345678-1234-1234-1234-123456789abc', 'blob:'],
+  ['data:image/png;base64,YQ==', 'data:image/png;base64,YQ=='],
+]) {
+  test(`capture records img currentSrc ${JSON.stringify(source)} as ${JSON.stringify(expected)}`, () => {
+    const { document, run } = pseudoPageHarness({ tag: 'img' });
+    document.querySelector().currentSrc = source;
+    const map = run(capturePage, pageCaptureArgs);
+    assert.equal(map.elements.target.style.currentSrc, expected);
+  });
+}
 
 const settleEntry = (overrides = {}) => ({
   tag: 'div',
@@ -960,7 +1010,7 @@ for (const phase of ['settle', 'capture']) {
   });
 }
 
-test('captureStyleMap rejects adopted-sheet replacement between stabilization polls', async () => {
+test('bookkeeping-only: captureStyleMap rejects adopted-sheet replacement between stabilization polls', async () => {
   const { page, document, hooks, context } = capturePageHarness();
   hooks.onWait = () => {
     document.adoptedStyleSheets = [];
@@ -978,7 +1028,7 @@ test('captureStyleMap rejects adopted-sheet replacement between stabilization po
   );
 });
 
-test('captureStyleMap rejects adopted-sheet replacement inside a frozen snapshot', async () => {
+test('bookkeeping-only: captureStyleMap rejects adopted-sheet replacement inside a frozen snapshot', async () => {
   const { page, document } = capturePageHarness();
   document.body.appendChild = () => {
     // The motion-only read deliberately has no freeze; replace sheets only during the frozen read.
@@ -998,7 +1048,7 @@ for (const read of ['capturePage', 'detectOverlayCandidates', 'capturePageTokens
   });
 }
 
-test('captureStyleMap rejects adopted-sheet replacement during reach stop, outside cleanup', async () => {
+test('bookkeeping-only: captureStyleMap rejects adopted-sheet replacement during reach stop, outside cleanup', async () => {
   const { page, document } = capturePageHarness();
   const servedRules = {
     start: async () => {},
@@ -1010,7 +1060,7 @@ test('captureStyleMap rejects adopted-sheet replacement during reach stop, outsi
   await assert.rejects(captureStyleMap(page, { ...captureOptions, captureReach: true, servedRules }), freezeError);
 });
 
-test('captureStyleMap preserves app sheets and cleans up its freeze across repeated captures', async () => {
+test('bookkeeping-only: captureStyleMap preserves app sheets and cleans up its freeze across repeated captures', async () => {
   const { page, document, appSheet } = capturePageHarness();
   for (let attempt = 0; attempt < 2; attempt++) {
     const map = await captureStyleMap(page, {
@@ -1025,7 +1075,7 @@ test('captureStyleMap preserves app sheets and cleans up its freeze across repea
   }
 });
 
-test('captureStyleMap rejects a disabled freeze sheet', async () => {
+test('bookkeeping-only: captureStyleMap rejects a disabled freeze sheet', async () => {
   const { page, document, appSheet } = capturePageHarness();
   await assert.rejects(
     captureStyleMap(page, {
@@ -1068,3 +1118,42 @@ test('document replacement before a target baseline skips missing targets withou
   assert.equal(warnings.length, 20);
   assert.ok(warnings.every((warning) => warning.includes('detached')));
 });
+
+test('CDP routing survives function renaming and equivalent argument serialization', async () => {
+  const mutateExpression = (expression) =>
+    expression
+      .replace(/function snapSessionBaseline\(/g, 'function renamedBaseline(')
+      .replace(/"saveBaseline":true/g, '"saveBaseline": true')
+      .replace(/"countOnly":true/g, '"countOnly": true');
+  for (const legacy of [false, true]) {
+    const expected = await forcedStateHarness({ legacy }).capture();
+    const actual = await forcedStateHarness({ legacy, mutateExpression }).capture();
+    assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+  }
+});
+
+for (const source of ['imported', 'adopted', 'ordered']) {
+  test(`capture reads ${source} keyframes in document order`, () => {
+    const { context, document, run } = pseudoPageHarness({ host: { animationName: 'pulse' } });
+    context.CSSKeyframesRule = class {
+      name = 'pulse';
+      constructor(cssText) {
+        this.cssText = cssText;
+      }
+    };
+    const first = '@keyframes pulse { from { opacity: 0; } }';
+    const second = '@keyframes pulse { to { opacity: 1; } }';
+    const sheet = { cssRules: [new context.CSSKeyframesRule(first)] };
+    document.styleSheets = [];
+    document.adoptedStyleSheets = [];
+    if (source === 'imported') {
+      document.styleSheets = [{ cssRules: [Object.assign(new context.CSSImportRule(), { styleSheet: sheet })] }];
+    } else if (source === 'adopted') document.adoptedStyleSheets = [sheet];
+    else document.styleSheets = [sheet, { cssRules: [new context.CSSKeyframesRule(second)] }];
+    const map = run(capturePage, pageCaptureArgs);
+    assert.equal(
+      map.elements.target.style['animation-keyframes'],
+      source === 'ordered' ? [first, second].join('\n') : first,
+    );
+  });
+}

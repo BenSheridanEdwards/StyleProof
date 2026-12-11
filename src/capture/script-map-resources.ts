@@ -1,8 +1,11 @@
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import type { Page, CDPSession } from '@playwright/test';
+import type { Page, CDPSession, Request } from '@playwright/test';
 import { ScriptEvidenceError, MAX_MAP_BYTES } from '../script-reach-limits.js';
+
+/** Requests initiated by the routed map reader are capture inputs, not application data. */
+export const scriptMapRequests = new WeakSet<Request>();
 
 function checkedMapText(text: string): string {
   if (Buffer.byteLength(text) > MAX_MAP_BYTES) throw new ScriptEvidenceError('source map input size limit exceeded');
@@ -80,6 +83,10 @@ export async function readResource(
   }
   if (!routingActive(page, url))
     return beforeDeadline(readCdpResource(client, url), Math.min(deadline, performance.now() + RESOURCE_TIMEOUT_MS));
+  const onRequest = (request: Request): void => {
+    if (request.url() === url && request.resourceType() === 'fetch') scriptMapRequests.add(request);
+  };
+  page.on('request', onRequest);
   // Only routing/HAR requires entering page JavaScript; CDP is the ordinary reader.
   try {
     return checkedMapText(
@@ -102,6 +109,8 @@ export async function readResource(
     if (error instanceof ScriptEvidenceError) throw error;
     if (performance.now() >= deadline) throw new MapReadTimeout();
     throw new ScriptEvidenceError('source map fallback refused during routing or HAR replay');
+  } finally {
+    page.off('request', onRequest);
   }
 }
 
@@ -126,5 +135,49 @@ async function readCdpResource(client: CDPSession, url: string): Promise<string>
     }
   } finally {
     await client.send('IO.close', { handle: resource.stream }).catch(() => {});
+  }
+}
+
+function siblingMapUrl(scriptUrl: string, pageUrl: string): URL | undefined {
+  const url = new URL(scriptUrl);
+  if (!['http:', 'https:', 'file:'].includes(url.protocol)) return undefined;
+  if (url.protocol === 'file:' && new URL(pageUrl).protocol !== 'file:') return undefined;
+  // Inline and document-URL scripts would probe "/.map" or "index.html.map" and can collide with a real script's sources.
+  if (!url.pathname || url.pathname.endsWith('/')) return undefined;
+  const name = url.pathname.slice(url.pathname.lastIndexOf('/') + 1);
+  if (/\.html?$/i.test(name)) return undefined;
+  url.pathname += '.map';
+  url.search = '';
+  url.hash = '';
+  return url;
+}
+
+/** Hidden maps are optional evidence; ordinary probe failures mean absence. */
+export async function readSiblingMap(
+  page: Page,
+  client: CDPSession,
+  scriptUrl: string,
+  deadline: number,
+): Promise<{ text: string; url: string } | undefined> {
+  const url = siblingMapUrl(scriptUrl, page.url());
+  if (!url) return undefined;
+  if (performance.now() >= deadline) throw new MapReadTimeout();
+  try {
+    const text = await readResource(page, client, url.href, scriptUrl, deadline);
+    const map = JSON.parse(text);
+    if (map?.version !== 3) return undefined;
+    if (
+      map.file !== undefined &&
+      (typeof map.file !== 'string' || map.file.split('/').pop() !== new URL(scriptUrl).pathname.split('/').pop())
+    )
+      return undefined;
+    return { text, url: url.href };
+  } catch (error) {
+    if (
+      error instanceof ScriptEvidenceError &&
+      (error instanceof MapReadTimeout || error.message.includes('size limit'))
+    )
+      throw error;
+    return undefined;
   }
 }

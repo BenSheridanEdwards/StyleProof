@@ -4,8 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import { diffContentMaps, diffContentDirs, diffStyleMaps } from '../dist/diff.js';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { reportCommentSummary } from '../dist/report-comment.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, pairFixture, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 // ------------------------------------------------------------- diffContentMaps
 
@@ -925,4 +929,244 @@ test('content report names a pixel-identical location instead of an identical be
   );
 
   rmTmp(dirs.root);
+});
+
+const vfReport = (dirs, extra = {}) =>
+  generateStyleMapReport({
+    beforeDir: dirs.beforeDir,
+    afterDir: dirs.afterDir,
+    outDir: dirs.outDir,
+    includeContent: true,
+    layout: 'visual-first',
+    ...extra,
+  });
+
+test('an image-free visual-first report fits the smallest byte cap main fits', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const body = { tag: 'body', rect: [0, 0, 500, 240] };
+  const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
+  writeCapture(dirs.beforeDir, 'home@500', makeMap({ elements: { body, 'body > button': button } }));
+  writeCapture(
+    dirs.afterDir,
+    'home@500',
+    makeMap({ elements: { body, 'body > button': { ...button, text: 'Submit' } } }),
+  );
+  // This report is 1,248 bytes: the 1,056 main wrote, and 192 for the plain product-state warning (#1594).
+  // The layout tags exist only for images.
+  vfReport(dirs, { zoomBelow: 0, htmlMaxBytes: 1292 });
+  const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
+  assert.ok(Buffer.byteLength(html) <= 1292, `${Buffer.byteLength(html)} bytes`);
+  assert.match(html, /Save.*Submit/);
+});
+
+const tonePair = (surface, before, after) =>
+  pairFixture({
+    surface,
+    before,
+    after,
+    beforePng: solidPng(500, 240, [239, 68, 68]),
+    afterPng: solidPng(500, 240, [59, 130, 246]),
+  });
+
+for (const { name, change = 'text change', options, omitted, capped } of [
+  { name: 'visible addition', change: 'visible addition' },
+  { name: 'text change' },
+  { name: 'compact HTML', options: { htmlMaxBytes: 6000 } },
+  { name: 'tight HTML budget', options: { htmlMaxBytes: 2500 }, omitted: true },
+  { name: '1,800-byte HTML budget', options: { htmlMaxBytes: 1800 }, omitted: true },
+  { name: 'relative image base URL', options: { imageBaseUrl: './assets' } },
+  { name: 'relative image base URL with spaces', options: { imageBaseUrl: './Review images' } },
+  { name: 'capped Markdown', options: { maxReportBytes: 1800 }, capped: true },
+]) {
+  test(`visual-first artifact shows crop evidence with ${name}`, (t) => {
+    const body = { tag: 'body', rect: [0, 0, 500, 240] };
+    const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
+    const before = change === 'text change' ? { body, 'body > button': button } : { body };
+    const after = { body, 'body > button': { ...button, text: 'Submit' } };
+    const dirs = tonePair('home@500', makeMap({ elements: before }), makeMap({ elements: after }));
+    t.after(() => rmTmp(dirs.root));
+    if (capped) {
+      const unchanged = makeMap({ elements: { body } });
+      for (let index = 1; index < 8; index++) {
+        writeCapture(dirs.beforeDir, `page-${index}@500`, unchanged, solidPng(500, 240));
+        writeCapture(dirs.afterDir, `page-${index}@500`, unchanged, solidPng(500, 240));
+      }
+    }
+    const result = vfReport(dirs, { zoomBelow: 0, ...options });
+    const markdown = fs.readFileSync(result.reportMdPath, 'utf8');
+    const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
+    if (capped) {
+      assert.ok(Buffer.byteLength(markdown) <= options.maxReportBytes);
+      assert.doesNotMatch(markdown, /<!-- styleproof-captured /);
+    }
+    if (omitted) {
+      assert.match(html, /role="alert">[1-3] images omitted/);
+      assert.match(html, /Save.*Submit/);
+    } else {
+      const files = [...markdown.matchAll(/<img src="[^"]*?crops\/([^"]+)"/g)].map(([, file]) => file);
+      assert.equal(files.length, 3, 'Markdown shows a Where map and a before/after pair');
+      assert.match(files[1], /-before\.png$/);
+      assert.match(files[2], /-after\.png$/);
+      const payloads = [...html.matchAll(/<img [^>]*src="data:image\/png;base64,([^"]+)"/g)];
+      assert.equal(payloads.length, 3, 'HTML embeds all three crops');
+      for (const [index, file] of files.entries()) {
+        assert.equal(payloads[index][1], fs.readFileSync(path.join(dirs.outDir, 'crops', file), 'base64'), file);
+      }
+    }
+    if (options?.htmlMaxBytes) assert.ok(Buffer.byteLength(html) <= options.htmlMaxBytes);
+    assert.doesNotMatch(html, /&lt;img/);
+  });
+}
+
+test('visual-first content uses clean pairs and Where maps with one cap summary', () => {
+  const map = (prefix) =>
+    makeMap({
+      elements: {
+        body: { tag: 'body', rect: [0, 0, 500, 240] },
+        'body > span:nth-child(1)': { tag: 'span', cls: 'one', rect: [20, 30, 80, 20], text: `${prefix} one` },
+        'body > span:nth-child(2)': { tag: 'span', cls: 'two', rect: [20, 90, 80, 20], text: `${prefix} two` },
+        'body > span:nth-child(3)': { tag: 'span', cls: 'three', rect: [20, 150, 80, 20], text: `${prefix} three` },
+      },
+    });
+  const dirs = tonePair('crop-budget@500', map('Old'), map('New'));
+  const result = vfReport(dirs, { maxCrops: 1, zoomBelow: 0 });
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  const names = fs.readdirSync(path.join(dirs.outDir, 'crops')).sort();
+  assert.equal((md.match(/past the `--max-crops` limit/g) ?? []).length, 1);
+  assert.equal(names.filter((name) => /-(before|after)\.png$/.test(name)).length, 2);
+  assert.equal(result.contentChanges, 3);
+  assert.match(md, /\| <img /);
+  assert.match(md, /Where/);
+  assert.doesNotMatch(md, /_Crop omitted:/);
+  rmTmp(dirs.root);
+});
+
+test('visual-first shifted text uses a Where map for corresponding sides', () => {
+  const body = { tag: 'body', rect: [0, 0, 500, 240] };
+  const label = (text) => ({ tag: 'div', cls: 'label', ownTextLength: 3, text, rect: [40, 65, 70, 20] });
+  const dirs = tonePair(
+    'shifted-text@500',
+    makeMap({ elements: { body, 'body > div:nth-child(1)': label('Old') } }),
+    makeMap({
+      elements: {
+        body,
+        'body > div:nth-child(1)': {
+          tag: 'div',
+          cls: 'inserted',
+          ownTextLength: 3,
+          text: 'Add',
+          rect: [330, 65, 70, 20],
+        },
+        'body > div:nth-child(2)': label('New'),
+      },
+    }),
+  );
+  const md = fs.readFileSync(vfReport(dirs, { zoomBelow: 0 }).reportMdPath, 'utf8');
+  assert.match(md, /Where/);
+  assert.match(md, /\| <img /);
+  rmTmp(dirs.root);
+});
+
+test('visual-first content says no distinct crop once', () => {
+  const dirs = tmpDirs();
+  const png = solidPng(400, 200);
+  const before = makeMap({
+    elements: {
+      body: { tag: 'body' },
+      'body > div:nth-child(1)': { tag: 'div', cls: 'a', rect: [10, 10, 200, 40] },
+      'body > div:nth-child(2)': { tag: 'div', cls: 'b', rect: [10, 60, 200, 40] },
+    },
+  });
+  writeCapture(dirs.beforeDir, 'landing@1280', before, png);
+  writeCapture(dirs.afterDir, 'landing@1280', makeMap({ elements: { body: { tag: 'body' } } }), png);
+  const result = generateStyleMapReport({
+    beforeDir: dirs.beforeDir,
+    afterDir: dirs.afterDir,
+    outDir: path.join(dirs.root, 'out'),
+    includeContent: true,
+    layout: 'visual-first',
+  });
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  assert.equal(result.contentChanges, 2);
+  assert.equal((md.match(/No distinct before\/after crop/g) ?? []).length, 1);
+  rmTmp(dirs.root);
+});
+
+test('visual-first style sections precede content sections', () => {
+  const map = (color, text) =>
+    makeMap({
+      elements: {
+        'body > button:nth-child(1)': { tag: 'button', cls: 'cta', rect: [20, 20, 100, 30], text, style: { color } },
+      },
+    });
+  const dirs = tonePair('mixed@500', map('red', 'Old'), map('blue', 'New'));
+  const md = fs.readFileSync(vfReport(dirs).reportMdPath, 'utf8');
+  // Style sections carry encoded metadata; content sections use the plain `text` marker.
+  const styleMarks = Array.from(md.matchAll(/<!-- styleproof-section (?!text -->)/g), (m) => m.index);
+  assert.ok(styleMarks.length > 0);
+  assert.ok(md.indexOf('## 📝 Content') > styleMarks.at(-1));
+  rmTmp(dirs.root);
+});
+
+test('visual-first Global chrome uses clean pairs and shorter intro', () => {
+  const before = makeMap({ elements: { 'body > nav:nth-child(1)': { tag: 'nav', rect: [0, 0, 500, 100] } } });
+  const after = structuredClone(before);
+  after.elements['body > nav:nth-child(1) > a:nth-child(1)'] = {
+    tag: 'a',
+    cls: 'link',
+    rect: [20, 20, 80, 20],
+    text: 'Next',
+  };
+  const dirs = tonePair('chrome@500', before, after);
+  writeCapture(dirs.beforeDir, 'chrome-two@500', before, solidPng(500, 240, [255, 0, 0]));
+  writeCapture(dirs.afterDir, 'chrome-two@500', after, solidPng(500, 240, [0, 0, 255]));
+  const md = fs.readFileSync(vfReport(dirs).reportMdPath, 'utf8');
+  assert.match(md, /added or removed on every page that shows its container/);
+  assert.match(md, /listed once here, not once per page/);
+  assert.match(md, /\| <img /);
+  assert.match(md, /Where/);
+  rmTmp(dirs.root);
+});
+
+test('a visual-first PR comment keeps the note that content changes are advisory', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const body = { tag: 'body', rect: [0, 0, 500, 240] };
+  const button = { tag: 'button', rect: [20, 30, 80, 20], text: 'Save' };
+  writeCapture(dirs.beforeDir, 'home@500', makeMap({ elements: { body, 'body > button': button } }));
+  writeCapture(
+    dirs.afterDir,
+    'home@500',
+    makeMap({ elements: { body, 'body > button': { ...button, text: 'Submit' } } }),
+  );
+  const result = vfReport(dirs, { zoomBelow: 0 });
+  const comment = reportCommentSummary(fs.readFileSync(result.reportMdPath, 'utf8'));
+  assert.match(comment, /Save.*Submit|Submit[\s\S]*Save|Save[\s\S]*Submit/);
+  assert.match(comment, /\*\*Advisory only\*\*/);
+});
+
+test('a capped report does not call a reviewable element addition advisory', (t) => {
+  const body = { tag: 'body', rect: [0, 0, 480, 240] };
+  const span = { tag: 'span', cls: 'label', rect: [200, 80, 40, 20], text: 'New' };
+  const dirs = pairFixture({
+    surface: 'budget@480',
+    before: makeMap({ elements: { body } }),
+    after: makeMap({ elements: { body, 'body > span:nth-child(1)': span } }),
+    beforePng: solidPng(480, 240, [240, 240, 240]),
+    afterPng: solidPng(480, 240, [220, 220, 220]),
+  });
+  t.after(() => rmTmp(dirs.root));
+  const result = generateStyleMapReport({
+    beforeDir: dirs.beforeDir,
+    afterDir: dirs.afterDir,
+    outDir: path.join(dirs.root, 'out'),
+    includeContent: true,
+    layout: 'visual-first',
+    maxReportBytes: 900,
+    zoomBelow: 0,
+  });
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  assert.match(md, /1 content\/structure change\(s\); full image evidence remains/);
+  assert.doesNotMatch(md, /advisory content\/structure change/);
 });

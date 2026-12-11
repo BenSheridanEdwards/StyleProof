@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { annotationPaths } from '../dist/report/annotation-paths.js';
-import { generateStructuralStyleMapReportForTesting as generateReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting as generateReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, mkTmp, rmTmp, solidPng, writeCapture } from './helpers.mjs';
+
+const generateReport = withLegacyReportLayout(generateReportWithoutLayoutDefault);
 
 const sibling = (n) => `body > main > button:nth-child(${n})`;
 const NAV = 'body > nav';
@@ -139,6 +142,9 @@ test('report decodes each screenshot once per surface', async (t) => {
 
       read.mock.restore();
       const json = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8'));
+      const visual = generateReport({ ...dirs, outDir: dirs.outDir + '-visual', layout: 'visual-first' });
+      const visualJson = JSON.parse(fs.readFileSync(visual.reportJsonPath, 'utf8'));
+      assert.deepEqual(visualJson.counts, json.counts);
       assert.equal(json.surfaces.length, 1);
       assert.equal(json.surfaces[0].regions.length, 2, 'separated changes exercise repeated state crops');
 
@@ -192,10 +198,10 @@ test('report output and every crop are byte-identical to an uncached run across 
   const dirs = fixture(t, 900, true);
   const uncached = await uncachedReport(dirs.root);
   const uncachedDir = path.join(dirs.root, 'uncached-report');
-  uncached({ ...dirs, outDir: uncachedDir, includeContent: true });
+  uncached({ ...dirs, outDir: uncachedDir, includeContent: true, layout: 'legacy' });
   const expected = reportTree(uncachedDir);
   const markdown = fs.readFileSync(path.join(uncachedDir, 'report.md'), 'utf8');
-  assert.match(markdown, /Global chrome — 2 element changes/);
+  assert.match(markdown, /2 elements added or removed on every page/);
 
   for (const n of [1, 2]) {
     assert.ok(

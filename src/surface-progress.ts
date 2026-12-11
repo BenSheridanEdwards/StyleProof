@@ -55,6 +55,7 @@ export function surfaceTimeoutErrorMessage(
   phase: CapturePhase,
   timeoutMs: number,
   budget: SurfaceTimeoutBudget = 'surface',
+  hint?: string,
 ): string {
   const knobHelp =
     budget === 'navigate'
@@ -66,6 +67,7 @@ export function surfaceTimeoutErrorMessage(
   return (
     `styleproof: surface '${captureKey}' timed out after ${secondsLabel(timeoutMs)} with the ` +
     `'${phase}' phase in flight — one stuck surface must not silently consume the job budget. ` +
+    (hint && phase === 'navigate' ? `${hint} ` : '') +
     knobHelp
   );
 }
@@ -140,6 +142,8 @@ export type RunWithSurfaceTimeoutOptions = {
   pageIsShared?: boolean;
   /** Navigate-phase budget in ms; capped by `timeoutMs`. Default: min(60s, overall). */
   navigateTimeoutMs?: number;
+  /** A sentence the message adds when the navigate phase was in flight (the surface's `timeoutHint`). */
+  timeoutHint?: string;
 };
 
 /**
@@ -174,7 +178,9 @@ export async function runWithSurfaceTimeout<ResultType>(
           active = false;
           clearTimeout(overallTimer);
           clearTimeout(navigateTimer);
-          timeoutError = new Error(surfaceTimeoutErrorMessage(captureKey, currentPhase(), budgetMs, budget));
+          timeoutError = new Error(
+            surfaceTimeoutErrorMessage(captureKey, currentPhase(), budgetMs, budget, options.timeoutHint),
+          );
           reject(timeoutError);
         };
 

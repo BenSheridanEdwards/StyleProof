@@ -1,8 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { describeChange, generateStructuralStyleMapReportForTesting, generateStyleMapReport } from '../dist/report.js';
+import {
+  describeChange,
+  generateStructuralStyleMapReportForTesting as generateStructuralStyleMapReportForTestingWithoutLayoutDefault,
+  generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault,
+} from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, pairFixture, rmTmp, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStructuralStyleMapReportForTesting = withLegacyReportLayout(
+  generateStructuralStyleMapReportForTestingWithoutLayoutDefault,
+);
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const BUTTON = 'body > div:nth-child(1) > button:nth-child(1)';
 const CARET = 'body > div:nth-child(1) > span:nth-child(2)';
@@ -38,6 +48,12 @@ function report(dirs, generate = generateStyleMapReport) {
   const res = generate({ ...dirs });
   const md = fs.readFileSync(res.reportMdPath, 'utf8');
   const json = JSON.parse(fs.readFileSync(res.reportJsonPath, 'utf8'));
+  const visual = generate({ ...dirs, layout: 'visual-first' });
+  const visualMd = fs.readFileSync(visual.reportMdPath, 'utf8');
+  const visualJson = JSON.parse(fs.readFileSync(visual.reportJsonPath, 'utf8'));
+  assert.doesNotMatch(visualMd, /What changed/);
+  assert.doesNotMatch(commentSlice(visualMd), /What changed/);
+  assert.deepEqual(visualJson.digest, json.digest, 'visual-first preserves every digest phrase and count');
   rmTmp(dirs.root);
   return { md, json, slice: commentSlice(md) };
 }
@@ -142,7 +158,7 @@ test('every changed element and every one-sided surface is named or counted, nev
   const dirs = tmpDirs();
   const many = (color) =>
     Object.fromEntries(
-      [1, 2, 3, 4].map((i) => [
+      [1, 2, 3, 4, 5, 6].map((i) => [
         `body > section:nth-child(${i})`,
         { tag: 'section', cls: `card-${i}`, rect: [0, i * 100, 400, 80], style: { color } },
       ]),
@@ -163,8 +179,8 @@ test('every changed element and every one-sided surface is named or counted, nev
   }
   const { slice, json } = report(dirs, generateStructuralStyleMapReportForTesting);
   const home = json.digest.find((r) => r.surface === 'home@900');
-  assert.equal(home.elements.length, 3);
-  assert.equal(home.more, 2, 'four restyled cards plus one added footer, three shown');
+  assert.equal(home.elements.length, 5);
+  assert.equal(home.more, 2, 'six restyled cards plus one added footer, five shown');
   assert.deepEqual(
     json.digest.filter((r) => r.status !== 'changed').map((r) => [r.surface, r.status]),
     [
@@ -180,7 +196,7 @@ test('every changed element and every one-sided surface is named or counted, nev
   assert.match(slice, /^- …and 3 more changes$/m);
 });
 
-test('a global chrome row keeps the every-surface-that-renders-it qualifier', () => {
+test('a global chrome row names how many captured pages its change is on', () => {
   const dirs = tmpDirs();
   const nav = (color) => ({
     'html > body > nav': { tag: 'nav', cls: 'rail', rect: [0, 0, 400, 40] },
@@ -192,10 +208,7 @@ test('a global chrome row keeps the every-surface-that-renders-it qualifier', ()
   }
   const { slice, json } = report(dirs);
 
-  assert.match(
-    slice,
-    /· 🧱 global chrome, changed on every surface base that renders it — \*\*`a\.link`\*\* text black/,
-  );
+  assert.match(slice, /· the same change on both captured pages — \*\*`a\.link`\*\* text black/);
   assert.doesNotMatch(slice.slice(slice.indexOf('**What changed**')), /all \d+ surface/);
   assert.equal(json.digest[0].chrome, true);
 });
@@ -221,4 +234,31 @@ test('an element whose phrase would flood the comment is still named, as restyle
 test('plain-English phrases escape map-supplied CSS values below the cut too', () => {
   const [line] = describeChange([{ label: 'div.box', props: [{ prop: 'opacity', before: '1', after: '0*5 @team' }] }]);
   assert.equal(line, '**`div.box`** — opacity 1 → 0\\*5 @\u200bteam');
+});
+
+test('identical elements share one entry, and a property with no rule is named', () => {
+  const items = (lineHeight) =>
+    Object.fromEntries(
+      [1, 2, 3, 4, 5, 6, 7].map((i) => [
+        `body > nav:nth-child(3) > button:nth-child(${i})`,
+        { tag: 'button', cls: 'nav-item', rect: [0, i * 50, 200, 42], style: { 'line-height': lineHeight } },
+      ]),
+    );
+  const heading = (color) => ({
+    'body > h1:nth-child(4)': { tag: 'h1', cls: 'title', rect: [300, 100, 400, 60], style: { color } },
+  });
+  const { slice, json } = report(
+    pairFixture({
+      surface: 'home@900',
+      before: pageMap({ extra: { ...items('42px'), ...heading('rgb(0, 0, 0)') } }),
+      after: pageMap({ extra: { ...items('52px'), ...heading('rgb(220, 38, 38)') } }),
+    }),
+  );
+  assert.deepEqual(json.digest[0].elements, [
+    { name: 'h1.title', phrase: 'text black (`#000000`) → red (`#dc2626`)' },
+    { name: 'button.nav-item', phrase: 'line-height 42px → 52px', count: 7 },
+  ]);
+  assert.equal(json.digest[0].more, 0);
+  assert.match(slice, /\*\*`h1\.title`\*\* text black .* · \*\*`button\.nav-item`\*\* ×7 line-height 42px → 52px$/m);
+  assert.doesNotMatch(slice, /more element/);
 });

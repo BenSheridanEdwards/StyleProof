@@ -316,6 +316,8 @@ test('production diff and report receipts pass through the exact Action merge pr
         after,
         '--out',
         'styleproof-report',
+        '--layout',
+        'legacy',
         '--expected-before-sha',
         'a'.repeat(40),
         '--expected-after-sha',
@@ -388,6 +390,8 @@ test('production diff and report receipts pass through the exact Action merge pr
         after,
         '--out',
         firstAdoptionReportDir,
+        '--layout',
+        'legacy',
         '--expected-before-sha',
         'a'.repeat(40),
         '--expected-after-sha',
@@ -1014,8 +1018,7 @@ test('composite action names style certification precisely and can publish advis
   assert.match(reportStep[0], /generated\.content\.changes/);
   assert.match(actionYml, /NO_REVIEWABLE_STYLE_CHANGES/);
   assert.match(actionYml, /STYLE_REVIEW_REQUIRED/);
-  assert.match(commentStep[0], /Content\/structure was not evaluated/);
-  assert.match(commentStep[0], /advisory content\/structure change/);
+  assert.match(commentStep[0], /check is green; advisory content changes do not affect it/);
   assert.match(commentStep[0], /StyleProof is advisory/);
   assert.doesNotMatch(commentStep[0], /To accept: rebuild the map/);
   assert.match(statusStep[0], /No reviewable computed-style changes/);
@@ -1051,8 +1054,9 @@ test('composite action only compares explicit base/head directories', () => {
   // The directories reach bash through env, never as ${{ }} text spliced into the script.
   assert.match(actionYml, /styleproof-diff\.mjs" "\$STYLEPROOF_BASELINE_DIR" "\$STYLEPROOF_FRESH_DIR"/);
   assert.match(actionYml, /styleproof-report\.mjs" "\$STYLEPROOF_BASELINE_DIR" "\$STYLEPROOF_FRESH_DIR"/);
-  assert.equal((actionYml.match(/STYLEPROOF_BASELINE_DIR: \$\{\{ inputs\.baseline-dir \}\}/g) || []).length, 2);
-  assert.equal((actionYml.match(/STYLEPROOF_FRESH_DIR: \$\{\{ inputs\.fresh-dir \}\}/g) || []).length, 2);
+  // Diff, report, and the verdict step, which lists each side's captured pages (#1603).
+  assert.equal((actionYml.match(/STYLEPROOF_BASELINE_DIR: \$\{\{ inputs\.baseline-dir \}\}/g) || []).length, 3);
+  assert.equal((actionYml.match(/STYLEPROOF_FRESH_DIR: \$\{\{ inputs\.fresh-dir \}\}/g) || []).length, 3);
 });
 
 test('composite action publishes every generated report crop', () => {
@@ -1090,9 +1094,11 @@ test('composite action binds the uploaded artifact digest into the comment (#702
   assert.ok(commentStep, 'action.yml should include a PR comment step');
   assert.match(
     commentStep[0],
-    /\.\.\.\(upload && reportStorage === 'artifact' \? \[`<!-- styleproof-artifact-digest:sha256:\$\{artifactDigest\} -->`\] : \[\]\)/,
+    /\.\.\.\(upload && artifactReport \? \[`<!-- styleproof-artifact-digest:sha256:\$\{artifactDigest\} -->`\] : \[\]\)/,
     'artifact mode must emit the upload digest as a comment marker; branch mode must not',
   );
+  // Release storage uploads the same report artifact, so its comment binds the same digest.
+  assert.match(commentStep[0], /const artifactReport = reportStorage !== 'branch';/);
   assert.match(
     commentStep[0],
     /!\/\^\[0-9a-f\]\{64\}\$\/\.test\(artifactDigest\)/,
@@ -1194,6 +1200,12 @@ test('action dogfood fixtures are asserted and deterministic unless the scenario
       );
       assert.equal(reportReceipt.sourceBinding.after.expected, headSha, fixture);
       assert.equal(reportReceipt.sourceBinding.status, 'bound', fixture);
+      if (fixture === 'changed') {
+        const { images } = reportReceipt.surfaces[0].regions[0];
+        assert.ok(images.before);
+        assert.ok(images.after);
+        assert.equal(images.composite, undefined);
+      }
       assert.equal(
         fs.existsSync(path.join(caseRoot, 'styleproof-report', 'styleproof-release-confidence.json')),
         false,
@@ -1245,7 +1257,7 @@ test('action dogfood fixtures are asserted and deterministic unless the scenario
   }
 });
 
-/** Run diff → report → merge → verdict exactly as the Action does, from `cwd`. */
+/** Run the Action's diff, merge and verdict with a legacy report from `cwd`. */
 function runActionPipeline({ cwd, beforeDir, afterDir, baseSha, headSha, certifyGate = false }) {
   const shaArguments = ['--expected-before-sha', baseSha, '--expected-after-sha', headSha];
   const diff = spawnSync(
@@ -1269,6 +1281,8 @@ function runActionPipeline({ cwd, beforeDir, afterDir, baseSha, headSha, certify
       afterDir,
       '--out',
       'styleproof-report',
+      '--layout',
+      'legacy',
       ...shaArguments,
     ],
     { cwd, encoding: 'utf8' },
@@ -1546,6 +1560,17 @@ test('dogfood workflow runs the local composite action against every trust-state
   );
   assert.match(dogfoodYml, /steps\.legacy-undeclared\.outputs\.trust-state }}' = 'CERTIFICATION_FAILED'/);
   assert.match(dogfoodYml, /steps\.legacy-undeclared\.outcome }}' = 'failure'/);
+  // Product-state facts live in report.json (both layouts). Visible lines are
+  // layout-neutral prefixes only, so they still hold after the visual-first switch.
+  assert.match(dogfoodYml, /grep -E '\^⚠' styleproof-report\/report\.md/);
+  assert.match(dogfoodYml, /grep -E '\^⛔ ' styleproof-report\/report\.md/);
+  assert.match(dogfoodYml, /grep -F '"status": "unproven"' styleproof-report\/report\.json/);
+  assert.match(dogfoodYml, /grep -F '"blocksCertification": false' styleproof-report\/report\.json/);
+  assert.match(dogfoodYml, /grep -F '"blocksCertification": true' styleproof-report\/report\.json/);
+  assert.match(dogfoodYml, /grep -F '"declared": \[' styleproof-report\/report\.json/);
+  assert.match(dogfoodYml, /grep -F '"undeclared": \[' styleproof-report\/report\.json/);
+  assert.doesNotMatch(dogfoodYml, /acknowledged pair with no product-state declared/);
+  assert.doesNotMatch(dogfoodYml, /visual-only, not a certified same-state compare/);
 });
 
 test('composite action delegates closed-set certification policy to the shared typed verdict', () => {

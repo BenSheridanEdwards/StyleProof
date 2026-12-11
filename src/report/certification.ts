@@ -64,10 +64,13 @@ function inventoryLine(
   elevatedNavigableChromeAdds = 0,
 ): string {
   if (!captured)
-    return '- **Inventory** — ⚠ not checked (no captured map carried an inventory — set `inventory: true` in the capture spec to arm the navigable-removal gate)';
+    // A spec with `inventory: true` whose states hold no link or control (a story of a button) lands here too.
+    return '- **Inventory** — ⚠ not checked (no capture recorded a link or control: either the capture spec does not set `inventory: true`, which arms the navigable-removal gate, or no captured state has one)';
   const { added, removed } = inv.delta;
   const addedGateNote =
-    elevatedNavigableChromeAdds > 0 ? 'Global chrome navigable additions also gate via #766' : "additions don't gate";
+    elevatedNavigableChromeAdds > 0
+      ? 'links or controls added on every page that shows their container need review'
+      : "additions don't gate";
   const addedClause = added.length
     ? `; ${added.length} navigable affordance(s) added: ${keyList(added)} (${addedGateNote})`
     : '';
@@ -211,7 +214,7 @@ export function liveTextFreezeLines(audit: LiveTextAudit): string[] {
     );
   return [
     '',
-    '⚠ **Live/age freeze violated** — fail closed (`CERTIFICATION_FAILED`). A freeze was declared but captured age/clock text still drifted. This is not a stylesheet regression and cannot be approved as one. Fixture timestamps so ages use the frozen clock, or declare `liveText` without `freeze` so age-only drift stays advisory.',
+    '⚠ **Live/age freeze violated** — StyleProof cannot certify this compare. A freeze was declared but captured age/clock text still drifted. This is not a stylesheet regression and cannot be approved as one. Fixture timestamps so ages use the frozen clock, or declare `liveText` without `freeze` so age-only drift stays advisory.',
     '',
     ...samples,
     '',
@@ -328,4 +331,34 @@ export function evidenceSection(body: string[]): string[] {
   while (lines.length && lines[lines.length - 1] === '') lines.pop();
   if (!lines.length) return [];
   return ['', '<details>', '<summary>Evidence (warnings & failures)</summary>', '', ...lines, '', '</details>'];
+}
+
+export function visualFirstProductStateWarningLines(
+  comparison: ComparabilitySummary,
+  legacyPairs?: LegacyPairAudit,
+): string[] {
+  // Product-state status is machine output (report.json `comparability`, the CLI); the report
+  // only says so when it stops certification, in plain words.
+  const undeclared = legacyPairs?.armed ? legacyPairs.undeclared.length : 0;
+  if (comparison.status === 'comparable' || comparison.status === 'not-required') return [];
+  if (!comparison.blocksCertification && undeclared === 0)
+    return [
+      '⚠ StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change in this report could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.',
+      '',
+    ];
+  const { incomparable, requiredUnproven, globalRequiredUnproven, unproven } = comparison.counts;
+  const declare =
+    'Declare `productState {id, revision}` on both sides, or record it in `styleproof.product-state.json`.';
+  const lines = [
+    incomparable
+      ? `${incomparable} paired capture(s) declare a different product state on base and head, so their differences are not compared.`
+      : '',
+    requiredUnproven + globalRequiredUnproven || undeclared
+      ? `${requiredUnproven + globalRequiredUnproven || undeclared || unproven} paired capture(s) are not proven to show the same product state on both sides. ${declare}`
+      : '',
+  ].filter(Boolean);
+  return [
+    `⛔ **This compare cannot certify:** ${lines.join(' ') || `${unproven} paired capture(s) are not proven to show the same product state on both sides. ${declare}`}`,
+    '',
+  ];
 }

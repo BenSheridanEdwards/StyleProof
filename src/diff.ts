@@ -292,7 +292,7 @@ type Element = StyleMap['elements'][string];
 /** Rebuild each layer's pruning references: generated pseudos use host inheritance,
  *  their own currentcolor, and UA defaults. A missing pseudo default can come from
  *  the other map before falling back to tag defaults for older maps. */
-function layer(
+export function layer(
   map: StyleMap,
   other: StyleMap,
   e: Element,

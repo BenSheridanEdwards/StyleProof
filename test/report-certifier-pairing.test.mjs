@@ -3,8 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { diffStyleMapDirs } from '../dist/diff.js';
-import { generateStructuralStyleMapReportForTesting as generateStyleMapReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, pairFixture, rmTmp } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const card = (top, bg) => ({
   tag: 'section',
@@ -50,7 +53,7 @@ test('#1141 a restyle on a card shifted by an inserted banner is in report.md', 
     assert.equal(json.reportConsistency.ok, true);
     assert.match(md, /div\.banner[^\n]*added/, 'the banner add is reported');
     // The certifier pairs the shifted cards and counts card 3's restyle; the report must agree.
-    assert.match(md, /`#ffffff` → `#ff0000`/, `report.md does not show card 3's restyle:\n${md}`);
+    assert.match(md, /`#ffffff` \| `#ff0000`/, `report.md does not show card 3's restyle:\n${md}`);
     assert.doesNotMatch(md, /section\.card[^\n]*removed/, 'no card was removed');
   } finally {
     rmTmp(root);
@@ -101,7 +104,9 @@ for (const [name, banners, cards, descendants] of [
       const result = generateStyleMapReport({ beforeDir, afterDir, outDir });
       const md = fs.readFileSync(result.reportMdPath, 'utf8');
       const report = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8'));
-      assert.equal((md.match(/`#ffffff` → `#ff0000`/g) ?? []).length, cards + Number(descendants));
+      // Identical cards fold into one `×N` table block; a descendant keeps its own block.
+      assert.equal((md.match(/`#ffffff` \| `#ff0000`/g) ?? []).length, 1 + Number(descendants));
+      if (cards > 1) assert.match(md, new RegExp(`section\\.card\`\\*\\* ×${cards}`));
       assert.doesNotMatch(md, /(?:section\.card|span\.label)[^\n]*(?:removed|added)/);
       assert.equal(certifier.counts.style, cards + Number(descendants));
       assert.equal(report.counts.style, certifier.counts.style);
@@ -112,3 +117,13 @@ for (const [name, banners, cards, descendants] of [
     }
   });
 }
+
+test('visual-first resting CSS detail is available without forced-state rows', async () => {
+  const { cssDetailLines } = await import('../dist/report/change-sections.js');
+  const md = cssDetailLines([
+    { kind: 'style', path: 'p', props: [{ prop: 'padding-top', before: '4px', after: '8px' }] },
+  ]).join('\n');
+  assert.match(md, /Show the CSS/);
+  assert.match(md, /`padding-top`.*`4px`.*`8px`/);
+  assert.doesNotMatch(md, /:hover/);
+});

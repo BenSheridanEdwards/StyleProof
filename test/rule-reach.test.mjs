@@ -47,6 +47,7 @@ test('a changed rule is reached when a head state matched it, and never-rendered
   assert.equal(statusOf(result, '.link:hover').status, 'reached');
   assert.deepEqual(statusOf(result, '.panel--fault .indicator'), {
     key: '.panel--fault .indicator',
+    hash: 'h2b',
     change: 'changed',
     status: 'never-rendered',
     why: 'its selector never matched',
@@ -99,6 +100,7 @@ test('a changed custom property is reached only when every rule that reads it ma
     rule('.badge--ok', 'h3', { used: true, uses: ['--ok'] }),
   );
   const root = statusOf(classifyRuleReach([base], [head]), ':root');
+  assert.equal(root.consumer, '.fault-badge');
   assert.equal(root.status, 'never-rendered');
   assert.equal(root.why, '--warn changed, and its consumer .fault-badge never matched');
 
@@ -124,9 +126,11 @@ test('a token changed on one route is not hidden by another route already servin
   const result = classifyRuleReach(base, head);
   assert.deepEqual(statusOf(result, ':root'), {
     key: ':root',
+    hash: 'a1',
     change: 'changed',
     status: 'never-rendered',
     why: '--warn changed, and its consumer .fault never matched',
+    consumer: '.fault',
     sheet: '/app.css',
   });
   for (const before of [base, [...base].reverse()]) {
@@ -162,9 +166,11 @@ test('a custom property head deletes is a change its consumers must render', () 
   const head = map(rule(':root', 'h2', { used: true }), rule('.fault', 'f', { uses: ['--warn'] }));
   assert.deepEqual(statusOf(classifyRuleReach([base], [head]), ':root'), {
     key: ':root',
+    hash: 'h2',
     change: 'changed',
     status: 'never-rendered',
     why: '--warn changed, and its consumer .fault never matched',
+    consumer: '.fault',
     sheet: '/app.css',
   });
   const rendered = map(rule(':root', 'h2', { used: true }), rule('.fault', 'f', { used: true, uses: ['--warn'] }));
@@ -217,9 +223,11 @@ test('a changed @keyframes is a blind channel when a rendered rule references it
   const head = map(rule('@keyframes pulse', 'k2'), rule('.badge', 'b', { used: true, refs: ['pulse'] }));
   assert.deepEqual(statusOf(classifyRuleReach([base], [head]), '@keyframes pulse'), {
     key: '@keyframes pulse',
+    hash: 'k2',
     change: 'changed',
     status: 'blind-channel',
     why: 'referenced by .badge, which matched a captured element',
+    referrer: '.badge',
     sheet: '/app.css',
   });
   const unreferenced = map(rule('@keyframes pulse', 'k2'), rule('.badge', 'b', { refs: ['pulse'] }));
@@ -244,8 +252,10 @@ test('a changed @property is a blind channel only when a rendered rule reads or 
       map(rule('@property --brand', hash), rule('.btn', 'b', { ...reference, ...(used ? { used: true } : {}) }));
     assert.deepEqual(statusOf(classifyRuleReach([side('p1', true)], [side('p2', true)]), '@property --brand'), {
       key: '@property --brand',
+      hash: 'p2',
       change: 'changed',
       status: 'blind-channel',
+      referrer: '.btn',
       why: 'referenced by .btn, which matched a captured element',
       sheet: '/app.css',
     });
@@ -255,6 +265,7 @@ test('a changed @property is a blind channel only when a rendered rule reads or 
     outside.reach.rules[1].outside = true;
     assert.deepEqual(statusOf(classifyRuleReach([side('p1', true)], [outside]), '@property --brand'), {
       key: '@property --brand',
+      hash: 'p2',
       change: 'changed',
       status: 'unmeasured',
       why: 'referenced only by .btn, which matched only elements StyleProof does not compare',
@@ -306,9 +317,11 @@ test('removed and renamed custom properties require rendered consumers', () => {
     const head = cssMap(sheet('/app.css', `:root { ${declaration} } .fault { color: var(--warn); }`, ':root'));
     assert.deepEqual(statusOf(classifyRuleReach([base], [head]), ':root'), {
       key: ':root',
+      hash: head.reach.rules[0].hash,
       change: 'changed',
       status: 'never-rendered',
       why,
+      ...(declaration === 'color: black;' && { consumer: '.fault' }),
       sheet: '/app.css',
     });
   }
@@ -348,6 +361,7 @@ test('unread tokens and alias cycles are never rendered', () => {
     const head = cssMap(sheet('/app.css', `:root { --warn: blue; ${aliases} }`, ':root'));
     assert.deepEqual(statusOf(classifyRuleReach([base], [head]), ':root'), {
       key: ':root',
+      hash: head.reach.rules[0].hash,
       change: 'changed',
       status: 'never-rendered',
       why: `${prop} changed, and no served rule reads it outside a custom property`,
@@ -455,8 +469,10 @@ test('a ledger recorded before aliases classifies nothing, in any order', () => 
   const head = captured('blue');
   assert.deepEqual(statusOf(classifyRuleReach([base], [head]), ':root'), {
     key: ':root',
+    hash: head.reach.rules[0].hash,
     change: 'changed',
     status: 'never-rendered',
+    consumer: '.hidden',
     why: '--warn changed through --tone, and its consumer .hidden never matched',
     sheet: '/app.css',
   });
@@ -639,8 +655,10 @@ test('a changed @font-face is a blind channel only when a rendered rule uses its
     );
   assert.deepEqual(statusOf(classifyRuleReach([second('o1')], [second('o2')]), '@font-face #2'), {
     key: '@font-face #2',
+    hash: 'o2',
     change: 'changed',
     status: 'blind-channel',
+    referrer: '.title',
     why: 'referenced by .title, which matched a captured element',
     sheet: '/app.css',
   });
@@ -677,8 +695,10 @@ test('the same maps in any order give the same result', () => {
   assert.deepEqual(classifyRuleReach([...base].reverse(), [...head].reverse()), forward);
   assert.deepEqual(statusOf(forward, '@keyframes pulse'), {
     key: '@keyframes pulse',
+    hash: 'k2',
     change: 'changed',
     status: 'blind-channel',
+    referrer: '.a',
     why: 'referenced by .a, which matched a captured element',
     sheet: '/a.css',
   });
@@ -712,6 +732,7 @@ test('changed and removed outside-only rules are unmeasured', () => {
   ]) {
     assert.deepEqual(statusOf(classifyRuleReach([base], [head]), '.ignored'), {
       key: '.ignored',
+      ...(change === 'changed' && { hash: 'new' }),
       change,
       status: 'unmeasured',
       why: 'matched only elements StyleProof does not compare (shadow DOM, an iframe, or an ignored or volatile region)',
@@ -759,6 +780,7 @@ test('keyframes and font faces referenced only outside compared elements are unm
       map(rule(key, hash, key === '@font-face' ? { refs } : {}), rule('.outside', 'ref', { ...extra, refs }));
     assert.deepEqual(statusOf(classifyRuleReach([side('old')], [side('new')]), key), {
       key,
+      hash: 'new',
       change: 'changed',
       status: 'unmeasured',
       why: 'referenced only by .outside, which matched only elements StyleProof does not compare',
@@ -790,8 +812,10 @@ test('a changed token whose consumer matched only outside compared elements is u
       );
     assert.deepEqual(statusOf(classifyRuleReach([side('red')], [side('blue')]), ':root'), {
       key: ':root',
+      hash: 'blue',
       change: 'changed',
       status: 'unmeasured',
+      consumer: '.ignored',
       why: `--tone changed${aliased ? ' through --badge' : ''}, and its consumer .ignored matched only elements StyleProof does not compare`,
       sheet: '/app.css',
     });
@@ -808,8 +832,10 @@ for (const outside of ['.a-outside', '.z-outside']) {
       );
     assert.deepEqual(statusOf(classifyRuleReach([side('red')], [side('blue')]), ':root'), {
       key: ':root',
+      hash: 'blue',
       change: 'changed',
       status: 'never-rendered',
+      consumer: '.b-idle',
       why: '--tone changed, and its consumer .b-idle never matched',
       sheet: '/app.css',
     });
@@ -825,8 +851,10 @@ test('a later changed token with a never-matched consumer takes precedence over 
     );
   assert.deepEqual(statusOf(classifyRuleReach([side('red')], [side('blue')]), ':root'), {
     key: ':root',
+    hash: 'blue',
     change: 'changed',
     status: 'never-rendered',
+    consumer: '.idle',
     why: '--b changed, and its consumer .idle never matched',
     sheet: '/app.css',
   });
@@ -840,8 +868,10 @@ test('an outside-only token declaration still reports its never-matched consumer
     );
   assert.deepEqual(statusOf(classifyRuleReach([side('red')], [side('blue')]), ':root'), {
     key: ':root',
+    hash: 'blue',
     change: 'changed',
     status: 'never-rendered',
+    consumer: '.idle',
     why: '--tone changed, and its consumer .idle never matched',
     sheet: '/app.css',
   });
@@ -857,6 +887,7 @@ test('never-rendered takes precedence over unmeasured bodies regardless of map o
   ]) {
     assert.deepEqual(statusOf(classifyRuleReach([map()], head), '.split'), {
       key: '.split',
+      hash: 'z',
       change: 'added',
       status: 'never-rendered',
       why: 'its selector never matched',

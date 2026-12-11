@@ -13,9 +13,11 @@ const GROUPS = {
   capture: [
     ['capture', 'map', 'capture this repository state from a StyleProof spec'],
     ['crawl', 'capture', 'capture a URL or crawled application directly'],
+    ['serve', 'serve', 'serve a static build folder, such as a built Storybook, for capture'],
     ['variants', 'variants', 'inspect and generate surface variants'],
     ['components', 'components', 'audit component-manifest coverage'],
     ['affected', 'affected', 'resolve surfaces affected by changed source files'],
+    ['reach', 'reach', 'present reach remediation evidence as JSON'],
   ],
   review: [
     ['compare', 'diff', 'compare base and head captures, fail closed by default'],
