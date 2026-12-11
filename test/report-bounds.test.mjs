@@ -272,10 +272,11 @@ test('report promotes a frame-wide change to a chrome callout, leaves a one-view
   const res = generateStyleMapReport({ beforeDir, afterDir, outDir });
   const md = fs.readFileSync(res.reportMdPath, 'utf8');
   // One global-chrome callout at the top for the nav addition.
-  assert.match(md, /## 🧱 Global chrome change/, md.slice(0, 1200));
+  assert.match(md, /## The same change on/, md.slice(0, 1200));
   // The promoted group spans settings and reports; home renders in place (#752).
-  assert.match(md, /across 2 of 3 captured surface base\(s\)/);
-  assert.match(md, /changed on every surface base that renders it \(inside a nav, header or footer\)/);
+  assert.match(md, /on 2 of 3 captured pages/);
+  assert.match(md, /This change is the same on 2 of 3 captured pages \(it sits in a nav, header or footer\)/);
+  assert.doesNotMatch(md, /every captured page that shows the element/);
   // The home h1 restyle is still shown — never hidden under the banner.
   assert.match(md, /title/);
   // Counts and exit-relevant results are unchanged by the presentational tier.
@@ -304,7 +305,7 @@ test('report headline and global chrome use surface-base counts with variant det
   assert.match(summary, /2 changed surface bases \(4 variants\) with an existing baseline/);
   assert.doesNotMatch(summary, /Surface base.*@width/);
   assert.match(summary, /changes need review|change needs review/);
-  assert.match(md, /## 🧱 Global chrome change — across all 2 captured surface base\(s\)/);
+  assert.match(md, /## The same change on both captured pages\n\n_This change is the same on both captured pages /);
   rmTmp(root);
 });
 
@@ -369,7 +370,11 @@ test('report keeps a one-base, two-width change out of the global chrome tier (#
   }
 
   const md = fs.readFileSync(generateStyleMapReport({ beforeDir, afterDir, outDir }).reportMdPath, 'utf8');
-  assert.doesNotMatch(md, /Global chrome/, 'a change seen on one surface base is a per-surface change, not chrome');
+  assert.doesNotMatch(
+    md,
+    /The same changes? on/,
+    'a change seen on one surface base is a per-surface change, not chrome',
+  );
   assert.match(md, /settings-profile @ 1024, 768/, 'the two-width change still renders in place');
   rmTmp(root);
 });
@@ -390,7 +395,7 @@ test('report does NOT promote a change that hit only some hosting surfaces (#193
 
   const res = generateStyleMapReport({ beforeDir, afterDir, outDir });
   const md = fs.readFileSync(res.reportMdPath, 'utf8');
-  assert.doesNotMatch(md, /Global chrome/, 'a change on only some hosting surfaces is not chrome');
+  assert.doesNotMatch(md, /The same changes? on/, 'a change on only some hosting surfaces is not chrome');
   rmTmp(root);
 });
 

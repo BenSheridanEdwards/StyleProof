@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
@@ -11,6 +12,9 @@ import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
 // only the summary: each section's name, line and CSS; images only behind a verified URL.
 const card = (i) => `body > main:nth-child(1) > article:nth-child(${i})`;
 function report(t, extraText = '') {
+  return fs.readFileSync(reportOutput(t, extraText).reportMdPath, 'utf8');
+}
+function reportOutput(t, extraText = '') {
   const root = mkTmp('styleproof-comment-');
   t.after(() => rmTmp(root));
   for (const [i, side] of ['before', 'after'].entries()) {
@@ -29,13 +33,12 @@ function report(t, extraText = '') {
     png.data.fill(240);
     writeCapture(path.join(root, side), 'shop@1280', makeMap({ elements }), PNG.sync.write(png));
   }
-  const result = generateStyleMapReport({
+  return generateStyleMapReport({
     layout: 'visual-first',
     beforeDir: path.join(root, 'before'),
     afterDir: path.join(root, 'after'),
     outDir: path.join(root, 'out'),
   });
-  return fs.readFileSync(result.reportMdPath, 'utf8');
 }
 
 const BASE = 'https://github.com/BenSheridanEdwards/StyleProof/blob/' + 'c'.repeat(40) + '/pr-7/';
@@ -52,6 +55,30 @@ test('without a verified image URL the comment carries each section as text', (t
   assert.match(comment, /<details>\n<summary>Show the CSS<\/summary>\n\n\| Property \| Before \| After \|/);
   assert.doesNotMatch(comment, /<img|crops\/|^\| Before \| After \|$/m, 'no image can resolve, so none is posted');
   assert.doesNotMatch(comment, /<!--|^## Changes$/m, 'no hidden data, no empty Changes heading');
+});
+
+// #1594: the warning for captures with no declared product state sits beside the changes in the
+// comment as in the report, so it must not send the reader to "the full report" for them.
+test('the product-state warning reads the same in the comment, report.md, the job summary and report.html', (t) => {
+  const warning =
+    'StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change in this report could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.';
+  const result = reportOutput(t);
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  const comment = reportCommentSummary(md, { imageBase: '' });
+  const summary = spawnSync(process.execPath, ['scripts/action-job-summary.mjs', result.reportMdPath], {
+    encoding: 'utf8',
+  });
+  assert.equal(summary.status, 0, summary.stderr);
+  const html = fs.readFileSync(path.join(path.dirname(result.reportMdPath), 'report.html'), 'utf8');
+
+  for (const [output, lines] of [
+    ['comment', comment.split('\n')],
+    ['report.md', md.split('\n')],
+    ['job summary', summary.stdout.split('\n')],
+  ])
+    assert.ok(lines.includes(`⚠ ${warning}`), `${output}:\n${lines.join('\n')}`);
+  assert.ok(html.includes(`<p>⚠ ${warning.replace('`productState`', '<code>productState</code>')}</p>`), html);
+  assert.match(comment, /^### Card titles$/m, 'the changes the warning is about are in the comment');
 });
 
 test('with the commit-bound branch URL the comment embeds the Where map and the clean pair', (t) => {
@@ -774,7 +801,8 @@ test('compact comments keep the retained summaries and report omission count', (
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'red' } } } },
     { elements: { 'body > h2': { tag: 'h2', cls: `title-${index}`, style: { color: 'blue' } } } },
   ]);
-  const markdown = mixedReport(t, { maxReportBytes: 850 }, undefined, extra);
+  // 850 bytes, and 192 for the plain product-state warning that opens the report (#1594).
+  const markdown = mixedReport(t, { maxReportBytes: 1042 }, undefined, extra);
   // Read each line up to its first HTML comment, where the section markers sit.
   const retained = markdown
     .split('\n')

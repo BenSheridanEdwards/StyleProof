@@ -2,7 +2,7 @@
 
 **4 changes to review** on `home` and `pricing` at 1280px wide: 4 elements.
 
-⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare; declare `productState` on both sides.
+⚠ StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change in this report could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.
 
 
 

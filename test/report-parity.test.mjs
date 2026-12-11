@@ -332,7 +332,7 @@ test('report parity: JSON surfaces array and Markdown surface sections align', a
     assert.equal(jsonSurfaceCount, 1, 'JSON folds shared chrome into one representative surface');
     assert.equal(json.comparison.rawChangedSurfaces, 3);
     assert.equal(mdSurfaceMentions, 3, 'Markdown names all surfaces covered by the shared chrome change');
-    assert.match(md, /Global chrome change — across all 3 captured surface base\(s\)/);
+    assert.match(md, /The same change on all 3 captured pages/);
     assert.match(md, /alpha @ 1280/);
   } finally {
     rmTmp(tmp);

@@ -131,7 +131,10 @@ test('visual-first summary precedes blocking cannot-certify line', () => {
 test('visual-first changed unproven pair retains plain advisory', () => {
   const dirs = reportFixture({});
   const { md } = generate(dirs, { layout: 'visual-first' });
-  assert.match(md, /⚠ .*visual-only, not certified.*declare `productState`/);
+  assert.match(
+    md,
+    /⚠ StyleProof could not confirm that the before and after captures show the app in the same state .*declare `productState`/,
+  );
   assert.ok(md.indexOf('to review**') < md.indexOf('⚠ '));
   rmTmp(dirs.root);
 });

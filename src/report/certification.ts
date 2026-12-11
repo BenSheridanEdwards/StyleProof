@@ -67,7 +67,9 @@ function inventoryLine(
     return '- **Inventory** — ⚠ not checked (no captured map carried an inventory — set `inventory: true` in the capture spec to arm the navigable-removal gate)';
   const { added, removed } = inv.delta;
   const addedGateNote =
-    elevatedNavigableChromeAdds > 0 ? 'Global chrome navigable additions also gate via #766' : "additions don't gate";
+    elevatedNavigableChromeAdds > 0
+      ? 'links or controls added on every page that shows their container need review'
+      : "additions don't gate";
   const addedClause = added.length
     ? `; ${added.length} navigable affordance(s) added: ${keyList(added)} (${addedGateNote})`
     : '';
@@ -340,7 +342,7 @@ export function visualFirstProductStateWarningLines(
   if (comparison.status === 'comparable' || comparison.status === 'not-required') return [];
   if (!comparison.blocksCertification && undeclared === 0)
     return [
-      '⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare; declare `productState` on both sides.',
+      '⚠ StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change in this report could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.',
       '',
     ];
   const { incomparable, requiredUnproven, globalRequiredUnproven, unproven } = comparison.counts;

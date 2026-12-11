@@ -201,7 +201,7 @@ test('report output and every crop are byte-identical to an uncached run across 
   uncached({ ...dirs, outDir: uncachedDir, includeContent: true, layout: 'legacy' });
   const expected = reportTree(uncachedDir);
   const markdown = fs.readFileSync(path.join(uncachedDir, 'report.md'), 'utf8');
-  assert.match(markdown, /Global chrome — 2 element changes/);
+  assert.match(markdown, /2 elements added or removed on every page/);
 
   for (const n of [1, 2]) {
     assert.ok(

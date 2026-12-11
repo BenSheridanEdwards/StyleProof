@@ -72,10 +72,12 @@ test('large reach detail leaves the global chrome block its display budget first
   for (const dir of [dirs.beforeDir, dirs.afterDir])
     for (const index of [0, 1]) fs.writeFileSync(path.join(dir, `surface-${index}@1280.png`), solidPng(1280, 400));
   const wide = report(dirs, { includeContent: true });
-  assert.match(wide.md, /## 🧱 Global chrome/);
-  assert.ok(wide.md.indexOf('## 🧱 Global chrome') < wide.md.indexOf('## Changed but never matched'));
+  assert.match(wide.md, /## 1 element added or removed on every page/);
+  assert.ok(
+    wide.md.indexOf('## 1 element added or removed on every page') < wide.md.indexOf('## Changed but never matched'),
+  );
   const bounded = report(dirs, { maxMarkdownBytes: 5000, includeContent: true });
-  assert.match(bounded.md, /## 🧱 Global chrome/);
+  assert.match(bounded.md, /## 1 element added or removed on every page/);
   assert.equal(bounded.json.reach.rules.length, 300);
 });
 
