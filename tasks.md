@@ -377,6 +377,7 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- [#1434](https://github.com/BenSheridanEdwards/StyleProof/pull/1434): Check source-map guidance on the current report layouts.
 - 2026-12-10: released 10.1.0: merged [pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)
   (main 727a794da). npm published it with the `NPM_TOKEN` fallback, not trusted publishing: npm names a person
   as its publisher, not GitHub Actions. The #1585 follow-up in In progress still stands.
