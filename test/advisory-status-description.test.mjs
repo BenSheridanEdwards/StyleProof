@@ -22,7 +22,14 @@ const APPROVAL_WORDS = /tick|\bbox\b|sign-?off|approv/i;
 /** One run of the comment and status steps for this verdict, with no approval standing unless `approved`. */
 async function run(
   state,
-  { mode, blocking = 'true', untrustedCapture = false, deliveryFailed = false, approved = false },
+  {
+    mode,
+    blocking = 'true',
+    untrustedCapture = false,
+    deliveryFailed = false,
+    approved = false,
+    baseCaptureFailed = false,
+  },
 ) {
   const review = reviewRun({
     mode,
@@ -34,6 +41,7 @@ async function run(
   if (!approved) review.withdraw();
   review.values['steps.verdict.outputs.state'] = state;
   review.values['steps.config.outputs.blocking'] = blocking;
+  review.values['inputs.base-capture-failed'] = String(baseCaptureFailed);
   if (deliveryFailed) {
     review.values['steps.comment.outputs.delivery-failed'] = 'true';
   } else {
@@ -49,7 +57,7 @@ for (const [name, options] of [
 ]) {
   test(`${name}: every verdict's green status reads like its comment`, async () => {
     const disagreements = [];
-    for (const state of STATES) {
+    for (const state of STATES.filter((verdict) => verdict !== 'DEGRADED_BASELINE')) {
       const { status, comment } = await run(state, options);
       assert.equal(status.state, 'success', state);
       assert.doesNotMatch(
@@ -65,6 +73,22 @@ for (const [name, options] of [
     assert.match(review.comment, /the \*\*StyleProof\*\* check remains green/);
   });
 }
+
+// #1615: a base that could not be captured is a failed capture, and a failed capture is red in
+// every mode. Its comment and status say the base could not be captured; neither lists new pages.
+test('a base that could not be captured is red in advisory mode too, and says so', async () => {
+  for (const options of [
+    { mode: 'advisory' },
+    { mode: 'review-gate', blocking: 'advisory' },
+    { mode: 'review-gate' },
+  ]) {
+    const { status, comment } = await run('DEGRADED_BASELINE', { ...options, baseCaptureFailed: true });
+    assert.deepEqual([status.state, status.description], ['failure', formatDegradedBaselineStatusDescription(true)]);
+    assert.match(comment, /StyleProof could not capture the base commit, so nothing was compared\./);
+    assert.match(comment, /_Next: fix what that log shows\./);
+    assert.doesNotMatch(comment, /- \[[ x]\] \*\*Approve all changes\*\*/, 'approval cannot clear it');
+  }
+});
 
 test('advisory: a report comment it could not confirm turns the status red without asking for a tick', async () => {
   const { status } = await run('STYLE_REVIEW_REQUIRED', { mode: 'advisory', deliveryFailed: true });
