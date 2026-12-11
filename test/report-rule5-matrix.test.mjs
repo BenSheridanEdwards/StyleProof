@@ -342,6 +342,7 @@ const PINNED = {
   'steps.report-artifact.outputs.artifact-digest': 'receipt marker',
   'steps.verdict.outputs.diff-digest': 'receipt marker',
   'toJSON(inputs.comment-marker)': 'hidden marker',
+  'steps.policy.outputs.note': 'empty unless a settings snapshot was refused (two-job-parity tests vary it)',
 };
 const VARIED = [
   'inputs.base-capture-failed',

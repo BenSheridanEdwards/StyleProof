@@ -158,7 +158,7 @@ For a fork's or Dependabot's pull request, whose token is read-only whatever the
 `--workflow split` instead of a permission.
 Deleting the pre-release is safe: it only removes images from older comments.
 
-With `report-storage: artifact` the comment is the same linked summary for public and private repositories: it links
+With `report-storage: artifact` the PR comment is the same linked summary for public and private repositories: it links
 the report artifact on the run, nothing is written to repository git history, and the images travel inside the
 self-contained HTML.
 
