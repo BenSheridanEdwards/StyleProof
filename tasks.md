@@ -269,7 +269,9 @@ breaks. Ordered by what a user meets first.
   never checks out or installs the repository's code. It reads the project's StyleProof settings from a data-only
   snapshot the capture job records, so acknowledgement files and `blocking` count as in the one-job layout.
   Existing installs keep their layout and storage. The split layout's report stage ignores those settings today
-  (follow-up issue to file with a reproduction; the snapshot input is its intended fix).
+  (follow-up issue to file with a reproduction; the snapshot input is its intended fix). A new `--storybook`
+  install gets the same layout. Branch `feat/two-job-default`, rebased onto 10.2.1
+  ([pull request #1614](https://github.com/BenSheridanEdwards/StyleProof/pull/1614)).
 - [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), second part: opt-in
   `report-storage: release` (`styleproof-init --storage release`) shows the before and after crops and the Where
   map in the comment: the full report stays a workflow artifact and the images the comment shows are kept on one
