@@ -78,11 +78,13 @@ type PlainIn = (across: boolean, from: number, to: number) => (line: number) => 
 export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Sheet>, limits: SnapLimits): Box {
   const sheets = screenshots.map(sheetOf);
   // The canvas every sheet covers, in window coordinates.
+  const most = (of: (sheet: Sheet) => number) => sheets.reduce((top, sheet) => Math.max(top, of(sheet)), -Infinity);
+  const least = (of: (sheet: Sheet) => number) => sheets.reduce((low, sheet) => Math.min(low, of(sheet)), Infinity);
   const canvas: Canvas = {
-    left: Math.max(...sheets.map((sheet) => -sheet.dx)),
-    top: Math.max(...sheets.map((sheet) => -sheet.dy)),
-    right: Math.min(...sheets.map((sheet) => sheet.png.width - sheet.dx)) - 1,
-    bottom: Math.min(...sheets.map((sheet) => sheet.png.height - sheet.dy)) - 1,
+    left: most((sheet) => -sheet.dx),
+    top: most((sheet) => -sheet.dy),
+    right: least((sheet) => sheet.png.width - sheet.dx) - 1,
+    bottom: least((sheet) => sheet.png.height - sheet.dy) - 1,
   };
   const start: Sides = [window.x, window.y, window.x + window.w - 1, window.y + window.h - 1];
   const fits =
