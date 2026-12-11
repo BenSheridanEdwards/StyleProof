@@ -20,8 +20,13 @@ export type Sheet = { png: PNG; dx: number; dy: number };
 
 const sheetOf = (png: PNG | Sheet): Sheet => ('png' in png ? png : { png, dx: 0, dy: 0 });
 
-/** Whether every pixel of one row (`across`) or column of a sheet, from `from` up to `to`, has one colour. */
+/**
+ * Whether every pixel of one row (`across`) or column of a sheet, from `from` up to `to`, has one colour.
+ * A line not wholly on the sheet is not plain: it is never read.
+ */
 function plainLine({ png, dx, dy }: Sheet, across: boolean, at: number, from: number, to: number): boolean {
+  const [lines, length, shift, alongShift] = across ? [png.height, png.width, dy, dx] : [png.width, png.height, dx, dy];
+  if (at + shift < 0 || at + shift >= lines || from + alongShift < 0 || to + alongShift > length) return false;
   const offset = (along: number) =>
     (across ? (at + dy) * png.width + along + dx : (along + dy) * png.width + at + dx) * 4;
   const first = png.data.readUInt32LE(offset(from));
@@ -105,6 +110,11 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
       return known.get(line)!;
     };
   };
+  // Moving in, an edge stops at the part of the kept box inside the starting window, and leaves the
+  // crop at least 2 * QUIET lines on each side; when the kept box does not meet the starting window,
+  // no edge moves in. So an edge never passes the window's other side or leaves the screenshot.
+  const kept = clipped(keep, start);
+  const minSide = 2 * QUIET - 1;
   let [left, top, right, bottom] = start;
   for (let pass = 0; pass < PASSES; pass++) {
     const before = [left, top, right, bottom].join();
@@ -119,7 +129,7 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: 1,
         canvasEnd: canvas.top,
         out: grow(bottom - top + 1, tallest, top - canvas.top, reach.h - (start[1] - top)),
-        in: Math.max(0, Math.floor(keep.y) - top),
+        in: kept ? Math.max(0, Math.min(kept[1], bottom - minSide) - top) : 0,
       },
       rows,
     );
@@ -129,7 +139,7 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: -1,
         canvasEnd: canvas.bottom,
         out: grow(bottom - top + 1, tallest, canvas.bottom - bottom, reach.h - (bottom - start[3])),
-        in: Math.max(0, bottom - (Math.ceil(keep.y + keep.h) - 1)),
+        in: kept ? Math.max(0, bottom - Math.max(kept[3], top + minSide)) : 0,
       },
       rows,
     );
@@ -142,7 +152,7 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: 1,
         canvasEnd: canvas.left,
         out: grow(right - left + 1, widest, left - canvas.left, reach.w - (start[0] - left)),
-        in: Math.max(0, Math.floor(keep.x) - left),
+        in: kept ? Math.max(0, Math.min(kept[0], right - minSide) - left) : 0,
       },
       cols,
     );
@@ -152,13 +162,24 @@ export function snapWindow(window: Box, keep: Box, screenshots: Array<PNG | Shee
         inward: -1,
         canvasEnd: canvas.right,
         out: grow(right - left + 1, widest, canvas.right - right, reach.w - (right - start[2])),
-        in: Math.max(0, right - (Math.ceil(keep.x + keep.w) - 1)),
+        in: kept ? Math.max(0, right - Math.max(kept[2], left + minSide)) : 0,
       },
       cols,
     );
     if ([left, top, right, bottom].join() === before) break;
   }
   return checked([left, top, right, bottom], start, canvas, plainIn, limits);
+}
+
+/** The lines of `keep` inside the window `[left, top, right, bottom]`, or null when it does not meet it. */
+function clipped(keep: Box, [l, t, r, b]: Sides): Sides | null {
+  const sides: Sides = [
+    Math.max(l, Math.floor(keep.x)),
+    Math.max(t, Math.floor(keep.y)),
+    Math.min(r, Math.ceil(keep.x + keep.w) - 1),
+    Math.min(b, Math.ceil(keep.y + keep.h) - 1),
+  ];
+  return sides[0] <= sides[2] && sides[1] <= sides[3] ? sides : null;
 }
 
 /** Left, top, right, bottom: which canvas end each edge rests on, and whether its line is a row. */

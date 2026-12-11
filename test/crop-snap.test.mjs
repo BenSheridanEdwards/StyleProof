@@ -221,3 +221,115 @@ test('screenshots read at their own offsets are snapped as one window', () => {
   const out = snapWindow(WINDOW, KEEP, [first, { png: second, dx: 0, dy: 300 }], LIMITS);
   assert.deepEqual(out, { x: 200, y: 210, w: 320, h: 170 });
 });
+
+// A kept box that lies off the window, as when the changed element sits off the page on one side:
+// no edge moves in past the window's other side, and nothing is read off the screenshot.
+const OUTSIDE = {
+  left: (w) => ({ x: w.x - 400, y: w.y + 20, w: 120, h: 30 }),
+  right: (w) => ({ x: w.x + w.w + 400, y: w.y + 20, w: 120, h: 30 }),
+  above: (w) => ({ x: w.x + 20, y: w.y - 400, w: 120, h: 30 }),
+  below: (w) => ({ x: w.x + 20, y: w.y + w.h + 400, w: 120, h: 30 }),
+};
+for (const [where, at] of [
+  ['the page’s top-left corner', { x: 0, y: 0, w: 320, h: 180 }],
+  ['lower on the page', WINDOW],
+]) {
+  for (const [side, outside] of Object.entries(OUTSIDE)) {
+    test(`a kept box wholly ${side === 'left' || side === 'right' ? `to the ${side} of` : `${side}`} a window at ${where} moves no edge in`, () => {
+      // No plain line anywhere: with nothing kept inside it, the window stays as it was.
+      const png = busy(800, 600);
+      assert.deepEqual(snapWindow(at, outside(at), [png, png], LIMITS), at);
+      // With plain background in reach, an edge still moves out to it, never in.
+      const plain = page(800, 600);
+      const out = snapWindow(at, outside(at), [plain, plain], LIMITS);
+      assert.ok(out.x <= at.x && out.y <= at.y, JSON.stringify(out));
+      assert.ok(out.x + out.w >= at.x + at.w && out.y + out.h >= at.y + at.h, JSON.stringify(out));
+    });
+  }
+}
+
+test('a kept box partly off the window holds its part inside the window', () => {
+  // The kept box runs off the window's left side; its part inside the window is x 200..319. A line of
+  // ink from x=300 runs out past the right edge: the right edge may not move in past x=319 to clear it,
+  // so it moves out to the plain columns after the line instead.
+  const png = page(800, 600, [[300, 330, 241, 2]]);
+  const out = snapWindow(WINDOW, { x: 100, y: 250, w: 220, h: 40 }, [png, png], LIMITS);
+  assert.deepEqual(out, { x: 200, y: 200, w: 347, h: 180 });
+});
+
+test('an inward move leaves the crop at least 12 pixels on each side', () => {
+  // A 1x1 kept point in a plain band 11 rows tall: moving in, the top and bottom edges would meet the
+  // band's ends and leave a crop 11 rows tall; the bottom edge stops before that.
+  const png = paint(busy(800, 600), [[0, 300, 800, 11]]);
+  const out = snapWindow(WINDOW, { x: 350, y: 305, w: 1, h: 1 }, [png, png], LIMITS);
+  assert.ok(out.h >= 12 && out.w >= 12, JSON.stringify(out));
+  assert.ok(out.y <= 305 && out.y + out.h - 1 >= 305, 'the kept point stays in');
+});
+
+test('screenshots read at offsets keep the window whole when the kept box is off it', () => {
+  // The per-side path: each screenshot at its own offset, the kept box to the left of the window.
+  const first = busy(800, 600);
+  const second = busy(800, 900);
+  const sheets = [first, { png: second, dx: 0, dy: 300 }];
+  for (const outside of Object.values(OUTSIDE)) {
+    assert.deepEqual(snapWindow(WINDOW, outside(WINDOW), sheets, LIMITS), WINDOW);
+  }
+});
+
+/** A small deterministic random source (mulberry32), so the fuzz below is the same on every run. */
+function random(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test('fuzz: every snapped window is whole, on the canvas, inside the limits and holds what it must', () => {
+  const next = random(1593);
+  const int = (lo, hi) => lo + Math.floor(next() * (hi - lo + 1));
+  const CASES = 1500;
+  for (let n = 0; n < CASES; n++) {
+    const [width, height] = [int(60, 260), int(60, 200)];
+    const blocks = Array.from({ length: int(0, 6) }, () => [
+      int(0, width - 1),
+      int(0, height - 1),
+      int(1, 80),
+      int(1, 60),
+    ]).map(([x, y, w, h]) => [x, y, Math.min(w, width - x), Math.min(h, height - y)]);
+    const png = page(width, height, blocks);
+    const offset = n % 3 === 0 ? { dx: int(0, 20), dy: int(0, 20) } : null;
+    const other = offset ? page(width + offset.dx, height + offset.dy, []) : png;
+    const sheets = offset ? [png, { png: other, ...offset }] : [png, png];
+    const w = int(12, width);
+    const h = int(12, height);
+    const window = { x: int(0, width - w), y: int(0, height - h), w, h };
+    // The kept box anywhere: inside, across an edge, off the window, off the screenshot.
+    const keep = { x: int(-300, width + 300), y: int(-300, height + 300), w: int(1, 200), h: int(1, 150) };
+    const limits = { maxW: int(w, 400), maxH: int(h, 300), maxArea: int(w * h, 400 * 300) };
+    const out = snapWindow(window, keep, sheets, limits);
+    const label = JSON.stringify({ n, window, keep, limits, out });
+    assert.ok(Number.isInteger(out.w) && out.w >= 1 && out.h >= 1, label);
+    assert.ok(out.x >= 0 && out.y >= 0 && out.x + out.w <= width && out.y + out.h <= height, label);
+    assert.ok(out.w <= limits.maxW && out.h <= limits.maxH && out.w * out.h <= limits.maxArea, label);
+    // The kept box, as far as it lies inside the window, stays inside the result.
+    const kx0 = Math.max(window.x, Math.floor(keep.x));
+    const ky0 = Math.max(window.y, Math.floor(keep.y));
+    const kx1 = Math.min(window.x + window.w, Math.ceil(keep.x + keep.w));
+    const ky1 = Math.min(window.y + window.h, Math.ceil(keep.y + keep.h));
+    if (kx0 < kx1 && ky0 < ky1)
+      assert.ok(out.x <= kx0 && out.y <= ky0 && out.x + out.w >= kx1 && out.y + out.h >= ky1, label);
+    else
+      assert.ok(
+        out.x <= window.x &&
+          out.y <= window.y &&
+          out.x + out.w >= window.x + window.w &&
+          out.y + out.h >= window.y + window.h,
+        `nothing kept inside the window, so no edge moved in: ${label}`,
+      );
+    assert.deepEqual(snapWindow(window, keep, sheets, limits), out, label);
+  }
+});

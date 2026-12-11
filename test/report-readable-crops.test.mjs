@@ -278,3 +278,67 @@ test('an edge never moves in past the changed element’s padding', (t) => {
   const { crops } = report(t, [300, 260, 96, 36], [200, 100, 240, 151]);
   for (const crop of crops) assert.deepEqual([crop.width, crop.height], [320, 180]);
 });
+
+// A skip link or screen-reader text: on the page before, off it to the left or above after, with the
+// pixels inside the crop the same on both sides and no plain line in reach. The report is written,
+// and each crop is main's 320x180 window at the page's top-left corner.
+for (const [direction, rects, background] of [
+  [
+    'left',
+    [
+      [100, 0, 120, 30],
+      [-9999, 0, 120, 30],
+    ],
+    [
+      [
+        [0, 0, 800, 60],
+        [17, 24, 39],
+      ],
+      [
+        [0, 280, 800, 80],
+        [17, 24, 39],
+      ],
+    ],
+  ],
+  [
+    'above',
+    [
+      [100, 0, 120, 30],
+      [100, -500, 120, 30],
+    ],
+    [
+      [
+        [0, 0, 100, 600],
+        [200, 200, 200],
+      ],
+    ],
+  ],
+]) {
+  test(`a changed element off the page ${direction} after is cropped as main crops it`, (t) => {
+    const link = 'body > main:nth-child(1) > a:nth-child(1)';
+    const png = pageWith(600, background);
+    const side = (i) => ({
+      elements: {
+        'body > main:nth-child(1)': { tag: 'main', cls: 'page', rect: [0, 0, 800, 600] },
+        [link]: {
+          tag: 'a',
+          cls: 'skip',
+          text: 'Skip to content',
+          rect: rects[i],
+          style: { color: i ? 'rgb(124, 58, 237)' : 'rgb(37, 99, 235)' },
+        },
+      },
+      png,
+    });
+    const { region, crops } = reportOf(t, [side(0), side(1)]);
+    assert.deepEqual(region.size, { w: 320, h: 180 });
+    for (const crop of crops) {
+      assert.deepEqual([crop.width, crop.height], [320, 180]);
+      for (let y = 0; y < crop.height; y++) {
+        const a = crop.data.subarray(y * 320 * 4, (y + 1) * 320 * 4);
+        const b = png.data.subarray(y * 800 * 4, (y * 800 + 320) * 4);
+        assert.ok(a.equals(b), `row ${y} is the page's own`);
+      }
+    }
+  });
+}
