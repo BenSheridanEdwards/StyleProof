@@ -2,6 +2,7 @@ import { createSectionRegistry } from './report/section-meta.js';
 import { finishSections } from './report/change-sections.js';
 import type { ReportBlock } from './report/sections.js';
 import { capturedComment } from './report/captured.js';
+import { assertDistinctSurfaceStems } from './report/png.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { foldedGeometryFindings } from './report/markdown.js';
@@ -10,7 +11,12 @@ import { entryAt } from './report/entry.js';
 import type { ChangeReachLevel } from './config.js';
 import { captureKeysIn, mergeSurfaceKeyLookup, surfaceElementPaths } from './capture.js';
 import { withStyleMapReadScope } from './capture/map-io.js';
-import { collectStructureElevation, elevateReviewable, type StructureElevation } from './structure-elevation.js';
+import {
+  collectStructureElevation,
+  elevateReviewable,
+  namedStructureElevation,
+  type StructureElevation,
+} from './structure-elevation.js';
 import { structureChangeIdentity, type ElevatedVisibleStructure } from './visible-structure-gate.js';
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
 import {
@@ -39,6 +45,7 @@ import {
   type DeclaredCriticalObligations,
 } from './critical-obligations.js';
 import { resolveBundleConfidence, summarizeConfidence, type ConfidenceSummary } from './confidence-ledger.js';
+import { formatUndeclaredPageListBlock, formatUndeclaredPageListLine, readUndeclaredPageList } from './page-list.js';
 import {
   assessComparisonTruth,
   classifyChrome,
@@ -51,6 +58,7 @@ import { dropDeclaredLiveTextGeometry, keepCertifiedOwnBox, withoutOwnBox } from
 import {
   collectLiveCandidateLabels,
   createMapLoader,
+  everyPageElementsLabel,
   type ChangeGroup,
   type PreparedSurface,
   type RenderCtx,
@@ -79,12 +87,13 @@ import {
   productStateWarningLines,
   visualFirstProductStateWarningLines,
 } from './report/certification.js';
-import { buildDigest, digestLines } from './report/digest.js';
+import { buildDigest, chromePageLabels, digestLines } from './report/digest.js';
 import {
   baselineFailureDetailLines,
   oneSidedStatus,
   readBaselineInfo,
   headlineParts,
+  namedStructureLines,
   reportOpening,
   type BaselineInfo,
   cropGapLines,
@@ -147,7 +156,10 @@ export type ReportOptions = {
   imageBaseUrl?: string;
   /** Padding around the union of changed rects (default 12px). */
   pad?: number;
-  /** Minimum crop size, for context around tiny changes (default 320×180). */
+  /**
+   * Crop size to start from, for context around tiny changes (default 320×180): the minimum in the legacy
+   * layout; visual-first then moves the crop's edges to plain background, so a crop can end smaller or larger.
+   */
   minWidth?: number;
   minHeight?: number;
   /** Crops taller than this are clamped (default 1600px). */
@@ -199,6 +211,11 @@ export type ReportOptions = {
   gateMode?: 'certify' | 'review-gate' | 'migration' | 'advisory';
   /** Change Reach is advisory by default; gate holds non-reached J1 rules and J1 ledger gaps. */
   changeReach?: ChangeReachLevel;
+  /**
+   * Advisory mode: when the head spec declares no `expected` page list, open the report with one
+   * plain line naming the pages to declare, and record them in report.json (`pageList`).
+   */
+  allowUnassertedCompleteness?: boolean;
 };
 
 export type ReportComparison = ComparisonTruth & ComparabilitySummary;
@@ -499,10 +516,7 @@ function renderReportBody(
     (chrome) => countChangedSurfaceScope(chrome, surfaceKeyOf).bases,
     countCapturedSurfaceBases(captureKeysIn(ctx.afterDir), surfaceKeyOf),
   );
-  md.detail(
-    content.renderChromeMd(),
-    `- ${content.globalChrome} global chrome element change(s) on every surface base that renders its container`,
-  );
+  md.detail(content.renderChromeMd(), `- ${everyPageElementsLabel(content.globalChrome)}`);
   if (migrationGallery) {
     const g = migrationGallery;
     const hasChangesSection = view.chrome.chrome.length + view.chrome.rest.length > 0;
@@ -566,6 +580,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const diff = migration
     ? { ...compared, surfaces: compared.surfaces.map((sd) => ({ ...sd, findings: withoutOwnBox(sd.findings) })) }
     : compared;
+  assertDistinctSurfaceStems(diff.surfaces.map((surface) => surface.surface));
   const gates = auditGates(opts, diff.comparability);
   const liveText = auditLiveTextDirs(beforeDir, afterDir);
   const ctx = buildContext(opts, liveText);
@@ -611,6 +626,13 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // Confidence is resolved once and shared with report.json so badge and JSON can never disagree.
   const confidenceLedger = resolveBundleConfidence(afterDir);
   const confidence = summarizeConfidence(confidenceLedger);
+  const pageList = opts.allowUnassertedCompleteness ? readUndeclaredPageList(afterDir, beforeDir) : null;
+  const pageListBlockLines = (list: NonNullable<typeof pageList>): string[] => {
+    const block = formatUndeclaredPageListBlock(list);
+    return block.length ? ['', ...block] : [];
+  };
+  const openingWarnings = (warnings: string[]): string[] =>
+    pageList ? [...warnings, `⚠ ${formatUndeclaredPageListLine(pageList)}`, ''] : warnings;
   const baselineProvenance = readBaselineProvenance(beforeDir);
   const digest = buildDigest(
     ctx,
@@ -621,6 +643,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
   const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
+  const named = ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation, surfaceKeyOf) : [];
+  md.optional = namedStructureLines(named);
   const headlineInput = (fold?: FoldResult) => ({
     ...(ctx.layout === 'visual-first'
       ? sectionSummary(
@@ -636,7 +660,10 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     missing: view.missing,
     shown: view.shown,
     changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
-    whatChanged: ctx.layout === 'visual-first' ? [] : digestLines(digest),
+    whatChanged:
+      ctx.layout === 'visual-first'
+        ? []
+        : digestLines(digest, chromePageLabels(view.chrome.chrome, captureKeysIn(ctx.afterDir), surfaceKeyOf)),
     volatileCount: diff.volatile,
     headOnlyVolatile: diff.headOnlyVolatile,
     baseOnlyVolatile: diff.baseOnlyVolatile,
@@ -646,6 +673,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     elevatedNavigableChromeAdds: elevation.chrome.count,
     elevatedVisibleStructure: elevation.visible.count,
     elevatedStructureDom: elevation.dom,
+    elevatedStructureNames: named,
     contentEvaluated: includeContent,
     reportConsistency,
     rawCounts: comparison.rawCounts,
@@ -667,8 +695,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   md.lines.push('## 🗺️ StyleProof report', '');
   const opening =
     ctx.layout === 'visual-first'
-      ? reportOpening(headline, visualFirstProductStateWarningLines(comparison, gates.legacyPairs))
-      : [...productStateWarningLines(comparison, gates.legacyPairs), ...headline.lines];
+      ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
+      : [...openingWarnings(productStateWarningLines(comparison, gates.legacyPairs)), ...headline.lines];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));
   if (ctx.layout !== 'visual-first') stateCoverageLines(ctx).forEach((appended) => md.lines.push(appended));
@@ -802,21 +830,23 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         criticalObligations: opts.criticalObligations,
       }),
     ),
-    notices: findingsNotice,
+    // Every page key when the opening line is too long to list them (it says they are below).
+    notices: [...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
     downscaled: { block: downscaledBlock, lines: downscaledLines },
     headline: {
       opening,
       folded: (f) =>
         reportOpening(
           headlineParts(headlineInput(f), true),
-          visualFirstProductStateWarningLines(comparison, gates.legacyPairs),
+          openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)),
         ),
     },
   });
   artifacts.unfoldedMd = fallbacks.unfolded;
   artifacts.identicalMd = fallbacks.identical;
 
-  const paths = writeReportArtifacts(artifacts, json);
+  // Advisory mode with no `expected` page list declared: the pages to declare (additive, small).
+  const paths = writeReportArtifacts(artifacts, pageList ? Object.assign({}, json, { pageList }) : json);
   return {
     changedSurfaces: view.prepared.length - view.missing.length,
     newSurfaces: oneSided.greenfieldNewSurfaces,

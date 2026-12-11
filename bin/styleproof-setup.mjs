@@ -22,14 +22,15 @@ const cli = defineCli({
     'base-url': { value: 'url', help: 'application URL (default: http://localhost:3000)' },
     'server-command': { value: 'command', help: 'explicit production build/serve command' },
     'external-server': { help: 'do not manage a server; BASE_URL must already be available' },
+    storybook: { help: 'the interface is a Storybook: capture every story in its static build, not app pages' },
     force: { help: 'overwrite the existing capture spec' },
     workflow: {
       value: 'mode',
-      help: 'single (default) | split — one in-job workflow, or the fork-safe two-stage layout',
+      help: "two-job (default for a new install) | single | split — a read-only capture job plus a report job that never runs the pull request's code, one in-job workflow, or the fork-safe two-stage layout",
     },
     storage: {
       value: 'mode',
-      help: 'artifact (default) | branch — no map-store branch, or the styleproof-maps cache that CI publishes',
+      help: 'release (default for a new two-job install) | artifact | branch — no map-store branch (release also shows the before and after in the PR comment; artifact is the default with --workflow single or split), or the styleproof-maps cache that CI publishes',
     },
     mode: { value: 'gate', help: 'advisory (default) | certify | review-gate' },
     'skip-install': { help: 'do not add StyleProof and Playwright to the project' },
@@ -56,7 +57,7 @@ const forward = (keys) =>
   keys.flatMap((key) =>
     opts[key] === undefined || opts[key] === false ? [] : opts[key] === true ? [`--${key}`] : [`--${key}=${opts[key]}`],
   );
-const checkArgs = forward(['dir', 'base-url', 'server-command', 'external-server']);
+const checkArgs = forward(['dir', 'base-url', 'server-command', 'external-server', 'storybook']);
 const initArgs = [...checkArgs, ...forward(['force', 'workflow', 'storage', 'mode'])];
 
 const cwd = path.resolve(process.cwd(), opts['project-dir']);

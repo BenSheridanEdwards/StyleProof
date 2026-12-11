@@ -7,7 +7,7 @@ import { captureKeysIn } from '../capture.js';
 import type { DiffCounts } from '../diff.js';
 import type { BaselineProvenance, SurfaceCaptureFailure } from '../map-store.js';
 import type { ReportOptions, ReportResult } from '../report.js';
-import { chromeSpanLabel, safeKey, surfaceBase } from '../change-groups.js';
+import { safeKey, surfaceBase } from '../change-groups.js';
 import { cropPng, cropStem, readPng } from './png.js';
 import { cropBudgetNote, writeBudgetedPng, type CropBudget } from './crop-budget.js';
 import { oneSidedStatus, type OneSidedStatus } from './headline.js';
@@ -19,6 +19,7 @@ import { publishedReach, type ReportReach } from './reach.js';
 import { reserveScriptNotice, budgetScriptReach, jsonBytes } from './script-units.js';
 import { renderChangeGroup } from './regions.js';
 import {
+  capturedPagesLabel,
   formatSurfaceWithContext,
   presentationMaps,
   type ChangeGroup,
@@ -160,17 +161,28 @@ function renderOneSided(
   return { md, json };
 }
 
-/** The shared-chrome banner (#193), emitted once above the promoted groups. */
-function chromeCalloutLines(nChrome: number, chromeBases: number, totalBases: number, landmark: boolean): string[] {
+/**
+ * The shared-chrome banner (#193), emitted once above the promoted groups. It names only the pages
+ * each group changed the same way on: another page can show the element with a different change, so
+ * the union of the groups' pages is named only when every group is on every captured page.
+ */
+function chromeCalloutLines(groupBases: number[], totalBases: number, landmark: boolean): string[] {
+  const one = groupBases.length === 1;
+  const where = one
+    ? capturedPagesLabel(groupBases[0], totalBases)
+    : groupBases.every((bases) => bases >= totalBases)
+      ? capturedPagesLabel(totalBases, totalBases)
+      : undefined;
+  const subject = one ? 'This change is' : `These ${groupBases.length} changes are each`;
   return [
     '',
     '---',
     '',
-    `## 🧱 Global chrome ${nChrome === 1 ? 'change' : 'changes'} — across ${chromeSpanLabel(chromeBases, totalBases)} captured surface base(s)`,
+    `## ${one ? 'The same change' : 'The same changes'} on ${where ?? 'more than one captured page'}`,
     '',
-    `_${nChrome} change(s): the affected element changed on every surface base that renders it` +
-      `${landmark ? ' (inside a nav, header or footer)' : ''}, so it reads as ONE global change, not a ` +
-      `per-view one. The detail is folded beneath — review it once._`,
+    `_${subject} the same on ${where ?? 'more than one captured page'}` +
+      `${landmark ? ` (${one ? 'it sits' : 'they sit'} in a nav, header or footer)` : ''}, so ` +
+      `${one ? 'it is' : 'each is'} shown once here, not once per page._`,
   ];
 }
 
@@ -232,6 +244,11 @@ export class ReportMarkdown {
   private readonly blocks: Block[] = [];
   /** Whether the byte budget cut anything: a trimmed headline or a capped layout. */
   private trimmed = false;
+  /**
+   * Lines that add to the opening but are never worth a cut: they go first, as a whole, when the
+   * budget would cut anything else (the named added or removed elements, #1611).
+   */
+  optional: string[] = [];
   constructor(
     private readonly maxBytes: number,
     private readonly visualFirst = false,
@@ -270,6 +287,7 @@ export class ReportMarkdown {
       copy.blocks.push(twin);
     }
     copy.trimmed = this.trimmed;
+    copy.optional = this.optional;
     return copy;
   }
 
@@ -282,8 +300,18 @@ export class ReportMarkdown {
     for (const block of this.blocks) block.full = block.full.map(rewrite);
   }
 
+  /** Remove the optional lines, as a whole; true when they were there. */
+  private dropOptional(): boolean {
+    const n = this.optional.length;
+    const at = n ? this.lines.findIndex((_, i) => this.optional.every((line, j) => this.lines[i + j] === line)) : -1;
+    if (at < 0) return false;
+    this.lines.splice(at, n);
+    return true;
+  }
+
   /** Drop trailing lines until the headline itself fits the budget. */
   trimToBudget(): void {
+    if (markdownByteLength(this.lines) > this.maxBytes) this.dropOptional();
     while (this.lines.length > 0 && markdownByteLength(this.lines) > this.maxBytes) {
       this.lines.pop();
       this.trimmed = true;
@@ -293,7 +321,8 @@ export class ReportMarkdown {
   /** Lay out the queued sections, then the tail (the Evidence block), inside the budget. */
   finish(evidence: string[], notices: string[] = []): void {
     let tail = [...notices, ...evidence];
-    if (this.push([...this.blocks.flatMap((b) => b.full), ...tail], 0)) return;
+    const all = [...this.blocks.flatMap((b) => b.full), ...tail];
+    if (this.push(all, 0) || (this.dropOptional() && this.push(all, 0))) return;
     this.trimmed = true;
     const count = addedBytes(['', this.compactLine(moreSectionsLine(this.summariesFrom(0)))]);
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
@@ -390,7 +419,12 @@ function chromeBannerFor(
   totalSurfaceBases: number,
 ): (groups: Array<{ surfaces: string[] }>) => string[] {
   const landmark = chrome.every((group) => group.findings.every((finding) => isChromeLandmarkPath(finding.path)));
-  return (groups) => chromeCalloutLines(groups.length, chromeSurfaceBases(groups), totalSurfaceBases, landmark);
+  return (groups) =>
+    chromeCalloutLines(
+      groups.map((group) => chromeSurfaceBases([group])),
+      totalSurfaceBases,
+      landmark,
+    );
 }
 
 export function renderChangedSections(

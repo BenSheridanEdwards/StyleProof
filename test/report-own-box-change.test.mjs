@@ -49,7 +49,7 @@ function assertCardSection(out, sentence) {
   assert.match(section, /<sub>Where: Card on index @ 768<\/sub>/);
   assert.match(
     section,
-    /alt="Before: the card"> \| <img src="crops\/[^"]+-after\.png" width="340" alt="After: the card">/,
+    /alt="Before: the card"> \| <img src="crops\/[^"]+-after\.png" width="320" alt="After: the card">/,
   );
   assert.doesNotMatch(out.md, /\*\*Card\*\* `div\.card`/, 'the Card is never a folded row');
   assert.match(out.html, /<a href="#card">Card<\/a>/);

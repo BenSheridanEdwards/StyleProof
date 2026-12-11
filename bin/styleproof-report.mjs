@@ -40,8 +40,14 @@ const cli = defineCli({
       value: 'n',
       help: "legacy layout only: row count at which a crop's property tables fold under a <details> toggle (default: 0 = always; 'Infinity' = never)",
     },
-    'min-width': { value: 'px', help: 'minimum crop width, for context (default: 320)' },
-    'min-height': { value: 'px', help: 'minimum crop height, for context (default: 180)' },
+    'min-width': {
+      value: 'px',
+      help: 'crop width to start from, for context (default: 320); visual-first then moves the edges to plain background, so a crop can end narrower or wider',
+    },
+    'min-height': {
+      value: 'px',
+      help: 'crop height to start from, for context (default: 180); visual-first then moves the edges to plain background, so a crop can end shorter or taller',
+    },
     'include-layout-noise': {
       help: 'keep size/position-derived longhands (height, width, transform-origin, top…) that a reflow changes up the whole ancestor chain',
     },
@@ -51,6 +57,9 @@ const cli = defineCli({
     layout: {
       value: 'name',
       help: "report layout: 'visual-first' (default) or 'legacy'",
+    },
+    'allow-unasserted-completeness': {
+      help: "advisory mode (the Action passes it when mode is 'advisory'): when the spec declares no `expected` page list, open the report with one plain line naming the pages to declare, and record them in report.json as pageList",
     },
   },
   notes: [
@@ -132,6 +141,7 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
     criticalObligations: inputs.criticalObligations,
     criticalStatesArmed: inputs.criticalStatesArmed,
     coverageExclusions: inputs.criticalStatesArmed ? Object.keys(coverageExclusions(inputs.afterDir)) : [],
+    allowUnassertedCompleteness: Boolean(opts['allow-unasserted-completeness']),
   }),
 }));
 

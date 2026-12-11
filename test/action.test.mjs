@@ -920,6 +920,7 @@ for (const storage of ['artifact', 'branch']) {
         'inputs.include-content': 'false',
         'inputs.report-retention-days': '30',
         'steps.context.outputs.untrusted-capture': 'false',
+        'steps.policy.outputs.note': '',
         'steps.context.outputs.pr-number': '42',
         'toJSON(inputs.comment-marker)': JSON.stringify('<!-- styleproof-report -->'),
         'steps.diff.outputs.changed': 'false',
@@ -1054,8 +1055,9 @@ test('composite action only compares explicit base/head directories', () => {
   // The directories reach bash through env, never as ${{ }} text spliced into the script.
   assert.match(actionYml, /styleproof-diff\.mjs" "\$STYLEPROOF_BASELINE_DIR" "\$STYLEPROOF_FRESH_DIR"/);
   assert.match(actionYml, /styleproof-report\.mjs" "\$STYLEPROOF_BASELINE_DIR" "\$STYLEPROOF_FRESH_DIR"/);
-  assert.equal((actionYml.match(/STYLEPROOF_BASELINE_DIR: \$\{\{ inputs\.baseline-dir \}\}/g) || []).length, 2);
-  assert.equal((actionYml.match(/STYLEPROOF_FRESH_DIR: \$\{\{ inputs\.fresh-dir \}\}/g) || []).length, 2);
+  // Diff, report, and the verdict step, which lists each side's captured pages (#1603).
+  assert.equal((actionYml.match(/STYLEPROOF_BASELINE_DIR: \$\{\{ inputs\.baseline-dir \}\}/g) || []).length, 3);
+  assert.equal((actionYml.match(/STYLEPROOF_FRESH_DIR: \$\{\{ inputs\.fresh-dir \}\}/g) || []).length, 3);
 });
 
 test('composite action publishes every generated report crop', () => {
@@ -1093,9 +1095,11 @@ test('composite action binds the uploaded artifact digest into the comment (#702
   assert.ok(commentStep, 'action.yml should include a PR comment step');
   assert.match(
     commentStep[0],
-    /\.\.\.\(upload && reportStorage === 'artifact' \? \[`<!-- styleproof-artifact-digest:sha256:\$\{artifactDigest\} -->`\] : \[\]\)/,
+    /\.\.\.\(upload && artifactReport \? \[`<!-- styleproof-artifact-digest:sha256:\$\{artifactDigest\} -->`\] : \[\]\)/,
     'artifact mode must emit the upload digest as a comment marker; branch mode must not',
   );
+  // Release storage uploads the same report artifact, so its comment binds the same digest.
+  assert.match(commentStep[0], /const artifactReport = reportStorage !== 'branch';/);
   assert.match(
     commentStep[0],
     /!\/\^\[0-9a-f\]\{64\}\$\/\.test\(artifactDigest\)/,

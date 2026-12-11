@@ -894,6 +894,8 @@ type CssProperty = { name: string; value: string; important?: boolean; disabled?
 type CssStyle = { cssProperties: CssProperty[] };
 type MatchedRule = { rule: { origin: string; style: CssStyle; layers?: { text?: string }[] } };
 type MatchedStyles = {
+  cssPropertyRegistrations?: { propertyName: string }[];
+  cssPropertyRules?: { propertyName: { text: string } }[];
   inlineStyle?: CssStyle;
   attributesStyle?: CssStyle;
   matchedCSSRules?: MatchedRule[];
@@ -916,10 +918,17 @@ export function boxCandidates(map: Pick<StyleMap, 'elements' | 'defaults'>): str
     .filter(([, element]) => {
       const computed = element.computedValueStyle;
       if (!computed) return false;
-      return SIZING_LONGHANDS.some((property) => {
-        const value = computed[property] ?? element.style[property] ?? map.defaults[element.tag]?.[property];
-        return value !== undefined && !KEYWORD_VALUE.test(value);
+      const changedOrigin = ['transform-origin', 'perspective-origin'].some((property) => {
+        const value = computed[property];
+        return value !== undefined && value !== '50% 50%' && value !== '50% 50% 0px';
       });
+      return (
+        changedOrigin ||
+        SIZING_LONGHANDS.some((property) => {
+          const value = computed[property] ?? element.style[property] ?? map.defaults[element.tag]?.[property];
+          return value !== undefined && !KEYWORD_VALUE.test(value);
+        })
+      );
     })
     .map(([elementPath]) => elementPath);
 }
@@ -1010,6 +1019,13 @@ function readsScriptToken(value: string, styles: MatchedStyles, depth = 0): bool
   if (!names.length || depth > 4) return false;
   const levels = [styles, ...(styles.inherited ?? [])];
   return names.some((name) => {
+    // A registered length token resolves to px, so a font-size change alone
+    // can alter its computed value without changing the authored declaration.
+    if (
+      styles.cssPropertyRegistrations?.some((item) => item.propertyName === name) ||
+      styles.cssPropertyRules?.some((item) => item.propertyName.text === name)
+    )
+      return true;
     for (const level of levels) {
       const declared = winners(level, (property) => (property === name ? name : undefined)).get(name);
       if (declared === undefined) continue;
@@ -1483,8 +1499,15 @@ export async function trackServedRules(
     } catch (error) {
       if (!(error instanceof ReachUnknownError)) throw error;
       started = undefined;
-      // A reader failure keeps its ledger shape and records no box declarations: those rows fold.
-      return { version: 2, scope: 'compared', sheets: [], rules: [], unknown: error.reason };
+      // Matched declarations are independent of the served-rule parser.
+      return {
+        version: 2,
+        scope: 'compared',
+        sheets: [],
+        rules: [],
+        unknown: error.reason,
+        ...(await boxDeclarations()),
+      };
     }
   };
   return { start, stop, dispose };

@@ -25,8 +25,9 @@ import {
  * line, Where, the CSS on demand), as the approved design shows it. The Action adds the
  * marker, approval box, link and receipts around it.
  *
- * Images are embedded only behind `imageBase`, a verified absolute URL for the published
- * report directory (the commit-bound branch-storage URL on a public repository). Without
+ * Images are embedded only behind `imageBase`, a verified absolute URL: the published report
+ * directory (the commit-bound branch-storage URL, public or private), or the name prefix of
+ * this run's images on the project's StyleProof images release (release storage). Without
  * one, the comment carries the same sections as text and the full report holds the images.
  */
 
@@ -42,8 +43,11 @@ const APPROVAL_BOX = /^\s*(?:>\s*)*(?:(?:[-*+]|\d+[.)])\s+)+\[[ xX]\]/;
 const HEAD_END = /^(?:## |<details>)/;
 /** Must match the hidden marker `src/report/sections.ts` writes on a new-surface heading. */
 const NEW_SURFACE_MARKER = '<!-- styleproof-new -->';
-/** Commit-bound public blob directory: owner/repo/blob/<40-hex-sha>/optional/dirs/. */
+/** Commit-bound blob directory on a public or private repository: owner/repo/blob/<40-hex-sha>/optional/dirs/. */
 const IMAGE_BASE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/blob\/[0-9a-f]{40}\/(?:[\w.-]+\/)*$/;
+/** One run's image-name prefix on the release storage's images release (`src/release-images.ts`). */
+const RELEASE_IMAGE_BASE =
+  /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\/download\/styleproof-images\/pr-\d+-run-\d+-\d+-[0-9a-f]{8}-$/;
 /** Crop files are stems plus an extension; `..` and slashes are never allowed. */
 const CROP_FILE = /^[A-Za-z0-9._-]+$/;
 const RULE_LINE = /^\s*---+\s*$/;
@@ -109,7 +113,7 @@ function parse(lines: string[]): { top: string[]; sections: Section[] } {
 
 function verifiedImageBase(raw: string | undefined): string {
   if (!raw || raw.split('/').some((s) => s === '.' || s === '..')) return '';
-  return IMAGE_BASE.test(raw) ? raw : '';
+  return IMAGE_BASE.test(raw) || RELEASE_IMAGE_BASE.test(raw) ? raw : '';
 }
 
 const isSafeCrop = (file: string): boolean => CROP_FILE.test(file) && !file.includes('..');
@@ -155,12 +159,17 @@ function withoutHtmlComments(lines: string[]): string[] {
   return outsideCodeSpans(text, '<!', (start) => ({ kept: '&lt;!', end: start + 2 })).split('\n');
 }
 
-/** Only the rebaser's own crop URL: imageBase + crops/<safe-file>?raw=1. */
+/** A crop's address: imageBase + crops/<file>?raw=1 on the report branch, imageBase + <file> on the release. */
+function cropUrl(imageBase: string, file: string): string {
+  return RELEASE_IMAGE_BASE.test(imageBase) ? `${imageBase}${file}` : `${imageBase}crops/${file}?raw=1`;
+}
+
+/** Only the rebaser's own crop URL (`cropUrl`). */
 function srcAllowed(value: string, imageBase: string): boolean {
   if (!imageBase || UNSAFE_SRC.test(value) || /[\\%]/.test(value)) return false;
-  const prefix = `${imageBase}crops/`;
-  if (!value.startsWith(prefix) || !value.endsWith('?raw=1')) return false;
-  return isSafeCrop(value.slice(prefix.length, -'?raw=1'.length));
+  const [prefix, suffix] = RELEASE_IMAGE_BASE.test(imageBase) ? [imageBase, ''] : [`${imageBase}crops/`, '?raw=1'];
+  if (!value.startsWith(prefix) || !value.endsWith(suffix)) return false;
+  return isSafeCrop(value.slice(prefix.length, value.length - suffix.length));
 }
 
 function rewriteTag(tag: string, imageBase: string): string {
@@ -174,7 +183,7 @@ function rewriteTag(tag: string, imageBase: string): string {
   const value = src[2];
   const file = value.startsWith('crops/') ? value.slice(6) : '';
   if (!imageBase || !isSafeCrop(file)) return srcAllowed(value, imageBase) ? tag : ' ';
-  return tag.slice(0, src.index) + ` src="${imageBase}crops/${file}?raw=1"` + tag.slice(src.index + src[0].length);
+  return tag.slice(0, src.index) + ` src="${cropUrl(imageBase, file)}"` + tag.slice(src.index + src[0].length);
 }
 
 /** One markdown image at `start` (`![`). Keep it only when the dest is an allowed crop URL. */
@@ -188,7 +197,7 @@ function rewriteMarkdownImage(text: string, start: number, imageBase: string, al
   }
   const file = dest.url.startsWith('crops/') ? dest.url.slice(6) : '';
   if (imageBase && allowTiles && isSafeCrop(file)) {
-    return { kept: `${text.slice(start, altEnd)}(${imageBase}crops/${file}?raw=1)`, end: dest.end };
+    return { kept: `${text.slice(start, altEnd)}(${cropUrl(imageBase, file)})`, end: dest.end };
   }
   return { kept: srcAllowed(dest.url, imageBase) ? text.slice(start, dest.end) : ' ', end: dest.end };
 }
@@ -202,7 +211,7 @@ function rewriteCropLink(text: string, start: number, imageBase: string) {
   const file = dest.url.slice(6);
   const kept =
     imageBase && isSafeCrop(file)
-      ? `${text.slice(start, labelEnd)}(${imageBase}crops/${file}?raw=1)`
+      ? `${text.slice(start, labelEnd)}(${cropUrl(imageBase, file)})`
       : text.slice(start + 1, labelEnd - 1);
   return { kept, end: dest.end };
 }
@@ -318,8 +327,27 @@ function sectionLines(section: Section, images: boolean, imageBase: string, keep
   const mapped = mapSectionLines(body, images, imageBase, keepUnverified);
   const raw = [title, ...mapped.filter((l): l is string => l !== null)];
   const filtered = filterKeptImages(raw, imageBase, keepUnverified, oneSidedSurface, section.compact);
+  const textOnly = images ? filtered : withoutDroppedMaps(raw, filtered);
   // A folded section's "Shown on" label stays only over a page whose image the comment still shows (#1544).
-  return finalizeBlock(keepShownLabels(images ? filtered : withoutDroppedMaps(raw, filtered), showsImageMarkup));
+  const kept = keepShownLabels(oneSidedSurface && !images ? withImagePointer(textOnly) : textOnly, showsImageMarkup);
+  return finalizeBlock(kept);
+}
+
+/** The caption under a one-sided surface's image tile: `<sub>after · rows-html @ 1280 · part 1 of 2 · …</sub>`. */
+const ONE_SIDED_CAPTION = /^<sub>(?:after|before) · (.*?)(?: · part \d+ of \d+ · .*)?<\/sub>$/;
+
+/**
+ * A new, removed or repair-needed surface with its images dropped: one line names the page and says
+ * where its image is, in place of each tile's caption and the space the image left (#1611).
+ */
+function withImagePointer(lines: string[]): string[] {
+  const first = lines.findIndex((line) => ONE_SIDED_CAPTION.test(line));
+  if (first < 0) return lines;
+  const page = ONE_SIDED_CAPTION.exec(lines[first])![1];
+  return lines.flatMap((line, i) => {
+    if (i === first) return [`_The image of ${page} is in the full report._`];
+    return ONE_SIDED_CAPTION.test(line) || (line !== '' && line.trim() === '') ? [] : [line];
+  });
 }
 
 /** Re-strip comments and approval boxes after image tags have been removed, so fragments cannot join. */
@@ -443,17 +471,42 @@ function commentFor(markdown: string, options: CommentOptions): { text: string; 
     section: true,
   }));
   const opening = openingLines(top, imageBase, keepUnverified);
+  const omission = sections.find((section) => section.reportOmission)?.reportOmission;
+  const fit = {
+    sections: sectionBlocks,
+    maxChars: options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS,
+    suffix: omission ? `\n\n${omission}` : '',
+    dropsCrops: !images && changes.some(dropsCrop),
+  };
+  const full = fitComment(opening, fit);
+  if (!full.cut) return full;
+  // The named added or removed elements never cost anything else the comment carries (#1611).
+  const lean = withoutNamedElements(opening);
+  return lean.length === opening.length ? full : fitComment(lean, fit);
+}
+
+type CommentFit = { sections: Block[]; maxChars: number; suffix: string; dropsCrops: boolean };
+
+/** The opening and the sections inside the budget, with the crops notice when it costs no section. */
+function fitComment(opening: string[], fit: CommentFit): { text: string; cut: boolean } {
   const withOpening = (lines: string[]): Block[] => [
     ...lines.map((text) => ({ text, sep: '\n', section: false })),
-    ...sectionBlocks,
+    ...fit.sections,
   ];
-  const omission = sections.find((section) => section.reportOmission)?.reportOmission;
-  const suffix = omission ? `\n\n${omission}` : '';
-  const maxChars = options.maxChars ?? COMMENT_SUMMARY_MAX_CHARS;
-  const plain = cutToBudget(withOpening(opening), maxChars, suffix);
-  const dropsCrops = !images && changes.some(dropsCrop);
-  if (!dropsCrops) return { text: plain.text, cut: plain.cut };
+  const plain = cutToBudget(withOpening(opening), fit.maxChars, fit.suffix);
+  if (!fit.dropsCrops) return { text: plain.text, cut: plain.cut };
   // Say once where the crops are, but never at the cost of a change section (a dropped notice is a cut).
-  const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), maxChars, suffix);
+  const noticed = cutToBudget(withOpening([...opening, '', CROPS_NOTICE]), fit.maxChars, fit.suffix);
   return noticed.omitted <= plain.omitted ? { text: noticed.text, cut: noticed.cut } : { text: plain.text, cut: true };
+}
+
+const STRUCTURE_COUNT = /^🧱 \*\*\d+ visible elements? (?:was|were) added or removed\*\*/;
+
+/** The opening without the list naming a 🧱 count's elements (the blank line and `- ` lines under it). */
+function withoutNamedElements(opening: string[]): string[] {
+  const at = opening.findIndex((line) => STRUCTURE_COUNT.test(line));
+  if (at < 0 || opening[at + 1] !== '' || !opening[at + 2]?.startsWith('- ')) return opening;
+  let end = at + 2;
+  while (opening[end]?.startsWith('- ')) end++;
+  return [...opening.slice(0, at + 1), ...opening.slice(end)];
 }

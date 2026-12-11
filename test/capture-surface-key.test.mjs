@@ -174,10 +174,7 @@ test('report and diff CLI agree on captured surface base count when metadata.sur
     // The nav rides home/settings/reports only; dashboard never renders it (#752).
 
     const reportMd = fs.readFileSync(generateStyleMapReport({ beforeDir, afterDir, outDir }).reportMdPath, 'utf8');
-    assert.match(
-      reportMd,
-      new RegExp(`## 🧱 Global chrome change — across 3 of ${expectedBases} captured surface base\\(s\\)`),
-    );
+    assert.match(reportMd, new RegExp(`## The same change on 3 of ${expectedBases} captured pages`));
 
     const diffRun = spawnSync(process.execPath, [DIFF, beforeDir, afterDir, '--max', '50'], {
       encoding: 'utf8',

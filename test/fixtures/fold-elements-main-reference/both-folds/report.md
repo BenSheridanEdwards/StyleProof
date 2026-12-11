@@ -2,7 +2,7 @@
 
 **3 changes to review** on `home` and `pricing` at 1280px wide: 4 elements.
 
-⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare; declare `productState` on both sides.
+⚠ StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change in this report could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.
 
 
 
@@ -17,7 +17,7 @@ The Get started button changes padding from `12px 20px` to `14px 24px` and backg
 
 | Before | After |
 | --- | --- |
-| <img src="crops/home-1280-1-before.png" width="340" alt="Before: the get started button"> | <img src="crops/home-1280-1-after.png" width="340" alt="After: the get started button"> |
+| <img src="crops/home-1280-1-before.png" width="320" alt="Before: the get started button"> | <img src="crops/home-1280-1-after.png" width="320" alt="After: the get started button"> |
 
 <details>
 <summary>Show the CSS</summary>
@@ -41,7 +41,7 @@ _On home @ 1280 and pricing @ 1280_
 
 | Before | After |
 | --- | --- |
-| <img src="crops/home-1280-2-before.png" width="340" alt="Before: the save button"> | <img src="crops/home-1280-2-after.png" width="340" alt="After: the save button"> |
+| <img src="crops/home-1280-2-before.png" width="320" alt="Before: the save button"> | <img src="crops/home-1280-2-after.png" width="320" alt="After: the save button"> |
 
 <details>
 <summary>Show the CSS</summary>
@@ -62,7 +62,7 @@ Both Choose buttons change padding from `12px 20px` to `14px 24px` and backgroun
 
 | Before | After |
 | --- | --- |
-| <img src="crops/pricing-1280-3-before.png" width="340" alt="Before: the first choose button"> | <img src="crops/pricing-1280-3-after.png" width="340" alt="After: the first choose button"> |
+| <img src="crops/pricing-1280-3-before.png" width="332" alt="Before: the first choose button"> | <img src="crops/pricing-1280-3-after.png" width="332" alt="After: the first choose button"> |
 
 <details>
 <summary>Show the CSS</summary>

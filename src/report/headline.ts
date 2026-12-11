@@ -10,7 +10,13 @@ import {
   type SurfaceCaptureFailure,
 } from '../map-store.js';
 import { formatChangedSurfaceScope, formatSurfaceList, safeKey, surfaceBase } from '../change-groups.js';
-import type { ChangeGroup, PreparedSurface, ReportConsistency } from './shared.js';
+import {
+  EVERY_PAGE,
+  everyPageElementsLabel,
+  type ChangeGroup,
+  type PreparedSurface,
+  type ReportConsistency,
+} from './shared.js';
 import { codeValue, escapeInlineMarkdown } from '../code-span.js';
 
 /** Everything the headline prose between the certification block and the detail needs. */
@@ -38,6 +44,8 @@ export type HeadlineInput = {
   elevatedVisibleStructure?: number;
   /** Both elevations de-duplicated — the count that gates (`reviewableCounts.dom`). */
   elevatedStructureDom: number;
+  /** The elements `elevatedStructureDom` counts, by name and pages, one line per name (#1611). */
+  elevatedStructureNames?: Array<{ line: string; elements: number }>;
   contentEvaluated: boolean;
   /** Any raw-vs-presentation contradiction: must not claim "identical". */
   reportConsistency: ReportConsistency;
@@ -280,10 +288,24 @@ function visibleStructureLine(n: number): string {
     : `🧱 **${n} visible elements were added or removed** — they need review.`;
 }
 
+/** Most lines naming added or removed elements under the count; the elements past them are counted. */
+const MAX_NAMED_STRUCTURE = 20;
+
+/**
+ * The count's elements by name, after a blank line so the count stays the report's one-line verdict
+ * (#1611). The report and the comment drop these lines first when their size limits would cut anything.
+ */
+export function namedStructureLines(names: Array<{ line: string; elements: number }> = []): string[] {
+  if (names.length === 0) return [];
+  const shown = names.slice(0, MAX_NAMED_STRUCTURE);
+  const more = names.slice(MAX_NAMED_STRUCTURE).reduce((sum, name) => sum + name.elements, 0);
+  return ['', ...shown.map(({ line }) => `- ${line}`), ...(more > 0 ? [`- …and ${more} more.`] : [])];
+}
+
 function elevatedStructureSummary(input: HeadlineInput, visualFirst = false): string[] | undefined {
   const n = input.elevatedStructureDom;
   if (n <= 0) return undefined;
-  if (visualFirst) return [visibleStructureLine(n)];
+  if (visualFirst) return [visibleStructureLine(n), ...namedStructureLines(input.elevatedStructureNames)];
   const title =
     n === 1
       ? '**1 visible element addition/removal needs review**'
@@ -356,11 +378,11 @@ function chromeNoteLines(input: HeadlineInput, structureSaid: boolean): string[]
   if (chrome <= 0 || structureSaid) return [];
   const gating = (input.elevatedNavigableChromeAdds ?? 0) > 0 || (input.elevatedVisibleStructure ?? 0) > 0;
   const verdictNote = !gating
-    ? " DOM structure does not change this check's verdict."
+    ? ' Added and removed elements do not change the result of this check.'
     : ' Visible additions/removals need review.';
   return [
     '',
-    `🧱 **${chrome === 1 ? '1 global chrome element' : `${chrome} global chrome elements`}** added or removed on every surface base that renders its container, listed once under Global chrome below.${verdictNote}`,
+    `🧱 **${chrome === 1 ? '1 element' : `${chrome} elements`}** added or removed on every page that shows ${chrome === 1 ? 'its' : 'their'} container, listed once below.${verdictNote}`,
   ];
 }
 
@@ -368,7 +390,7 @@ function contentNoteLinesVisualFirst(input: HeadlineInput, structureSaid: boolea
   const chrome = input.globalChromeCount ?? 0;
   const structure =
     input.elevatedStructureDom > 0 && chrome === 0 && !structureSaid
-      ? ['', visibleStructureLine(input.elevatedStructureDom)]
+      ? ['', visibleStructureLine(input.elevatedStructureDom), ...namedStructureLines(input.elevatedStructureNames)]
       : [];
   const content =
     input.contentCount > 0 && (input.changeGroups.length > 0 || input.missing.length > 0)
@@ -392,7 +414,7 @@ function contentNoteLines(input: HeadlineInput, visualFirst = false, structureSa
         : `DOM structure does not change this check's verdict.`;
     md.push(
       '',
-      `🧱 **${chrome} global chrome element change(s)** — added or removed on every surface base that renders its container; listed once under Global chrome below. ${verdictNote}`,
+      `🧱 **${chrome} element(s) added or removed on every page** that shows the container; listed once below. ${verdictNote}`,
     );
   }
   if (structureElevated > 0 && chrome === 0) {
@@ -416,9 +438,12 @@ import { sizeLimitName } from './crop-budget.js';
 import { andList } from './change-line.js';
 /** One change missing crops, where; `also`: the other pages a section folded across pages is on. */
 type CropGap = { reason: 'budget' | 'size' | 'max-crops'; where: string; also?: string[] };
-const where = (key: string): string => (key === 'Global chrome' ? key : `\`${formatSurfaceList([key])}\``);
+const where = (key: string): string => (key === EVERY_PAGE ? key : `\`${formatSurfaceList([key])}\``);
 
-/** "2 on `home @ 1280`, 1 on `about @ 1280` and `faq @ 1280`, 1 on Global chrome", in first-seen order. */
+/**
+ * "2 on `home @ 1280`, 1 on `about @ 1280` and `faq @ 1280`, 1 element added or removed on every page that
+ * shows its container", in first-seen order.
+ */
 function countsByPlace(gaps: CropGap[]): string {
   const counts = new Map<string, { places: string[]; n: number }>();
   for (const gap of gaps) {
@@ -426,7 +451,14 @@ function countsByPlace(gaps: CropGap[]): string {
     const key = places.join('\0');
     counts.set(key, { places, n: (counts.get(key)?.n ?? 0) + 1 });
   }
-  return [...counts.values()].map(({ places, n }) => `${n} on ${andList(places.map(where))}`).join(', ');
+  // An element on every page is one element, so it is never read as one per page.
+  return [...counts.values()]
+    .map(({ places, n }) =>
+      places.length === 1 && places[0] === EVERY_PAGE
+        ? everyPageElementsLabel(n)
+        : `${n} on ${andList(places.map(where))}`,
+    )
+    .join(', ');
 }
 
 /**
@@ -472,7 +504,10 @@ export function reportOpening(
   if (!productState.length) return headline;
   if (!summarised) return headline.length ? [...productState, '', ...headline] : productState;
   const end = headline.indexOf('');
-  const lead = end < 0 ? headline : headline.slice(0, end);
+  // The elements a 🧱 count line names stay right under it (#1611).
+  const named = headline[0]?.startsWith('🧱 **') && headline[end + 1]?.startsWith('- ');
+  const leadEnd = named ? headline.findIndex((line, i) => i > end && !line.startsWith('- ')) : end;
+  const lead = leadEnd < 0 ? headline : headline.slice(0, leadEnd);
   return [...lead, '', ...productState, ...headline.slice(lead.length)];
 }
 

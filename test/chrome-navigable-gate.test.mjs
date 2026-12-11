@@ -86,11 +86,17 @@ test('#766: Global chrome navigable link add elevates reviewableCounts and needs
     before: () => sidebarMap(3),
     after: () => sidebarMap(4),
   });
-  assert.match(md, /Global chrome/);
+  assert.match(md, /added or removed on every page/);
   assert.match(md, /needs review|reviewable|gates the check|STYLE_REVIEW_REQUIRED/i);
   // Elevated navigable chrome must NOT keep the advisory-only verdict disclaimer.
-  assert.doesNotMatch(md, /🧱 \*\*1 global chrome[\s\S]{0,200}DOM structure does not change this check's verdict/);
-  assert.doesNotMatch(md, /## 🧱 Global chrome[\s\S]{0,500}does not change the check's verdict/);
+  assert.doesNotMatch(
+    md,
+    /🧱 \*\*1 element\(s\) added or removed on every page[\s\S]{0,200}DOM structure does not change this check's verdict/,
+  );
+  assert.doesNotMatch(
+    md,
+    /## 1 element added or removed on every page[\s\S]{0,500}does not change the check's verdict/,
+  );
   assert.ok(
     (json.reviewableCounts?.dom ?? 0) >= 1 || json.comparison?.hasReviewableEvidence === true,
     'elevated chrome navigable add must enter reviewable evidence',
@@ -130,7 +136,7 @@ test('#766: per-surface-only structure add is not Global chrome (navigable chrom
     before: () => sidebarMap(3),
     after: (surface) => sidebarMap(3, surface === 'account@1280' ? note : {}),
   });
-  assert.doesNotMatch(md, /Global chrome/);
+  assert.doesNotMatch(md, /on every page/);
   assert.equal(json.content?.elevatedNavigableChromeAdds ?? json.elevatedNavigableChromeAdds ?? 0, 0);
   // Visible per-surface add/remove now elevates (separate from #766 chrome).
   assert.ok((json.reviewableCounts?.dom ?? 0) >= 1);
@@ -162,7 +168,7 @@ test('#766: non-navigable Global chrome decoration is not a navigable-chrome ele
     before: () => mapWithBadges(1),
     after: () => mapWithBadges(2),
   });
-  assert.match(md, /Global chrome/);
+  assert.match(md, /added or removed on every page/);
   // Still not a #766 navigable elevation — but a visible badge add now elevates via
   // the visible-structure gate.
   assert.equal(json.content?.elevatedNavigableChromeAdds ?? json.elevatedNavigableChromeAdds ?? 0, 0);
@@ -274,6 +280,6 @@ test('a capped report keeps a text edit advisory when the reviewable addition is
     zoomBelow: 0,
   });
   const md = fs.readFileSync(result.reportMdPath, 'utf8');
-  assert.match(md, /Global chrome|global chrome/);
+  assert.match(md, /added or removed on every page/);
   assert.match(md, /- 1 advisory content\/structure change\(s\); full image evidence remains/);
 });

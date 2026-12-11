@@ -569,3 +569,20 @@ test('the cap is a count: the same page reads the same on every run, never a tim
   expect(maps[1].reach?.boxDeclarations).toEqual({ unknown: '1 elements to read, over the 0 limit', elements: {} });
   expect(findingOf(maps, 'card')?.ownBoxProps ?? []).toEqual([]);
 });
+
+test('an unsupported nested rule does not conceal an independent card resize', async ({ page }) => {
+  const sizes = (n: number) => page1(`.card {width:${n}px; & div {color: red;} }`);
+  const maps = await pair(page, sizes(240), sizes(260));
+  expect(maps[0].reach?.unknown).toBeTruthy();
+  expect(findingOf(maps, 'card')?.ownBoxProps).toContain('width');
+});
+
+test('registered lengths that only change with the root font still fold', async ({ page }) => {
+  const size = (px: number) =>
+    page1(
+      `@property --w { syntax: "<length>"; inherits: false; initial-value: 0px; } :root {font-size:${px}px} .card {--w:15rem; width:var(--w);}`,
+    );
+  const card = findingOf(await pair(page, size(16), size(18)), 'card');
+  expect(row(card, 'width')).toBe('width 240px → 270px');
+  expect(card?.ownBoxProps ?? []).toEqual([]);
+});

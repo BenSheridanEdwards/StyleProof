@@ -40,12 +40,12 @@ _This is a head-only receipt rather than a comparison — not a base recapture f
 
 ## DEGRADED_BASELINE when `base-capture-failed=true`
 
-Recapture language stays, because that flag is actually set:
+The comment says the base could not be captured, because that flag is actually set. Since #1615 its summary is that statement, not a listing of every head page or story as new, and its footer says what to do:
 
 ### DEGRADED true review-gate comment
 
 ```
-_The base capture failed, so this is a head-only receipt rather than a comparison — repair the base capture and rerun. Reviewer approval cannot clear this failure._
+_Next: fix what that log shows. If the base commit does not build, fix it on the base branch. If the build needs a step your own CI runs first (building a local package or generated files, say), add that step to the start of `webServer.command` in `playwright.styleproof.config.ts` and merge it: the base is built from its own commit, so pull requests on a base that has it are compared. Reviewer approval cannot clear this failure._
 ```
 
 Verdict classification is unchanged: `DEGRADED_BASELINE` is still only assigned
@@ -62,5 +62,5 @@ _This is a head-only receipt rather than a comparison — not a base recapture f
 ### DEGRADED true certify / advisory comment
 
 ```
-_The base capture failed, so this is a head-only receipt rather than a comparison — repair the base capture and rerun._
+_Next: fix what that log shows. If the base commit does not build, fix it on the base branch. If the build needs a step your own CI runs first (building a local package or generated files, say), add that step to the start of `webServer.command` in `playwright.styleproof.config.ts` and merge it: the base is built from its own commit, so pull requests on a base that has it are compared._
 ```

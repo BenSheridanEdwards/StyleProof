@@ -91,9 +91,21 @@ export type StyleProofVerdictOptions = {
   changed: boolean;
   /** Certify gate: a held reach finding fails instead of needing review. */
   certifyGate?: boolean;
+  /**
+   * Advisory mode only: when the ONLY certification gap is that the spec declares no `expected`
+   * page list, classify as if the list were complete and flag it (`pageListUndeclared`). Any
+   * second gap keeps the strict state, so it still fails exactly as without this option.
+   */
+  allowUnassertedCompleteness?: boolean;
 };
 
-export type StyleProofVerdict = { state: StyleProofTrustState; reviewableChanged: boolean; dataResidueKeys: string[] };
+export type StyleProofVerdict = {
+  state: StyleProofTrustState;
+  reviewableChanged: boolean;
+  dataResidueKeys: string[];
+  /** True only when `allowUnassertedCompleteness` decided the state: the run does not certify fully. */
+  pageListUndeclared: boolean;
+};
 
 function reviewableCount(receipt: StyleProofVerdictReceipt): number {
   return (['dom', 'style', 'state'] as const).reduce(
@@ -121,11 +133,24 @@ function hasReviewableSurface(surfaces: unknown, explained: Set<unknown>): boole
   });
 }
 
+/** States a run may reach when nothing but the undeclared page list stops certification. */
+const PAGE_LIST_RELAXABLE = new Set<StyleProofTrustState>(['NO_REVIEWABLE_STYLE_CHANGES', 'STYLE_REVIEW_REQUIRED']);
+
 /** Classify one diff receipt using the same precedence the composite Action exposes. */
 export function classifyStyleProofVerdict(
   receipt: StyleProofVerdictReceipt,
   options: StyleProofVerdictOptions,
 ): StyleProofVerdict {
+  const strict = classifyStrict(receipt, options);
+  if (!options.allowUnassertedCompleteness || receipt.coverage?.basis !== 'unasserted') return strict;
+  // A held Change Reach finding is never waved through alongside an undeclared page list.
+  if (strict.state !== 'CERTIFICATION_FAILED' || (receipt.reach != null && receipt.reach.blocking !== 0)) return strict;
+  // Re-check with coverage counted as complete: a second gap still fails with the strict state.
+  const relaxed = classifyStrict({ ...receipt, coverage: { basis: 'complete' } }, options);
+  return PAGE_LIST_RELAXABLE.has(relaxed.state) ? { ...relaxed, pageListUndeclared: true } : strict;
+}
+
+function classifyStrict(receipt: StyleProofVerdictReceipt, options: StyleProofVerdictOptions): StyleProofVerdict {
   const explainedMissing = receipt.explainedMissingBaselineSurfaces;
   const explained = new Set(Array.isArray(explainedMissing) ? explainedMissing : []);
   const reachHeld = receipt.reach != null && receipt.reach.blocking !== 0;
@@ -151,5 +176,5 @@ export function classifyStyleProofVerdict(
     [options.changed || reachHeld, 'STYLE_REVIEW_REQUIRED'],
   ];
   const state = rules.find(([hit]) => hit)?.[1] ?? 'NO_REVIEWABLE_STYLE_CHANGES';
-  return { state, reviewableChanged, dataResidueKeys: residueKeys(receipt) };
+  return { state, reviewableChanged, dataResidueKeys: residueKeys(receipt), pageListUndeclared: false };
 }

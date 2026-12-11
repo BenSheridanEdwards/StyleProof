@@ -7,6 +7,167 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- A new install from `styleproof setup` or `styleproof-init` with no flags writes one `pull_request` workflow with two jobs and `report-storage: release`, so the first pull request after the install is merged shows each change's before, after and Where images in the comment, on public and private repositories. The `capture` job checks out, installs and runs the pull request's code with a read-only token (`contents: read`, `actions: read`). The `report` job holds `pull-requests: write`, `statuses: write` and `contents: write`, never checks out or installs the repository's code, and reads what `capture` uploaded: the maps, the sidecar and a data-only snapshot of the project's StyleProof settings, written by the new `styleproof-policy` command and read through the Action's new `policy-dir` input and the diff and report commands' `--policy-config` flag. Acknowledgement files added in the pull request, `blocking`, `gateInventoryRemovals`, `changeReach` and the `productState` settings therefore give the same verdict, status and report as in the one-job layout. A `productState` file may be at any path inside the repository (spaces, parentheses and non-ASCII letters included); when the config loads but its settings cannot be carried (a path outside the repository or inside a dot-folder, `node_modules` or at a `styleproof.config.*` name, or more than 1 MiB), `styleproof-policy` exits 1 naming the setting and the path, so the capture job fails and the report says the capture failed: a loaded config is never replaced by the built-in defaults. When a snapshot reaches the report job missing, malformed or refused, the report job writes none of its files, and the comment and the job output say in one line that the built-in defaults were used. Fork and Dependabot pull requests get a read-only token for the whole run: as in the one-job layout the report job cannot post, and its output now says why and names `--workflow split`. Existing installs keep their layout, storage and permissions: `styleproof-init --check` and `--upgrade` leave their files byte for byte, and `styleproof-init --upgrade --workflow two-job` switches one. `--workflow single` and `--workflow split` keep artifact storage when no `--storage` is given.
+- With `report-storage: release`, when the images cannot be stored because the token is read-only and the run is a `pull_request` run for a fork's or Dependabot's pull request, the fallback line now says GitHub gives such a run a read-only token whatever the workflow asks for, and names the fix, `styleproof-init --upgrade --workflow split`. Before, it asked for `contents: write`, which such a run never gets. The line also goes to the job output as a warning, since such a run cannot post the comment either.
+
+### Fixed
+
+- A project where another package pins an older `playwright-core` at the top of `node_modules` (a
+  second visual-testing tool that is still installed, say) no longer fails the CI browser check right
+  after a successful browser install. The check now asks the `playwright-core` that `@playwright/test`
+  loads, the copy StyleProof installs the browser for and captures with. When the check does fail,
+  its `Next:` line says what fixes that case instead of repeating the install that just ran: a failed
+  `playwright install` points at its own output and, for a system the project's Playwright does not
+  support, at updating `@playwright/test`; a build still missing when the check could not go through
+  `@playwright/test` says to add it. (#1615)
+- A base that could not be built or captured no longer reads as a result. The comment, the report
+  and the job summary say "StyleProof could not capture the base commit, so nothing was compared",
+  point at the log line `styleproof-ci: base capture failed` for why, and list no page or story as
+  new; the footer says what to do, including putting a step the project's own CI runs first at the
+  start of `webServer.command` in `playwright.styleproof.config.ts`. The job still fails in every
+  mode, and the `StyleProof` status is now red in advisory mode too (it was green, or pending on a fork
+  pull request, while saying the base capture failed), as for any failed capture. The status reads "StyleProof could not capture
+  the base commit, so nothing was compared — the capture log says why". `trust-state` stays
+  `DEGRADED_BASELINE`, and `report.json` keeps the head-only data. (#1615)
+- When the server or Storybook build that StyleProof starts fails, the job log shows that command's
+  own output: its last 50 lines, then "styleproof-map: the server command did not start; its own
+  error is in its output above." Playwright drops a server's standard output by default, so before
+  this the log showed only "Broken build, fix the error above." with nothing above it. A run whose
+  server starts logs exactly what it did before, and a config that sets `webServer.stdout` keeps its
+  choice. (#1615)
+- A failed capture's `StyleProof` status reads "StyleProof capture failed — the capture's log says
+  why" instead of "… — re-run for a verdict", which a re-run cannot give when the capture fails for a
+  real reason. A cancelled run still says to re-run. A script or rule that matches the old status
+  text needs the new text. (#1615)
+
+## [10.2.1] - 2026-12-11
+
+> **StyleProof 10.2.1: a new user's first advisory pull request reads true**
+>
+> A patch release of the 10.x line that changes words only: no breaking changes and no migration
+> steps.
+>
+> **What you see change without asking:**
+>
+> - In advisory mode (`mode: advisory`, or a config `blocking: 'advisory'` outside certify mode), on
+>   a pull request from the same repository, the green `StyleProof` status no longer asks for a tick
+>   the comment has no box for:
+>   - with changes to review, "StyleProof changes need sign-off — tick the box in the report
+>     comment" becomes "StyleProof found changes to review — advisory, the check stays green";
+>   - with unacknowledged data residue, "Data residue must be fixed or acknowledged — approval
+>     cannot clear it" becomes "Data residue must be fixed or acknowledged";
+>   - when the Action cannot confirm its own report comment (the status stays red), "StyleProof
+>     changes need sign-off — tick the box in the report comment" becomes "StyleProof could not
+>     confirm its report comment — re-run for a verdict".
+>
+>   A script or rule that matches the old advisory status text needs the new text.
+>
+> - Under the "🧱 N visible elements were added or removed" line, the report and the comment now name
+>   each element with its pages and widths, for example "The Rows link was added on `index` at 1280px
+>   wide."
+> - In a comment without images (the default), a new page or story's section says in one line where
+>   its image is, for example "The image of rows-html @ 1280 is in the full report.", instead of a
+>   caption around an empty line.
+>
+> **What does not change:** every state, verdict and exit code, `report.json`, an approval already
+> given ("Approved by …"), and every status on a fork pull request and in review-gate, migration and
+> certify mode (unless the config sets `blocking: 'advisory'`, as above).
+>
+> **How you get it:** all three changes are made by the `@v10` Action itself, in its status step and
+> in the report and comment code it runs from its own copy, so workflows on `@v10` get them once the
+> alias moves, with no lockfile update. Only a report you run yourself (`npx styleproof report`) uses
+> the StyleProof installed in your project; update it with `npm install --save-dev styleproof@^10` to
+> see the new lines there. A lockfile update also re-captures the base once, as at every release,
+> because the package version is part of the capture compatibility key.
+
+### Fixed
+
+- In advisory mode, the green `StyleProof` status no longer tells you to tick a box. The comment has
+  no box, so the status now says what the comment says: with changes to review it reads "StyleProof
+  found changes to review — advisory, the check stays green". With unacknowledged data residue it
+  no longer mentions approval, which nobody can give there. If the Action cannot confirm its own
+  report comment, the status still turns red, and now says so instead of asking for a tick. An
+  approval already given for the commit still shows as "Approved by …". Review-gate, migration and
+  certify statuses read exactly as before, and so does every status on a fork pull request, whose
+  comment does have the box. (#1611)
+- "1 visible element was added or removed" now says which one and where. The report, its HTML page
+  and the pull request comment list the added or removed elements under the count, named the way a
+  restyled element is named, with their pages and widths: "The Rows link was added on `index` at
+  1280px wide." A name holds on every page listed; elements that read the same share one counted
+  line; past three pages or widths the line counts them. The list never costs the report or the
+  comment anything else they would show: when either would be cut, the list goes first. The count,
+  the verdict and `report.json` are unchanged. (#1611)
+- In a comment without images (the default), the section for a new page or story says where its
+  image is ("The image of rows-html @ 1280 is in the full report.") instead of showing a caption
+  around an empty line. (#1611)
+
+## [10.2.0] - 2026-12-11
+
+> **StyleProof 10.2.0: Storybook mode, and a new page no longer fails an advisory job**
+>
+> A minor release of the 10.x line: no breaking changes and no migration steps. Workflows on `@v10`
+> get the report changes (the new wording, the crops and the image file names) once the alias moves.
+> The capture changes (a new page or story proving itself, and the `styleproof-init` options for
+> Storybook mode and release storage) come from the StyleProof installed in your project, so a project
+> with a lockfile gets them only after updating it: run `npm install --save-dev styleproof@^10` (or
+> `pnpm add -D styleproof@^10`, or `yarn add -D styleproof@^10`) and commit the lockfile.
+>
+> **New for you:**
+>
+> - **Storybook mode.** In a repository with Storybook 8.5 or later, run
+>   `npx styleproof-init --storybook`. StyleProof then captures every story of the static build,
+>   with no story list to write.
+> - **Images in the comment, if you ask for them.** Run `npx styleproof-init --upgrade --storage release`
+>   and the pull request comment shows each change's before and after crops and Where map, on public
+>   and private repositories. The default stays `artifact`; read the release storage entry below
+>   before you turn it on, since the workflow then asks for `contents: write`.
+> - **Readable crops.** A crop's edges move to plain background where there is some in reach, so a
+>   crop cuts through the text or card next to the change far less often; content that the change
+>   itself moves can still be cut. `report.html` shows each crop at its real size.
+> - **A new page or story no longer fails an advisory job.** It is shown for review and the job
+>   stays green. Certify mode still fails it, and review-gate mode waits for **Approve all changes**.
+>
+> **What changes without you asking:**
+>
+> - Report images get new file names for any page or story whose name is not made only of lower-case
+>   letters, digits and `-` (a capital, `_`, a non-ASCII letter or any other character): the file name
+>   gains a short mark, so `About-1280` becomes `About-1280-h…`. Names made only of lower-case letters,
+>   digits and `-` keep their file names.
+> - A capture with no base recording to replay (a new page or story, a new width of a page, a popup
+>   of such a capture, or a page whose recording is missing) now costs one extra capture and checks
+>   itself. If the two captures differ, the capture fails and names the page.
+> - A crop that grows past the 300,000-byte per-image limit comes out half size, where before it
+>   could fit at full size; the report says so (#1605).
+> - The report's headings and warnings use plain words, so a script that searches `report.md` for
+>   "Global chrome" or "Product-state identity is unproven" needs the new wording. Verdicts, exit
+>   codes, `report.json` and the `styleproof-diff` output keep their wording.
+> - As at every release, the package version is part of the capture compatibility key, so a
+>   baseline captured by 10.1.0 is not compared with a 10.2.0 capture: CI re-captures the base once,
+>   and a local compare needs both maps from one version.
+
+- Storybook mode (#1601). `styleproof-init --storybook` and `styleproof setup --storybook` set up a repository whose interface is a Storybook: the capture spec captures every story of the static build, read from its `index.json` by the new `storybookSurfaces()` helper, with no story list to write, and the Playwright server command runs `storybook build` and serves the build with the new `styleproof serve`. Docs pages are left out; each story is captured at 1280px wide unless `widths` says otherwise. A story Storybook cannot find, a story that shows Storybook's error page and a story whose play function throws each fail the capture with a message that names the story. Maps hold the story's own elements, including what it mounts on `body`, and none of Storybook's, and Storybook's own iframe styles stay out of the Change Reach ledger, so a Storybook upgrade alone reports no change and the changed-rule count works on Storybook 8. StyleProof's Storybook mode has been run against Storybook 8.6.19, 10.6.10 and 11.0.4 (React, Vite); Storybook before 8.5 is not supported, and a build whose `project.json` names an older version fails at the start. Story ids are used as Storybook writes them, non-ASCII letters and emoji included (and U+3000 and U+00A0); only an id that is unsafe as a file name fails, and an excluded story is never checked. Report images (`crops/`) for two surfaces with different keys now always get different files: a key with characters the old file name replaced (non-ASCII letters, `_`, capitals) gains a short mark from the SHA-256 of the whole key, so two such stories no longer share one whole-page image; a key of lower-case letters, digits, `-` and its `@width` keeps its file name. `widths: []` fails instead of falling back to widths detected from Storybook's own CSS. With `--storybook` on an existing install whose capture file is not a Storybook one, `styleproof-init` (and `--upgrade`) writes nothing and says how to switch; a plain `--upgrade` on a Storybook install keeps its Storybook server command. StyleProof gains no dependency on Storybook. Without the flag, every generated file is unchanged; a `.storybook` folder only makes `styleproof-init` print one line saying the flag exists. Surfaces gain an optional `frameCss` list (stylesheet texts left out of the Change Reach ledger) and an optional `timeoutHint` (one sentence added to the navigate-timeout message), which `storybookSurfaces()` fills; a story that never finishes now says Storybook never signalled it finished and names the likely causes. The report's inventory line for a run with no captured link or control now says either the spec does not set `inventory: true` or no captured state has one, instead of only telling you to set it; verdicts and `styleproof-diff --json` are unchanged.
+- New opt-in `report-storage: release`: the pull request comment shows each change's before and after crops and Where map, on public and private repositories, instead of the sections as text with "The crops are in the full report" and a zip link. Turn it on with `styleproof-init --storage release` (or `styleproof-init --upgrade --storage release`, or `styleproof setup --storage release`). The full report still uploads as a workflow artifact; only the images the comment shows are also kept, on one shared pre-release of the project named **StyleProof report images** (tag `styleproof-images`, on an empty commit that is on no branch, never marked latest; its notes say StyleProof manages it and that deleting it is safe). On a private repository GitHub serves those images only to a signed-in reader who can read it. The generated workflow asks for `contents: write`, with a comment saying why; in the one-job layout that token is in the job that runs the pull request's code, so use `--workflow split`, which keeps it in the report stage. A pull request's images are kept while it is open and removed at the next StyleProof run after it closes; a new run removes the pull request's older images once its comment carries the new ones. The 1,000-image limit of a release never fails a run (closed pull requests' images go first, then those of the open pull request run least recently). If the images cannot be stored — a read-only token, a tag or release rule, a failed upload — the comment is the artifact one plus one line saying so and what fixes it, and the job does not fail. Nothing changes for existing or new installs that do not ask for it: the default stays `artifact` (#1592).
+- The before and after crops are easier to read (#1593). A crop no longer cuts through the text or component next to the change: each edge of the crop moves to the nearest plain background (or the page's own edge), so a heading above a changed button is either whole or left out, never sliced through its letters. Moving in, an edge stops at the changed element's box on each screenshot (where it is after and where it was before, with its padding) and at any pixel that differs between the before and after screenshots, leaves the crop at least 12px on each side, and does not move in at all when the changed element lies outside the starting crop; moving out, it goes at most 30% of the crop's size (at least 48px) and stays inside the crop size limits. So a crop can end much smaller than `--min-width` × `--min-height`, down to the changed element with its padding, or larger: those two options now set the size a crop starts from. An edge with no plain background in reach stays where it was. An "Also in view" line can drop out when the element it names is no longer inside a smaller crop, or appear when a larger crop now holds one. A group whose snapped crop holds every member is shown whole (image text "the first …", and no "Showing one changed …" line) where the starting crop showed one member. `report.html` shows each crop at its captured size in a framed Before or After panel (a 320px crop was stretched to about 515px on a desktop window, which blurred it), and the PR comment shows a crop narrower than 340px at its own width. The Where map is a small labelled block of its own beside the section's title, with "Where" above the map, so it no longer reads as part of the After crop; its top and bottom edges rest on plain background too. Crops stay unedited captures, except that a crop that grows past the 300,000-byte per-image limit is halved, as any crop past it is, and the report says so, though the starting crop would have fitted at full size. Crop files for a change next to other content have different pixel sizes than before, and `report.json` records each crop's new size in `surfaces[].regions[].size`, so a crop's recorded size can now differ from `--min-width` × `--min-height`; no verdict, exit code, count or other `report.json` field changes.
+- A pull request that adds a page or story no longer fails the job in advisory mode when nothing else changed (#1603). The base capture records each page's data and checks itself with a repeat capture; the head capture replays that recording without one. A head capture with no recording to replay (a new page or story, a new width of a page, a popup of such a capture, or a page whose recording is missing) ran live (`no replay HAR at … — capturing live (NON-deterministic)`), the run read as `determinism NOT proven — base self-checked, head unproven`, and the job failed with `CERTIFICATION_FAILED` in every mode. Now such a capture is captured twice, the self-check the base runs, even when `selfCheck` is off: if the two captures differ, the capture fails and names the page (`styleproof self-check failed: <page> is non-deterministic`); if they match, the map records `selfChecked: true` alongside `inputs: 'live'` and the run counts as `determinism proven`. A page that changes rarely or late can pass both captures, exactly as it can on the base side. The capture warning reads `no replay HAR at … — capturing live; a repeat capture checks it is repeatable`, and the determinism line says how many head captures ran live, for example `✓ determinism proven — base self-checked, head: 2 replayed, 1 with no recording captured live and self-checked`. Each such capture costs one extra capture. What changes, for a pull request with a new page or story: advisory mode ends with a green job and shows it for review as before; certify mode still fails the job; review-gate mode keeps the `StyleProof` status red until a reviewer ticks **Approve all changes**, where before it could not be approved and the job failed. When a pull request's only news is pages, stories or popups wholly new (with any wholly gone), the certify and review-gate comments end with a line that names them and says what to do, for example "`seasons-html` is new in this pull request: review it in the report, then tick **Approve all changes** to turn the **StyleProof** check green (write access required, and not the pull request author)." In certify mode the line says that certify accepts no difference, that the change becomes part of the base once the pull request is merged, and that review-gate or advisory mode is the way to let it through inside a pull request. A page is new only when the base has no capture of it at any width, and gone only when the head has none; a width added or dropped on a page both sides have is never named, and its comment keeps the existing wording, as does a pull request that only removes pages. A popup is a surface of its own: a new popup is named as new, also when its page exists on the base side and replays, and a new popup on a new page is named next to its page ("`seasons-html` and `seasons-html-popup-01` are new …"). `report.json` gains `surfaceNews` (`{ added, removed }`) only on such a run. A pull request whose only live captures are a new width of a page or a page whose recording is missing now gets the verdict of its changes (for example `STYLE_REVIEW_REQUIRED` for the new width, or `NO_REVIEWABLE_STYLE_CHANGES`), where before it was `CERTIFICATION_FAILED`. Unchanged: a pull request whose head has the same set of pages and popups as the base, each with a base recording (same verdict, exit code, statuses, comment and `report.json`); a pull request that only removes a page, which was already approvable in review-gate mode; a live map with no passed repeat capture (a bundle captured before this release), which still fails; and the inventory gate, which still fails a removed navigable link until it is acknowledged.
+- The report says three things in plain words instead of StyleProof's own terms (#1594). The warning shown when no `productState` is declared now reads "StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change in this report could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides." It replaces "Product-state identity is unproven — visual-only, not certified as a same-state compare". A change that is the same on several pages is headed with the pages it is the same on, such as "The same change on both captured pages" or "The same change on 2 of 3 captured pages" (was "🧱 Global chrome change — across all 2 captured surface base(s)"), and its note says it is shown once, not once per page. With several such changes, the heading gives one page count only when each change is on every captured page, and otherwise says each is the same on more than one captured page; the legacy layout's "What changed" rows name each change's own page count the same way. Elements added or removed on every page are headed "1 element added or removed on every page that shows its container", and the Evidence block's inventory line says links or controls added on every page need review (was "Global chrome navigable additions also gate via #766"). In the default layout, `report.md`, `report.html`, the PR comment and the job summary no longer say "Global chrome", "surface base" or "chrome structure". The legacy layout (`--layout legacy`) uses the new words in the same places, but its headline still counts "changed surface bases" and its warning still reads "Product-state identity unproven". The wording of `report.json`, of `styleproof compare` and `styleproof-diff` output, and every verdict and exit code are unchanged. A workflow or script that searches `report.md` for the old headings needs the new ones.
+
+## [10.1.0] - 2026-12-10
+
+> **StyleProof 10.1.0: a fresh install's first pull request passes in advisory mode**
+>
+> A minor release of the 10.x line, with no breaking changes and no migration steps. With
+> `mode: advisory`, a spec with no `expected` page list, which `styleproof-init` writes for any
+> project that isn't Next.js, no longer fails every pull request: the job passes and says in one
+> plain line which pages to declare. A fresh setup turns `captureReach` on, so the first report
+> counts the changed CSS rules. With `report-storage: branch`, the PR comment on a private
+> repository shows the crops. A section folded across pages says which page each image shows, and
+> the release workflow tries to publish to npm with trusted publishing first and falls back to the `NPM_TOKEN` secret. Install `styleproof@^10`; workflows
+> on `@v10` get this release once the alias moves. As at every release, the package version is part
+> of the capture compatibility key, so a baseline captured by 10.0.0 is not compared with a 10.1.0
+> capture: CI re-captures the base once, and a local compare needs both maps from one version.
+
+- With `mode: advisory`, a spec with no `expected` page list no longer fails the job. `styleproof-init` writes a crawl spec with no page list for any project that isn't Next.js, so after the pull request that added StyleProof, every pull request failed with `CERTIFICATION_FAILED` and the comment ended "Repair the named evidence in the report" without naming any. Now, with `mode: advisory` only (a config-only `blocking: 'advisory'` is unchanged), when nothing else stops certification, the job passes. The comment ends with one plain line, the run summary and the report (when one is published) open with it, and the `StyleProof` status carries a matching sentence, for example: "StyleProof compared the 2 pages it found by following your site's own links. Without a declared list of pages, it cannot tell whether those are all of your pages; a page that was there before and is gone now is still reported. To check that too, add `expected: ['about-html', 'index']` to `e2e/styleproof.spec.ts`." Past 12 pages the line names the count and a folded "All N page keys" block below it, in the comment and the run summary, lists every key. A page the run removed is named and left out of the suggested list. A capture with a hand-written page list and no `expected` gets the same line, saying "the pages it captured". `report.json` gains `pageList` (advisory mode, no list declared) and, in every mode, `certifiesFully` (the diff's own answer) and `pageListUndeclared`, so the run never reads as a full certification. Unchanged: certify, review-gate and migration modes still fail on it; in advisory mode any second problem (unknown or unproven determinism, a declared page not captured, report and diff disagreeing, a held Change Reach gate, a partial or degraded baseline, inventory removals, data residue, capture or setup errors) fails as before; and `styleproof-diff` and `styleproof-report` without the new `--allow-unasserted-completeness` flag behave as before. A crawl now marks its coverage file with `discovery: 'crawl'`; a capture taken with an older StyleProof gets the "pages it captured" wording (#1596).
+- With `report-storage: branch`, the PR comment on a private repository now shows each change's before and after crops and Where map, as it already did on a public repository. Before, a private repository's comment carried the sections as text and said "The crops are in the full report". The images are commit-bound `github.com` blob addresses on the report branch. GitHub serves them only to a signed-in reader who can read the repository, so no one else sees them. Artifact storage is unchanged: the comment stays text with the download link (#1592).
 - The release workflow publishes to npm with trusted publishing (OIDC) from `release.yml`, before npm stops 2FA-bypass tokens from publishing (expected around January 2027). The publish step runs a pinned npm 11.21.3, since trusted publishing needs npm 11.5.1 or later and Node 22 bundles an older npm, and stops before publishing if npm is older. `NPM_TOKEN` stays as the fallback until the first OIDC release has published, and the step notes which credential published (#1585).
 - A fresh `styleproof setup` or `styleproof-init` writes a capture spec with `captureReach: true`, so the first report's summary counts the changed CSS rules (`… 12 elements, 3 changed CSS rules.`), as the north star's summary line asks. It is set in the generated spec, the one place capture options live, with a comment saying how to turn it off. It changes no verdict: reach findings hold a run only under `changeReach: 'gate'`, which setup does not set. Reach never fails a capture under the default either: when the capture's two self-check reads disagree on the served CSS (a rule added or removed under a per-load generated selector, as CSS-in-JS with generated class names writes it; a timestamp in a rule's declarations; rules reordered within one stylesheet — whole stylesheets in a different order do not count, as StyleProof sorts them first), the capture goes on and the map's reach is marked unknown with the difference (`not reproducible across self-check reads: …`), so the report has no rule count and report.json names the reason; `changeReach: 'gate'` holds that gap at diff and report. Before, a disagreeing ledger failed the capture. The count appears only when the served-CSS record is complete on both sides. A spec you already have is yours: `styleproof-init --upgrade` and `--check` leave it byte for byte, so add `captureReach: true` to it to get the count (#1565).
 - The usage comment in `styleproof-approve-reusable.yml` names the `@v10` workflow, as the generated caller and `example/styleproof-approve.yml` already do; copying it no longer pins the 9.x approve workflow (#1551).

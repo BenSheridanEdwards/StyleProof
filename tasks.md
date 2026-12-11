@@ -196,6 +196,98 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
+  project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so
+  another package's older top-level copy no longer fails it, and its `Next:` line fits the case; a base that
+  could not be captured says so (and why, through the log) instead of listing every page or story as new, and
+  is red in every mode; a server or Storybook build that fails to start shows its own last 50 lines in the log.
+  Items 4 to 10 stay open in the issue. Branch `fix/1615-ci-run-faults`
+  ([pull request #1616](https://github.com/BenSheridanEdwards/StyleProof/pull/1616)).
+
+- Release 10.2.1, a patch: everything under `[Unreleased]` since 10.2.0, which is #1612 (#1611 items 1, 2
+  and 4), so workflows on the `@v10` Action get the advisory status that no longer asks for a tick, the named
+  added or removed elements and the one-line image note for a new page or story. Wording only: no state,
+  verdict, exit code, `report.json` field, map field, exported type, CLI flag or Action input changes. Branch
+  `chore/release-10-2-1` ([pull request #1613](https://github.com/BenSheridanEdwards/StyleProof/pull/1613)); merging
+  publishes through `release.yml`. T3 thread:
+  [StyleProof release 10.2.0 pull request](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
+- [#1611](https://github.com/BenSheridanEdwards/StyleProof/issues/1611), items 1, 2 and 4: a new user's first
+  advisory pull request reads true. The advisory `StyleProof` status no longer asks for a tick in a box the
+  comment does not have; the report and the comment name each visible element added or removed and its page;
+  a new page or story's section in a comment without images says where its image is. Item 3 (the width
+  probe's "(NON-deterministic)" log line) is left as it is: the probe's live load decides which widths are
+  captured and nothing repeats it, so the line is true. Items 5 and 6 stay open in the issue. Branch
+  `fix/advisory-first-pr-1611` ([pull request #1612](https://github.com/BenSheridanEdwards/StyleProof/pull/1612)).
+  After its one independent review: a name holds on every page listed, the page list is bounded and goes
+  first under any size limit, a fork's and a standing approval's status read as on main, and identical
+  lines merge into one counted line in page order.
+- Release 10.2.0, a minor: everything under `[Unreleased]` since 10.1.0, so a project on `styleproof@^10`
+  and the `@v10` Action gets Storybook mode (#1601), opt-in images in the comment with
+  `report-storage: release` (#1592), readable crops (#1593), plain wording in the report (#1594) and a new
+  page or story that proves itself instead of failing an advisory job (#1603). Minor, not major: maps of an
+  unchanged sample page captured by the published 10.1.0 and by this build hold the same fields and
+  elements, and diff with 0 changes. Branch `chore/release-10-2-0`
+  ([pull request #1610](https://github.com/BenSheridanEdwards/StyleProof/pull/1610)); merging publishes through
+  `release.yml`. T3 thread:
+  [StyleProof release 10.2.0 pull request](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
+- [#1601](https://github.com/BenSheridanEdwards/StyleProof/issues/1601): Storybook mode.
+  `styleproof-init --storybook` (and `styleproof setup --storybook`) writes a capture file that reads every
+  story from the static build's `index.json` through the new `storybookSurfaces()` helper, and a server
+  command that runs `storybook build` and serves it with `styleproof serve`. Broken, missing and play-failing
+  stories fail by name; maps hold only the story's own elements; one width (1280); Storybook's own iframe
+  styles stay out of the Change Reach ledger. Tested against recorded Storybook 11.0.4 and 8.6.19 builds
+  (React, Vite), and 10.6.10 by hand. Proved on a real pull request in a private test repository
+  ([pull request #1602](https://github.com/BenSheridanEdwards/StyleProof/pull/1602)). After its independent
+  review: non-ASCII story ids are captured (only ids unsafe as a file name fail, excluded ids are never
+  checked), `widths: []` fails, `--storybook` on an existing app install refuses instead of half-switching,
+  `styleproof serve` answers read errors, a pre-8.5 build fails at the start, and the recorded builds carry
+  a licence notice. After the merge review: two surfaces with different keys never share report image files
+  (a key the old file name would change gains a SHA-256 mark; ordinary keys keep their names), a plain
+  `--upgrade` keeps a Storybook install's server command, U+3000 and U+00A0 ids are accepted, and the
+  `<style>` scan works on the original text.
+
+- [#1603](https://github.com/BenSheridanEdwards/StyleProof/issues/1603): a pull request that adds a page or
+  story no longer fails the job in advisory mode. A head-only surface has no base recording to replay, so its
+  capture runs live; it is now captured twice (the self-check the base side runs), and if the two captures
+  differ it fails and is named (a page that changes rarely or late can pass both, as on the base side). In
+  certify and review-gate mode a new page still has to be accepted, and the comment's last line names it and
+  says what to do; a new width of a page both sides have is never named as a new page. Independent review
+  findings fixed in the same pull request. Confirmed
+  first on a real pull request that adds one page to a small Vite app on `main`'s build (red job,
+  `determinism NOT proven — base self-checked, head unproven`)
+  ([pull request #1604](https://github.com/BenSheridanEdwards/StyleProof/pull/1604)).
+- [#1593](https://github.com/BenSheridanEdwards/StyleProof/issues/1593) (gap 2): the before and after crops
+  are readable. A crop's edges move to plain background so it does not cut through the text or component next
+  to the change, `report.html` shows a crop at its captured size (it was stretched and blurred), and the Where
+  map is a labelled block of its own, not a column beside After. Crops stay unedited captures; verdicts are
+  unchanged, and `report.json` records each crop's new size. Limit: over a photo or gradient there is no plain
+  line, so that edge stays where it was. Seen on a report from a sample site
+  ([pull request #1599](https://github.com/BenSheridanEdwards/StyleProof/pull/1599)).
+- [#1594](https://github.com/BenSheridanEdwards/StyleProof/issues/1594) (gap 3): the report says in plain
+  words what the product-state warning and a change shared by every page mean for the reviewer, instead of
+  "Product-state identity is unproven", "Global chrome change" and "surface base". Wording only: verdicts,
+  counts, `report.json` and the CLI output are unchanged. Not changed: the `UNVERIFIED DIAGNOSTIC` line a
+  local run without commit SHAs opens with (the Action passes the SHAs, so a pull request never shows it).
+  Seen on a real report from a small Vite app (one button's colour and padding)
+  ([pull request #1598](https://github.com/BenSheridanEdwards/StyleProof/pull/1598)).
+- [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), third part: a new install
+  (`styleproof setup` or `styleproof-init` with no flags) gets one `pull_request` workflow with two jobs and
+  `report-storage: release`, so the first pull request's comment shows the before and after images. The capture
+  job, which runs the pull request's code, holds a read-only token; the report job holds the write permissions and
+  never checks out or installs the repository's code. It reads the project's StyleProof settings from a data-only
+  snapshot the capture job records, so acknowledgement files and `blocking` count as in the one-job layout.
+  Existing installs keep their layout and storage. The split layout's report stage ignores those settings today
+  (follow-up issue to file with a reproduction; the snapshot input is its intended fix). A new `--storybook`
+  install gets the same layout. Branch `feat/two-job-default`, rebased onto 10.2.1
+  ([pull request #1614](https://github.com/BenSheridanEdwards/StyleProof/pull/1614)).
+- [#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592) (gap 1), second part: opt-in
+  `report-storage: release` (`styleproof-init --storage release`) shows the before and after crops and the Where
+  map in the comment: the full report stays a workflow artifact and the images the comment shows are kept on one
+  shared pre-release, created and cleaned up by StyleProof; when they cannot be stored, the comment is the artifact
+  one plus one line saying why. The default stays `artifact`, because in the one-job layout release storage puts a
+  `contents: write` token in the job that runs pull request code; making images the default waits for a layout
+  where that job holds no write token. Proved on a real pull request in a private test repository ([pull request #1600](https://github.com/BenSheridanEdwards/StyleProof/pull/1600)). T3 thread:
+  [Fresh install shows before and after images in the comment](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:4d8b171b-a68d-4488-a2f8-353a5c2fdcb9).
 - Report follow-ups, in order: [#1568](https://github.com/BenSheridanEdwards/StyleProof/issues/1568) (from
   the #1561 review: a literal `![` in a code span is read as an image, so a "Shown on" label can stay over a
   group with no image in the text-only comment or the job summary, and two smaller cases),
@@ -283,6 +375,17 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-10: released 10.1.0: merged [pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)
+  (main 727a794da). npm published it with the `NPM_TOKEN` fallback, not trusted publishing: npm names a person
+  as its publisher, not GitHub Actions. The #1585 follow-up in In progress still stands.
+- 2026-12-10: merged [pull request #1596](https://github.com/BenSheridanEdwards/StyleProof/pull/1596): with
+  `mode: advisory`, a spec with no `expected` page list (the default crawl scaffold) passes with one plain
+  line naming the pages to declare, instead of failing with `CERTIFICATION_FAILED`; every other mode and every
+  second problem fail as before (main 6173f7319; in 10.1.0).
+- 2026-12-09: merged [pull request #1595](https://github.com/BenSheridanEdwards/StyleProof/pull/1595): with
+  `report-storage: branch`, the PR comment on a private repository shows the before and after crops and the
+  Where map, as on a public one ([#1592](https://github.com/BenSheridanEdwards/StyleProof/issues/1592), first
+  part; main 96485b46e; in 10.1.0). The rest of gap 1, the default setup, stays open under #1592.
 - 2026-12-08: merged [pull request #1561](https://github.com/BenSheridanEdwards/StyleProof/pull/1561): in a
   section folded across pages, each page's Where map and pairs sit under "Shown on <page> @ <width>", and a
   group gets that label only while it shows an image in that output, in report.md, report.html, the PR comment

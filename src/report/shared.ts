@@ -6,7 +6,13 @@ import type { ElementEntry, LiveRegionCandidate, StyleMap } from '../capture.js'
 import { loadSharedStyleMap } from '../capture/map-io.js';
 import type { Finding, SurfaceDiff } from '../diff.js';
 import { isMapFile } from '../map-store.js';
-import { formatSurfaceList, pushSurfaceWidth, renderSurfaceGroups, surfaceBase } from '../change-groups.js';
+import {
+  chromeSpanLabel,
+  formatSurfaceList,
+  pushSurfaceWidth,
+  renderSurfaceGroups,
+  surfaceBase,
+} from '../change-groups.js';
 import { emptyLiveTextAudit, type LiveTextAudit } from '../live-text.js';
 import { isSameOrDescendant, rectToBox, screenshotRectOf, visible } from './geometry.js';
 import { readPng } from './png.js';
@@ -33,6 +39,22 @@ export function createMapLoader(): MapLoader {
     if (!cache.has(key)) cache.set(key, loadSharedStyleMap(findCapture(dir, surface)));
     return cache.get(key)!;
   };
+}
+
+/**
+ * The crop-gap place of an element added or removed on every page. The missing-crops line counts
+ * such gaps as elements ("1 element added or removed on every page …"), never as one per page.
+ */
+export const EVERY_PAGE = 'every page';
+
+/** "1 element added or removed on every page that shows its container", or "3 elements … their container". */
+export function everyPageElementsLabel(n: number): string {
+  return `${n === 1 ? '1 element' : `${n} elements`} added or removed on every page that shows ${n === 1 ? 'its' : 'their'} container`;
+}
+
+/** How many of the captured pages a shared change is on: "both", "all 3" or "2 of 3" captured pages. */
+export function capturedPagesLabel(pages: number, totalPages: number): string {
+  return `${pages >= totalPages && totalPages === 2 ? 'both' : chromeSpanLabel(pages, totalPages)} captured pages`;
 }
 
 /** Dirs, dimensions and loaders threaded through every render helper. */

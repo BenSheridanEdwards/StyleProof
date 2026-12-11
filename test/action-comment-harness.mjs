@@ -30,9 +30,15 @@ export function commentStepExpressions() {
  * new input cannot slip past the matrix unnoticed.
  *
  * @param {{ reportDir: string, mode: 'review-gate' | 'certify' | 'migration' | 'advisory', trustState: string,
- *   failOnDiff?: boolean, requireApproval?: boolean, repositoryPrivate?: boolean, storage?: 'branch' | 'artifact',
- *   includeContent?: boolean, contentChanges?: number, baseCaptureFailed?: boolean, untrusted?: boolean,
- *   blocking?: 'true' | 'false' | 'advisory', changed?: boolean, approved?: boolean }} options
+ *   failOnDiff?: boolean, requireApproval?: boolean, repositoryPrivate?: boolean,
+ *   storage?: 'branch' | 'artifact' | 'release', includeContent?: boolean, contentChanges?: number,
+ *   baseCaptureFailed?: boolean, untrusted?: boolean, blocking?: 'true' | 'false' | 'advisory', changed?: boolean,
+ *   approved?: boolean, upload?: boolean, releaseApi?: { repos?: object, git?: object, pulls?: object },
+ *   workdir?: string, event?: { eventName?: string, actor?: string, payload?: object },
+ *   warnings?: string[], policyNote?: string }} options
+ *   `releaseApi` adds the release, tag and pull-request list calls release storage makes; `workdir` is
+ *   the directory the step runs in (its `styleproof-report/crops`); `event` is the run's github-script
+ *   context (event name, actor, pull request payload); `warnings` collects the step's warnings; `policyNote` is the settings-snapshot fallback line.
  */
 export async function runActionComment({
   reportDir,
@@ -49,6 +55,12 @@ export async function runActionComment({
   blocking = 'true',
   changed = trustState !== 'NO_REVIEWABLE_STYLE_CHANGES',
   approved = false,
+  upload = true,
+  releaseApi = {},
+  workdir,
+  event = {},
+  warnings = [],
+  policyNote = '',
 }) {
   const repository = { owner: 'BenSheridanEdwards', repo: 'StyleProof' };
   const sha = 'a'.repeat(40);
@@ -62,7 +74,7 @@ export async function runActionComment({
     ['github.run_attempt', '1'],
     ['steps.publish.outputs.url || steps.report-artifact.outputs.artifact-url', url],
     ['steps.report-artifact.outputs.artifact-digest', 'd'.repeat(64)],
-    ['steps.delivery.outputs.upload', 'true'],
+    ['steps.delivery.outputs.upload', String(upload)],
     ['steps.publish.outputs.sha', sha],
     ['inputs.report-storage', storage],
     ['inputs.report-retention-days', '30'],
@@ -83,6 +95,7 @@ export async function runActionComment({
     ['steps.report.outputs.content-changes', String(contentChanges)],
     ['inputs.base-capture-failed', String(baseCaptureFailed)],
     ['steps.context.outputs.untrusted-capture', String(untrusted)],
+    ['steps.policy.outputs.note', policyNote],
   ]);
   const step = actionYml.match(/- name: Upsert PR comment[\s\S]*?script: \|\n([\s\S]*?)(?=\n\s{4}#|\n\s{4}- name:)/);
   if (!step) throw new Error('action.yml has no "Upsert PR comment" script');
@@ -104,10 +117,14 @@ export async function runActionComment({
   const github = {
     paginate: async (route, params) => (await route({ ...params, page: 1 })).data,
     rest: {
-      pulls: { get: async () => ({ data: { head: { sha: 'c'.repeat(40) } } }) },
+      pulls: { get: async () => ({ data: { head: { sha: 'c'.repeat(40) } } }), ...releaseApi.pulls },
+      git: { ...releaseApi.git },
       // An already-approved re-run: the commit carries a valid approval receipt for this digest,
       // the runtime input readReviewApproval reads (src/review-approval.ts).
-      repos: { listCommitStatusesForRef: async () => ({ data: approved ? [APPROVAL_STATUS] : [] }) },
+      repos: {
+        listCommitStatusesForRef: async () => ({ data: approved ? [APPROVAL_STATUS] : [] }),
+        ...releaseApi.repos,
+      },
       actions: {
         getWorkflowRun: async () => ({
           data: {
@@ -145,14 +162,22 @@ export async function runActionComment({
           readFileSync: (file) => fs.readFileSync(files[file], 'utf8'),
         }
       : nativeRequire(specifier);
-  const core = { setOutput: () => {}, info: () => {}, warning: () => {} };
-  const context = { repo: repository, payload: { repository: { private: repositoryPrivate, default_branch: 'main' } } };
+  const core = { setOutput: () => {}, info: () => {}, warning: (line) => warnings.push(line) };
+  const context = {
+    repo: repository,
+    eventName: event.eventName,
+    actor: event.actor,
+    payload: { repository: { private: repositoryPrivate, default_branch: 'main' }, ...event.payload },
+  };
   const previousEnvironment = Object.fromEntries(Object.keys(environment).map((name) => [name, process.env[name]]));
   const previous = process.env.GITHUB_ACTION_PATH;
+  const previousDirectory = process.cwd();
   process.env.GITHUB_ACTION_PATH = root;
+  if (workdir) process.chdir(workdir);
   try {
     await new AsyncFunction('require', 'github', 'context', 'core', script)(requireForScript, github, context, core);
   } finally {
+    process.chdir(previousDirectory);
     for (const [name, value] of Object.entries(previousEnvironment)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

@@ -36,7 +36,7 @@ import {
   isSameOrDescendant,
   type Box,
 } from './geometry.js';
-import { cropNote, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
+import { cropNote, keepWith, MISLEADING_CROP_REASON, renderCropPair, type CropImages } from './crop-pair.js';
 import { codeValue } from '../code-span.js';
 import { cropChangeParts, oneSidedDomPaths, regionHeading, type CropChanges } from './markdown.js';
 import {
@@ -564,7 +564,8 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
   groups.sort((l, r) => topY(l) - topY(r));
   const claimed = new Set<SiblingSpacingChange>();
   const rendered = groups.map((g, index) => {
-    const region = visible(g.after) ? g.after : g.before;
+    // The crop is cut round the after-side box; the element's before-side box is kept in it too.
+    const region = visible(g.after) ? (visible(g.before) ? keepWith(g.after, g.before) : g.after) : g.before;
     const own = claimSpacing(spacing, g.paths, claimed);
 
     return renderRoutedRegion({
@@ -612,18 +613,27 @@ export function renderChangeGroup(ctx: RenderCtx, cg: ChangeGroup, seq: { crop: 
  * with no element the scope is pages and widths only, and a rule count of 0 is left out (RV22-01).
  */
 function scopeText(keys: string[], base: (key: string) => string, elements: number, changedRules?: number): string {
+  const where = pagesAndWidths(keys, base);
+  if (!elements) return ` on ${where}.`;
+  const rules = changedRules ? `, ${changedRules} changed CSS rule${changedRules === 1 ? '' : 's'}` : '';
+  return ` on ${where}: ${elements} element${elements === 1 ? '' : 's'}${rules}.`;
+}
+
+/**
+ * The pages and widths of these capture keys, bounded however many there are: "`about` and `index`
+ * at 390 and 1280px wide", or "12 pages at 4 widths" past three of either.
+ */
+export function pagesAndWidths(keys: string[], base: (key: string) => string): string {
   const bases = [...new Set(keys.map(base))].sort();
   const widths = [...new Set(keys.map(surfaceWidth))].filter(Boolean).sort((a, b) => a - b);
-  const where = bases.length <= 3 ? andList(bases.map((base) => codeValue(safeKey(base)))) : `${bases.length} pages`;
+  const where = bases.length <= 3 ? andList(bases.map((name) => codeValue(safeKey(name)))) : `${bases.length} pages`;
   const wide =
     widths.length === 0
       ? ''
       : widths.length <= 3
         ? ` at ${andList(widths.map(String))}px wide`
         : ` at ${widths.length} widths`;
-  if (!elements) return ` on ${where}${wide}.`;
-  const rules = changedRules ? `, ${changedRules} changed CSS rule${changedRules === 1 ? '' : 's'}` : '';
-  return ` on ${where}${wide}: ${elements} element${elements === 1 ? '' : 's'}${rules}.`;
+  return `${where}${wide}`;
 }
 
 /**

@@ -139,9 +139,28 @@ pass or fail decision runs on the exact values in the table. Surface-key vocabul
 variants) is in [docs/REFERENCE.md](docs/REFERENCE.md). Declare `mediaStates` to add dark-theme,
 print, or forced-colors captures; see [media environments](docs/REFERENCE.md#media-environments).
 
-**Where the report lives.** On a pull request, the PR comment is the same linked summary for public and private repositories.
-Reports publish as workflow artifacts by default. The comment links the artifact on the run, and nothing is written to
-repository git history. Images travel inside the self-contained HTML.
+**Where the report lives.** A new install (`npx styleproof setup` or `styleproof-init` with no flags) uses
+`report-storage: release`: the pull request comment shows each change's before and after crops and Where map, on public
+and private repositories. The full report uploads as a workflow artifact on the run. Only the images the comment shows
+are kept, on one shared pre-release of the project named **StyleProof report images** (tag `styleproof-images`, on an
+empty commit that is on no branch, never marked latest). On a private repository GitHub serves them only to a signed-in
+reader who can read the repository. Release storage needs `contents: write`. A new install's workflow gives that
+token, and `pull-requests: write` and `statuses: write`, only to its report job, which never checks out, installs or
+runs the repository's code; the capture job that installs and runs the pull request's code may only read. Existing
+installs keep their storage; switch one with `styleproof-init --upgrade --storage release`. In the one-job layout
+(`--workflow single`) that token is given to the job that runs the pull request's code, including dependency install
+scripts and the build, so prefer the default two-job layout or `--workflow split` with release storage. A pull
+request's images are kept while it is open; they are removed at the next StyleProof run after it
+closes, so a closed pull request's comment then shows no images. A new run on a pull request also removes its older
+images once the comment shows the new ones. If the images cannot be stored (a read-only token, a tag or release rule, a
+failed upload), the comment is the artifact one plus a line saying why and what fixes it; the job never fails for it.
+For a fork's or Dependabot's pull request, whose token is read-only whatever the workflow asks for, that line names
+`--workflow split` instead of a permission.
+Deleting the pre-release is safe: it only removes images from older comments.
+
+With `report-storage: artifact` the PR comment is the same linked summary for public and private repositories: it links
+the report artifact on the run, nothing is written to repository git history, and the images travel inside the
+self-contained HTML.
 
 Report artifacts contain only `report.html`, `report.md` and `report.json`. Open HTML offline for embedded images. Set `report-max-bytes` (default `2000000`) to cap their combined size; HTML gets what Markdown (400 KB cap) and JSON (450 KB findings cap) leave. For pre-existing receipts that exhaust the combined budget, the library, CLI and Action retain them and apply the cap to HTML when the remaining bytes cannot hold report text; HTML explicitly announces this combined-budget overrun. Crops may be downscaled to fit the 300 KB per-image limit. Full findings remain in the original diff input, which is not included in the report artifact; preserve that input separately. Omissions are named; capped JSON adds `findingsBudget` and positive per-surface `findingsOmitted` counts. Local reports support `--report-max-bytes` and `--html-max-bytes`. Branch storage keeps crop files.
 
@@ -149,8 +168,9 @@ Reports cap crops at 60 files and 900,000 bytes across all surfaces. Crops over 
 
 Every report viewer needs an authenticated GitHub session, because artifact downloads are never anonymous.
 `report-storage: branch` opts into the `styleproof-reports` orphan branch for an in-browser rendered report, with
-anonymous access on public repositories only. PR reports use `pr-<n>/`; runs without a resolved PR use
-`run-<run_id>/`. Branch sweeps prune closed PR reports and dated run reports oldest first, protecting open PRs
+anonymous access on public repositories only. With branch storage the PR comment shows each change's before and
+after crops and Where map, on private repositories too, to anyone who can read the repository. PR reports use
+`pr-<n>/`; runs without a resolved PR use `run-<run_id>/`. Branch sweeps prune closed PR reports and dated run reports oldest first, protecting open PRs
 and folders whose age is unknown. If publication or receipt verification fails, StyleProof posts no delivery claim for that run.
 
 ## Why
@@ -336,10 +356,15 @@ That one command detects npm, pnpm, Yarn, or Bun; installs StyleProof and
 Playwright; installs Chromium; scaffolds the capture spec, a dedicated
 production-build Playwright config, and **one GitHub workflow**; then verifies
 every machine-owned file against the installed release. The default scaffold is
-the smallest honest gate: one `pull_request` job captures base and head in the
-same run and diffs them — maps live as workflow artifacts and the gate runs
-entirely in CI — and it runs **advisory**: it reports evidence on every
-PR without blocking. Preview the exact operations without writing with
+one `pull_request` workflow with two jobs. `capture` checks out, installs and
+runs the pull request's code to capture base and head in the same run, under a
+read-only token, and uploads the maps and the project's StyleProof settings as
+an artifact. `report` holds the write permissions and never checks out or
+installs the repository's code: it downloads that artifact, diffs, comments
+with each change's before and after images (`report-storage: release`) and sets
+the status. The report appears on same-repository pull requests with no second
+workflow and no `workflow_run` wait. It runs **advisory**: it reports evidence on
+every PR without blocking. Preview the exact operations without writing with
 `npx styleproof setup --dry-run`. In a monorepo, target the consumer
 application explicitly:
 
@@ -369,11 +394,15 @@ release is yours: `styleproof-init --upgrade` leaves it as it is, so add
 run. `--dir` remains the capture-spec path inside that project, for example
 `--project-dir apps/web --dir e2e/styleproof.custom.spec.ts`.
 
-Opt-in flags reproduce the heavier architectures:
+Opt-in flags select the other architectures:
 
+- `--workflow single` — the one-job layout: one job captures, diffs and reports,
+  so its write permissions sit beside the pull request's code. With no
+  `--storage` it keeps artifact storage.
 - `--workflow split` — a read-only `pull_request` capture job plus a trusted
   `workflow_run` report job. Required when the repository accepts **fork or
-  Dependabot PRs**, whose tokens are read-only. Fork verdicts are advisory: the
+  Dependabot PRs**, whose tokens are read-only for the whole run (so the default
+  layout's report job cannot post for them, and says so). Fork verdicts are advisory: the
   fork's code produces both map sets, so a fork PR's `StyleProof` status stays
   `pending` until a maintainer ticks **Approve all changes** — never green
   automatically.
@@ -436,6 +465,42 @@ product-state policy to capture specs, diff, and report. It takes precedence ove
 sibling JSON; evaluation errors and invalid policy fail closed. A `.js` file
 follows its package's Node module format, and dynamic policy sees the caller's
 working directory.
+
+### Storybook
+
+If your interface lives in a Storybook (a component library, a design system),
+set StyleProof up for the stories instead of app pages:
+
+```bash
+npx styleproof setup --storybook   # or, with StyleProof installed: npx styleproof-init --storybook
+```
+
+- **No story list to write.** The capture spec calls `storybookSurfaces()`, which
+  reads `storybook-static/index.json` of the static build and captures every
+  story as its own surface, keyed by its story id. Docs pages are left out. A
+  story you add is a new surface in the next report; a story you remove is
+  reported as removed.
+- **A server command that builds the Storybook.** The Playwright config runs
+  `npx storybook build --output-dir storybook-static && npx styleproof serve storybook-static --port 3000`
+  (with your package manager), and `.gitignore` gains `storybook-static/`. The
+  workflow is the one every install gets.
+- **A broken story fails.** A story Storybook cannot find, a story that shows
+  Storybook's error page and a story whose play function throws each fail the
+  capture with a message that names the story.
+- **Only the story.** Each map holds the story's own elements, including dialogs
+  and menus it mounts on `body`, and none of Storybook's. Upgrading Storybook
+  with no change to your components reports no change.
+- **One width.** Every story is captured at 1280px wide; pass a non-empty
+  `widths` to `storybookSurfaces()` for more. Leave a story out with
+  `exclude: { 'example-button--large': 'why' }`.
+
+StyleProof's Storybook mode has been run against Storybook 8.6.19, 10.6.10 and
+11.0.4 (React, Vite builder); Storybook before 8.5 is not supported. StyleProof
+has no dependency on Storybook. The full contract and its limits are in
+[the reference](docs/REFERENCE.md#storybook-every-story-from-storybooks-own-list).
+Without the flag, a `.storybook` folder only earns a one-line hint from
+`styleproof-init`; with the flag on an existing install whose capture file is not
+a Storybook one, `styleproof-init` writes nothing and says how to switch.
 
 ### Configuration
 
@@ -529,7 +594,13 @@ Action jobs reaching the approval gate (review-gate, advisory, migration, requir
 require `actions: read` to verify the issue-comment approval run.
 
 The scaffold's default gate is **advisory** — the evidence posts on every PR
-without blocking. These are the two gate modes you opt into:
+without blocking. Evidence gates still fail an advisory job, with one exception for
+`mode: advisory`: a spec with no `expected` page list (the default crawl scaffold
+declares none). When nothing else stops certification, the run passes; the
+comment, the run summary, the report when one is published, and the `StyleProof`
+status say in plain words which pages it compared, that without the list it cannot
+tell whether those are all of the pages, and the `expected: [...]` to add to the
+spec; `report.json` keeps `certifiesFully: false`. These are the two gate modes you opt into:
 
 **Review-gate mode** (`require-approval: true`) is for normal feature work:
 every visual change is reported with evidence, the `StyleProof` status stays red
@@ -545,7 +616,8 @@ changes await approval. Require the **StyleProof** status check (or your
 Repositories without branch protection, including free private plans, no longer
 get a red job for unapproved changes. Config `blocking: true` and `false` remain
 accepted and no longer affect the job conclusion; `blocking: 'advisory'` keeps
-its advisory meaning. Capture/setup failures and evidence gates still fail the job.
+its advisory meaning. Capture/setup failures and evidence gates still fail the job,
+including a spec with no `expected` page list.
 
 In both the reusable and example approval workflows, re-running an approve run
 by anyone other than the original ticker is refused;
@@ -585,11 +657,22 @@ report leads with their verdicts:
   `✗ coverage INCOMPLETE` (blocks — a registered surface wasn't captured, even
   on an empty diff), or `✗ completeness NOT asserted` (no registry / filtered
   capture — blocks certification unless `--allow-unasserted` diagnostic mode).
+  With `mode: advisory` only, the Action passes `--allow-unasserted-completeness`: a
+  missing `expected` list on its own is flagged in one plain line, not failed,
+  and never certifies (`certifiesFully: false`). With any other gap the run
+  fails as in every other mode.
 - **Determinism** — the ledger records how each capture proved itself
   (`self-checked` / `replayed`); a green from an `unproven` **or unknown**
   capture blocks — including a `replayed` run where any surface had no replay
-  HAR and was captured live (the map records it) — because a clean diff of two nondeterministic (or pre-ledger)
-  reads could just be luck. Pass `--allow-unasserted` only for explicit
+  HAR and was captured live (the map records it) without passing its own repeat
+  capture — because a clean diff of two nondeterministic (or pre-ledger)
+  reads could just be luck. A head capture with no recording to replay (a new
+  page or story, a new width of a page, a popup of such a capture, or a page
+  whose recording is missing) runs live and is captured twice, the self-check the
+  recording side runs: if the two captures differ, the capture fails and names
+  the page; if they match, it counts as proven (the map records
+  `selfChecked: true`). A page that changes rarely or late can pass both
+  captures, exactly as it can on the base side. Pass `--allow-unasserted` only for explicit
   diagnostic compares (`certifiesFully: false` in JSON).
   When stylesheet-free UA defaults differ between base and head, the CLI warns
   on stderr with the affected surface count and up to three distinct tag.property

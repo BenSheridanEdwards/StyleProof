@@ -21,16 +21,19 @@ import {
   ciWorkflow,
   lintArtifactsTemplate,
   playwrightConfigTemplate,
+  portFromBaseUrl,
   reportWorkflow,
   specTemplate,
+  storybookServerCommand,
+  storybookSpecTemplate,
   styleproofConfigTemplate,
 } from './init/templates.mjs';
 
 const NAME = 'styleproof-init';
 const DEFAULT_SPEC_PATH = 'e2e/styleproof.spec.ts';
 const AXES = {
-  workflow: ['single', 'split'],
-  storage: ['artifact', 'branch'],
+  workflow: ['two-job', 'single', 'split'],
+  storage: ['artifact', 'branch', 'release'],
   gate: ['advisory', 'certify', 'review-gate'],
 };
 
@@ -44,16 +47,19 @@ const cli = defineCli({
     'server-command': { value: 'command', help: 'explicit production build/serve command' },
     'external-server': { help: 'do not manage a server; BASE_URL must already be available' },
     'validate-server': { help: 'only validate the server contract, then exit' },
+    storybook: {
+      help: 'the interface is a Storybook: capture every story in its static build (storybook build), not app pages',
+    },
     manifest: { value: 'path', help: 'write a typed starter component manifest' },
     'component-roots': { value: 'dirs', repeat: true, help: 'comma-separated component roots' },
     force: { help: 'overwrite the spec if it already exists' },
     workflow: {
       value: 'layout',
-      help: 'single (default): one job captures, diffs, and reports. split: untrusted read-only capture job + trusted workflow_run report stage — required when fork or Dependabot pull requests must publish',
+      help: "two-job (default for a new install): a read-only job captures, a second job that never runs the pull request's code reports. single: one job captures, diffs, and reports. split: untrusted read-only capture workflow + trusted workflow_run report stage — required when fork or Dependabot pull requests must publish",
     },
     storage: {
       value: 'mode',
-      help: 'artifact (default): maps live and die in the job. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI',
+      help: "release (default for a new two-job install): maps live and die in the run, and the pull request comment shows each change's before and after, kept on one shared pre-release of the project; it needs contents: write, which --workflow single gives to the job that runs the pull request's code. artifact (default with --workflow single or split): the same without the images in the comment. branch: cache maps on the styleproof-maps branch and publish default-branch maps from CI",
     },
     mode: {
       value: 'gate',
@@ -70,10 +76,11 @@ const cli = defineCli({
     '--dir you scaffolded with if your spec is not at the default location.',
     '',
     'What it writes:',
-    '  - the spec at --dir (routes-aware in a Next.js app, crawl-by-default elsewhere)',
+    '  - the spec at --dir (routes-aware in a Next.js app, every story with --storybook, crawl-by-default elsewhere)',
     '  - playwright.styleproof.config.ts, a dedicated production-build Playwright config',
     '  - styleproof.config.ts and .github/workflows/styleproof.yml',
     '  - with --workflow split: the trusted styleproof-report.yml stage',
+    '  - a new install with no --workflow or --storage gets --workflow two-job --storage release',
     '  - with --mode review-gate: styleproof-approve.yml (active once merged to your default branch)',
     '  - with --storage branch: a publish-base job that publishes default-branch maps',
     '  - with --manifest + --component-roots: a typed starter component manifest',
@@ -86,6 +93,12 @@ const cli = defineCli({
 
 const { opts } = cli.parse();
 const force = Boolean(opts.force);
+const storybook = Boolean(opts.storybook);
+// Point at the flag, never switch mode unasked; stderr keeps every generated file and stdout as before.
+if (!storybook && !opts.check && !opts.upgrade && fs.statSync('.storybook', { throwIfNoEntry: false })?.isDirectory())
+  console.error(
+    `${NAME}: found a .storybook folder; to capture every story instead of app pages, rerun with --storybook`,
+  );
 const baseUrl = opts['base-url'];
 let serverCommand = opts['server-command'];
 let externalServer = Boolean(opts['external-server']);
@@ -139,12 +152,46 @@ if (opts.hook)
     NAME,
     'The pre-push hook was removed in 8.0.0. StyleProof runs in CI. Run `styleproof-init --upgrade` to remove an old hook.',
   );
+// Storybook mode on an existing install: the capture file, server command and workflow must change
+// together, so refuse rather than leave a workflow serving Storybook beside a spec that crawls the app.
+const existingSpec = storybook && !opts.check && !opts['validate-server'] ? readRegularTextFile(specPath) : undefined;
+if (existingSpec !== undefined && !existingSpec.includes('storybookSurfaces') && (opts.upgrade || !force))
+  fail(
+    NAME,
+    `Storybook mode was not applied: ${specPath} is not a Storybook capture file, so nothing was written.\n` +
+      `Next: rerun with --storybook --force to replace ${specPath} and playwright.styleproof.config.ts, ` +
+      'then run styleproof-init --upgrade --storybook to update the workflow.',
+  );
+// A Storybook install stays one: --upgrade or --check without --storybook keeps the server command
+// its workflow records instead of inferring the app's. When the workflow records none, stop.
+if (
+  (opts.upgrade || opts.check) &&
+  !storybook &&
+  serverCommand === undefined &&
+  !externalServer &&
+  readRegularTextFile(specPath)?.includes('storybookSurfaces')
+) {
+  const workflow = readRegularTextFile('.github/workflows/styleproof.yml') ?? '';
+  const mode = /^\s*STYLEPROOF_SERVER_MODE: (\S+)\s*$/m.exec(workflow)?.[1];
+  const encoded = /^\s*STYLEPROOF_SERVER_COMMAND_B64: (\S+)\s*$/m.exec(workflow)?.[1];
+  if (mode === 'external') externalServer = true;
+  else if (mode === 'custom' && encoded) serverCommand = Buffer.from(encoded, 'base64').toString('utf8');
+  else
+    fail(
+      NAME,
+      `${specPath} is a Storybook capture file, but .github/workflows/styleproof.yml records no Storybook server command, so nothing was written.\n` +
+        'Next: rerun with --storybook (and the --base-url you installed with), or with --server-command.',
+    );
+}
 let PM;
 try {
   PM = PACKAGE_MANAGERS[detectPackageManager(process.cwd(), { allowMissingManifest: true })];
 } catch (error) {
   fail(NAME, errorMessage(error));
 }
+// Storybook mode builds the static Storybook and serves it; an explicit server choice still wins.
+if (storybook && serverCommand === undefined && !externalServer)
+  serverCommand = storybookServerCommand(PM, portFromBaseUrl(baseUrl));
 
 // Production server inference from package.json: first matching recipe wins.
 const SERVER_RECIPES = [
@@ -205,16 +252,30 @@ const MARKERS = {
 const hasMarker = (file, marker) => Boolean(readRegularTextFile(file)?.includes(marker));
 const BRANCH_NAME = '[A-Za-z0-9._/-]+';
 const SCAFFOLD_MARKER_RE = new RegExp(
-  `^# styleproof-scaffold: workflow=(single|split) storage=(artifact|branch) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
+  `^# styleproof-scaffold: workflow=(two-job|single|split) storage=(artifact|branch|release) gate=(advisory|certify|review-gate)(?: branch=(${BRANCH_NAME}))?$`,
   'm',
 );
 const stripScaffoldMarker = (text) => text?.replace(/^# styleproof-scaffold:[^\n]*\n/m, '');
+
+// A new install has no StyleProof workflow and no hook from before 8.0.0. It gets the two-job
+// layout and, there, release storage (#1592); an existing install keeps what it has. Any one
+// generated StyleProof workflow marks an install, so an owner-managed or deleted CI workflow
+// beside the approval caller or the artifact lint still reads its axes as before.
+const NEW_INSTALL = { workflow: 'two-job', gate: 'advisory' };
+const newInstallStorage = (workflow) => (workflow === 'two-job' ? 'release' : 'artifact');
 
 function inferScaffold() {
   for (const file of [CI_PATH, REPORT_PATH]) {
     const match = readRegularTextFile(file)?.match(SCAFFOLD_MARKER_RE);
     if (match) return { workflow: match[1], storage: match[2], gate: match[3], branch: match[4] };
   }
+  const installed =
+    hasMarker(CI_PATH, MARKERS.ci) ||
+    hasMarker(REPORT_PATH, MARKERS.report) ||
+    hasMarker(APPROVE_PATH, MARKERS.approve) ||
+    hasMarker(LINT_ARTIFACTS_PATH, MARKERS.lint) ||
+    findStyleProofHooks().some((hook) => hook.kind === 'generated');
+  if (!installed) return { ...NEW_INSTALL, newInstall: true };
   return {
     workflow: hasMarker(REPORT_PATH, MARKERS.report) ? 'split' : 'single',
     // A hook from before 8.0.0 still marks a pre-v7 branch-storage scaffold.
@@ -237,6 +298,7 @@ function defaultBranch() {
   );
   return remoteHead && new RegExp(`^${BRANCH_NAME}$`).test(remoteHead) ? remoteHead : 'main';
 }
+if (inferred.newInstall) inferred.storage = newInstallStorage(axis('workflow', 'workflow'));
 const scaffold = {
   workflow: axis('workflow', 'workflow'),
   storage: axis('storage', 'storage'),
@@ -367,13 +429,16 @@ if (manifestPath) {
   }
 }
 
-const routes = discoverNextRoutes(process.cwd());
+const routes = storybook ? [] : discoverNextRoutes(process.cwd());
 const isNext = routes.length > 0;
-scaffoldFile(specPath, specTemplate(isNext), {
+scaffoldFile(specPath, storybook ? storybookSpecTemplate() : specTemplate(isNext), {
   force,
   forceHint: true,
   onWrite: () => {
-    if (isNext) {
+    if (storybook) {
+      console.log('  wrote a Storybook spec: every story in storybook-static/index.json is one surface,');
+      console.log('  keyed by its story id (docs pages are left out; nothing to hand-list)');
+    } else if (isNext) {
       const dynamic = routes.filter((r) => r.dynamic).length;
       console.log(
         `  detected ${routes.length} Next.js route(s) — wired surfaces + the \`expected\` coverage guard to them` +
@@ -542,6 +607,7 @@ const gitignore = ensureGitignoreLines([
   '__stylemaps__/',
   'test-results/',
   'playwright-report/',
+  ...(storybook ? ['storybook-static/'] : []),
 ]);
 if (gitignore.unmanaged)
   console.log('unmanaged .gitignore (left unchanged; generated destination is unsafe or non-regular)');
@@ -550,9 +616,12 @@ else if (gitignore.added.length) {
   console.log(`updated .gitignore (${gitignore.added.join(', ')})`);
 }
 
-scaffoldFile(CI_PATH, ciWorkflow(templates), {
-  note: scaffold.workflow === 'split' ? 'read-only StyleProof PR capture' : 'one-job StyleProof PR gate',
-});
+const CI_NOTE = {
+  split: 'read-only StyleProof PR capture',
+  single: 'one-job StyleProof PR gate',
+  'two-job': 'two-job StyleProof PR gate',
+};
+scaffoldFile(CI_PATH, ciWorkflow(templates), { note: CI_NOTE[scaffold.workflow] });
 if (scaffold.workflow === 'split')
   scaffoldFile(REPORT_PATH, reportWorkflow(templates), { note: 'trusted StyleProof report stage' });
 if (scaffold.gate === 'review-gate')
@@ -586,6 +655,14 @@ const HOW = {
     '  3. The trusted default-branch report workflow downloads that artifact, diffs,',
     '     comments, and sets status — without ever checking out PR-controlled code.',
   ],
+  'two-job': [
+    "  1. Two jobs per pull request: capture installs and runs the pull request's code",
+    '     under a read-only token and uploads base and head maps as an artifact; report',
+    '     downloads them, diffs, comments and sets status, and never checks out or runs',
+    "     the repository's code. No second workflow, no map-store branch.",
+    '  2. Forked and Dependabot pull requests get a read-only token and cannot publish;',
+    '     if you accept them, switch with styleproof-init --upgrade --workflow split.',
+  ],
   single: [
     '  1. One job per pull request: capture base and head maps in place, diff them,',
     '     and publish the report — no second workflow, no map-store branch.',
@@ -599,8 +676,22 @@ if (scaffold.storage === 'branch') {
   console.log(`  publish-base publishes each commit pushed to '${scaffold.branch}' to styleproof-maps;`);
   console.log('  to use another default branch, edit branch= in the workflow marker and run --upgrade.');
   console.log('  Reports publish to the styleproof-reports branch — the comment links a rendered report.');
-} else {
+} else if (scaffold.storage === 'artifact') {
   console.log('  Reports upload as bounded-retention workflow artifacts — nothing enters git history.');
+} else {
+  console.log('  Reports upload as bounded-retention workflow artifacts.');
+  // Only about a workflow this run wrote or found current, never an owner-managed one.
+  const actionFile = scaffold.workflow === 'split' ? REPORT_PATH : CI_PATH;
+  const entry = machineOwnedFiles().find((owned) => owned.file === actionFile);
+  if (touched.includes(actionFile) || (entry && ownedFileState(entry) === 'current')) {
+    console.log(
+      '  The comment shows each change\'s before and after, kept on one "StyleProof report images" pre-release.',
+    );
+    if (scaffold.workflow === 'single')
+      console.log(
+        "  Its contents: write token is in the job that runs your pull requests' code; --workflow split keeps it in the report stage, which never runs that code.",
+      );
+  }
 }
 console.log(`  Gate mode: ${scaffold.gate} — ${GATE_NOTE[scaffold.gate]}`);
 console.log('');

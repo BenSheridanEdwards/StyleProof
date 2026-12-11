@@ -160,7 +160,7 @@ test('members that change identically still share one section', (t) => {
       '',
       '| Before | After |',
       '| --- | --- |',
-      '| <img src="crops/form-1280-1-before.png" width="340" alt="Before: the first save button"> | <img src="crops/form-1280-1-after.png" width="340" alt="After: the first save button"> |',
+      '| <img src="crops/form-1280-1-before.png" width="320" alt="Before: the first save button"> | <img src="crops/form-1280-1-after.png" width="320" alt="After: the first save button"> |',
       '',
       '<details>',
       '<summary>Show the CSS</summary>',

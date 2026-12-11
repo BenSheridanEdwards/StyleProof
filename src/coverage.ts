@@ -95,6 +95,8 @@ export type CoverageLedger = {
   determinism?: DeterminismBasis;
   /** Data-residue guard mode this capture ran under; absent (older bundles) reads as warn. */
   dataResidue?: 'warn' | 'gate';
+  /** `crawl`: the surfaces were found by following the site's links. Absent on older and declared captures. */
+  discovery?: 'crawl';
 };
 
 export type DeterminismVerdict = {

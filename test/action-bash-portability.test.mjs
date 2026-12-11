@@ -118,10 +118,12 @@ for (const [storage, days, expectedExit] of [
   ['branch', '0', 2],
   ['branch', 'abc', 2],
   ['branch', '1;id', 2],
+  ['release', '30', 0],
+  ['release', '0', 2],
   ['bogus', '30', 2],
 ]) {
   test(`report-storage=${storage} report-retention-days='${days}' exits ${expectedExit} (#690)`, () => {
-    const script = runBlockContaining('report-storage must be artifact or branch');
+    const script = runBlockContaining('report-storage must be artifact, branch or release');
     const result = spawnSync('bash', ['-u', '-c', script], {
       encoding: 'utf8',
       env: {
@@ -146,9 +148,11 @@ for (const [storage, upload, expectNotice] of [
   ['artifact', 'true', true],
   ['branch', 'true', false],
   ['artifact', 'false', false],
+  // Release storage's comment shows the images; the notice's branch remedy is not its story.
+  ['release', 'true', false],
 ]) {
   test(`report-storage=${storage} upload=${upload} ${expectNotice ? 'emits' : 'omits'} the storage notice (#709)`, () => {
-    const script = runBlockContaining('report-storage must be artifact or branch');
+    const script = runBlockContaining('report-storage must be artifact, branch or release');
     const result = spawnSync('bash', ['-u', '-c', script], {
       encoding: 'utf8',
       env: {
@@ -166,7 +170,7 @@ for (const [storage, upload, expectNotice] of [
     assert.equal(result.status, 0, `validate step output: ${result.stderr}`);
     const notice = result.stdout.match(/^::notice title=StyleProof report storage::(.*)$/m);
     if (!expectNotice) {
-      assert.equal(notice, null, `branch mode must stay silent: ${result.stdout}`);
+      assert.equal(notice, null, `${storage} mode must stay silent: ${result.stdout}`);
       return;
     }
     assert.ok(notice, `expected a ::notice annotation: ${result.stdout}`);
@@ -187,7 +191,7 @@ for (const [marker, expected] of [
   ['<!-- !!! -->', null],
 ]) {
   test(`comment-marker '${marker}' produces artifact name '${expected}'`, () => {
-    const script = runBlockContaining('report-storage must be artifact or branch');
+    const script = runBlockContaining('report-storage must be artifact, branch or release');
     const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-validate-'));
     const outputFile = path.join(dir, 'github-output');
     const result = spawnSync('bash', ['-u', '-c', script], {
@@ -211,6 +215,28 @@ for (const [marker, expected] of [
     assert.match(fs.readFileSync(outputFile, 'utf8'), new RegExp(`^artifact-name=${expected}$`, 'm'));
   });
 }
+
+// Release storage uploads the report artifact under the name the approval workflow resolves.
+test('report-storage=release names the report artifact as artifact storage does', () => {
+  const script = runBlockContaining('report-storage must be artifact, branch or release');
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'styleproof-validate-'));
+  const outputFile = path.join(dir, 'github-output');
+  const result = spawnSync('bash', ['-u', '-c', script], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      REPORT_MAX_BYTES: '2000000',
+      REPORT_STORAGE: 'release',
+      REPORT_RETENTION_DAYS: '30',
+      COMMENT_MARKER: '<!-- styleproof-report -->',
+      PR_OR_RUN: '42',
+      GITHUB_OUTPUT: outputFile,
+    },
+    cwd: dir,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(fs.readFileSync(outputFile, 'utf8'), /^artifact-name=styleproof-report-pr-42$/m);
+});
 
 // #696: artifact-mode report.md must carry the same run receipt the branch
 // publisher appends — the approval readback fails closed without it. The real
@@ -464,18 +490,22 @@ for (const [prNumber, expectedPath] of [
 
 for (const bytes of ['', '0', '00', '-1', '1.5', 'abc', '1;id', '9007199254740992', '500000']) {
   test(`report-max-bytes=${bytes} validates as a positive safe integer`, () => {
-    const result = spawnSync('bash', ['-u', '-c', runBlockContaining('report-storage must be artifact or branch')], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        REPORT_MAX_BYTES: bytes,
-        REPORT_STORAGE: 'artifact',
-        REPORT_RETENTION_DAYS: '30',
-        COMMENT_MARKER: '<!-- styleproof-report -->',
-        PR_OR_RUN: '42',
-        GITHUB_OUTPUT: '/dev/null',
+    const result = spawnSync(
+      'bash',
+      ['-u', '-c', runBlockContaining('report-storage must be artifact, branch or release')],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          REPORT_MAX_BYTES: bytes,
+          REPORT_STORAGE: 'artifact',
+          REPORT_RETENTION_DAYS: '30',
+          COMMENT_MARKER: '<!-- styleproof-report -->',
+          PR_OR_RUN: '42',
+          GITHUB_OUTPUT: '/dev/null',
+        },
       },
-    });
+    );
     assert.equal(result.status, bytes === '500000' ? 0 : 2, result.stderr);
     if (result.status) assert.match(result.stderr, /report-max-bytes must be a positive integer/);
   });

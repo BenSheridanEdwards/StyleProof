@@ -63,7 +63,7 @@ for (const landmark of ['main', 'nav', 'header', 'footer', 'navigation']) {
       const result = generateContentReport({ beforeDir, afterDir, outDir, includeContent: true });
       const md = fs.readFileSync(result.reportMdPath, 'utf8');
 
-      assert.match(md, /added or removed identically on every captured surface base/);
+      assert.match(md, /added or removed in the same way on every captured page/);
 
       if (['nav', 'header', 'footer'].includes(landmark)) {
         assert.match(md, /inside a nav, header or footer/);
@@ -76,45 +76,87 @@ for (const landmark of ['main', 'nav', 'header', 'footer', 'navigation']) {
   });
 }
 
-test('#1150 different restyles on every hosting base do not claim identical changes', () => {
-  const { beforeDir, afterDir, outDir, root } = tmpDirs();
-
+/** A nav link black → `colors[page]` on each page at 1280; the reviewer's three- and four-page cases. */
+function writeNavLinkPages({ beforeDir, afterDir }, colors) {
   const nav = (color) => ({
     'html > body > nav > a.link': { tag: 'a', cls: 'link', style: { color } },
   });
-
-  for (const base of ['settings', 'reports', 'home']) {
+  for (const [base, color] of Object.entries(colors)) {
     writeCapture(beforeDir, `${base}@1280`, makeMap({ elements: nav('rgb(0, 0, 0)') }), null);
-    const color = base === 'home' ? 'rgb(0, 0, 255)' : 'rgb(255, 0, 0)';
     writeCapture(afterDir, `${base}@1280`, makeMap({ elements: nav(color) }), null);
   }
+}
 
+const RED = 'rgb(255, 0, 0)';
+const BLUE = 'rgb(0, 0, 255)';
+const bannerOf = (md) =>
+  md
+    .split('\n')
+    .filter(
+      (line) =>
+        line.startsWith('## The same change') ||
+        line.startsWith('_This change is the same') ||
+        line.startsWith('_These '),
+    );
+
+// #1150: a shared element changed one way on some pages and another way on the rest. Each group
+// says only the pages it changed the same way on, never that the change is the same everywhere.
+for (const layout of ['visual-first', 'legacy']) {
+  test(`#1150 a nav link red on 2 pages and blue on the third is the same change on 2 of 3 pages (${layout})`, () => {
+    const dirs = tmpDirs();
+    writeNavLinkPages(dirs, { settings: RED, reports: RED, home: BLUE });
+    try {
+      const md = fs.readFileSync(generateStyleMapReport({ ...dirs, layout }).reportMdPath, 'utf8');
+      assert.deepEqual(bannerOf(md), [
+        '## The same change on 2 of 3 captured pages',
+        '_This change is the same on 2 of 3 captured pages (it sits in a nav, header or footer), so it is shown once here, not once per page._',
+      ]);
+      assert.doesNotMatch(md, /every captured page that shows the element|identically/);
+      if (layout === 'legacy') {
+        const rows = md.split('\n').filter((line) => line.startsWith('- `'));
+        assert.match(rows[0], /^- `reports @ 1280` · the same change on 2 of 3 captured pages — .*red/);
+        assert.match(rows[1], /^- `home @ 1280` — .*dark blue/);
+      }
+    } finally {
+      rmTmp(dirs.root);
+    }
+  });
+
+  test(`#1150 a nav link red on 2 of 4 pages and blue on the other 2 names no page count for both (${layout})`, () => {
+    const dirs = tmpDirs();
+    writeNavLinkPages(dirs, { settings: RED, reports: RED, home: BLUE, about: BLUE });
+    try {
+      const md = fs.readFileSync(generateStyleMapReport({ ...dirs, layout }).reportMdPath, 'utf8');
+      assert.deepEqual(bannerOf(md), [
+        '## The same changes on more than one captured page',
+        '_These 2 changes are each the same on more than one captured page (they sit in a nav, header or footer), so each is shown once here, not once per page._',
+      ]);
+      assert.doesNotMatch(md, /every captured page that shows the element|all 4 captured pages|identically/);
+      if (layout === 'legacy') {
+        const rows = md.split('\n').filter((line) => line.startsWith('- `'));
+        assert.equal(rows.length, 2, rows.join('\n'));
+        for (const row of rows) assert.match(row, /· the same change on 2 of 4 captured pages — /);
+      }
+    } finally {
+      rmTmp(dirs.root);
+    }
+  });
+}
+
+test('#1150 styleproof-diff keeps its own words for a change that differs on one page', () => {
+  const dirs = tmpDirs();
+  writeNavLinkPages(dirs, { settings: RED, reports: RED, home: BLUE });
   try {
-    const result = generateStyleMapReport({ beforeDir, afterDir, outDir });
-    const md = fs.readFileSync(result.reportMdPath, 'utf8');
-    const banner = md.slice(md.indexOf('## 🧱 Global chrome'));
-    const digest = md.split('\n').find((line) => line.startsWith('- ') && line.includes('global chrome'));
-    stampCertifyingFixture(beforeDir, '1'.repeat(40));
-    stampCertifyingFixture(afterDir, '2'.repeat(40));
-
-    const cli = spawnSync(process.execPath, ['bin/styleproof-diff.mjs', beforeDir, afterDir], {
+    stampCertifyingFixture(dirs.beforeDir, '1'.repeat(40));
+    stampCertifyingFixture(dirs.afterDir, '2'.repeat(40));
+    const cli = spawnSync(process.execPath, ['bin/styleproof-diff.mjs', dirs.beforeDir, dirs.afterDir], {
       encoding: 'utf8',
     });
-
     assert.equal(cli.status, 1, cli.stderr);
-
-    for (const [surface, text] of [
-      ['banner', banner],
-      ['digest', digest],
-      ['CLI', cli.stdout],
-    ]) {
-      assert.match(text, /changed on every surface base that renders it/, surface);
-      assert.doesNotMatch(text, /identically/, surface);
-    }
-
-    assert.match(md, /across 2 of 3 captured surface base/);
+    assert.match(cli.stdout, /changed on every surface base that renders it/);
+    assert.doesNotMatch(cli.stdout, /identically/);
     assert.match(cli.stdout, /home@1280: 1 element/);
   } finally {
-    rmTmp(root);
+    rmTmp(dirs.root);
   }
 });

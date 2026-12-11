@@ -1,0 +1,43 @@
+.fx-button {
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 16px;
+  font: 600 14px/20px system-ui, sans-serif;
+}
+.fx-button--primary {
+  background: rgb(30, 90, 200);
+  color: rgb(255, 255, 255);
+}
+.fx-button--secondary {
+  background: rgb(235, 235, 240);
+  color: rgb(20, 20, 30);
+}
+.fx-card {
+  display: grid;
+  gap: 8px;
+  max-width: 320px;
+  padding: 16px;
+  border: 1px solid rgb(210, 210, 220);
+  border-radius: 8px;
+  font: 14px/20px system-ui, sans-serif;
+}
+.fx-card__title {
+  margin: 0;
+  font-size: 18px;
+}
+.fx-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgb(220, 245, 225);
+  color: rgb(20, 90, 40);
+  font: 12px/16px system-ui, sans-serif;
+}
+.fx-dialog {
+  position: fixed;
+  inset: 40px auto auto 40px;
+  padding: 24px;
+  background: rgb(255, 255, 255);
+  border: 1px solid rgb(180, 180, 190);
+  font: 14px/20px system-ui, sans-serif;
+}

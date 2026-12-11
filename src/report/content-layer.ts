@@ -12,7 +12,7 @@ import { renderCropPair } from './crop-pair.js';
 import { whereMapLine, writeWhereMap } from './where-map.js';
 import { codeValue } from '../code-span.js';
 import { clipText } from './markdown.js';
-import { screenshotPair, type RenderCtx } from './shared.js';
+import { EVERY_PAGE, everyPageElementsLabel, screenshotPair, type RenderCtx } from './shared.js';
 
 /** The opt-in ADVISORY content layer: text and structure changes with before/after crops. */
 
@@ -315,12 +315,12 @@ function chromeStructureLines(ctx: RenderCtx, entry: ChromeStructureChange, seq:
     : seq < ctx.maxCrops
       ? contentCropLines(sides, surface, c, `chrome-${seq + 1}`)
       : ctx.layout === 'visual-first'
-        ? countUncropped(ctx, 'Global chrome')
-        : cropCapNote('Global chrome', ctx.maxCrops);
+        ? countUncropped(ctx, EVERY_PAGE)
+        : cropCapNote('The elements on every page', ctx.maxCrops);
   return [
     '',
-    `**${codeValue(prettyLabel(c.path, c.cls))}** — element ${c.change} on all ${bases} surface base${bases === 1 ? '' : 's'} ` +
-      `that render its container (${surfaces.length} capture${surfaces.length === 1 ? '' : 's'})`,
+    `**${codeValue(prettyLabel(c.path, c.cls))}** — element ${c.change} on ${bases === 1 ? 'the 1 page that shows' : `all ${bases} pages that show`} ` +
+      `its container (${surfaces.length} capture${surfaces.length === 1 ? '' : 's'})`,
     '',
     `<sub>${formatSurfaceList(surfaces)}</sub>`,
     ...crop,
@@ -471,23 +471,26 @@ function chromeVerdictBlurb(ctx: RenderCtx, elevated: number, visibleElevated: n
   const outside = `DOM structure is outside the computed-style certification, so this does not change the check's verdict.`;
   if (ctx.layout === 'visual-first') {
     if (elevated > 0)
-      return `${elevated === 1 ? '1 navigable addition here needs' : `${elevated} navigable additions here need`} review; invisible/zero-size chrome structure stays advisory.`;
-    return visibleElevated > 0 ? 'Invisible/zero-size chrome structure stays advisory.' : outside;
+      return `${elevated === 1 ? '1 added link or control here needs' : `${elevated} added links or controls here need`} review; an element that cannot be seen (hidden or zero-size) does not hold the check.`;
+    return visibleElevated > 0
+      ? 'An element that cannot be seen (hidden or zero-size) does not hold the check.'
+      : 'Added and removed elements do not change the result of this check.';
   }
   return elevated > 0 || visibleElevated > 0
-    ? `Visible element additions/removals are reviewable and gate the check; approve them with the other changes. Navigable Global chrome additions (${elevated}) need review too; other invisible/zero-size chrome structure stays advisory.`
+    ? `Visible element additions/removals are reviewable and gate the check; approve them with the other changes. Links or controls added on every page (${elevated}) need review too; other elements that cannot be seen (hidden or zero-size) stay advisory.`
     : outside;
 }
 
 function chromeIntro(ctx: RenderCtx, chrome: ChromeStructureChange[], verdictBlurb: string): string {
   const landmark = chrome.every(({ change }) => isChromeLandmarkPath(change.path));
   if (ctx.layout === 'visual-first') {
-    return `_Each element${landmark ? ' inside a nav, header or footer' : ''} was added or removed identically wherever its container renders, so it is listed once here instead of once per surface. ${verdictBlurb}_`;
+    // The heading above says what happened and where; this line adds only what follows from it.
+    return `_${chrome.length === 1 ? 'It is' : 'Each is'} listed once here, not once per page${landmark ? `; ${chrome.length === 1 ? 'it sits' : 'each sits'} inside a nav, header or footer` : ''}. ${verdictBlurb}_`;
   }
   return (
-    `_Each element below was added or removed identically on every captured surface base that renders its ` +
+    `_Each element below was added or removed in the same way on every captured page that shows its ` +
     `container${landmark ? ' (inside a nav, header or footer)' : ''}, ` +
-    `so it is listed once here instead of once per surface — review it once. ${verdictBlurb}_`
+    `so it is listed once here, not once per page. ${verdictBlurb}_`
   );
 }
 
@@ -504,7 +507,7 @@ export function renderChromeStructureSection(
     '',
     '---',
     '',
-    `## 🧱 Global chrome — ${n} element ${n === 1 ? 'change' : 'changes'} on every surface base that renders its container`,
+    `## ${everyPageElementsLabel(n)}`,
     '',
     ...(ctx.layout === 'visual-first' ? [] : [chromeIntro(ctx, chrome, verdictBlurb)]),
     ...chrome.flatMap((entry, seq) => {

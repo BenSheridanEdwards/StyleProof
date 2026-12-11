@@ -2,7 +2,7 @@
 
 **3 changes to review** on `index` and `legacy` at 768px wide: 3 elements.
 
-⚠ Product-state identity is unproven — visual-only, not certified as a same-state compare; declare `productState` on both sides.
+⚠ StyleProof could not confirm that the before and after captures show the app in the same state (same data and fixtures). A change in this report could come from different content, not from this pull request, so check each one is intended. To remove this warning, declare `productState` in the capture spec on both sides.
 
 
 
@@ -40,7 +40,7 @@ The Go button changes background from blue to purple, `padding-left` from `16px`
 
 | Before | After |
 | --- | --- |
-| <img src="crops/index-768-2-before.png" width="340" alt="Before: the go button"> | <img src="crops/index-768-2-after.png" width="340" alt="After: the go button"> |
+| <img src="crops/index-768-2-before.png" width="320" alt="Before: the go button"> | <img src="crops/index-768-2-after.png" width="320" alt="After: the go button"> |
 
 Also in view: `p.copy` (Copy)
 
@@ -65,7 +65,7 @@ The Go button changes background from blue to purple.
 
 | Before | After |
 | --- | --- |
-| <img src="crops/legacy-768-3-before.png" width="340" alt="Before: the go button"> | <img src="crops/legacy-768-3-after.png" width="340" alt="After: the go button"> |
+| <img src="crops/legacy-768-3-before.png" width="320" alt="Before: the go button"> | <img src="crops/legacy-768-3-after.png" width="320" alt="After: the go button"> |
 
 <details>
 <summary>Show the CSS</summary>
