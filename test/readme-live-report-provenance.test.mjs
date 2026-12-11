@@ -2,8 +2,8 @@
 //
 // The block is not a mockup, but it is not an untouched product report either:
 // scripts/live-readme-report.mjs feeds a static demo page a hard-coded CSS change,
-// renders the report, reorders its sections, drops report.json, rewrites the crop
-// links, and appends the approval box — i.e. it embeds the PR COMMENT. The README
+// renders the report, drops report.json, rewrites the crop links, and builds the
+// PR comment with the approval box — i.e. it embeds the PR COMMENT. The README
 // once called that "the unmodified product report".
 //
 // .agents/README.md: "If evidence weakens a claim, fix the evidence or qualify/remove the
@@ -27,7 +27,7 @@ test('the README never calls the embedded block an unmodified product report (#4
   assert.doesNotMatch(
     readme,
     /unmodified product report/,
-    'the script reorders the report, drops report.json and appends the approval box',
+    'the script drops report.json, rewrites the crop links and appends the approval box',
   );
   assert.doesNotMatch(preamble, /\buntouched\b|\bverbatim\b|\bas-is\b/i);
 });
@@ -37,9 +37,10 @@ test('every edit the script makes is disclosed in the README preamble (#479)', (
   const disclosures = [
     [/const HEAD_CSS = `/, /injecting a\s+fixed CSS change/, 'a hard-coded CSS change is injected'],
     [/example\/demo\/index\.html/, /example\/demo\/index\.html/, 'the input is the static demo page'],
-    [/function restingChangesFirst/, /sections reordered/, 'element-level sections are reordered'],
     [/rmSync\(res\.reportJsonPath/, /`report\.json` left out/, 'report.json is dropped from the bundle'],
-    [/replaceAll\('\(crops\/'/, /crop links repointed/, 'crop links are rewritten'],
+    [/replaceAll\('\(crops\/'/, /crop links repointed/, 'Markdown crop links are rewritten'],
+    [/replaceAll\('src="crops\/'/, /crop links repointed/, 'HTML crop image sources are rewritten'],
+    [/reportCommentSummary\(/, /is that comment/, 'the block is built as the PR comment'],
     [/'- \[ \] \*\*Approve all changes\*\*'/, /is that comment/, 'the block is the PR comment, not the report'],
   ];
   for (const [inScript, inReadme, what] of disclosures) {
@@ -49,13 +50,14 @@ test('every edit the script makes is disclosed in the README preamble (#479)', (
 });
 
 test('the disclosure count matches the edits the script makes to the report (#479)', () => {
-  // Reorder, drop report.json, repoint crops. Appending the approval box is covered
-  // separately by "the block is that comment". If someone adds a fourth edit, this
-  // fails until the prose is updated to match.
-  const edits = [/function restingChangesFirst/, /rmSync\(res\.reportJsonPath/, /replaceAll\('\(crops\/'/];
+  // Drop report.json, repoint crops (Markdown links and HTML image sources). Building the
+  // PR comment is covered separately by "the block is that comment". If someone adds a
+  // third edit, such as reordering sections, this fails until the prose is updated to match.
+  const edits = [/rmSync\(res\.reportJsonPath/, /replaceAll\('\(crops\/'/];
   const applied = edits.filter((pattern) => pattern.test(script)).length;
-  assert.equal(applied, 3, 'the script should still make exactly these three edits');
-  assert.match(preamble, /three edits for this page/);
+  assert.equal(applied, 2, 'the script should still make exactly these two edits');
+  assert.doesNotMatch(script, /function restingChangesFirst/, 'the README shows the report in its own order');
+  assert.match(preamble, /two edits for this page/);
 });
 
 test('the README still embeds the generated comment verbatim (#479)', () => {

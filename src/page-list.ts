@@ -1,0 +1,131 @@
+/**
+ * A capture whose spec declares no `expected` page list cannot show that the pages it found
+ * are all of the site's pages. Advisory mode does not fail on that alone; it says so in one
+ * plain line that names the pages this run compared and exactly what to add to the spec. The
+ * line goes in the report, the PR comment, the run summary and the commit status, so it avoids
+ * the gate's own vocabulary.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { codeValue, CONTROL_CHARACTERS } from './code-span.js';
+import { bundleSurfaceKeys } from './confidence-ledger.js';
+import { COVERAGE_LEDGER, type CoverageLedger } from './coverage.js';
+import { MAP_MANIFEST, readMapManifest } from './map-store.js';
+
+/** The head capture's undeclared page list, as report.json and the diff JSON record it. */
+export type UndeclaredPageList = {
+  declared: false;
+  /** `links`: a crawl found the pages from the site's own links; `captured`: any other capture. */
+  found: 'links' | 'captured';
+  /** The page keys this run captured, as `expected` takes them. */
+  pages: string[];
+  /** Pages on the base that the head no longer has: reported as removed, so left out of `pages`. */
+  removed: string[];
+  /** The spec that made the capture, relative to the project, or null when unrecorded. */
+  spec: string | null;
+};
+
+/** Past this many pages the line names the count, and a folded block below it lists every key. */
+const MAX_LISTED_PAGES = 12;
+
+function recordedSpec(dir: string): string | null {
+  try {
+    const spec = readMapManifest(dir)?.spec;
+    // A one-shot capture records the manifest itself, not a spec file the reader could edit.
+    return typeof spec === 'string' && spec.trim() !== '' && spec !== MAP_MANIFEST ? spec : null;
+  } catch {
+    // A malformed manifest only loses the spec path from the line; the diff gates it elsewhere.
+    return null;
+  }
+}
+
+/** The head ledger as the diff reads it; a missing or unreadable file declares nothing. */
+function headLedger(dir: string): Partial<CoverageLedger> | null {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(dir, COVERAGE_LEDGER), 'utf8'));
+    return parsed && typeof parsed === 'object' ? (parsed as Partial<CoverageLedger>) : null;
+  } catch {
+    return null;
+  }
+}
+
+const sorted = (keys: Iterable<string>): string[] => [...keys].sort((a, b) => a.localeCompare(b));
+
+/** The head bundle's page list when its spec declared none (`expected` missing), else null. */
+export function readUndeclaredPageList(afterDir: string, beforeDir?: string): UndeclaredPageList | null {
+  const ledger = headLedger(afterDir);
+  // The same test as the diff's coverage audit, so the two can never disagree.
+  if (ledger?.expected != null) return null;
+  const pages = new Set(bundleSurfaceKeys(afterDir));
+  const base = beforeDir ? bundleSurfaceKeys(beforeDir) : [];
+  return {
+    declared: false,
+    found: ledger?.discovery === 'crawl' ? 'links' : 'captured',
+    pages: sorted(pages),
+    removed: sorted(base.filter((key) => !pages.has(key))),
+    spec: recordedSpec(afterDir),
+  };
+}
+
+const pageCount = (n: number): string => `${n} page${n === 1 ? '' : 's'}`;
+const quoted = (key: string): string => `'${key.replace(CONTROL_CHARACTERS, ' ').replace(/[\\']/g, '\\$&')}'`;
+const expectedSnippet = (pages: string[]): string => `expected: [${pages.map(quoted).join(', ')}]`;
+
+/** Every page key as the `expected` option, for plain-text output such as the CLI. */
+export const formatUndeclaredPageListKeys = (list: UndeclaredPageList): string => expectedSnippet(list.pages);
+const allKeysLabel = (n: number): string => `All ${n} page keys`;
+
+/**
+ * The one line a reader can act on, in Markdown: what was compared, what StyleProof cannot
+ * tell without a page list, and the exact `expected` list to add to the spec. Past
+ * {@link MAX_LISTED_PAGES} the list sits in the folded block {@link formatUndeclaredPageListBlock}
+ * returns, which every place that shows the line puts below it.
+ */
+export function formatUndeclaredPageListLine(list: UndeclaredPageList): string {
+  const compared =
+    list.found === 'links'
+      ? `StyleProof compared the ${pageCount(list.pages.length)} it found by following your site's own links.`
+      : `StyleProof compared the ${pageCount(list.pages.length)} it captured.`;
+  const limit =
+    'Without a declared list of pages, it cannot tell whether those are all of your pages; a page that was there before and is gone now is still reported.';
+  const where = list.spec ? codeValue(list.spec) : 'your StyleProof spec';
+  let add = `add an \`expected\` list of your page keys to ${where}.`;
+  if (list.pages.length > MAX_LISTED_PAGES) {
+    add = `add \`expected\` with all ${list.pages.length} page keys, listed under “${allKeysLabel(list.pages.length)}” below, to ${where}.`;
+  } else if (list.pages.length) {
+    add = `add ${codeValue(expectedSnippet(list.pages))} to ${where}.`;
+  }
+  const removed = list.removed.length
+    ? ` This run removed ${list.removed.map(codeValue).join(', ')}, so the list leaves ${list.removed.length === 1 ? 'it' : 'them'} out; add ${list.removed.length === 1 ? 'it' : 'them'} back if ${list.removed.length === 1 ? 'that page' : 'those pages'} should still exist.`
+    : '';
+  return `${compared} ${limit} To check that too, ${add}${removed}`;
+}
+
+/** The folded block with every page key, when the line is too long to list them; else none. */
+export function formatUndeclaredPageListBlock(list: UndeclaredPageList): string[] {
+  if (list.pages.length <= MAX_LISTED_PAGES) return [];
+  const snippet = `${expectedSnippet(list.pages)},`;
+  let longestRun = 2;
+  for (const run of snippet.matchAll(/`+/g)) longestRun = Math.max(longestRun, run[0].length);
+  const fence = '`'.repeat(longestRun + 1);
+  return [
+    '<details>',
+    `<summary>${allKeysLabel(list.pages.length)}</summary>`,
+    '',
+    `${fence}ts`,
+    snippet,
+    fence,
+    '',
+    '</details>',
+  ];
+}
+
+/** The same message for the commit status description (plain text, within GitHub's 140 characters). */
+export function formatUndeclaredPageListStatus(list: UndeclaredPageList): string {
+  const compared =
+    list.found === 'links'
+      ? `Compared ${pageCount(list.pages.length)} found from your site's links`
+      : `Compared ${pageCount(list.pages.length)}`;
+  return `${compared}; with no declared page list, StyleProof cannot tell if these are all of your pages`;
+}

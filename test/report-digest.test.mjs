@@ -1,8 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { describeChange, generateStructuralStyleMapReportForTesting, generateStyleMapReport } from '../dist/report.js';
+import {
+  describeChange,
+  generateStructuralStyleMapReportForTesting as generateStructuralStyleMapReportForTestingWithoutLayoutDefault,
+  generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault,
+} from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { makeMap, pairFixture, rmTmp, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStructuralStyleMapReportForTesting = withLegacyReportLayout(
+  generateStructuralStyleMapReportForTestingWithoutLayoutDefault,
+);
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const BUTTON = 'body > div:nth-child(1) > button:nth-child(1)';
 const CARET = 'body > div:nth-child(1) > span:nth-child(2)';
@@ -186,7 +196,7 @@ test('every changed element and every one-sided surface is named or counted, nev
   assert.match(slice, /^- …and 3 more changes$/m);
 });
 
-test('a global chrome row keeps the every-surface-that-renders-it qualifier', () => {
+test('a global chrome row names how many captured pages its change is on', () => {
   const dirs = tmpDirs();
   const nav = (color) => ({
     'html > body > nav': { tag: 'nav', cls: 'rail', rect: [0, 0, 400, 40] },
@@ -198,10 +208,7 @@ test('a global chrome row keeps the every-surface-that-renders-it qualifier', ()
   }
   const { slice, json } = report(dirs);
 
-  assert.match(
-    slice,
-    /· 🧱 global chrome, changed on every surface base that renders it — \*\*`a\.link`\*\* text black/,
-  );
+  assert.match(slice, /· the same change on both captured pages — \*\*`a\.link`\*\* text black/);
   assert.doesNotMatch(slice.slice(slice.indexOf('**What changed**')), /all \d+ surface/);
   assert.equal(json.digest[0].chrome, true);
 });

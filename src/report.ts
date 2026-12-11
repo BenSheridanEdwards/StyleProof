@@ -1,14 +1,23 @@
 import { createSectionRegistry } from './report/section-meta.js';
 import { finishSections } from './report/change-sections.js';
+import type { ReportBlock } from './report/sections.js';
 import { capturedComment } from './report/captured.js';
+import { assertDistinctSurfaceStems } from './report/png.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { foldedGeometryFindings } from './report/markdown.js';
 import { createCropBudget } from './report/crop-budget.js';
+import { entryAt } from './report/entry.js';
 import type { ChangeReachLevel } from './config.js';
 import { captureKeysIn, mergeSurfaceKeyLookup, surfaceElementPaths } from './capture.js';
 import { withStyleMapReadScope } from './capture/map-io.js';
-import { collectStructureElevation, elevateReviewable, type StructureElevation } from './structure-elevation.js';
+import {
+  collectStructureElevation,
+  elevateReviewable,
+  namedStructureElevation,
+  type StructureElevation,
+} from './structure-elevation.js';
+import { structureChangeIdentity, type ElevatedVisibleStructure } from './visible-structure-gate.js';
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
 import {
   diffStyleMapDirs,
@@ -36,6 +45,7 @@ import {
   type DeclaredCriticalObligations,
 } from './critical-obligations.js';
 import { resolveBundleConfidence, summarizeConfidence, type ConfidenceSummary } from './confidence-ledger.js';
+import { formatUndeclaredPageListBlock, formatUndeclaredPageListLine, readUndeclaredPageList } from './page-list.js';
 import {
   assessComparisonTruth,
   classifyChrome,
@@ -48,6 +58,7 @@ import { dropDeclaredLiveTextGeometry } from './findings-clean.js';
 import {
   collectLiveCandidateLabels,
   createMapLoader,
+  everyPageElementsLabel,
   type ChangeGroup,
   type PreparedSurface,
   type RenderCtx,
@@ -76,17 +87,19 @@ import {
   productStateWarningLines,
   visualFirstProductStateWarningLines,
 } from './report/certification.js';
-import { buildDigest, digestLines } from './report/digest.js';
+import { buildDigest, chromePageLabels, digestLines } from './report/digest.js';
 import {
   baselineFailureDetailLines,
   oneSidedStatus,
   readBaselineInfo,
   headlineParts,
+  namedStructureLines,
   reportOpening,
   type BaselineInfo,
   cropGapLines,
 } from './report/headline.js';
 import { countShownChanges, groupBySignature, sectionSummary } from './report/regions.js';
+import { foldAcrossPages, type FoldResult } from './report/fold.js';
 import {
   assessReach,
   publishedReach,
@@ -106,6 +119,7 @@ import {
   stateCoverageLines,
   writeReportArtifacts,
   buildReportJson,
+  type ChromeBanner,
   type ReportArtifacts,
   type SectionState,
 } from './report/sections.js';
@@ -131,8 +145,10 @@ export { MIGRATION_GALLERY_LABELS, type MigrationGallery } from './report/migrat
  */
 
 export type ReportOptions = {
-  /** @internal Not public API: not in the docs, the CLI or the Action */
+  /** Report layout. Defaults to 'visual-first'; choose 'legacy' for the previous crop and detail format. */
   layout?: ReportLayout;
+  /** @internal Tests only: `false` keeps every visual-first section on its own page, unfolded. */
+  foldPages?: boolean;
   beforeDir: string;
   afterDir: string;
   outDir: string;
@@ -140,19 +156,26 @@ export type ReportOptions = {
   imageBaseUrl?: string;
   /** Padding around the union of changed rects (default 12px). */
   pad?: number;
-  /** Minimum crop size, for context around tiny changes (default 320×180). */
+  /**
+   * Crop size to start from, for context around tiny changes (default 320×180): the minimum in the legacy
+   * layout; visual-first then moves the crop's edges to plain background, so a crop can end smaller or larger.
+   */
   minWidth?: number;
   minHeight?: number;
   /** Crops taller than this are clamped (default 1600px). */
   maxHeight?: number;
-  /** Changed-element footprint (px) at or below which a magnified zoom crop is added (default 64; 0 disables). */
+  /** Legacy layout only: changed-element footprint (px) at or below which a magnified zoom crop is added
+   *  (default 64; 0 disables). Visual-first ignores it. */
   zoomBelow?: number;
-  /** Max crop regions per surface before collapsing into one union crop (default 8). */
+  /** Max crop regions per surface (default 8). With more style regions than this: visual-first keeps
+   *  every section and marks the crops past it `cropOmitted: 'max-crops'`; legacy collapses all of
+   *  them into one union crop. Content and structure changes past it stay listed without a crop. */
   maxCrops?: number;
   /** Whole-report crop ceilings (default 60 files / 900_000 bytes). Zero disables crops. */
   maxCropFiles?: number;
   maxCropBytes?: number;
-  /** Row count at which a crop's property tables fold under `<details>` (default 0 = always; Infinity = never). */
+  /** Legacy layout only: row count at which a crop's property tables fold under `<details>`
+   *  (default 0 = always; Infinity = never). Visual-first ignores it. */
   foldDetailsAt?: number;
   /** Include size/position-derived longhands. Off by default: on a reflow they would anchor crops to the whole page. */
   includeLayoutNoise?: boolean;
@@ -188,6 +211,11 @@ export type ReportOptions = {
   gateMode?: 'certify' | 'review-gate' | 'migration' | 'advisory';
   /** Change Reach is advisory by default; gate holds non-reached J1 rules and J1 ledger gaps. */
   changeReach?: ChangeReachLevel;
+  /**
+   * Advisory mode: when the head spec declares no `expected` page list, open the report with one
+   * plain line naming the pages to declare, and record them in report.json (`pageList`).
+   */
+  allowUnassertedCompleteness?: boolean;
 };
 
 export type ReportComparison = ComparisonTruth & ComparabilitySummary;
@@ -229,6 +257,7 @@ export type ReportResult = {
 
 function buildContext(opts: ReportOptions, liveText: LiveTextAudit): RenderCtx {
   const { beforeDir, afterDir, outDir, imageBaseUrl = '' } = opts;
+  const layout = opts.layout === 'legacy' ? 'legacy' : 'visual-first';
   return {
     beforeDir,
     afterDir,
@@ -236,16 +265,16 @@ function buildContext(opts: ReportOptions, liveText: LiveTextAudit): RenderCtx {
     img: (rel) => (imageBaseUrl ? `${imageBaseUrl.replace(/\/$/, '')}/${rel}` : rel),
     load: createMapLoader(),
     liveText,
-    layout: opts.layout === 'visual-first' ? 'visual-first' : 'legacy',
-    ...(opts.layout === 'visual-first' ? { sections: createSectionRegistry() } : {}),
+    layout,
+    ...(layout !== 'legacy' ? { sections: createSectionRegistry() } : {}),
     padBy: opts.pad ?? 12,
     minWidth: opts.minWidth ?? 320,
     minHeight: opts.minHeight ?? 180,
     maxHeight: opts.maxHeight ?? 1600,
-    zoomBelow: opts.zoomBelow ?? 64,
+    zoomBelow: layout === 'legacy' ? (opts.zoomBelow ?? 64) : 0,
     maxCrops: opts.maxCrops ?? 8,
     crops: createCropBudget(opts.maxCropFiles ?? 60, opts.maxCropBytes ?? 900_000),
-    foldDetailsAt: opts.foldDetailsAt ?? 0,
+    foldDetailsAt: layout === 'legacy' ? (opts.foldDetailsAt ?? 0) : 0,
     includeNoise: opts.includeLayoutNoise === true,
     requireStateIdentity: opts.requireStateIdentity === true,
   };
@@ -352,6 +381,7 @@ function renderContentLayer(
   surfaceKeyOf: (captureKey: string) => string | undefined,
   elevatedNavigableChromeAdds = 0,
   elevatedVisibleStructure = 0,
+  elevatedVisible: ElevatedVisibleStructure[] = [],
 ) {
   const withContent = mode.includeContent || mode.migration ? contentSurfaces(ctx) : [];
   if (!mode.includeContent) {
@@ -362,6 +392,7 @@ function renderContentLayer(
       renderChromeMd: () => [],
       globalChrome: 0,
       total: 0,
+      reviewable: false,
     };
   }
   // Content chrome hosts only over paired surfaces — unpaired co-hosts must not
@@ -374,6 +405,7 @@ function renderContentLayer(
         surfaceKeyOf,
       );
   const contentCount = split.rest.reduce((sum, surface) => sum + surface.changes.length, 0);
+  const elevatedIds = new Set(elevatedVisible.map((e) => structureChangeIdentity(e.change)));
   const globalChrome = split.chrome.length;
   // Rendering writes crops, and crops share one budget. The body renders these after the
   // reviewable style sections, so advisory content crops cannot take the budget first.
@@ -390,6 +422,11 @@ function renderContentLayer(
     renderChromeMd,
     globalChrome,
     total: contentCount + globalChrome,
+    // Visible additions and removals that this section lists (not Global chrome) gate the check,
+    // so the section is not wholly advisory.
+    reviewable: split.rest.some((surface) =>
+      surface.changes.some((c) => c.kind !== 'text' && elevatedIds.has(structureChangeIdentity(c))),
+    ),
   };
 }
 
@@ -471,13 +508,10 @@ function renderReportBody(
     ctx,
     out,
     view.chrome,
-    countChangedSurfaceScope(view.chrome.chrome, surfaceKeyOf).bases,
+    (chrome) => countChangedSurfaceScope(chrome, surfaceKeyOf).bases,
     countCapturedSurfaceBases(captureKeysIn(ctx.afterDir), surfaceKeyOf),
   );
-  md.detail(
-    content.renderChromeMd(),
-    `- ${content.globalChrome} global chrome element change(s) on every surface base that renders its container`,
-  );
+  md.detail(content.renderChromeMd(), `- ${everyPageElementsLabel(content.globalChrome)}`);
   if (migrationGallery) {
     const g = migrationGallery;
     const hasChangesSection = view.chrome.chrome.length + view.chrome.rest.length > 0;
@@ -490,7 +524,7 @@ function renderReportBody(
   if (contentMd.length > 0) {
     md.detail(
       contentMd,
-      `- ${content.contentCount} advisory content/structure change(s); full image evidence remains in the published report artifacts.`,
+      `- ${content.contentCount}${content.reviewable ? '' : ' advisory'} content/structure change(s); full image evidence remains in the published report artifacts.`,
     );
   }
   const reachBlock =
@@ -536,6 +570,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   // Base first, head second: current capture metadata wins when a surface's product key changed.
   const surfaceKeyOf = mergeSurfaceKeyLookup(beforeDir, afterDir);
   const diff = diffStyleMapDirs(beforeDir, afterDir, { includeStructure });
+  assertDistinctSurfaceStems(diff.surfaces.map((surface) => surface.surface));
   const gates = auditGates(opts, diff.comparability);
   const liveText = auditLiveTextDirs(beforeDir, afterDir);
   const ctx = buildContext(opts, liveText);
@@ -544,7 +579,10 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     liveText,
   });
   const comparabilitySummary = summarizeComparability(gates.comparability, ctx.requireStateIdentity);
-  fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true });
+  // crops/ is this report's own folder: a link with its name (to a folder elsewhere) is replaced by one.
+  const cropsDir = path.join(outDir, 'crops');
+  if (entryAt(cropsDir)?.isSymbolicLink()) fs.unlinkSync(cropsDir);
+  fs.mkdirSync(cropsDir, { recursive: true });
 
   // 2. Decide what the report shows, and what it may claim about it.
   const surfacePaths = surfaceElementPaths(beforeDir, afterDir);
@@ -573,10 +611,18 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     surfaceKeyOf,
     elevation.chrome.count,
     elevation.visible.count,
+    elevation.visible.elevated,
   );
   // Confidence is resolved once and shared with report.json so badge and JSON can never disagree.
   const confidenceLedger = resolveBundleConfidence(afterDir);
   const confidence = summarizeConfidence(confidenceLedger);
+  const pageList = opts.allowUnassertedCompleteness ? readUndeclaredPageList(afterDir, beforeDir) : null;
+  const pageListBlockLines = (list: NonNullable<typeof pageList>): string[] => {
+    const block = formatUndeclaredPageListBlock(list);
+    return block.length ? ['', ...block] : [];
+  };
+  const openingWarnings = (warnings: string[]): string[] =>
+    pageList ? [...warnings, `⚠ ${formatUndeclaredPageListLine(pageList)}`, ''] : warnings;
   const baselineProvenance = readBaselineProvenance(beforeDir);
   const digest = buildDigest(
     ctx,
@@ -586,43 +632,48 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
-  const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES);
-  const headline = headlineParts(
-    {
-      ...(ctx.layout === 'visual-first'
-        ? sectionSummary(
-            ctx,
-            view.changeGroups,
-            reach && !reach.gaps.some((gap) => gap.kind === 'ledger') ? reach.rules.length : undefined,
-            surfaceKeyOf,
-            view.missing.map((p) => p.sd.surface),
-          )
-        : {}),
-      changeGroups: view.changeGroups,
-      missing: view.missing,
-      shown: view.shown,
-      changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
-      whatChanged: ctx.layout === 'visual-first' ? [] : digestLines(digest),
-      volatileCount: diff.volatile,
-      headOnlyVolatile: diff.headOnlyVolatile,
-      baseOnlyVolatile: diff.baseOnlyVolatile,
-      liveCandidateLabels: diff.volatile === 0 ? [] : collectLiveCandidateLabels(beforeDir, afterDir),
-      contentCount: content.contentCount,
-      globalChromeCount: content.globalChrome,
-      elevatedNavigableChromeAdds: elevation.chrome.count,
-      elevatedVisibleStructure: elevation.visible.count,
-      elevatedStructureDom: elevation.dom,
-      contentEvaluated: includeContent,
-      reportConsistency,
-      rawCounts: comparison.rawCounts,
-      baseline,
-      confidenceBlocked: confidence.counts.inaccessible > 0,
-      comparisonBlocked: comparison.blocksCertification,
-      reachBlocking: reach?.blocking ?? 0,
-      liveTextFreezeViolated: comparison.liveTextFreezeViolated,
-    },
-    ctx.layout === 'visual-first',
-  );
+  const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
+  const named = ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation, surfaceKeyOf) : [];
+  md.optional = namedStructureLines(named);
+  const headlineInput = (fold?: FoldResult) => ({
+    ...(ctx.layout === 'visual-first'
+      ? sectionSummary(
+          ctx,
+          view.changeGroups,
+          reach && !reach.gaps.some((gap) => gap.kind === 'ledger') ? reach.rules.length : undefined,
+          surfaceKeyOf,
+          view.missing.map((p) => p.sd.surface),
+          fold,
+        )
+      : {}),
+    changeGroups: view.changeGroups,
+    missing: view.missing,
+    shown: view.shown,
+    changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
+    whatChanged:
+      ctx.layout === 'visual-first'
+        ? []
+        : digestLines(digest, chromePageLabels(view.chrome.chrome, captureKeysIn(ctx.afterDir), surfaceKeyOf)),
+    volatileCount: diff.volatile,
+    headOnlyVolatile: diff.headOnlyVolatile,
+    baseOnlyVolatile: diff.baseOnlyVolatile,
+    liveCandidateLabels: diff.volatile === 0 ? [] : collectLiveCandidateLabels(beforeDir, afterDir),
+    contentCount: content.contentCount,
+    globalChromeCount: content.globalChrome,
+    elevatedNavigableChromeAdds: elevation.chrome.count,
+    elevatedVisibleStructure: elevation.visible.count,
+    elevatedStructureDom: elevation.dom,
+    elevatedStructureNames: named,
+    contentEvaluated: includeContent,
+    reportConsistency,
+    rawCounts: comparison.rawCounts,
+    baseline,
+    confidenceBlocked: confidence.counts.inaccessible > 0,
+    comparisonBlocked: comparison.blocksCertification,
+    reachBlocking: reach?.blocking ?? 0,
+    liveTextFreezeViolated: comparison.liveTextFreezeViolated,
+  });
+  const headline = headlineParts(headlineInput(), ctx.layout === 'visual-first');
   const warnHeadline = ctx.layout === 'visual-first';
   const gateInHeadline = headline.lines.some((line) => line.includes('✗ **Reach gate**'));
   const reachStrip =
@@ -634,8 +685,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   md.lines.push('## 🗺️ StyleProof report', '');
   const opening =
     ctx.layout === 'visual-first'
-      ? reportOpening(headline, visualFirstProductStateWarningLines(comparison, gates.legacyPairs))
-      : [...productStateWarningLines(comparison, gates.legacyPairs), ...headline.lines];
+      ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
+      : [...openingWarnings(productStateWarningLines(comparison, gates.legacyPairs)), ...headline.lines];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));
   if (ctx.layout !== 'visual-first') stateCoverageLines(ctx).forEach((appended) => md.lines.push(appended));
@@ -658,14 +709,6 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     surfaceKeyOf,
   });
 
-  if (ctx.layout === 'visual-first') {
-    const gaps = cropGapLines(ctx.cropGaps ?? [], {
-      maxCrops: ctx.maxCrops,
-      maxFiles: ctx.crops.maxFiles,
-      maxBytes: ctx.crops.maxBytes,
-    });
-    for (const [i, line] of gaps.entries()) md.lines.splice(gapIndex + i, 0, line);
-  }
   if (ctx.layout !== 'visual-first' && ctx.crops.omitted > 0) {
     md.append([
       '',
@@ -674,12 +717,9 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ]);
   }
 
-  if (ctx.crops.downscaled > 0) {
-    md.append([
-      '',
-      `_${ctx.crops.downscaled} crop(s) downscaled to fit the per-image byte limit; these images are smaller than 1:1._`,
-    ]);
-  }
+  const downscaledLines = (n: number) =>
+    n > 0 ? ['', `_${n} crop(s) downscaled to fit the per-image byte limit; these images are smaller than 1:1._`] : [];
+  const downscaledBlock = md.append(downscaledLines(ctx.crops.downscaled));
 
   // Evidence (failures/warnings only) collapses by default under the fold.
   const certIssues = certificationLines(
@@ -762,12 +802,14 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         ]
       : [];
 
-  if (ctx.sections) {
-    finishSections(ctx, md);
-    md.append([capturedComment(ctx, reach)]);
-  }
-  md.finish(
-    evidenceSection(
+  // The versions after report.md, when it is folded: report.html and the PR comment fall back to them.
+  const fallbacks = finishMarkdown(ctx, md, {
+    fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
+    pages: changed.pages,
+    banner: changed.banner,
+    gapIndex,
+    captured: ctx.sections ? capturedComment(ctx, reach) : undefined,
+    evidence: evidenceSection(
       evidenceLines({
         certIssues,
         liveText,
@@ -778,10 +820,23 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         criticalObligations: opts.criticalObligations,
       }),
     ),
-    findingsNotice,
-  );
+    // Every page key when the opening line is too long to list them (it says they are below).
+    notices: [...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
+    downscaled: { block: downscaledBlock, lines: downscaledLines },
+    headline: {
+      opening,
+      folded: (f) =>
+        reportOpening(
+          headlineParts(headlineInput(f), true),
+          openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)),
+        ),
+    },
+  });
+  artifacts.unfoldedMd = fallbacks.unfolded;
+  artifacts.identicalMd = fallbacks.identical;
 
-  const paths = writeReportArtifacts(artifacts, json);
+  // Advisory mode with no `expected` page list declared: the pages to declare (additive, small).
+  const paths = writeReportArtifacts(artifacts, pageList ? Object.assign({}, json, { pageList }) : json);
   return {
     changedSurfaces: view.prepared.length - view.missing.length,
     newSurfaces: oneSided.greenfieldNewSurfaces,
@@ -802,6 +857,108 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ...(migrationGallery ? { migrationGallery } : {}),
     ...(reach ? { reach: publishedReach(reach) } : {}),
   };
+}
+
+/**
+ * Finish report.md: attach every section's final evidence, fold sections across pages
+ * (visual-first), insert the missing-crop line and lay everything out within the byte budget. A
+ * fold must never hide a page or change the unfolded report shows within the same budget. Three
+ * versions are laid out from the same rendered sections: both folds (identical sections, then the
+ * same change on different elements, #1512), identical sections only (#1519), and unfolded (main's).
+ * report.md is the first whose budget cuts nothing, else the unfolded one. Returns the versions
+ * after it, for the outputs with budgets of their own: `unfolded` whenever report.md folds, and
+ * `identical` when report.md has the different-elements fold and the identical-only one folds and is
+ * not cut.
+ */
+function finishMarkdown(
+  ctx: RenderCtx,
+  md: ReportMarkdown,
+  a: {
+    fold: boolean;
+    pages: Parameters<typeof foldAcrossPages>[1];
+    banner: ChromeBanner | undefined;
+    gapIndex: number;
+    captured: string | undefined;
+    evidence: string[];
+    notices: string[];
+    downscaled: { block: ReturnType<ReportMarkdown['append']>; lines: (n: number) => string[] };
+    headline: { opening: string[]; folded: (fold: FoldResult) => string[] };
+  },
+): { unfolded?: string[]; identical?: string[] } {
+  if (ctx.sections) finishSections(ctx, md);
+  const layOut = (target: ReportMarkdown, gaps: Parameters<typeof cropGapLines>[0]) => {
+    if (ctx.layout === 'visual-first') {
+      const limits = { maxCrops: ctx.maxCrops, maxFiles: ctx.crops.maxFiles, maxBytes: ctx.crops.maxBytes };
+      for (const [i, line] of cropGapLines(gaps, limits).entries()) target.lines.splice(a.gapIndex + i, 0, line);
+    }
+    if (a.captured) target.append([a.captured]);
+    target.finish(a.evidence, a.notices);
+  };
+  if (!a.fold) {
+    layOut(md, ctx.cropGaps ?? []);
+    return {};
+  }
+  const unfolded = md.clone();
+  const blocks = new Map<ReportBlock, ReportBlock>();
+  const identical = md.clone(blocks);
+  // Fold from the final rendered sections (whole-page evidence attached), then give every count the
+  // reader sees, the headline, the missing-crop line and the downscaled note, the sections left.
+  const foldInto = (target: ReportMarkdown, map: (block: ReportBlock) => ReportBlock, differentElements: boolean) => {
+    const pages = a.pages.map((page) => ({ ...page, block: map(page.block) }));
+    const banner = a.banner && { ...a.banner, block: map(a.banner.block) };
+    const fold = foldPagesInto(ctx, target, pages, a.headline, { differentElements, banner });
+    const downscaled = a.downscaled.block && map(a.downscaled.block);
+    if (fold.downscaled && downscaled) downscaled.full = a.downscaled.lines(ctx.crops.downscaled - fold.downscaled);
+    // A folded section is one missing-crop entry naming every page it is on.
+    const gaps = (ctx.cropGaps ?? [])
+      .filter((gap) => !fold.gaps.has(gap))
+      .map((gap) => {
+        const also = fold.alsoOn.get(gap);
+        return also ? { ...gap, also } : gap;
+      });
+    layOut(target, gaps);
+    return fold;
+  };
+  const both = foldInto(md, (block) => block, true);
+  const same = foldInto(identical, (block) => blocks.get(block)!, false);
+  layOut(unfolded, ctx.cropGaps ?? []);
+  // A version folds only when the byte budget cut nothing: then every change and page main shows is there.
+  const keep = (version: ReportMarkdown) => {
+    md.lines.length = 0;
+    for (const line of version.lines) md.lines.push(line);
+  };
+  // Only a version its own budget cuts nothing from is kept or offered as a fallback.
+  const identicalFits = same.sections > 0 && !identical.cut();
+  if (both.differentElements && !md.cut())
+    return { unfolded: unfolded.lines, ...(identicalFits ? { identical: identical.lines } : {}) };
+  if (identicalFits) {
+    keep(identical);
+    return { unfolded: unfolded.lines };
+  }
+  keep(unfolded);
+  return {};
+}
+
+/**
+ * Fold change sections identical across pages (gap 4) in the rendered Markdown, then give the
+ * headline the folded count: the opening at md.lines[2…] is replaced line for line, only where it
+ * changed. Folding lowers the count, so the line never grows past the budget it was trimmed to.
+ */
+function foldPagesInto(
+  ctx: RenderCtx,
+  md: ReportMarkdown,
+  pages: Parameters<typeof foldAcrossPages>[1],
+  headline: { opening: string[]; folded: (fold: FoldResult) => string[] },
+  options: Parameters<typeof foldAcrossPages>[2],
+): FoldResult {
+  const fold = foldAcrossPages(ctx, pages, options);
+  if (!fold.sections) return fold;
+  const next = headline.folded(fold);
+  if (next.length !== headline.opening.length) throw new Error('folded report opening changed shape');
+  headline.opening.forEach((line, i) => {
+    if (md.lines[2 + i] === line) md.lines[2 + i] = next[i];
+  });
+  return fold;
 }
 
 /** Generate the public report. Navigable Global chrome (#766) and visible paired-surface add/remove elevate; invisible structure and pure text stay advisory. */

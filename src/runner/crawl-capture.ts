@@ -362,7 +362,7 @@ export function defineCrawlCapture(options: CrawlOptions): void {
       expandSurfaceVariants({ key, go: async () => {}, variants, liveStates, stateRecipes, mediaStates }),
     );
     recordCaptureTestOutcomes();
-    writeCoverageLedgerTest(settings, expected ?? null, exclude, ledgerSurfaces);
+    writeCoverageLedgerTest(settings, expected ?? null, exclude, ledgerSurfaces, 'crawl');
     writeBrowserBuildTest(settings);
     test('discover surfaces by crawling links, then capture each', async ({ page, baseURL, contextOptions }) => {
       const testStart = Date.now();

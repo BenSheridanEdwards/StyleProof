@@ -162,7 +162,7 @@ export function buildConfidenceLedger(input: {
   incompleteUi?: ConfidenceIncompleteUiInput[];
   /** Discovered crawl surfaces that did not produce a complete map sweep. */
   captureGaps?: Array<{ surface: string; reason: string }>;
-  /** Surfaces with a map captured against live inputs (`metadata.inputs: 'live'`): never replay-proven. */
+  /** Surfaces with a live map (`metadata.inputs: 'live'`) that did not pass its own repeat capture: unproven. */
   liveInputSurfaces?: Iterable<string>;
 }): ConfidenceLedgerFile {
   const captured = new Set(input.capturedKeys);
@@ -257,14 +257,38 @@ export function resolveBundleConfidence(dir: string): ConfidenceLedgerFile | nul
 }
 
 /**
+ * A map captured against live inputs with no proof of its own: no replay HAR, and no passed repeat
+ * capture. A live map stamped `selfChecked` (a page or story only the head has) proved itself the
+ * way a recording capture does, so it is not unproven.
+ */
+function unprovenLive(map: { metadata?: { inputs?: 'live'; selfChecked?: true } }): boolean {
+  return map.metadata?.inputs === 'live' && map.metadata.selfChecked !== true;
+}
+
+/**
  * The ledger's determinism as the captures actually achieved it. The ledger is written from
  * settings before any capture runs, so a `replayed` basis is downgraded to `unproven` when any
- * map in `dir` fell back to live inputs (no replay HAR) — a live capture is not replay-proven.
+ * map in `dir` fell back to live inputs (no replay HAR) without passing its own repeat capture.
  */
 export function withCaptureDeterminism(dir: string, ledger: CoverageLedger | null): CoverageLedger | null {
   if (ledger?.determinism !== 'replayed') return ledger;
-  const live = loadDirMaps(dir).some(([, map]) => map.metadata?.inputs === 'live');
+  const live = loadDirMaps(dir).some(([, map]) => unprovenLive(map));
   return live ? { ...ledger, determinism: 'unproven' } : ledger;
+}
+
+/**
+ * Of the maps in a `replayed` bundle, how many had no recording and proved themselves with their own
+ * repeat capture, so the gate's line can say the head was not all replayed. Zero for any other basis.
+ */
+export function liveSelfCheckedCount(
+  dir: string,
+  ledger: CoverageLedger | null,
+): { liveSelfChecked: number; total: number } {
+  if (ledger?.determinism !== 'replayed') return { liveSelfChecked: 0, total: 0 };
+  const maps = loadDirMaps(dir);
+  const liveSelfChecked = maps.filter(([, map]) => map.metadata?.inputs === 'live' && !unprovenLive(map)).length;
+
+  return { liveSelfChecked, total: maps.length };
 }
 
 /** Lenient coverage-ledger read for ADVISORY consumers. The diff CLI keeps its own fail-loud read. */
@@ -293,11 +317,11 @@ export function bundleSurfaceKeys(dir: string, expected: readonly string[] | nul
   return [...new Set(keys)];
 }
 
-/** Ledger surface keys (popups fold into their surface) with any map captured against live inputs. */
+/** Ledger surface keys (popups fold into their surface) with any live map that proved nothing itself. */
 function liveInputSurfaceKeys(dir: string, expected: readonly string[] | null = null): string[] {
   const registry = expected ? new Set(expected) : null;
   const keys = loadDirMaps(dir)
-    .filter(([, map]) => map.metadata?.inputs === 'live')
+    .filter(([, map]) => unprovenLive(map))
     .map(([captureKey, map]) => ledgerSurfaceKey(captureKey, map.metadata?.surfaceKey, registry));
   return [...new Set(keys)];
 }

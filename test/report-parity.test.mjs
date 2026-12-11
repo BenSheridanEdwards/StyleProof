@@ -14,9 +14,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { generateStructuralStyleMapReportForTesting as generateStyleMapReport } from '../dist/report.js';
+import { generateStructuralStyleMapReportForTesting as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { MAP_MANIFEST } from '../dist/map-store.js';
 import { mkTmp, rmTmp, makeMap, solidPng, fixtureCompatibilityKey } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const writeCapture = (dir, surface, map, png = null) => {
   fs.mkdirSync(dir, { recursive: true });
@@ -329,7 +332,7 @@ test('report parity: JSON surfaces array and Markdown surface sections align', a
     assert.equal(jsonSurfaceCount, 1, 'JSON folds shared chrome into one representative surface');
     assert.equal(json.comparison.rawChangedSurfaces, 3);
     assert.equal(mdSurfaceMentions, 3, 'Markdown names all surfaces covered by the shared chrome change');
-    assert.match(md, /Global chrome change — across all 3 captured surface base\(s\)/);
+    assert.match(md, /The same change on all 3 captured pages/);
     assert.match(md, /alpha @ 1280/);
   } finally {
     rmTmp(tmp);

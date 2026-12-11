@@ -12,9 +12,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { projectPlaywright } from './project-playwright.mjs';
 import {
+  browserRemedyMessage,
   browsersRequiredByCaptureConfig,
   evaluateBrowserPreflight,
-  playwrightInstallRemedyCommand,
   readCapturePlaywrightConfigText,
   resolveBrowserExecutablePath,
 } from '../dist/browser-preflight.js';
@@ -49,10 +49,12 @@ import {
   formatSelectiveRemapPlan,
   resolveSelectiveRemapOptIn,
   scopedBaseAuthoringKeys,
-  selectiveCaptureEnv,
+  headCaptureEnv,
+  withoutCaptureFilters,
   surfaceKeysInMapDir,
   tryComputeAffectedVerdict,
 } from '../dist/selective-remap.js';
+import { loadAffectedInputs, loadAffectedSurfaces } from '../dist/remap-trust.js';
 import { harnessMissingAtRef } from './spec-path-env.mjs';
 import { binDir, childEnv, defineCli, emitOutputs, errorMessage, exitWhenDrained, fail } from './cli.mjs';
 import { ExitError, captureMap, checkoutSpec, dirtyAllowArgs, restoreMap } from './ci-shared.mjs';
@@ -354,12 +356,8 @@ function playwrightInstall(cwd, browserNames = ['chromium']) {
   return !result.error && (result.status ?? 1) === 0;
 }
 
-function exitWithBrowserRemedy(missing, cause) {
-  const revisions = missing.map((verdict) => verdict.revisionDirectory).join(', ');
-  const remedy = playwrightInstallRemedyCommand(missing.map((verdict) => verdict.browserName));
-  log(
-    `${cause} — missing browser build(s): ${revisions}.\nNext: run \`${remedy}\` on this host (the CI runner or capture machine), then re-run.`,
-  );
+function exitWithBrowserRemedy(cwd, missing, cause, viaTestRunner) {
+  log(browserRemedyMessage({ cause, missing, viaTestRunner, packageManager: detectPackageManagerPlan(cwd).name }));
   bail(1);
 }
 
@@ -375,6 +373,7 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
   if (browserNames.includes('webkit'))
     log('browser preflight: the capture Playwright config mentions webkit — checking chromium and webkit');
   const verdicts = [];
+  let viaTestRunner = true;
   for (const browserName of browserNames) {
     const resolution = resolveBrowserExecutablePath(cwd, browserName, captureConfigText);
     if (resolution.kind === 'unresolvable') {
@@ -383,6 +382,7 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
       if (!playwrightInstall(cwd, browserNames)) bail(1);
       return;
     }
+    viaTestRunner &&= resolution.viaTestRunner;
     verdicts.push(evaluateBrowserPreflight(browserName, resolution.executablePath));
   }
   const missing = verdicts.filter((verdict) => verdict.status === 'missing');
@@ -392,11 +392,10 @@ function ensurePlaywrightBrowsersOrDie(cwd) {
     );
   }
   if (missing.length && !playwrightInstall(cwd, browserNames))
-    exitWithBrowserRemedy(missing, 'playwright install failed');
+    exitWithBrowserRemedy(cwd, missing, 'install-failed', viaTestRunner);
   const healed = missing.map((verdict) => evaluateBrowserPreflight(verdict.browserName, verdict.executablePath));
   const stillMissing = healed.filter((verdict) => verdict.status === 'missing');
-  if (stillMissing.length)
-    exitWithBrowserRemedy(stillMissing, 'playwright install completed but the executable is still missing');
+  if (stillMissing.length) exitWithBrowserRemedy(cwd, stillMissing, 'still-missing', viaTestRunner);
   for (const verdict of [...verdicts.filter((v) => v.status === 'verified'), ...healed]) {
     log(`browser preflight: verified ${verdict.browserName} ${verdict.revisionDirectory} at ${verdict.executablePath}`);
   }
@@ -559,16 +558,24 @@ async function tryRestoreNearestAncestorBaseline(baseProbeCwd) {
 
 const uploadFlag = noUpload ? '--no-upload' : '--upload';
 
+/** The declared surface keys, from the inline map or the JSON file `affected.surfaces` names. */
+function declaredSurfaceKeys(inputs) {
+  const declared = 'error' in inputs ? inputs : loadAffectedSurfaces(inputs);
+  return 'error' in declared ? [] : Object.keys(declared.surfaces);
+}
+
 /** Opt-in selective head remap plan. Fail-closed to full remap; never soft-green. */
 function planHeadSelectiveRemap(baseMapsDir, consumerRoot, loaded) {
-  const optIn = resolveSelectiveRemapOptIn(env, loaded.config.affected);
+  // styleproof.affected.json beside the config overrides its affected block, selectiveRemap included.
+  const inputs = loadAffectedInputs(loaded.config.affected, loaded.configDir, loaded.configFile);
+  const optIn = resolveSelectiveRemapOptIn(env, 'error' in inputs ? loaded.config.affected : inputs.affected);
   const baseKeys = surfaceKeysInMapDir(baseMapsDir);
   const basePresent = baseKeys.size > 0;
   if (!optIn) {
     return decideSelectiveRemap({
       optIn: false,
       basePresent,
-      allSurfaces: Object.keys(loaded.config.affected?.surfaces ?? {}),
+      allSurfaces: declaredSurfaceKeys(inputs),
       verdict: null,
     });
   }
@@ -578,6 +585,7 @@ function planHeadSelectiveRemap(baseMapsDir, consumerRoot, loaded) {
     headSha: head,
     affected: loaded.config.affected,
     configDir: loaded.configDir,
+    configFile: loaded.configFile,
   });
   return decideSelectiveRemap({
     optIn: true,
@@ -635,7 +643,7 @@ async function captureColdBase() {
         '--tolerate-surface-failures',
         ...dirtyAllow,
       ],
-      { cwd: coldBaseCwd, env: { ...env, PATH: binFirstPath(coldBaseCwd) } },
+      { cwd: coldBaseCwd, env: { ...withoutCaptureFilters(env), PATH: binFirstPath(coldBaseCwd) } },
     ),
   );
   if (status === 0) {
@@ -777,14 +785,14 @@ try {
     const loadedForSelective = await loadStyleProofConfigWithLocationAsync(consumerCwd);
     const selectivePlan = planHeadSelectiveRemap(path.join(root, 'base'), consumerCwd, loadedForSelective);
     log(formatSelectiveRemapPlan(selectivePlan));
-    const selectiveEnv = selectiveCaptureEnv(selectivePlan, path.join(root, 'base'));
+    const headEnv = headCaptureEnv(env, selectivePlan, path.join(root, 'base'));
     const status = await withOverlay(consumerCwd, spec, 'head capture', (dirtyAllow) =>
       captureMap(
         NAME,
         ['--spec', spec, '--dir', 'head', '--base-dir', root, '--sha', head, uploadFlag, ...dirtyAllow],
         {
           cwd: consumerCwd,
-          env: { ...env, ...replay, ...selectiveEnv, STYLEPROOF_BASE_MAPS: path.join(root, 'base') },
+          env: { ...headEnv, ...replay, STYLEPROOF_BASE_MAPS: path.join(root, 'base') },
         },
       ),
     );

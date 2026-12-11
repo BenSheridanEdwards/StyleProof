@@ -8,6 +8,11 @@ import {
   decodeSectionMeta,
   PAIR_ROW,
   SECTION_END,
+  SHOWN_LINE,
+  isImagePairRow,
+  isPageNoteLine,
+  keepShownLabels,
+  TEXT_SECTION_START,
   STATE_LABEL,
   WHERE_LINE,
   type CapturedMeta,
@@ -195,10 +200,10 @@ const blockReaders: BlockReader[] = [
   },
 ];
 
-function renderBlocks(lines: string[]): string[] {
+function renderBlocks(lines: string[], imageBlock?: BlockReader): string[] {
   const out: string[] = [];
   for (let i = 0; i < lines.length;) {
-    const block = blockReaders.map((read) => read(lines, i)).find((b) => b !== null);
+    const block = imageBlock?.(lines, i) ?? blockReaders.map((read) => read(lines, i)).find((b) => b !== null);
     if (!block) throw new Error('unreachable: the paragraph reader accepts every line');
     if (block.html) out.push(block.html);
     i = block.next;
@@ -206,12 +211,14 @@ function renderBlocks(lines: string[]): string[] {
   return out;
 }
 
+const CROP_SUFFIX = /(?:^|\/)crops\/([^/\\\s"<>]+\.png)$/;
+
 function readCropDataUrl(src: string, outDir: string, maxBytes: number): string | null {
-  const target = src.match(/(?:^|\/)crops\/([^/]+\.png)$/);
+  const target = src.match(CROP_SUFFIX);
   if (!target) return null;
   const filename = path.join(outDir, 'crops', target[1]);
-  if (!fs.existsSync(filename)) return null;
-  if ((fs.statSync(filename).size * 4) / 3 > maxBytes) return null;
+  const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
+  if (!stat?.isFile() || (stat.size * 4) / 3 > maxBytes) return null;
   return `data:image/png;base64,${fs.readFileSync(filename).toString('base64')}`;
 }
 
@@ -222,17 +229,55 @@ const decodeAttribute = (value: string) =>
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
 const attr = (value: string | number) => escapeHtml(String(value));
-const safeCrop = (src: string) => /^(?:crops\/[^/"<>\s]+\.png|https?:\/\/[^"<>\s]+)$/.test(src) && isSafeUrl(src);
+const safeCrop = (src: string) => {
+  // Encode spaces in the base URL while keeping the crop filename checks strict.
+  const normalized = src.replace(/^(.*)(\/crops\/)/, (_url, prefix, crops) => prefix.replaceAll(' ', '%20') + crops);
+  return /^[^"<>\s\\]+$/.test(normalized) && isSafeUrl(src) && (CROP_SUFFIX.test(src) || /^https?:\/\//.test(src));
+};
+
+// Accept only the image attributes emitted by the report's crop and Where map writers.
+const GENERATED_IMAGE = /^<img src="([^"<>]+)" width="[1-9]\d{0,2}" alt="[^"<>]*">$/;
+const isGeneratedImage = (tag: string) => {
+  const match = tag.match(GENERATED_IMAGE);
+  return match !== null && safeCrop(decodeAttribute(match[1]));
+};
+
+const visualImageBlock: BlockReader = (lines, i) => {
+  const where = lines[i].match(WHERE_LINE);
+  if (where && isGeneratedImage(where[1])) {
+    return {
+      html: `<figure class="where">${whereCaption(where[2])}${where[1].replace('<img ', '<img class="map" ')}</figure>`,
+      next: i + 1,
+    };
+  }
+  if (lines[i] !== '| Before | After |' || lines[i + 1] !== '| --- | --- |') return null;
+  const pair = lines[i + 2]?.match(/^\| (<img [^|]*) \| (<img [^|]*) \|$/);
+  if (!pair || !pair.slice(1).every(isGeneratedImage)) return null;
+  const side = (label: string, image: string) =>
+    `<figure><figcaption><span class="side">${label}</span></figcaption>${image.replace('<img ', '<img class="shot" ')}</figure>`;
+  return {
+    html: `<div class="pair">${side('Before', pair[1])}${side('After', pair[2])}</div>`,
+    next: i + 3,
+  };
+};
+
+/** A Where map's label, above the map like the Before and After labels: "Where" set apart from what it shows. */
+const whereCaption = (caption: string) => {
+  const what = caption.replace(/^Where: /, '');
+  const label = what === caption ? '' : '<span class="side">Where</span> ';
+  return `<figcaption>${label}${inline(what)}</figcaption>`;
+};
 const stateWords = (state: string) =>
   state === 'rest' ? '' : STATE_WORDS[state] ? `while ${STATE_WORDS[state]}` : `in :${state}`;
 function whereFigure(meta: SectionMeta, index: number, alt: string, caption: string): string {
   const where = meta.where[index];
-  const page = meta.pages.find((p) => p.state === 'rest');
+  // A section folded from different elements across pages names each map's own page (#1512).
+  const page = where.rest === undefined ? meta.pages.find((p) => p.state === 'rest') : meta.pages[where.rest];
   const href = page ? (where.side === 'after' ? page.after : page.before) : '';
-  const figcaption = `<figcaption>${inline(caption)}</figcaption>`;
+  const figcaption = whereCaption(caption);
   if (!href || !safeCrop(href)) {
     return safeCrop(where.image)
-      ? `<figure class="where"><img class="map" src="${attr(where.image)}" alt="${attr(alt)}">${figcaption}</figure>`
+      ? `<figure class="where">${figcaption}<img class="map" src="${attr(where.image)}" alt="${attr(alt)}"></figure>`
       : `<figure class="where">${figcaption}</figure>`;
   }
   const [pw, ph] = where.page;
@@ -247,16 +292,16 @@ function whereFigure(meta: SectionMeta, index: number, alt: string, caption: str
     `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="6"${extra}/>`;
   const mask = `mask-${attr(meta.id)}-${index}`;
   return (
-    `<figure class="where"><svg viewBox="${vx} ${vy} ${vw} ${vh}" role="img" aria-label="${attr(alt)}" class="map" data-fallback="${attr(where.image)}">` +
+    `<figure class="where">${figcaption}<svg viewBox="${vx} ${vy} ${vw} ${vh}" role="img" aria-label="${attr(alt)}" class="map" data-fallback="${attr(where.image)}">` +
     `<defs><mask id="${mask}"><rect width="${pw}" height="${ph}" fill="#fff"/>${boxes.map((b) => rect(b, ' fill="#000"')).join('')}</mask></defs>` +
     `<image href="${attr(href)}" width="${pw}" height="${ph}"/>` +
     `<rect class="dim" width="${pw}" height="${ph}" fill="#fff" fill-opacity="0.55" mask="url(#${mask})"/>` +
     boxes.map((b) => rect(b, ' class="ring" fill="none" stroke="#e0119d" stroke-width="3"')).join('') +
-    `</svg>${figcaption}</figure>`
+    `</svg></figure>`
   );
 }
 function pairBlock(pair: SectionMeta['pairs'][number], lazy = false, label = stateWords(pair.state)) {
-  const tag = label ? `<span class="state">${escapeHtml(label)}</span>` : '';
+  const tag = label ? ` <span class="state">${escapeHtml(label)}</span>` : '';
   const loading = lazy ? ' loading="lazy"' : '';
   const side = (name: 'before' | 'after', src: string) => {
     const [w, h] =
@@ -270,7 +315,7 @@ function pairBlock(pair: SectionMeta['pairs'][number], lazy = false, label = sta
 }
 function pagePairBlock(page: SectionMetaPage): string {
   const label = `whole page ${stateWords(page.state)}`.trim();
-  const tag = `<span class="state">${escapeHtml(label)}</span>`;
+  const tag = ` <span class="state">${escapeHtml(label)}</span>`;
   const side = (name: 'before' | 'after', src: string, width: number, height: number) =>
     safeCrop(src)
       ? `<figure><figcaption><span class="side ${name}">${name === 'before' ? 'Before' : 'After'}</span>${tag}</figcaption>` +
@@ -296,7 +341,7 @@ function sectionParts(body: string[]) {
     }
     const where = text.match(WHERE_LINE);
     if (where) {
-      wheres.push({ alt: where[1].match(/ alt="([^"]*)"/)?.[1] ?? '', caption: where[2] });
+      wheres.push(whereOf(where));
       return;
     }
     const pageLine = text.match(PAGE_LINE);
@@ -322,17 +367,87 @@ function cssTableHtml(html: string): string {
     )
     .replace(/<tr>(<td><code>[^<]*<\/code> \(follows <code>color<\/code>\))/g, '<tr class="follower">$1');
 }
-function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
-  const parts = sectionParts(body);
-  const figures = meta.where.map((_w, i) =>
-    whereFigure(
-      meta,
-      i,
-      decodeAttribute(parts.wheres[i]?.alt ?? 'Where on the page'),
-      decodeAttribute(parts.wheres[i]?.caption ?? ''),
-    ),
-  );
-  const page = parts.page && !figures.length ? `<p class="page">On ${inline(parts.page)}</p>` : '';
+/** Each crop pair row's "Also in view" caption, or '' when it has none. */
+const pairCaptions = (lines: string[]): string[] =>
+  lines.flatMap((line, i) => {
+    if (!line.startsWith('| <img ') || !PAIR_ROW.test(line)) return [];
+    const next = lines.slice(i + 1).find((text) => text.trim());
+    return [next?.startsWith('Also in view: ') ? next : ''];
+  });
+const withoutCaptions = (lines: string[], captions: string[]) =>
+  lines.filter((line) => !line || !captions.includes(line));
+const whereFigureAt = (meta: SectionMeta, i: number, where?: { alt: string; caption: string }) =>
+  whereFigure(meta, i, decodeAttribute(where?.alt ?? 'Where on the page'), decodeAttribute(where?.caption ?? ''));
+const whereOf = (match: RegExpMatchArray) => ({ alt: match[1].match(/ alt="([^"]*)"/)?.[1] ?? '', caption: match[2] });
+
+type ImageGroup = { page: string; from: number; to: number; next: number };
+
+/**
+ * In a section folded across pages (#1544), each image group: from its "Shown on" line, naming the
+ * page its images show, to the next one, another page's note (isPageNoteLine) or the CSS. `next`
+ * is where the next group starts, so the page notes between them keep their place. None in a
+ * section from one page.
+ */
+function imageGroups(body: string[]): ImageGroup[] {
+  const css = body.findIndex((text, i) => text === '<details>' && body[i + 1] === '<summary>Show the CSS</summary>');
+  const end = css < 0 ? body.length : css;
+  const starts = body.flatMap((text, i) => (i < end && SHOWN_LINE.test(text) ? [i] : []));
+  return starts.map((from, k) => {
+    const next = starts[k + 1] ?? end;
+    const note = body.findIndex((text, i) => i > from && i < next && isPageNoteLine(text));
+    return { page: body[from].match(SHOWN_LINE)![1], from, to: note < 0 ? next : note, next };
+  });
+}
+
+/**
+ * Each image group as the page shows it: its page label beside its Where maps, then its notes and
+ * crop pairs with their captions. The section's maps and pairs are taken in order, as report.md
+ * lists them; any the groups do not list follow the last group, so none is dropped.
+ */
+function groupedEvidence(meta: SectionMeta, body: string[], groups: ImageGroup[]): string {
+  let where = 0;
+  let pair = 0;
+  const html = groups.map(({ page, from, to }, g) => {
+    const lines = body.slice(from + 1, to);
+    const captions = pairCaptions(lines);
+    const figures: string[] = [];
+    const notes: string[] = [];
+    for (const text of withoutCaptions(lines, captions)) {
+      const map = text.match(WHERE_LINE);
+      if (map) figures.push(where < meta.where.length ? whereFigureAt(meta, where++, whereOf(map)) : '');
+      else if (!PAIR_ROW.test(text) && !STATE_LABEL.test(text)) notes.push(text);
+    }
+    if (g === groups.length - 1) while (where < meta.where.length) figures.push(whereFigureAt(meta, where++));
+    const pairs = captions.map((caption) =>
+      pair < meta.pairs.length ? pairBlock(meta.pairs[pair++]) + renderBlocks([caption]).join('') : '',
+    );
+    return [
+      `<div class="head"><div><h3 class="page">Shown on ${inline(page)}</h3></div>${figures.join('')}</div>`,
+      renderBlocks(notes).join('\n'),
+      pairs.join(''),
+      // Another page's notes, each naming its page, where report.md has them.
+      ...renderBlocks(body.slice(to, groups[g].next)),
+    ].join('\n');
+  });
+  return [
+    ...html,
+    meta.pairs
+      .slice(pair)
+      .map((p) => pairBlock(p))
+      .join(''),
+  ].join('\n');
+}
+
+function sectionCard(title: string, meta: SectionMeta, markdown: string[]): string {
+  // A page's label stays only over a group with an image; another group's notes name its page (#1544).
+  const body = keepShownLabels(markdown, (line) => WHERE_LINE.test(line) || isImagePairRow(line));
+  const groups = imageGroups(body);
+  const head = groups.length ? body.filter((_, i) => i < groups[0].from || i >= groups.at(-1)!.next) : body;
+  const captions = pairCaptions(head);
+  const parts = sectionParts(withoutCaptions(head, captions));
+  const figures = groups.length ? [] : meta.where.map((_w, i) => whereFigureAt(meta, i, parts.wheres[i]));
+  // Beside a Where map, an "On" line is written only for a section folded across pages (gap 4).
+  const page = parts.page ? `<p class="page">On ${inline(parts.page)}</p>` : '';
   const [selector, ...cssRest] = (() => {
     const first = parts.css.findIndex((l) => l.trim());
     return first < 0 ? [''] : [parts.css[first], ...parts.css.slice(first + 1)];
@@ -352,7 +467,9 @@ function sectionCard(title: string, meta: SectionMeta, body: string[]): string {
     `<section class="change" id="${attr(meta.id)}">`,
     `<div class="head"><div><h2>${inline(title)}</h2><p class="line">${inline(parts.line)}</p>${page}</div>${figures.join('')}</div>`,
     renderBlocks(parts.notes).join('\n'),
-    meta.pairs.map((pair) => pairBlock(pair)).join(''),
+    groups.length
+      ? groupedEvidence(meta, body, groups)
+      : meta.pairs.map((pair, i) => pairBlock(pair) + renderBlocks([captions[i] ?? '']).join('')).join(''),
     css,
     pages,
     '</section>',
@@ -402,7 +519,7 @@ function pageBody(lines: string[], start: number, notes: string[]): PageBody {
   const body: PageBody = { html: [], cards: [], captured: null };
   let generic = [...notes];
   const flush = () => {
-    if (generic.length) body.html.push(renderBlocks(generic).join('\n'));
+    if (generic.length) body.html.push(renderBlocks(generic, visualImageBlock).join('\n'));
     generic = [];
   };
   for (let i = start; i < lines.length; i++) {
@@ -411,7 +528,7 @@ function pageBody(lines: string[], start: number, notes: string[]): PageBody {
     const meta = text.startsWith('### ') ? decodeSectionMeta(next) : null;
     const captured = decodeCapturedMeta(text);
     if (captured) body.captured = captured;
-    else if (text === '## Changes') continue;
+    else if (text === '## Changes' || !isPageLine(text)) continue;
     else if (!meta) generic.push(text);
     else {
       flush();
@@ -457,6 +574,23 @@ const LIGHT =
 const DARK =
   '--bg: #0f1216; --panel: #171b21; --ink: #e8ebef; --muted: #9aa3ae; --line: #2a3038; --link: #8ab4ff; --focus: #8ab4ff; --before-bg: #3a2b0a; --before: #f3c46b; --after-bg: #0e3320; --after: #74dba3; --ring: #e0119d; --dim: rgb(255 255 255 / .5);';
 
+// The Where map is a small block of its own beside the title, not a column over the After crop (a
+// second Where map stays in that column, at the same size); the
+// Before and After crops are two framed panels of one width, each shown at its captured size: a crop
+// stretched to its column blurs (#1593).
+const EVIDENCE_STYLE = `
+.head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 16px 24px; align-items: start; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+figure { margin: 0; }
+.pair figure, figure.where { border: 1px solid var(--line, #d1d9e0); border-radius: 8px; padding: 12px; background: var(--bg, #f6f7f9); }
+figcaption { margin-bottom: 8px; font-size: .9rem; }
+.map, svg.shot { display: block; width: 100%; height: auto; }
+img.shot { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
+.side { font-weight: bold; }
+@media (min-width: 721px) { .head > figure.where { grid-column: 2; } }
+@media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
+img { max-width: 100%; }
+`;
 const STYLE = `
 :root { color-scheme: light; ${LIGHT} }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; ${DARK} } }
@@ -478,14 +612,8 @@ nav.toc { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
 nav.toc a { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: inherit; text-decoration: none; background: var(--panel); font-size: .9rem; }
 nav.toc a:focus-visible { outline: 2px solid var(--focus); }
 section.change, section.coverage { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-top: 20px; }
-.head, .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-figure { margin: 0; }
-.shot, .map { width: 100%; height: auto; }
-.side { font-weight: bold; }
-.more { margin-top: 16px; }
+${EVIDENCE_STYLE}.more { margin-top: 16px; }
 .sw { display: inline-block; width: 1em; height: 1em; margin-right: 6px; }
-@media (max-width: 720px) { .head, .pair { grid-template-columns: 1fr; } }
-img { max-width: 100%; }
 .table-scroll { display: block; inline-size: max-content; max-inline-size: 100%; overflow-x: auto; }
 .table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .table-scroll code { overflow-wrap: break-word; }
@@ -514,7 +642,10 @@ const THEME_SCRIPT = `<script>
 })();
 </script>`;
 
-function embedVisual(page: string, outDir: string, maxBytes: number): string {
+/** Whether a render had to cut anything to fit its byte budget (gap 4: an output cut to a budget is not folded). */
+type Cut = { cut: boolean };
+
+function embedVisual(page: string, outDir: string, maxBytes: number, cut: Cut): string {
   const banner = (count: number) =>
     `<p role="alert">${count} images omitted; use the original diff input for full findings.</p>`;
   let remaining = maxBytes - Buffer.byteLength(page + banner(9999));
@@ -550,14 +681,31 @@ function embedVisual(page: string, outDir: string, maxBytes: number): string {
       '<main>',
       `<main><svg width="0" height="0" aria-hidden="true"><defs>${defs.join('')}</defs></svg>`,
     );
-  if (omitted) page = page.replace('<main>', `<main>${banner(omitted)}`);
+  if (omitted) {
+    page = page.replace('<main>', `<main>${banner(omitted)}`);
+    cut.cut = true;
+  }
+  // With no image left, the pair layout style and the viewport tag (both only lay out images)
+  // are the first bytes to go, so a report that fits on main never fails here.
+  if (!defs.length && !page.includes('<img ') && Buffer.byteLength(page) > maxBytes) {
+    page = page.replace(`<style>${EVIDENCE_STYLE}</style>`, '').replace(VIEWPORT_META, '');
+    cut.cut = true;
+  }
   if (Buffer.byteLength(page) > maxBytes) throw new Error('HTML byte budget cannot fit report text');
   return page;
 }
 
-function compactVisual(page: string, body: string, maxBytes: number): string {
+const VIEWPORT_META = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+
+/** Section start and end markers are for the PR comment's parser; the page has no use for them. */
+const isPageLine = (line: string): boolean => line !== TEXT_SECTION_START && line !== SECTION_END;
+
+function compactVisual(page: string, lines: string[], maxBytes: number, cut: Cut): string {
   if (Buffer.byteLength(page) <= maxBytes) return page;
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><title>StyleProof report</title><main>${body}</main></html>`;
+  cut.cut = true;
+  const body = renderBlocks(lines.filter(isPageLine), visualImageBlock).join('\n');
+  const evidenceStyle = body.includes('class="pair"') ? `<style>${EVIDENCE_STYLE}</style>` : '';
+  return `<!doctype html><html lang="en"><meta charset="utf-8">${VIEWPORT_META}<title>StyleProof report</title>${evidenceStyle}<main>${body}</main></html>`;
 }
 
 function pageHtml(body: string): string {
@@ -580,13 +728,24 @@ ${body}
 `;
 }
 
-export function renderReportHtml(
-  markdown: string,
-  options?: { outDir: string; maxBytes?: number; layout?: 'visual-first' },
-): string {
+type HtmlOptions = { outDir: string; maxBytes?: number; layout?: 'visual-first' };
+
+export function renderReportHtml(markdown: string, options?: HtmlOptions): string {
+  return renderReportHtmlChecked(markdown, options).html;
+}
+
+/** report.html, and whether its byte budget cut anything (a compacted page, an omitted image or style). */
+export function renderReportHtmlChecked(markdown: string, options?: HtmlOptions): { html: string; cut: boolean } {
+  const cut: Cut = { cut: false };
+  const html = renderHtml(markdown, options, cut);
+  return { html, cut: cut.cut };
+}
+
+function renderHtml(markdown: string, options: HtmlOptions | undefined, cut: Cut): string {
   const maxBytes = options?.maxBytes ?? 2_000_000;
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('HTML byte budget must be a positive integer');
-  const body = renderBlocks(markdown.split('\n')).join('\n');
+  const lines = markdown.split('\n');
+  const body = renderBlocks(lines).join('\n');
   let page = `<!doctype html>
 <html lang="en">
 <head>
@@ -630,9 +789,13 @@ ${body}
 </body>
 </html>
 `;
-  const visual = /<!-- styleproof-(?:section |captured )/.test(markdown) || options?.layout === 'visual-first';
-  if (visual) page = pageHtml(renderPage(markdown.split('\n')));
-  if (visual && options) return embedVisual(compactVisual(page, body, maxBytes), options.outDir, maxBytes);
+  // The Markdown cap can drop the metadata while keeping complete visual evidence blocks.
+  const visual =
+    options?.layout === 'visual-first' ||
+    /<!-- styleproof-(?:section |captured )/.test(markdown) ||
+    lines.some((_line, index) => visualImageBlock(lines, index) !== null);
+  if (visual) page = pageHtml(renderPage(lines));
+  if (visual && options) return embedVisual(compactVisual(page, lines, maxBytes, cut), options.outDir, maxBytes, cut);
   if (!options) return page;
   const images = [...page.matchAll(/<img src="([^"]*)" alt="([^"]*)" loading="lazy">/g)];
   const captions = images.map((image) => `<span>${image[2]} (image omitted)</span>`);
@@ -663,7 +826,10 @@ ${body}
     omitted -= 1;
   }
   page = page.replace(/<!-- image-(\d+) -->/g, (_match, i) => rendered[Number(i)]);
-  if (omitted) page = page.replace('<main>', `<main>${banner(omitted)}`);
+  if (omitted) {
+    page = page.replace('<main>', `<main>${banner(omitted)}`);
+    cut.cut = true;
+  }
   if (Buffer.byteLength(page) > maxBytes) {
     throw new Error('HTML byte budget cannot fit report text');
   }
@@ -672,32 +838,42 @@ ${body}
 
 type ArtifactHtmlOptions = { outDir: string; maxBytes: number; receiptBytes: number; htmlMaxBytes?: number };
 
-/** Disclose a large initial bundle estimate without dropping the existing receipts or byte budget. */
+/** Preserve receipts when their remaining budget cannot hold the HTML text. */
 export function renderArtifactHtml(markdown: string, options: ArtifactHtmlOptions): string {
-  const html = renderBoundedArtifactHtml(markdown, options);
-  const bytes = Buffer.byteLength(html) + options.receiptBytes;
-  if (bytes <= 1_000_000) return html;
-  return renderBoundedArtifactHtml(
-    `${markdown}\n\n_Artifact size warning: initial report bundle estimate ${bytes} bytes before ZIP compression (over 1 MB). Keep report-retention-days short and avoid duplicate raw capture uploads._`,
-    options,
-  );
+  return renderArtifactHtmlChecked(markdown, options).html;
 }
 
-/** Preserve receipts when their remaining budget cannot hold the HTML text. */
-function renderBoundedArtifactHtml(markdown: string, options: ArtifactHtmlOptions): string {
+/** The artifact's report.html, and whether its budgets cut anything (the receipts fallback included). */
+export function renderArtifactHtmlChecked(
+  markdown: string,
+  options: ArtifactHtmlOptions,
+): { html: string; cut: boolean } {
+  const rendered = renderBoundedArtifact(markdown, options);
+  const bytes = Buffer.byteLength(rendered.html) + options.receiptBytes;
+  if (bytes <= 1_000_000 || rendered.cut) return rendered;
+  const warning = `_Artifact size warning: initial report bundle estimate ${bytes} bytes before ZIP compression (over 1 MB). Keep report-retention-days short and avoid duplicate raw capture uploads._`;
+  const warned = renderBoundedArtifact(markdown + '\n\n' + warning, options);
+  return warned.cut ? rendered : warned;
+}
+
+function renderBoundedArtifact(markdown: string, options: ArtifactHtmlOptions) {
   const htmlMaxBytes = Math.min(options.htmlMaxBytes ?? 2_000_000, options.maxBytes);
   const remaining = options.maxBytes - options.receiptBytes;
 
   if (remaining > 0) {
     try {
-      return renderReportHtml(markdown, { outDir: options.outDir, maxBytes: Math.min(htmlMaxBytes, remaining) });
+      return renderReportHtmlChecked(markdown, {
+        outDir: options.outDir,
+        maxBytes: Math.min(htmlMaxBytes, remaining),
+      });
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'HTML byte budget cannot fit report text') throw error;
     }
   }
 
-  return renderReportHtml(`${markdown}\n\n_Combined artifact byte budget exceeded to preserve report receipts._`, {
-    outDir: options.outDir,
-    maxBytes: htmlMaxBytes,
-  });
+  const { html } = renderReportHtmlChecked(
+    `${markdown}\n\n_Combined artifact byte budget exceeded to preserve report receipts._`,
+    { outDir: options.outDir, maxBytes: htmlMaxBytes },
+  );
+  return { html, cut: true };
 }

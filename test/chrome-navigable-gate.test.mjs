@@ -7,10 +7,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { generateStyleMapReport } from '../dist/report.js';
+import { generateStyleMapReport as generateStyleMapReportWithoutLayoutDefault } from '../dist/report.js';
+import { withLegacyReportLayout } from './with-legacy-report-layout.mjs';
 import { classifyStyleProofVerdict } from '../dist/verdict.js';
 import { isInventoryClassElement, collectElevatedNavigableChromeAdds } from '../dist/chrome-navigable-gate.js';
 import { makeMap, rmTmp, solidPng, tmpDirs, writeCapture } from './helpers.mjs';
+
+const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWithoutLayoutDefault);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIFF = path.join(ROOT, 'bin/styleproof-diff.mjs');
@@ -83,11 +86,17 @@ test('#766: Global chrome navigable link add elevates reviewableCounts and needs
     before: () => sidebarMap(3),
     after: () => sidebarMap(4),
   });
-  assert.match(md, /Global chrome/);
+  assert.match(md, /added or removed on every page/);
   assert.match(md, /needs review|reviewable|gates the check|STYLE_REVIEW_REQUIRED/i);
   // Elevated navigable chrome must NOT keep the advisory-only verdict disclaimer.
-  assert.doesNotMatch(md, /🧱 \*\*1 global chrome[\s\S]{0,200}DOM structure does not change this check's verdict/);
-  assert.doesNotMatch(md, /## 🧱 Global chrome[\s\S]{0,500}does not change the check's verdict/);
+  assert.doesNotMatch(
+    md,
+    /🧱 \*\*1 element\(s\) added or removed on every page[\s\S]{0,200}DOM structure does not change this check's verdict/,
+  );
+  assert.doesNotMatch(
+    md,
+    /## 1 element added or removed on every page[\s\S]{0,500}does not change the check's verdict/,
+  );
   assert.ok(
     (json.reviewableCounts?.dom ?? 0) >= 1 || json.comparison?.hasReviewableEvidence === true,
     'elevated chrome navigable add must enter reviewable evidence',
@@ -127,7 +136,7 @@ test('#766: per-surface-only structure add is not Global chrome (navigable chrom
     before: () => sidebarMap(3),
     after: (surface) => sidebarMap(3, surface === 'account@1280' ? note : {}),
   });
-  assert.doesNotMatch(md, /Global chrome/);
+  assert.doesNotMatch(md, /on every page/);
   assert.equal(json.content?.elevatedNavigableChromeAdds ?? json.elevatedNavigableChromeAdds ?? 0, 0);
   // Visible per-surface add/remove now elevates (separate from #766 chrome).
   assert.ok((json.reviewableCounts?.dom ?? 0) >= 1);
@@ -159,7 +168,7 @@ test('#766: non-navigable Global chrome decoration is not a navigable-chrome ele
     before: () => mapWithBadges(1),
     after: () => mapWithBadges(2),
   });
-  assert.match(md, /Global chrome/);
+  assert.match(md, /added or removed on every page/);
   // Still not a #766 navigable elevation — but a visible badge add now elevates via
   // the visible-structure gate.
   assert.equal(json.content?.elevatedNavigableChromeAdds ?? json.elevatedNavigableChromeAdds ?? 0, 0);
@@ -250,4 +259,27 @@ test('the headline counts a visible add plus a navigable chrome add as the gate 
   } finally {
     rmTmp(dirs.root);
   }
+});
+
+test('a capped report keeps a text edit advisory when the reviewable addition is Global chrome', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  const copy = (text) => ({
+    'body > main:nth-child(2) > p:nth-child(1)': { tag: 'p', rect: [100, 20, 200, 20], text },
+  });
+  for (const surface of SURFACES) {
+    const home = surface === 'home@1280';
+    writeCapture(dirs.beforeDir, surface, sidebarMap(3, home ? copy('Old') : {}), solidPng(400, 300));
+    writeCapture(dirs.afterDir, surface, sidebarMap(4, home ? copy('New') : {}), solidPng(400, 300, [150, 150, 150]));
+  }
+  const result = generateStyleMapReport({
+    ...dirs,
+    includeContent: true,
+    layout: 'visual-first',
+    maxReportBytes: 1200,
+    zoomBelow: 0,
+  });
+  const md = fs.readFileSync(result.reportMdPath, 'utf8');
+  assert.match(md, /added or removed on every page/);
+  assert.match(md, /- 1 advisory content\/structure change\(s\); full image evidence remains/);
 });
