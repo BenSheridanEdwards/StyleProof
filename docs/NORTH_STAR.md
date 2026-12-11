@@ -12,6 +12,27 @@ StyleProof is **not a screenshot diff**. Screenshots appear in the report so hum
 
 Developers, coding agents, and CI. A reviewer scanning a PR comment, not a certification checklist. The report is built for the reviewer, a person or an agent, who checks that the visual changes match what the pull request set out to do, then decides: approve this change, or investigate it.
 
+## A reviewer comes back
+
+The first useful result is a reviewer catching an unintended visual change.
+The stronger signal is the same team using the report to decide a second pull
+request within 14 days.
+
+1. Start with the existing two-width audit. Run the released package in a
+   clean consumer project. Compare an unchanged page, a one-pixel regression
+   and a missing registered page. Save the verdict and the evidence a
+   reviewer sees for each. Keep an unverified state visible.
+2. Use existing opt-in feedback to find the first point where a reviewer
+   needed help. Record time to the first correct decision, false alarms and
+   returning teams out of eligible teams. Count only observed decisions.
+3. Fix a misleading verdict before improving onboarding. If verdicts are
+   clear but teams drop out during setup, shorten that step and repeat the
+   audit. If teams return, test interest in optional rollout support.
+
+Leave a reproducible example and next decision in the work log. Keep customer
+data private. Preserve local use and the open-source licence. Downloads and
+automatic comments alone tell us nothing about repeat review.
+
 ## The end state
 
 A deterministic visual report that shows **all visual changes with 100% confidence**. The report must be:
@@ -47,7 +68,7 @@ The current report is honest and well-engineered, but it is a **markdown comment
 ## Two modes: review or certify
 
 - **Review-gate mode** (`require-approval: true`) — every visual change is reported with evidence; the `StyleProof` status stays red until a reviewer ticks **Approve all changes**; approved changes become the new baseline on merge.
-- **Certify mode** (`fail-on-diff: true`) — proves a change touched *nothing* visual. Any difference at all fails the job. Zero diff is the contract.
+- **Certify mode** (`fail-on-diff: true`) — proves a change touched _nothing_ visual. Any difference at all fails the job. Zero diff is the contract.
 
 ## What a green certifies
 
