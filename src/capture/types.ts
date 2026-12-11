@@ -209,6 +209,25 @@ export type ServedRules = {
   unreadable?: number;
   /** Whole-ledger reader failure; no rules provide reach evidence. */
   unknown?: string;
+  /** The winning declared value of each size/position longhand on compared elements (#1569). */
+  boxDeclarations?: BoxDeclarations;
+};
+
+/**
+ * Which declaration wins each size/position longhand, read from the browser's cascade, for every
+ * compared element whose width, height or inset computes to something other than a keyword.
+ * Lets the diff tell an element's own size change (its winning value changed: `240px` → `260px`)
+ * from one that followed a change elsewhere (`15rem` after the root's font size changed).
+ */
+export type BoxDeclarations = {
+  /** The read failed: no element on this map has declaration evidence. */
+  unknown?: string;
+  /**
+   * Element path → longhand → its winning declared value as written (`''` when no declaration
+   * applies). `null` for a longhand, or a whole element, whose winner could not be resolved or
+   * whose two self-check reads disagreed: no evidence. Elements not read are absent.
+   */
+  elements: Record<string, Record<string, string | null> | null>;
 };
 
 export type CaptureOptions = {

@@ -148,19 +148,48 @@ function reachDifference(first?: ServedRules, again?: ServedRules): string {
 }
 
 /**
+ * Box declarations (#1569) follow the same rule, per element: an element whose two reads disagree
+ * has no evidence (`null`), and a map whose reads disagree as a whole (one failed or is missing) is
+ * unknown. Its size/position rows then fold, as without evidence; the ledger is judged without them.
+ */
+export function reconcileBoxDeclarations(first: StyleMap, again: StyleMap): void {
+  const kept = first.reach?.boxDeclarations;
+  const other = again.reach?.boxDeclarations;
+  if (!first.reach || !kept || isDeepStrictEqual(kept, other)) return;
+  if (!other || kept.unknown !== undefined || other.unknown !== undefined) {
+    first.reach.boxDeclarations = { unknown: `${UNSTABLE_REACH}: box declarations`, elements: {} };
+    return;
+  }
+  const elements = { ...kept.elements };
+  for (const elementPath of new Set([...Object.keys(kept.elements), ...Object.keys(other.elements)]))
+    if (!isDeepStrictEqual(kept.elements[elementPath], other.elements[elementPath])) elements[elementPath] = null;
+  first.reach.boxDeclarations = { elements };
+}
+
+/** The served-rule ledger without box declarations, which reconcile per element. */
+function ledgerOf(reach: StyleMap['reach']): StyleMap['reach'] {
+  if (!reach) return reach;
+  const ledger = { ...reach };
+  delete ledger.boxDeclarations;
+  return ledger;
+}
+
+/**
  * Served-CSS reach evidence counts only when both self-check reads agree on it. When they do not
  * (a rule added, removed or reordered, the stylesheet list or unreadable count changed, a ledger
  * missing), the capture goes on and the surface's ledger is kept but marked unknown with the
  * difference, as script evidence is (#1565). The capture cannot know `changeReach`, a diff and
  * report setting, so it never fails here: under the default `warn` an unknown ledger only drops
  * the changed-CSS-rules count, and under `gate` the diff and report hold it as an evidence gap.
- * Computed-style drift still fails the self-check.
+ * Box declarations reconcile first ({@link reconcileBoxDeclarations}). Computed-style drift still
+ * fails the self-check.
  */
 export function reconcileReach(first: StyleMap, again: StyleMap): void {
   // Advisory omission evidence may only lose confidence across self-check reads.
   if (first.classPresence && !isDeepStrictEqual(first.classPresence, again.classPresence))
     first.classPresence = { ...first.classPresence, unstable: true };
-  if (first.reach && again.reach && isDeepStrictEqual(first.reach, again.reach)) return;
+  reconcileBoxDeclarations(first, again);
+  if (first.reach && again.reach && isDeepStrictEqual(ledgerOf(first.reach), ledgerOf(again.reach))) return;
   first.reach = {
     version: 2,
     scope: 'compared',

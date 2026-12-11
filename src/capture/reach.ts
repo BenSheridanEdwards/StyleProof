@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { registerStyleProofSession } from './script-coverage-ownership.js';
 import { captureExpression } from './script-evaluation.js';
 import type { CDPSession, Page } from '@playwright/test';
-import type { ServedRule, ServedRules, StyleMap } from './types.js';
+import type { BoxDeclarations, ServedRule, ServedRules, StyleMap } from './types.js';
 import { GENERATED_PSEUDOS } from '../pseudo-references.js';
 
 type FrameTree = { frame: { id: string; parentId?: string }; childFrames?: FrameTree[] };
@@ -867,6 +867,262 @@ export function comparedSnapshot(input?: ComparedProbes): { fingerprint: string;
   return { fingerprint, matched };
 }
 
+// ── box declarations (#1569) ──────────────────────────────────────────────────
+
+/** The size/position longhands the diff can tag as an element's own (`DERIVED_PROPS` in findings-clean). */
+const BOX_LONGHANDS = [
+  'width',
+  'height',
+  'inline-size',
+  'block-size',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'inset-block-start',
+  'inset-block-end',
+  'inset-inline-start',
+  'inset-inline-end',
+  'transform-origin',
+  'perspective-origin',
+];
+/** An element is read when one of these computes to something other than a keyword. */
+const SIZING_LONGHANDS = BOX_LONGHANDS.slice(0, 12);
+const KEYWORD_VALUE = /^(?:auto|none|normal)$/;
+
+type CssProperty = { name: string; value: string; important?: boolean; disabled?: boolean; parsedOk?: boolean };
+type CssStyle = { cssProperties: CssProperty[] };
+type MatchedRule = { rule: { origin: string; style: CssStyle; layers?: { text?: string }[] } };
+type MatchedStyles = {
+  cssPropertyRegistrations?: { propertyName: string }[];
+  cssPropertyRules?: { propertyName: { text: string } }[];
+  inlineStyle?: CssStyle;
+  attributesStyle?: CssStyle;
+  matchedCSSRules?: MatchedRule[];
+  /** Each ancestor's matched rules and style attribute, nearest first. */
+  inherited?: { inlineStyle?: CssStyle; matchedCSSRules?: MatchedRule[] }[];
+};
+
+/**
+ * At most this many elements are read per capture; past it the map's box evidence is unknown and
+ * every size/position row folds. A count, never a time budget: the same commits must give the same
+ * evidence, tags and digest on any runner. About 0.6 ms per element read on a Mac Studio.
+ */
+export const BOX_DECLARATION_MAX_ELEMENTS = 1500;
+/** Matched-style reads in flight at once. */
+const BOX_DECLARATION_CONCURRENCY = 8;
+
+/** Compared elements whose box the cascade, not the layout, sizes or places: a non-keyword computed value. */
+export function boxCandidates(map: Pick<StyleMap, 'elements' | 'defaults'>): string[] {
+  return Object.entries(map.elements)
+    .filter(([, element]) => {
+      const computed = element.computedValueStyle;
+      if (!computed) return false;
+      const changedOrigin = ['transform-origin', 'perspective-origin'].some((property) => {
+        const value = computed[property];
+        return value !== undefined && value !== '50% 50%' && value !== '50% 50% 0px';
+      });
+      return (
+        changedOrigin ||
+        SIZING_LONGHANDS.some((property) => {
+          const value = computed[property] ?? element.style[property] ?? map.defaults[element.tag]?.[property];
+          return value !== undefined && !KEYWORD_VALUE.test(value);
+        })
+      );
+    })
+    .map(([elementPath]) => elementPath);
+}
+
+/** Each longhand's cascade group in horizontal-tb: a logical longhand and its physical twin share one winner. */
+function boxGroups(direction: string): Record<string, string> {
+  const [start, end] = direction === 'rtl' ? ['right', 'left'] : ['left', 'right'];
+  return {
+    width: 'width',
+    'inline-size': 'width',
+    height: 'height',
+    'block-size': 'height',
+    top: 'top',
+    'inset-block-start': 'top',
+    bottom: 'bottom',
+    'inset-block-end': 'bottom',
+    left: 'left',
+    right: 'right',
+    'inset-inline-start': start,
+    'inset-inline-end': end,
+    'transform-origin': 'transform-origin',
+    'perspective-origin': 'perspective-origin',
+  };
+}
+
+/** Where a declaration came from. Script writes the style attribute and presentational attributes. */
+type Source = 'user-agent' | 'attribute' | 'rule' | 'style-attribute';
+type Declared = { value: string; layer: string; source: Source };
+
+/** One element's declarations in ascending cascade order, with their source and cascade layer. */
+function cascadeOf(styles: Pick<MatchedStyles, 'inlineStyle' | 'attributesStyle' | 'matchedCSSRules'>) {
+  const rules = styles.matchedCSSRules ?? [];
+  const layerOf = (r: MatchedRule) => (r.rule.layers ?? []).map((l) => l.text ?? '').join('.');
+  return [
+    ...rules
+      .filter((r) => r.rule.origin === 'user-agent')
+      .map((r) => ({ style: r.rule.style, layer: 'user-agent', source: 'user-agent' as const })),
+    { style: styles.attributesStyle, layer: '', source: 'attribute' as const },
+    ...rules
+      .filter((r) => r.rule.origin !== 'user-agent')
+      .map((r) => ({ style: r.rule.style, layer: layerOf(r), source: 'rule' as const })),
+    { style: styles.inlineStyle, layer: '', source: 'style-attribute' as const },
+  ];
+}
+
+/**
+ * The winning declaration of each name in `group(name)`, from one element's cascade: the last
+ * normal declaration unless an `!important` one exists. `null` when `!important` declarations come
+ * from more than one cascade layer (or the user agent), which reverse in ways this does not model.
+ */
+/** Each declaration of a name in `group(name)`, keyed by its group, in ascending cascade order. */
+function declarationsOf(
+  styles: Pick<MatchedStyles, 'inlineStyle' | 'attributesStyle' | 'matchedCSSRules'>,
+  group: (name: string) => string | undefined,
+): [string, Declared & { important: boolean }][] {
+  return cascadeOf(styles).flatMap(({ style, layer, source }) =>
+    (style?.cssProperties ?? [])
+      .filter((property) => !property.disabled && property.parsedOk !== false && group(property.name))
+      .map((property): [string, Declared & { important: boolean }] => [
+        group(property.name)!,
+        {
+          value: property.value.replace(/\s*!\s*important\s*$/i, '').trim(),
+          layer,
+          source,
+          important: property.important === true,
+        },
+      ]),
+  );
+}
+
+function winners(
+  styles: Pick<MatchedStyles, 'inlineStyle' | 'attributesStyle' | 'matchedCSSRules'>,
+  group: (name: string) => string | undefined,
+): Map<string, Declared | null> {
+  const out = new Map<string, Declared | null>();
+  const important = new Map<string, Declared[]>();
+  for (const [key, { important: isImportant, ...declared }] of declarationsOf(styles, group)) {
+    if (isImportant) important.set(key, [...(important.get(key) ?? []), declared]);
+    else out.set(key, declared);
+  }
+  for (const [key, list] of important) out.set(key, new Set(list.map((d) => d.layer)).size > 1 ? null : list.at(-1)!);
+  return out;
+}
+
+/** True when the nearest declaration of a custom property `value` reads is a style attribute. */
+function readsScriptToken(value: string, styles: MatchedStyles, depth = 0): boolean {
+  const names = [...value.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1]!);
+  if (!names.length || depth > 4) return false;
+  const levels = [styles, ...(styles.inherited ?? [])];
+  return names.some((name) => {
+    // A registered length token resolves to px, so a font-size change alone
+    // can alter its computed value without changing the authored declaration.
+    if (
+      styles.cssPropertyRegistrations?.some((item) => item.propertyName === name) ||
+      styles.cssPropertyRules?.some((item) => item.propertyName.text === name)
+    )
+      return true;
+    for (const level of levels) {
+      const declared = winners(level, (property) => (property === name ? name : undefined)).get(name);
+      if (declared === undefined) continue;
+      return (
+        declared === null ||
+        declared.source === 'style-attribute' ||
+        readsScriptToken(declared.value, styles, depth + 1)
+      );
+    }
+    return false;
+  });
+}
+
+/**
+ * The winning declared value of each box longhand, from Chromium's matched styles in ascending
+ * cascade order: user-agent rules, presentational attributes, author rules, then the style
+ * attribute. `''` means no declaration applies. `null` is no evidence: a winner from the style
+ * attribute or a presentational attribute (page script usually writes those from a measurement:
+ * a dropdown's `top`, an autosized textarea's `height`, an SVG `<rect width>`), a `var()` whose
+ * token is set in a style attribute, a value Chromium leaves empty (a longhand of a shorthand
+ * that reads `var()`), or `!important` across cascade layers.
+ */
+export function winningBoxValues(styles: MatchedStyles, direction: string): Record<string, string | null> {
+  const groups = boxGroups(direction);
+  const won = winners(styles, (name) => groups[name]);
+  return Object.fromEntries(
+    BOX_LONGHANDS.map((longhand) => {
+      const declared = won.get(groups[longhand]!);
+      if (declared === undefined) return [longhand, ''];
+      if (declared === null || declared.source === 'attribute' || declared.source === 'style-attribute')
+        return [longhand, null];
+      if (declared.value === '' || readsScriptToken(declared.value, styles)) return [longhand, null];
+      return [longhand, declared.value];
+    }),
+  );
+}
+
+/** Serialized in-page: document-order indexes of the elements at `candidates`, and the element count. */
+function candidateIndexes(candidates: string[]): { count: number; found: [number, string][] } {
+  const helpers = window as unknown as { __spCreatePathOf?: () => (el: Element) => string };
+  // One path function for the whole read: it caches each element's path as it walks.
+  const pathOf = helpers.__spCreatePathOf?.();
+  if (!pathOf) throw new Error('styleproof: box declarations require __spCreatePathOf');
+  const wanted = new Set(candidates);
+  const all = [...document.querySelectorAll('*')];
+  const found: [number, string][] = [];
+  all.forEach((element, index) => {
+    const elementPath = pathOf(element);
+    if (wanted.has(elementPath)) found.push([index, elementPath]);
+  });
+  return { count: all.length, found };
+}
+
+export type BoxDeclarationLimits = { maxElements: number };
+
+/**
+ * Read the winning box declarations of every candidate element, a few at a time. More candidates
+ * than `maxElements`, or any failure, leaves the whole map unknown, so its size/position rows fold
+ * as without evidence.
+ */
+async function readBoxDeclarations(
+  client: CDPSession,
+  page: Page,
+  captured: Pick<StyleMap, 'elements' | 'defaults'>,
+  limits: BoxDeclarationLimits = { maxElements: BOX_DECLARATION_MAX_ELEMENTS },
+): Promise<BoxDeclarations> {
+  try {
+    const candidates = boxCandidates(captured);
+    if (!candidates.length) return { elements: {} };
+    if (candidates.length > limits.maxElements)
+      return { unknown: `${candidates.length} elements to read, over the ${limits.maxElements} limit`, elements: {} };
+    const { root } = await client.send('DOM.getDocument', { depth: 0 });
+    const { nodeIds } = await client.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: '*' });
+    const { count, found } = await page.evaluate(candidateIndexes, candidates);
+    if (count !== nodeIds.length) return { unknown: 'the document changed during the read', elements: {} };
+    const elements: BoxDeclarations['elements'] = {};
+    const queue = [...found];
+    const worker = async (): Promise<void> => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [index, elementPath] = next;
+        const element = captured.elements[elementPath]!;
+        if ((element.style['writing-mode'] ?? 'horizontal-tb') !== 'horizontal-tb') {
+          elements[elementPath] = null;
+          continue;
+        }
+        const styles = (await client.send('CSS.getMatchedStylesForNode', { nodeId: nodeIds[index]! })) as MatchedStyles;
+        elements[elementPath] = winningBoxValues(styles, element.style.direction ?? 'ltr');
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(BOX_DECLARATION_CONCURRENCY, found.length) }, worker));
+    for (const elementPath of candidates) if (!(elementPath in elements)) elements[elementPath] = null;
+    return { elements: Object.fromEntries(Object.entries(elements).sort(([a], [b]) => (a < b ? -1 : 1))) };
+  } catch (error) {
+    return { unknown: error instanceof Error ? error.message : String(error), elements: {} };
+  }
+}
+
 /** A stable label for where a stylesheet came from: its URL path, `inline`, or `constructed`. */
 function sheetLabel(header: SheetHeader): string {
   if (header.isConstructed) return 'constructed';
@@ -888,7 +1144,7 @@ export type ServedRuleTracker = {
   stop: (
     ownCss: readonly string[],
     compared: readonly string[],
-    captured?: Pick<StyleMap, 'stateLayers' | 'stateTargets'>,
+    captured?: Pick<StyleMap, 'stateLayers' | 'stateTargets'> & Partial<Pick<StyleMap, 'elements' | 'defaults'>>,
   ) => Promise<ServedRules>;
   /** Release the CDP session. Safe after a failed capture and safe to repeat. */
   dispose: () => Promise<void>;
@@ -1055,7 +1311,11 @@ async function resolveFontVars(
  */
 export async function trackServedRules(
   page: Page,
-  options: { prepareSession?: (session: CDPSession) => Promise<void> } = {},
+  options: {
+    prepareSession?: (session: CDPSession) => Promise<void>;
+    /** Internal: limits for the box-declaration read (#1569); the defaults otherwise. */
+    boxDeclarationLimits?: BoxDeclarationLimits;
+  } = {},
 ): Promise<ServedRuleTracker> {
   const client = registerStyleProofSession(await page.context().newCDPSession(page));
   const sheets = new Map<string, SheetHeader>();
@@ -1223,12 +1483,31 @@ export async function trackServedRules(
         ...(unreadable ? { unreadable } : {}),
       };
     };
+    const boxDeclarations = async (): Promise<Pick<ServedRules, 'boxDeclarations'>> =>
+      captured?.elements && captured.defaults
+        ? {
+            boxDeclarations: await readBoxDeclarations(
+              client,
+              page,
+              { elements: captured.elements, defaults: captured.defaults },
+              options.boxDeclarationLimits,
+            ),
+          }
+        : {};
     try {
-      return await readLedger();
+      return { ...(await readLedger()), ...(await boxDeclarations()) };
     } catch (error) {
       if (!(error instanceof ReachUnknownError)) throw error;
       started = undefined;
-      return { version: 2, scope: 'compared', sheets: [], rules: [], unknown: error.reason };
+      // Matched declarations are independent of the served-rule parser.
+      return {
+        version: 2,
+        scope: 'compared',
+        sheets: [],
+        rules: [],
+        unknown: error.reason,
+        ...(await boxDeclarations()),
+      };
     }
   };
   return { start, stop, dispose };

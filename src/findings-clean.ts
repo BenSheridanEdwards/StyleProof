@@ -1,6 +1,7 @@
 import { summarizeComparability, type ProductStateComparabilityStatus } from './comparability-status.js';
 import { type DiffCounts, type Finding, type PropChange } from './diff.js';
 import { trackCount } from './describe.js';
+import { styleValuesEqual } from './canonicalize.js';
 import { isNonValue, summarizeProps } from './prop-summary.js';
 import { emptyLiveTextAudit, isLiveTextGeometryPath, liveTextPathsOn, type LiveTextAudit } from './live-text.js';
 
@@ -94,22 +95,138 @@ function isAutoMarginEchoEvidence(f: Finding, p: PropChange): boolean {
   return f.kind === 'state' && f.autoMarginEchoDropped === true && STATE_STRIP.has(p.prop);
 }
 
-/** Derived/box longhands among a surface's RAW summarised props — what the CLI folds behind `(+N derived longhands)`. */
+/** One side of an element for {@link ownBoxProps}. */
+export type BoxSide = {
+  /** CSS Typed OM computed values that differ from the used ones; absent when the capture had none. */
+  computed?: Record<string, string>;
+  /**
+   * The winning declared value of each longhand (capture `reach.boxDeclarations`): absent when the
+   * map has no complete evidence; `null`, or a `null` longhand, when it could not be resolved;
+   * `{}` for an element the capture did not need to read (every sizing longhand a keyword).
+   */
+  declared?: Record<string, string | null> | null;
+  /** The element's captured style, for its custom properties (`var()`) and used values. */
+  style: Record<string, string>;
+};
+
+const KEYWORD_VALUE = /^(?:auto|none|normal)$/;
+
+/** `value` with each `var(--name, fallback)` replaced by the element's custom property, or its fallback. */
+function resolveVars(value: string, custom: Record<string, string>, depth = 0): string {
+  const at = value.indexOf('var(');
+  if (at < 0 || depth > 8) return value;
+  let end = at + 4;
+  for (let open = 1; end < value.length && open > 0; end++)
+    open += value[end] === '(' ? 1 : value[end] === ')' ? -1 : 0;
+  const inner = value.slice(at + 4, end - 1);
+  const comma = inner.indexOf(',');
+  const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+  const substituted = custom[name] ?? (comma < 0 ? '' : resolveVars(inner.slice(comma + 1), custom, depth + 1));
+  return resolveVars(`${value.slice(0, at)}${substituted.trim()}${value.slice(end)}`, custom, depth + 1);
+}
+
+/** A declared value with its whitespace normalised, so reformatting alone is not a change. */
+const normaliseDeclared = (value: string) =>
+  value
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .trim();
+
+/** The value that decides `property` on one side, or undefined when there is no evidence. */
+function declaredValue(side: BoxSide, property: string, computed: string): string | undefined {
+  if (side.declared === undefined || side.declared === null) return undefined;
+  // A keyword computes from itself (or from no declaration): no read was needed.
+  if (KEYWORD_VALUE.test(computed)) return computed;
+  const declared = side.declared[property];
+  // A value that computes to something other than a keyword has a declaration: an empty winner
+  // means the read missed it (a shorthand that reads `var()`), so it is no evidence.
+  return declared ? normaliseDeclared(resolveVars(declared, side.style)) : undefined;
+}
+
+/**
+ * The size/position longhands among `props` that the element's own CSS changed: the computed
+ * value changed (CSS Typed OM, or the used value where the capture recorded none) and so did the
+ * declaration that wins it in the cascade, with `var()` resolved through the element's custom
+ * properties. A box that only followed a change elsewhere keeps its winning declaration: an
+ * `auto` box, `15rem` after the root's font size changed, `50cqw` in a wider container. Without
+ * Typed OM values or declaration evidence on either side, nothing is returned and the row folds.
+ */
+export function ownBoxProps(props: PropChange[], before: BoxSide, after: BoxSide): string[] {
+  const [computedBefore, computedAfter] = [before.computed, after.computed];
+  if (!computedBefore || !computedAfter) return [];
+  return props
+    .filter((p) => {
+      if (!DERIVED_PROPS.has(p.prop)) return false;
+      const [from, to] = [computedBefore[p.prop] ?? p.before, computedAfter[p.prop] ?? p.after];
+      if (styleValuesEqual(from, to)) return false;
+      const [declaredFrom, declaredTo] = [declaredValue(before, p.prop, from), declaredValue(after, p.prop, to)];
+      return declaredFrom !== undefined && declaredTo !== undefined && declaredFrom !== declaredTo;
+    })
+    .map((p) => p.prop);
+}
+
+/** A style finding with only `own` as its own-box rows; with none, the key is gone. */
+function withOwnBox(f: StyleFinding, own: string[]): StyleFinding {
+  const out: StyleFinding = { ...f, ownBoxProps: own };
+  if (!own.length) delete out.ownBoxProps;
+  return out;
+}
+
+/** `findings` with no own-box tags: what a migration compare, which tags none, would give. */
+export function withoutOwnBox(findings: Finding[]): Finding[] {
+  return findings.map((f) => (f.kind === 'style' && f.ownBoxProps ? withOwnBox(f, []) : f));
+}
+
+/**
+ * The report's own-box tags, kept only where the certifier's findings tag the same row with the
+ * same values. The report also pairs elements by geometry, across keys the certifier keeps apart;
+ * the review digest hashes the certifier's findings, so a row promoted from such a pair would
+ * show more than an approval binds. Untagged, that row folds as before.
+ */
+export function keepCertifiedOwnBox(presented: Finding[], certified: Finding[]): Finding[] {
+  const rowKey = (f: StyleFinding, prop: string) => {
+    const row = f.props.find((p) => p.prop === prop);
+    return JSON.stringify([f.path, prop, row?.before, row?.after]);
+  };
+  const proven = new Set(
+    certified.flatMap((f) =>
+      f.kind === 'style' && f.pseudo === null ? (f.ownBoxProps ?? []).map((prop) => rowKey(f, prop)) : [],
+    ),
+  );
+  return presented.map((f) => {
+    if (f.kind !== 'style' || !f.ownBoxProps) return f;
+    const own = f.ownBoxProps.filter((prop) => proven.has(rowKey(f, prop)));
+    return own.length === f.ownBoxProps.length ? f : withOwnBox(f, own);
+  });
+}
+
+/**
+ * The one test of "own change vs knock-on" (#1569): true for a size/position row that only
+ * follows from another change. The report folds these rows and the CLI counts them as
+ * `(+N derived longhands)`; a row the element's own CSS changed ({@link ownBoxProps}) is
+ * reviewed like any other property.
+ */
+export function isKnockOnGeometry(f: Finding, p: PropChange): boolean {
+  if (f.kind === 'dom') return false;
+  if (f.kind === 'state') return STATE_STRIP.has(p.prop) && !isAutoMarginEchoEvidence(f, p);
+  return DERIVED_PROPS.has(p.prop) && !f.ownBoxProps?.includes(p.prop);
+}
+
+/** Knock-on size/position rows among a surface's RAW summarised props — what the CLI folds behind `(+N derived longhands)`. */
 export function derivedLonghandCount(findings: Finding[]): number {
   let n = 0;
   for (const f of findings) {
     if (f.kind === 'dom') continue;
-    const strip = f.kind === 'state' ? STATE_STRIP : DERIVED_PROPS;
-    for (const p of summarizeProps(f.props)) if (strip.has(p.prop) && !isAutoMarginEchoEvidence(f, p)) n++;
+    for (const p of summarizeProps(f.props)) if (isKnockOnGeometry(f, p)) n++;
   }
   return n;
 }
 
 /**
  * Strip the noise the visual report shouldn't carry: base/pseudo styles drop
- * derived longhands; forced states also drop grid-track props, deltas the BASE
- * already changed (an echo, not a dropped variant) and non-value↔non-value rows;
- * a finding left with no props is removed entirely.
+ * knock-on size/position longhands ({@link isKnockOnGeometry}); forced states also
+ * drop grid-track props, deltas the BASE already changed (an echo, not a dropped
+ * variant) and non-value↔non-value rows; a finding left with no props is removed entirely.
  */
 export function cleanFindings(findings: Finding[]): Finding[] {
   // Each element's own resting-style changes, by prop. A state row on an element that changed
@@ -136,17 +253,14 @@ export function cleanFindings(findings: Finding[]): Finding[] {
   };
   const out: Finding[] = [];
   for (const group of groupByPath(findings)) {
-    const keep: Record<Finding['kind'], (p: PropChange) => boolean> = {
-      dom: () => true,
-      style: (p) => !DERIVED_PROPS.has(p.prop),
-      state: (p) => !STATE_STRIP.has(p.prop) && !(isNonValue(p.before) && isNonValue(p.after)),
-    };
     for (const f of group) {
       if (f.kind === 'dom') {
         out.push(f);
         continue;
       }
-      const props = f.props.filter((p) => isAutoMarginEchoEvidence(f, p) || (keep[f.kind](p) && !echoes(f, p)));
+      const keep = (p: PropChange): boolean =>
+        !isKnockOnGeometry(f, p) && !(f.kind === 'state' && isNonValue(p.before) && isNonValue(p.after));
+      const props = f.props.filter((p) => isAutoMarginEchoEvidence(f, p) || (keep(p) && !echoes(f, p)));
       if (props.length) out.push({ ...f, props });
     }
   }
@@ -188,10 +302,10 @@ export function cleanFindingsForDisplay(findings: Finding[]): Finding[] {
   return [...findings.filter((f): f is StyleFinding => f.kind === 'style' && f.props.length > 0), ...cleaned];
 }
 
-/** True when every shown prop is a size/position longhand — the "geometry only" shape that usually means content drift. */
+/** True when every shown prop is a knock-on size/position longhand — the "geometry only" shape that usually means content drift. */
 export function isGeometryOnlyGroup(findings: Finding[]): boolean {
   const styleFindings = findings.filter(isStyle);
-  return styleFindings.length > 0 && styleFindings.every((f) => f.props.every((p) => DERIVED_PROPS.has(p.prop)));
+  return styleFindings.length > 0 && styleFindings.every((f) => f.props.every((p) => isKnockOnGeometry(f, p)));
 }
 
 // ── comparison truth (diff / report / trust coherence) ───────────────────────
@@ -270,7 +384,8 @@ const LIVE_TEXT_REFLOW_PROPS = new Set(
  * Drop age-driven geometry so declared live/age text is not a style finding.
  * The rule: a base-layer style finding on a live path of THIS surface, or one
  * of its ancestors, is dropped only when EVERY changed prop is a size-type
- * longhand in {@link LIVE_TEXT_REFLOW_PROPS}. Anything else — an offset, a
+ * longhand in {@link LIVE_TEXT_REFLOW_PROPS} that the element's own CSS did not
+ * change ({@link ownBoxProps}). Anything else — an authored size, an offset, a
  * colour, a state delta, a pseudo layer, or the same path on another surface —
  * stays, because text length cannot explain it.
  */
@@ -287,7 +402,7 @@ export function dropDeclaredLiveTextGeometry(
       f.kind !== 'style' ||
       f.pseudo !== null ||
       !isLiveTextGeometryPath(f.path, livePaths) ||
-      !f.props.every((p) => LIVE_TEXT_REFLOW_PROPS.has(p.prop)),
+      !f.props.every((p) => LIVE_TEXT_REFLOW_PROPS.has(p.prop) && !f.ownBoxProps?.includes(p.prop)),
   );
 }
 
