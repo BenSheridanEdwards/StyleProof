@@ -8,7 +8,8 @@ import { makeMap, solidPng, writeCapture } from './helpers.mjs';
  * button changes the same way, each with a change of its own. `test/fixtures/fold-main-reference`
  * holds main's own report.md, report.html and report.json for it, generated once with a build of
  * main 7d795f58a by `node test/fold-reference-fixture.mjs <styleproof-root> <out>`, and again with
- * the report's plain wording (#1594) applied to that build (`src/report/certification.ts`, `sections.ts`).
+ * the report's plain wording (#1594: `src/report/certification.ts`, `sections.ts`) and its readable
+ * crops (#1593: `src/report/crop-pair.ts`, `crop-snap.ts`, `where-map.ts`, `html.ts`) applied to that build.
  */
 export function writeFoldReferenceCaptures(root) {
   const beforeDir = path.join(root, 'before');
