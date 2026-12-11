@@ -52,6 +52,7 @@ import { dropDeclaredLiveTextGeometry } from './findings-clean.js';
 import {
   collectLiveCandidateLabels,
   createMapLoader,
+  everyPageElementsLabel,
   type ChangeGroup,
   type PreparedSurface,
   type RenderCtx,
@@ -80,7 +81,7 @@ import {
   productStateWarningLines,
   visualFirstProductStateWarningLines,
 } from './report/certification.js';
-import { buildDigest, digestLines } from './report/digest.js';
+import { buildDigest, chromePageLabels, digestLines } from './report/digest.js';
 import {
   baselineFailureDetailLines,
   oneSidedStatus,
@@ -500,10 +501,7 @@ function renderReportBody(
     (chrome) => countChangedSurfaceScope(chrome, surfaceKeyOf).bases,
     countCapturedSurfaceBases(captureKeysIn(ctx.afterDir), surfaceKeyOf),
   );
-  md.detail(
-    content.renderChromeMd(),
-    `- ${content.globalChrome} element(s) added or removed on every page that shows the container`,
-  );
+  md.detail(content.renderChromeMd(), `- ${everyPageElementsLabel(content.globalChrome)}`);
   if (migrationGallery) {
     const g = migrationGallery;
     const hasChangesSection = view.chrome.chrome.length + view.chrome.rest.length > 0;
@@ -639,7 +637,10 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     missing: view.missing,
     shown: view.shown,
     changedScope: countChangedSurfaceScope(view.changeGroups, surfaceKeyOf),
-    whatChanged: ctx.layout === 'visual-first' ? [] : digestLines(digest),
+    whatChanged:
+      ctx.layout === 'visual-first'
+        ? []
+        : digestLines(digest, chromePageLabels(view.chrome.chrome, captureKeysIn(ctx.afterDir), surfaceKeyOf)),
     volatileCount: diff.volatile,
     headOnlyVolatile: diff.headOnlyVolatile,
     baseOnlyVolatile: diff.baseOnlyVolatile,

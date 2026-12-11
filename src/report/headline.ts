@@ -10,7 +10,13 @@ import {
   type SurfaceCaptureFailure,
 } from '../map-store.js';
 import { formatChangedSurfaceScope, formatSurfaceList, safeKey, surfaceBase } from '../change-groups.js';
-import { EVERY_PAGE, type ChangeGroup, type PreparedSurface, type ReportConsistency } from './shared.js';
+import {
+  EVERY_PAGE,
+  everyPageElementsLabel,
+  type ChangeGroup,
+  type PreparedSurface,
+  type ReportConsistency,
+} from './shared.js';
 import { codeValue, escapeInlineMarkdown } from '../code-span.js';
 
 /** Everything the headline prose between the certification block and the detail needs. */
@@ -418,7 +424,10 @@ import { andList } from './change-line.js';
 type CropGap = { reason: 'budget' | 'size' | 'max-crops'; where: string; also?: string[] };
 const where = (key: string): string => (key === EVERY_PAGE ? key : `\`${formatSurfaceList([key])}\``);
 
-/** "2 on `home @ 1280`, 1 on `about @ 1280` and `faq @ 1280`, 1 on every page", in first-seen order. */
+/**
+ * "2 on `home @ 1280`, 1 on `about @ 1280` and `faq @ 1280`, 1 element added or removed on every page that
+ * shows its container", in first-seen order.
+ */
 function countsByPlace(gaps: CropGap[]): string {
   const counts = new Map<string, { places: string[]; n: number }>();
   for (const gap of gaps) {
@@ -426,7 +435,14 @@ function countsByPlace(gaps: CropGap[]): string {
     const key = places.join('\0');
     counts.set(key, { places, n: (counts.get(key)?.n ?? 0) + 1 });
   }
-  return [...counts.values()].map(({ places, n }) => `${n} on ${andList(places.map(where))}`).join(', ');
+  // An element on every page is one element, so it is never read as one per page.
+  return [...counts.values()]
+    .map(({ places, n }) =>
+      places.length === 1 && places[0] === EVERY_PAGE
+        ? everyPageElementsLabel(n)
+        : `${n} on ${andList(places.map(where))}`,
+    )
+    .join(', ');
 }
 
 /**

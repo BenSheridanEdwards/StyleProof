@@ -320,7 +320,8 @@ test('two chrome groups with the same change on different elements fold inside t
     const { folded, unfolded } = both(dirs);
     assert.deepEqual(headings(unfolded.md).slice(1), [
       '## Changes',
-      '## The same changes on all 4 captured pages',
+      // Each button's change is on 2 of the 4 pages, so the banner names no count for the two.
+      '## The same changes on more than one captured page',
       '### Get started button',
       '### Sign up button',
     ]);
@@ -329,7 +330,10 @@ test('two chrome groups with the same change on different elements fold inside t
       '## The same change on all 4 captured pages',
       '### Get started and Sign up buttons',
     ]);
-    assert.ok(folded.md.includes('\n_This change is the same on every captured page'), folded.md);
+    assert.ok(
+      folded.md.includes('\n_This change is the same on all 4 captured pages, so it is shown once here'),
+      folded.md,
+    );
     assert.ok(
       section(folded.md, 'Get started and Sign up buttons').includes(
         '_On about @ 1280, home @ 1280, blog @ 1280 and docs @ 1280_',
@@ -521,7 +525,7 @@ test('sections keep joining until nothing changes: two chrome groups and a group
     const { folded, unfolded } = both(dirs);
     assert.deepEqual(headings(unfolded.md).slice(1), [
       '## Changes',
-      '## The same changes on 4 of 6 captured pages',
+      '## The same changes on more than one captured page',
       '### Get started button',
       '### Help link',
       '### Get started button',
@@ -532,7 +536,7 @@ test('sections keep joining until nothing changes: two chrome groups and a group
     ]);
     assert.deepEqual(headings(folded.md).slice(1), [
       '## Changes',
-      '## The same changes on 4 of 6 captured pages',
+      '## The same changes on more than one captured page',
       '### Help link',
       '### Docs link',
       '### Feed link',

@@ -12,7 +12,7 @@ import { renderCropPair } from './crop-pair.js';
 import { whereMapLine, writeWhereMap } from './where-map.js';
 import { codeValue } from '../code-span.js';
 import { clipText } from './markdown.js';
-import { EVERY_PAGE, screenshotPair, type RenderCtx } from './shared.js';
+import { EVERY_PAGE, everyPageElementsLabel, screenshotPair, type RenderCtx } from './shared.js';
 
 /** The opt-in ADVISORY content layer: text and structure changes with before/after crops. */
 
@@ -507,7 +507,7 @@ export function renderChromeStructureSection(
     '',
     '---',
     '',
-    `## ${n === 1 ? '1 element' : `${n} elements`} added or removed on every page that shows ${n === 1 ? 'its' : 'their'} container`,
+    `## ${everyPageElementsLabel(n)}`,
     '',
     ...(ctx.layout === 'visual-first' ? [] : [chromeIntro(ctx, chrome, verdictBlurb)]),
     ...chrome.flatMap((entry, seq) => {

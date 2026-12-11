@@ -952,11 +952,11 @@ test('an image-free visual-first report fits the smallest byte cap main fits', (
     'home@500',
     makeMap({ elements: { body, 'body > button': { ...button, text: 'Submit' } } }),
   );
-  // This report is 1,239 bytes: the 1,056 main wrote, and 183 for the plain product-state warning (#1594).
+  // This report is 1,248 bytes: the 1,056 main wrote, and 192 for the plain product-state warning (#1594).
   // The layout tags exist only for images.
-  vfReport(dirs, { zoomBelow: 0, htmlMaxBytes: 1283 });
+  vfReport(dirs, { zoomBelow: 0, htmlMaxBytes: 1292 });
   const html = fs.readFileSync(path.join(dirs.outDir, 'report.html'), 'utf8');
-  assert.ok(Buffer.byteLength(html) <= 1283, `${Buffer.byteLength(html)} bytes`);
+  assert.ok(Buffer.byteLength(html) <= 1292, `${Buffer.byteLength(html)} bytes`);
   assert.match(html, /Save.*Submit/);
 });
 
