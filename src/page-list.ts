@@ -164,7 +164,7 @@ function removedPagesNote(removed: string[]): string[] {
  * {@link MAX_PASTED_PAGE_LIST_CHARS} the remaining keys are counted and report.json has them all.
  * `approval`: the mode asks a reviewer to approve (review-gate, migration); otherwise it certifies.
  */
-export function formatRequiredPageListTop(list: UndeclaredPageList, { approval }: { approval: boolean }): string[] {
+function formatRequiredPageListTop(list: UndeclaredPageList, { approval }: { approval: boolean }): string[] {
   const outcome = approval ? 'This pull request cannot be approved yet' : 'This pull request cannot pass yet';
   const found = list.found === 'links' ? "it found by following your site's own links" : 'it captured';
   const where = list.spec ? codeValue(list.spec) : 'your StyleProof capture spec';
@@ -184,6 +184,25 @@ export function formatRequiredPageListTop(list: UndeclaredPageList, { approval }
       : []),
     ...removedPagesNote(list.removed),
   ];
+}
+
+/** `summary` (a report comment) with {@link formatRequiredPageListTop} under its heading; unchanged without a list. */
+export function withRequiredPageListTop(
+  summary: string,
+  list: UndeclaredPageList | null | undefined,
+  { approval }: { approval: boolean },
+): string {
+  if (!list) return summary;
+  const lines = summary.split('\n');
+  const heading = lines[0]?.startsWith('## ') ? 1 : 0;
+  lines.splice(
+    heading,
+    0,
+    ...(heading ? [''] : []),
+    ...formatRequiredPageListTop(list, { approval }),
+    ...(heading ? [] : ['']),
+  );
+  return lines.join('\n');
 }
 
 /** The commit status for the same case, within GitHub's 140 characters. */

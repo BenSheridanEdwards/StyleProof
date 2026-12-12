@@ -1272,12 +1272,8 @@ runs:
           const trustState = '${{ steps.verdict.outputs.state }}';
           // Advisory mode, when no `expected` page list (and nothing else) stops certification: the
           // footer is the report's one plain line, so the summary above does not repeat it.
-          const {
-            formatRequiredPageListFooter,
-            formatRequiredPageListTop,
-            formatUndeclaredPageListBlock,
-            formatUndeclaredPageListLine,
-          } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          const { formatRequiredPageListFooter, formatUndeclaredPageListBlock, formatUndeclaredPageListLine, withRequiredPageListTop } =
+            await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
           // The trusted verdict step writes `pageListUndeclared` into report.json; generated output never sets it.
           const verdictReport = fs.existsSync('styleproof-report/report.json')
             ? JSON.parse(fs.readFileSync('styleproof-report/report.json', 'utf8'))
@@ -1292,18 +1288,10 @@ runs:
           const pageListFooter = pageListLine
             ? [`_${pageListLine}_`, ...(pageListBlock.length ? ['', ...pageListBlock] : [])].join('\n')
             : null;
-          // Review-gate, migration and certify (#1623): the missing page list alone keeps this run from a normal
-          // result. The comment opens with what to do and the list to paste; its last line says what turns it green.
-          const pageListRequired = trustState === 'CERTIFICATION_FAILED' && !advisoryMode &&
-            verdictReport.pageListRequired === true && verdictReport.pageList != null;
-          const pageListTop = pageListRequired ? formatRequiredPageListTop(verdictReport.pageList, { approval: useReviewGate }) : null;
-          const withPageListTop = (text) => {
-            if (!pageListTop) return text;
-            const lines = text.split('\n');
-            const at = lines[0]?.startsWith('## ') ? 1 : 0;
-            lines.splice(at, 0, ...(at ? [''] : []), ...pageListTop, ...(at ? [] : ['']));
-            return lines.join('\n');
-          };
+          // #1623: only the missing page list keeps this run from a normal result: open with the list to paste.
+          const pageListRequired = trustState === 'CERTIFICATION_FAILED' && !advisoryMode && verdictReport.pageListRequired === true;
+          const withPageListTop = (text) =>
+            pageListRequired ? withRequiredPageListTop(text, verdictReport.pageList, { approval: useReviewGate }) : text;
           const withoutOpeningLine = (text, line) => {
             const lines = text.split('\n');
             const at = lines.indexOf(line);
