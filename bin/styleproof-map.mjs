@@ -496,7 +496,7 @@ const config = await (imported?.default ?? imported);
 const instrument = server => serverCoverageConfig(server, ${JSON.stringify(path.join(runDir, 'server-v8'))}, ${externalServer});
 export default config && typeof config === 'object' ? { ...config, webServer: config.webServer && captureServerOutput(Array.isArray(config.webServer)
   ? config.webServer.map(instrument)
-  : instrument(config.webServer), ${JSON.stringify(serverOutputFile)}) } : config;
+  : instrument(config.webServer), ${JSON.stringify(serverOutputFile)}, { configured: config.webServer }) } : config;
 `,
         );
       } catch (error) {

@@ -46,8 +46,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   server's standard output by default, so before this the log showed only "Broken build, fix the
   error above." with nothing above it. The capture keeps that output in a temporary file, so a run
   whose server starts logs exactly what it did before, under any reporter and with or without `CI`
-  set, and the server is stopped as before, a `gracefulShutdown` in the config included. A config that sets `webServer.stdout` or `wait.stdout`, a `DEBUG` that turns on
-  `pw:webserver`, and Windows keep Playwright's own handling. (#1615)
+  set, and the server is stopped as before. A server whose config sets `gracefulShutdown`,
+  `webServer.stdout` or `wait.stdout`, a `DEBUG` that turns on `pw:webserver`, and Windows keep
+  Playwright's own handling: such a server's command is left as it is, so it stops exactly as
+  without StyleProof, its passing-run log reads as in 10.2.1, and a failed start shows only what
+  Playwright shows (no tail), as in 10.2.1. (#1615)
 - `styleproof-init` with none of `--workflow`, `--storage` or `--mode`, on a project whose
   `.github/workflows/styleproof.yml` is the owner's own (no StyleProof header) and that has no other
   generated StyleProof workflow or hook (so it reads as a new install), leaves that workflow as it

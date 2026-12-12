@@ -38,7 +38,12 @@ const SERVER_OUTPUT_LINE_CHARS = 500;
 /** How much of the end of the server's output file is read for the tail. */
 const SERVER_OUTPUT_TAIL_BYTES = 256 * 1024;
 
-type WebServerOptions = { command?: unknown; stdout?: unknown; wait?: { stdout?: unknown } };
+type WebServerOptions = {
+  command?: unknown;
+  stdout?: unknown;
+  wait?: { stdout?: unknown };
+  gracefulShutdown?: unknown;
+};
 
 /** True when `DEBUG` turns on Playwright's `pw:webserver` channel, which prints the server's output. */
 function webServerDebugEnabled(debug: string | undefined): boolean {
@@ -61,16 +66,32 @@ function webServerDebugEnabled(debug: string | undefined): boolean {
  * starts logs exactly what it always did. The config keeps its choice when any server sets
  * `stdout` or waits on `wait.stdout`, when `DEBUG` makes Playwright print that output, and on
  * Windows, whose shell is left as it is.
+ *
+ * A server whose configured `gracefulShutdown` (`configured`, the config before StyleProof's own
+ * coverage settings) is set is left as it is too: Playwright then signals the command's process
+ * group and waits for its pipes to close, and only the command itself, unwrapped, stops exactly as
+ * it does without StyleProof (#1620 review). Without it Playwright kills the group outright, which
+ * the wrap does not change. StyleProof's coverage adds a `gracefulShutdown` only to a single
+ * program with no redirect, which keeps Playwright's pipes itself, so wrapping it stops as before.
  */
 export function captureServerOutput<T>(
   webServer: T,
   outputFile: string,
-  { platform = process.platform, debug = process.env.DEBUG }: { platform?: string; debug?: string } = {},
+  {
+    configured = webServer,
+    platform = process.platform,
+    debug = process.env.DEBUG,
+  }: { configured?: unknown; platform?: string; debug?: string } = {},
 ): T {
   const servers = (Array.isArray(webServer) ? webServer : [webServer]) as unknown[];
   const options = servers.filter((server): server is WebServerOptions => typeof server === 'object' && server !== null);
+  const configuredServers = (Array.isArray(configured) ? configured : [configured]) as unknown[];
   const unchanged =
     platform === 'win32' ||
+    configuredServers.some(
+      (server) =>
+        typeof server === 'object' && server !== null && (server as WebServerOptions).gracefulShutdown !== undefined,
+    ) ||
     webServerDebugEnabled(debug) ||
     options.length === 0 ||
     options.some(
@@ -79,14 +100,10 @@ export function captureServerOutput<T>(
     );
   if (unchanged) return webServer;
   const quotedFile = `'${outputFile.replaceAll("'", "'\\''")}'`;
-  // The shell that runs the command traps the shutdown signals, so it lives until the command
-  // has ended: it holds Playwright's pipes, and Playwright waits for them to close, as it waits
-  // for the server itself on main. A `{ }` group runs the command in that same shell (a `( )`
-  // subshell would die on the signal and let go of them early). A newline before the closing
-  // brace ends any trailing comment in the command.
+  // A newline before the closing parenthesis ends any trailing comment in the command.
   const redirected = options.map((server) => ({
     ...server,
-    command: `trap : TERM INT HUP\n{\n${String(server.command)}\n} >> ${quotedFile}`,
+    command: `(\n${String(server.command)}\n) >> ${quotedFile}`,
   }));
   return (Array.isArray(webServer) ? redirected : redirected[0]) as T;
 }

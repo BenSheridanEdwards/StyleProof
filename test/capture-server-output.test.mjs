@@ -195,15 +195,12 @@ test('captureServerOutput: redirects an unset stdout; leaves every config choice
   const file = "/tmp/it's out.log";
   const posix = { platform: 'linux', debug: '' };
   assert.deepEqual(captureServerOutput({ command: 'serve # note' }, file, posix), {
-    command: "trap : TERM INT HUP\n{\nserve # note\n} >> '/tmp/it'\\''s out.log'",
+    command: "(\nserve # note\n) >> '/tmp/it'\\''s out.log'",
   });
   const two = captureServerOutput([{ command: 'a', name: 'api' }, { command: 'b' }], file, posix);
   assert.deepEqual(
     two.map((server) => server.command),
-    [
-      "trap : TERM INT HUP\n{\na\n} >> '/tmp/it'\\''s out.log'",
-      "trap : TERM INT HUP\n{\nb\n} >> '/tmp/it'\\''s out.log'",
-    ],
+    ["(\na\n) >> '/tmp/it'\\''s out.log'", "(\nb\n) >> '/tmp/it'\\''s out.log'"],
   );
   for (const [why, webServer, options] of [
     ['stdout set', [{ command: 'a', stdout: 'ignore' }, { command: 'b' }], posix],
@@ -212,9 +209,20 @@ test('captureServerOutput: redirects an unset stdout; leaves every config choice
     ['Windows', { command: 'a' }, { platform: 'win32', debug: '' }],
     ['DEBUG=pw:webserver', { command: 'a' }, { platform: 'linux', debug: 'pw:webserver' }],
     ['DEBUG=pw:*', { command: 'a' }, { platform: 'linux', debug: 'pw:*' }],
+    [
+      'gracefulShutdown in the config',
+      [{ command: 'a 2>&1', gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 } }, { command: 'b' }],
+      posix,
+    ],
   ]) {
     assert.equal(captureServerOutput(webServer, file, options), webServer, why);
   }
+  // StyleProof's coverage adds gracefulShutdown to a single program; the config did not set it.
+  const instrumented = { command: 'node server.mjs', gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 } };
+  assert.equal(
+    captureServerOutput(instrumented, file, { ...posix, configured: { command: 'node server.mjs' } }).command,
+    "(\nnode server.mjs\n) >> '/tmp/it'\\''s out.log'",
+  );
   assert.notEqual(
     captureServerOutput({ command: 'a' }, file, { platform: 'linux', debug: 'pw:*,-pw:webserver' }).command,
     'a',
@@ -251,11 +259,13 @@ test('serverOutputTail: reports only a failed or late start, from the file', () 
   }
 });
 
-// #1620 review: the wrap must not end a server's shutdown early. Playwright signals the server's
-// process group and waits for the child's pipes to close. A server that sends its stderr
-// elsewhere holds none of them, so if the shell that runs the wrap died on the signal at once,
-// Playwright stopped waiting (and never sent its timeout's SIGKILL) while the server still ran.
-// Where `sh` is bash (macOS) that happened; the trap keeps the shell alive until the command ends.
+// #1620 reviews: the wrap must never change how a server stops. With `gracefulShutdown` Playwright
+// signals the command's process group and waits for its pipes to close. A wrapped command that
+// sends its stderr elsewhere, or has more than one part, then stopped differently from main
+// (early, or not at all), whatever the wrapping shell did with the signal. So a server whose
+// config sets `gracefulShutdown` is not wrapped. The one wrapped command that is still stopped by
+// a signal is a single program StyleProof's own coverage gives a `gracefulShutdown`; it holds
+// Playwright's pipes itself, so it is waited for under every shell.
 const SHELLS = ['/bin/sh', 'bash', 'dash'].filter(
   (shell) => spawnSync(shell, ['-c', 'exit 0'], { stdio: 'ignore' }).status === 0,
 );
@@ -282,7 +292,7 @@ http.createServer((_req, res) => res.end('ok')).listen(${port}, '127.0.0.1');
 }
 
 for (const shell of SHELLS) {
-  for (const command of ['node server.mjs 2>&1', 'node server.mjs 2>/dev/null', 'true && node server.mjs 2>&1']) {
+  for (const command of ['node server.mjs']) {
     test(`${shell}: the wrapped \`${command}\` holds Playwright's pipes until the server has exited`, async (t) => {
       const dir = mkTmp('styleproof-server-shutdown-');
       t.after(() => rmTmp(dir));
@@ -394,3 +404,101 @@ test('SIGTERM to a capture mid-run stops its wrapped server and removes the outp
   assert.equal(serverAlive, false, 'Playwright stops the server it started');
   assert.equal(fs.existsSync(outputFile), false, 'the output file is removed');
 });
+
+/**
+ * A project whose config sets `gracefulShutdown`, run through `styleproof-map` with `CI` set and a
+ * deadline: a command that never ends fails the test instead of hanging it. Returns whether the run
+ * ended, its exit code, and which of the project's helper programs are still running or ever ran.
+ */
+async function gracefulRun(t, { command, extra, files }) {
+  const dir = mkNonGitTmp('styleproof-server-graceful-parts-');
+  const port = await freePort();
+  fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+  fs.mkdirSync(path.join(dir, 'node_modules/@playwright'), { recursive: true });
+  fs.symlinkSync(
+    path.join(root, 'node_modules/@playwright/test'),
+    path.join(dir, 'node_modules/@playwright/test'),
+    'dir',
+  );
+  fs.mkdirSync(path.join(dir, 'e2e'));
+  fs.writeFileSync(
+    path.join(dir, 'e2e/styleproof.spec.ts'),
+    `import { test } from '@playwright/test';\ntest('styleproof capture 1', async () => { await fetch('http://127.0.0.1:${port}/'); });\n`,
+  );
+  const pidFile = (name) => `import fs from 'node:fs'; fs.writeFileSync('${name}.pid', String(process.pid));`;
+  const programs = {
+    'slow-build.mjs': `${pidFile('slow-build')} setTimeout(() => {}, 600000);`,
+    'server.mjs': `${pidFile('server')} import http from 'node:http'; http.createServer((_q, r) => r.end('ok')).listen(${port}, '127.0.0.1');`,
+    'slow-server.mjs': `${pidFile('server')} import http from 'node:http'; process.on('SIGTERM', () => setTimeout(() => process.exit(0), 1500)); http.createServer((_q, r) => r.end('ok')).listen(${port}, '127.0.0.1');`,
+    'fallback.mjs': `${pidFile('fallback')} setInterval(() => {}, 1000);`,
+    ...files,
+  };
+  for (const [name, text] of Object.entries(programs)) fs.writeFileSync(path.join(dir, name), text);
+  fs.writeFileSync(
+    path.join(dir, 'playwright.styleproof.config.ts'),
+    `export default { testDir: './e2e', webServer: { command: ${JSON.stringify(command)}, url: 'http://127.0.0.1:${port}/', ${extra} } };`,
+  );
+  const child = spawn(process.execPath, [path.join(root, 'bin/styleproof-map.mjs')], {
+    cwd: dir,
+    env: { ...process.env, CI: '1', BASE_URL: '', STYLEPROOF_WORKERS: '1', DEBUG: '' },
+    stdio: 'ignore',
+  });
+  const pidOf = (name) => {
+    const file = path.join(dir, `${name}.pid`);
+    return fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : 0;
+  };
+  const exit = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), 20_000);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code });
+    });
+  });
+  const names = ['slow-build', 'server', 'fallback'];
+  const running = names.filter((name) => pidOf(name) && alive(pidOf(name)));
+  const ran = names.filter((name) => pidOf(name));
+  t.after(() => {
+    if (!exit) child.kill('SIGKILL');
+    for (const name of names) if (pidOf(name) && alive(pidOf(name))) process.kill(pidOf(name), 'SIGKILL');
+    rmTmp(dir);
+  });
+  return { ended: exit !== undefined, code: exit?.code, running, ran };
+}
+
+// #1620 maintainer review: under `gracefulShutdown` Playwright signals the group and waits. A shell
+// kept alive through that signal went on to the command's next part; one that dies at once lets go
+// of Playwright's pipes while a background server still stops. Unwrapped, each ends as on main.
+for (const [name, command, extra, expected] of [
+  [
+    'a `;` command whose first part never ends',
+    'node slow-build.mjs; node server.mjs',
+    "timeout: 2000, gracefulShutdown: { signal: 'SIGTERM', timeout: 0 }",
+    { code: 1, ran: ['slow-build'] },
+  ],
+  [
+    'a two-line command whose first line never ends',
+    'node slow-build.mjs\nnode server.mjs',
+    "timeout: 2000, gracefulShutdown: { signal: 'SIGTERM', timeout: 0 }",
+    { code: 1, ran: ['slow-build'] },
+  ],
+  [
+    'an `||` command on a passing run',
+    'node server.mjs || node fallback.mjs',
+    "gracefulShutdown: { signal: 'SIGTERM', timeout: 0 }",
+    { code: 0, ran: ['server'] },
+  ],
+  [
+    'a background server and `wait`',
+    'node slow-server.mjs 2>&1 & wait',
+    "gracefulShutdown: { signal: 'SIGTERM', timeout: 10000 }",
+    { code: 0, ran: ['server'] },
+  ],
+]) {
+  test(`gracefulShutdown with ${name}: the run ends, nothing is left running, no later part starts`, async (t) => {
+    const run = await gracefulRun(t, { command, extra });
+    assert.equal(run.ended, true, 'the capture ends');
+    assert.equal(run.code, expected.code);
+    assert.deepEqual(run.running, [], 'nothing it started is still running when it returns');
+    assert.deepEqual(run.ran, expected.ran, 'no part after the stop signal started');
+  });
+}
