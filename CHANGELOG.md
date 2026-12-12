@@ -58,9 +58,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   does not change. What changes is what the user reads (#1623):
   - `styleproof-init --mode review-gate` or `--mode certify`, `--upgrade` and `--check` end with a
     "Required next step" naming the spec file, the line with the example `expected` list, and how to
-    get the page keys (the first pull request's comment lists them, or `npx styleproof capture`
-    then `npx styleproof compare .styleproof/maps/current .styleproof/maps/current
---allow-unasserted-completeness`). `--check` keeps its exit code.
+    get the page keys: the first pull request's comment lists them, or, locally, `npx styleproof capture` and then `styleproof compare` on that capture with `--allow-unasserted-completeness` print them. `--check` keeps its exit code.
   - When the missing page list is the only thing keeping a pull request from a normal result, the
     comment opens with "This pull request cannot be approved yet: the capture spec declares no page
     list." (certify: "cannot pass yet") and a paste-ready `expected` list of the pages the run

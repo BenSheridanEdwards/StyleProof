@@ -195,14 +195,13 @@ export function withRequiredPageListTop(
   if (!list) return summary;
   const lines = summary.split('\n');
   const heading = lines[0]?.startsWith('## ') ? 1 : 0;
-  lines.splice(
-    heading,
-    0,
+  return [
+    ...lines.slice(0, heading),
     ...(heading ? [''] : []),
     ...formatRequiredPageListTop(list, { approval }),
     ...(heading ? [] : ['']),
-  );
-  return lines.join('\n');
+    ...lines.slice(heading),
+  ].join('\n');
 }
 
 /** The commit status for the same case, within GitHub's 140 characters. */
