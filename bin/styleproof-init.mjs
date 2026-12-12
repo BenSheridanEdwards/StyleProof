@@ -670,9 +670,13 @@ const HOW = {
     '     fork or Dependabot PRs, switch with styleproof-init --upgrade --workflow split.',
   ],
 };
-// An owner-managed CI workflow was left as it is, so its layout is the owner's, not the one inferred.
+// With no layout flags and nothing else marking an install, an owner-managed CI workflow makes
+// this read as a new install, so the inferred two-job layout is not the one in that file.
 const ownCiWorkflow =
-  !touched.includes(CI_PATH) && ownedFileState({ file: CI_PATH, marker: MARKERS.ci, contents: '' }) === 'unmanaged';
+  inferred.newInstall &&
+  [opts.workflow, opts.storage, opts.mode].every((flag) => flag === undefined) &&
+  !touched.includes(CI_PATH) &&
+  ownedFileState({ file: CI_PATH, marker: MARKERS.ci, contents: '' }) === 'unmanaged';
 console.log('\nHow the gate works:');
 for (const line of ownCiWorkflow
   ? [

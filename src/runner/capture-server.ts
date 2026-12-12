@@ -79,10 +79,14 @@ export function captureServerOutput<T>(
     );
   if (unchanged) return webServer;
   const quotedFile = `'${outputFile.replaceAll("'", "'\\''")}'`;
-  // A newline before the closing parenthesis ends any trailing comment in the command.
+  // The shell that runs the command traps the shutdown signals, so it lives until the command
+  // has ended: it holds Playwright's pipes, and Playwright waits for them to close, as it waits
+  // for the server itself on main. A `{ }` group runs the command in that same shell (a `( )`
+  // subshell would die on the signal and let go of them early). A newline before the closing
+  // brace ends any trailing comment in the command.
   const redirected = options.map((server) => ({
     ...server,
-    command: `(\n${String(server.command)}\n) >> ${quotedFile}`,
+    command: `trap : TERM INT HUP\n{\n${String(server.command)}\n} >> ${quotedFile}`,
   }));
   return (Array.isArray(webServer) ? redirected : redirected[0]) as T;
 }
@@ -124,7 +128,9 @@ function serverOutputTailOf(outputFile: string): { lines: string[]; total: numbe
     const tail = Buffer.alloc(size - start);
     fs.readSync(descriptor, tail, 0, tail.length, start);
     const lines = tail.toString('utf8').replace(/\n$/, '').split('\n');
-    if (start > 0) lines.shift(); // the first line read may be cut
+    // The first line read may start mid-line: drop it, unless it is the only one (its end is shown).
+    if (start > 0 && lines.length > 1) lines.shift();
+    else if (start > 0) lines[0] = `…${lines[0]}`;
     return { lines: size === 0 ? [] : lines.slice(-SERVER_OUTPUT_TAIL_LINES), total: size === 0 ? 0 : total };
   } finally {
     fs.closeSync(descriptor);

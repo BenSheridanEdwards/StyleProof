@@ -30,7 +30,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   capture step, the run's capture job in the two-job layout, or the capture workflow's run in the
   split layout), and list no page or story as new. A failed data request on the pull
   request's own captures needs no base, so its lines stay in the log, the report and the comment
-  under that notice. The footer says what to do, including putting a step the project's own CI runs
+  under that notice (the comment names the first ten; the report artifact names them all). The footer says what to do, including putting a step the project's own CI runs
   first at the start of `webServer.command` in `playwright.styleproof.config.ts`. `trust-state` is
   `DEGRADED_BASELINE` whenever the base could not be captured, even when the head also has a failed
   data request or a stale inventory acknowledgement, and `report.json` keeps the head-only data. The
@@ -46,12 +46,13 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   server's standard output by default, so before this the log showed only "Broken build, fix the
   error above." with nothing above it. The capture keeps that output in a temporary file, so a run
   whose server starts logs exactly what it did before, under any reporter and with or without `CI`
-  set. A config that sets `webServer.stdout` or `wait.stdout`, a `DEBUG` that turns on
+  set, and the server is stopped as before, a `gracefulShutdown` in the config included. A config that sets `webServer.stdout` or `wait.stdout`, a `DEBUG` that turns on
   `pw:webserver`, and Windows keep Playwright's own handling. (#1615)
-- `styleproof-init` with no flags, on a project whose `.github/workflows/styleproof.yml` is the
-  owner's own (no StyleProof header) and that has no other generated StyleProof file, leaves that
-  workflow as it is and now says so under "How the gate works", instead of explaining the two-job
-  layout it did not write. (#1614)
+- `styleproof-init` with none of `--workflow`, `--storage` or `--mode`, on a project whose
+  `.github/workflows/styleproof.yml` is the owner's own (no StyleProof header) and that has no other
+  generated StyleProof workflow or hook (so it reads as a new install), leaves that workflow as it
+  is and now says so under "How the gate works", instead of explaining the two-job layout it did
+  not write. Every other install state prints what it did before. (#1614)
 - A failed capture's `StyleProof` status reads "StyleProof capture failed — the capture's log says
   why" instead of "… — re-run for a verdict", which a re-run cannot give when the capture fails for a
   real reason. A cancelled run still says to re-run. A script or rule that matches the old status

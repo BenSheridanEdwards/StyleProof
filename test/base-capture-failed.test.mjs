@@ -39,9 +39,23 @@ function fixture(name, { residue = false } = {}) {
   for (const story of STORIES) {
     const map = makeMap({ elements: { 'body > button': { tag: 'button', style: { color: 'black' } } } });
     if (residue && story === 'button--primary') {
-      map.dataResidue = [
-        { key: 'button--primary·/api/prices', surface: 'button--primary', endpoint: '/api/prices', reason: 'HTTP 503' },
-      ];
+      // `residue: n` gives n failed endpoints; `true` gives the one /api/prices request.
+      map.dataResidue =
+        residue === true
+          ? [
+              {
+                key: 'button--primary·/api/prices',
+                surface: 'button--primary',
+                endpoint: '/api/prices',
+                reason: 'HTTP 503',
+              },
+            ]
+          : Array.from({ length: residue }, (_, index) => ({
+              key: `button--primary·/api/item-${index + 1}`,
+              surface: 'button--primary',
+              endpoint: `/api/item-${index + 1}`,
+              reason: 'HTTP 503',
+            }));
     }
     writeCapture(head, `${story}@1280`, map, solidPng(2, 2));
   }
@@ -245,6 +259,18 @@ for (const mode of MODES) {
   }
 }
 
+test("a failed base with 1,200 failed data requests: the comment names ten and stays far under GitHub's limit", async () => {
+  const run = await pipeline('many-requests', { mode: 'advisory', residue: 1200 });
+  assert.equal(run.state, 'DEGRADED_BASELINE');
+  assert.equal(run.markdown.split(' called `/api/item-').length - 1, 1200, 'the report keeps every request');
+  assert.equal(run.comment.split(' called `/api/item-').length - 1, 10, 'the comment names the first ten');
+  assert.match(
+    run.comment,
+    /called `\/api\/item-\d+` \(HTTP 503\), and 1190 more \(all named in the report artifact\)\. Fixture the API/,
+  );
+  assert.ok(run.comment.length < 6000, `comment is ${run.comment.length} characters; GitHub's limit is 65536`);
+});
+
 test('a failed base with no failed data request: nothing from the head-only comparison is shown', async () => {
   const run = await pipeline('plain', { mode: 'advisory' });
   assert.equal(run.state, 'DEGRADED_BASELINE');
@@ -314,4 +340,25 @@ test('the failed-base text names where the capture ran in each layout', async ()
       /captureLogPlaceFor\(\{ eventName: process\.env\.GITHUB_EVENT_NAME, policyDir: process\.env\.STYLEPROOF_POLICY_DIR \}\)/,
     );
   }
+});
+
+test('formatBaseCaptureFailedComment: caps a recorded (warn) list and one over-long request, drops the receipt', async () => {
+  const { formatBaseCaptureFailedComment, formatBaseCaptureFailedReport } = await import('../dist/map-store.js');
+  const requests = (count, endpoint = (index) => `/api/r${index}`) =>
+    Array.from({ length: count }, (_, index) => `page called \`${endpoint(index)}\` (HTTP 500)`).join('; ');
+  const meaning = 'this page called an API that failed, so the screenshot is the fallback UI, not the real data.';
+  const warn = `- **Failed data request**: ⚠ ${meaning} ${requests(25)} (recorded, not gating: dataResidue warn opt-out)`;
+  const report = formatBaseCaptureFailedReport({ headReport: warn });
+  const comment = formatBaseCaptureFailedComment(
+    `${report}\n<!-- styleproof-receipt head-sha:${'c'.repeat(40)} run-id:1 run-attempt:1 -->\n`,
+  );
+  assert.doesNotMatch(comment, /styleproof-receipt/);
+  assert.match(
+    comment,
+    /`\/api\/r9` \(HTTP 500\), and 15 more \(all named in the report artifact\) \(recorded, not gating: /,
+  );
+  const long = `- **Failed data request**: ✗ ${meaning} ${requests(2, () => `/api/${'x'.repeat(9000)}`)}. Fixture the API, or declare why the fallback is the intended capture.`;
+  const capped = formatBaseCaptureFailedComment(formatBaseCaptureFailedReport({ headReport: long }));
+  assert.ok(capped.length < 6000, `${capped.length}`);
+  assert.match(capped, /x…, and 1 more \(all named in the report artifact\)\. Fixture the API/);
 });

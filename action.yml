@@ -1202,9 +1202,9 @@ runs:
           const identical = unfolded !== undefined && isRegularFile(identicalPath) ? fs.readFileSync(identicalPath, 'utf8') : undefined;
           // A base that could not be captured: the comment is the report the step "Say the base could not be
           // captured" wrote, which says so and where its log is, instead of summarising head-only maps (#1615).
-          const { formatBaseCaptureFailedReport } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
+          const { formatBaseCaptureFailedComment } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/map-store.js`);
           const baseCaptureFailedReport = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true'
-            ? (reportMd.replace(/\n*<!-- styleproof-receipt [^\n]*-->\s*$/, '') || formatBaseCaptureFailedReport()).trim()
+            ? formatBaseCaptureFailedComment(reportMd)
             : null;
           const summaryWith = (imageBase) => baseCaptureFailedReport ?? (fs.existsSync('styleproof-report/report.md') ? reportCommentSummary(reportMd, { imageBase, unfolded, identical }) : '## 🗺️ StyleProof report');
           let summary = summaryWith(delivery.imageBase ?? undefined);

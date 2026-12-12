@@ -208,6 +208,51 @@ export function formatBaseCaptureFailedReport(
   ].join('\n');
 }
 
+/** How many failed data requests, and how many characters of them, the comment names. */
+const COMMENT_FAILED_REQUESTS = 10;
+const COMMENT_FAILED_REQUEST_CHARS = 3000;
+/** Where the Evidence block's failed-data-request line moves from what it means to the requests, and back. */
+const FAILED_REQUESTS_START = 'not the real data. ';
+const FAILED_REQUESTS_END = /\. Fixture the API, or declare| \(recorded, not gating: /;
+
+/** A failed-data-request line with its requests cut to the first few; the report keeps them all. */
+function capFailedDataRequests(line: string): string {
+  const start = line.indexOf(FAILED_REQUESTS_START);
+  const end = start === -1 ? -1 : line.slice(start).search(FAILED_REQUESTS_END);
+  if (start === -1 || end === -1) {
+    return line.length > COMMENT_FAILED_REQUEST_CHARS
+      ? `${line.slice(0, COMMENT_FAILED_REQUEST_CHARS)}… (the report artifact has the rest)`
+      : line;
+  }
+  const from = start + FAILED_REQUESTS_START.length;
+  const to = start + end;
+  // Entries are `<surface> called \`<endpoint>\` (<reason>)`; endpoints are URL paths, so "; " parts them.
+  const requests = line.slice(from, to).split('; ');
+  const kept: string[] = [];
+  let length = 0;
+  for (const request of requests) {
+    if (kept.length === COMMENT_FAILED_REQUESTS || length + request.length > COMMENT_FAILED_REQUEST_CHARS) break;
+    kept.push(request);
+    length += request.length + 2;
+  }
+  if (kept.length === requests.length) return line;
+  if (kept.length === 0) kept.push(`${requests[0].slice(0, COMMENT_FAILED_REQUEST_CHARS)}…`);
+  const more = requests.length - kept.length;
+  return `${line.slice(0, from)}${kept.join('; ')}, and ${more} more (all named in the report artifact)${line.slice(to)}`;
+}
+
+/** The PR comment of a run whose base could not be captured: the report the Action wrote, without
+ *  its run receipt and with any failed-data-request line cut to its first few requests, so a long
+ *  list can never take the comment past GitHub's size limit (#1620 review). */
+export function formatBaseCaptureFailedComment(report: string): string {
+  const text = report.replace(/\n*<!-- styleproof-receipt [^\n]*-->\s*$/, '') || formatBaseCaptureFailedReport();
+  return text
+    .split('\n')
+    .map((line) => (FAILED_DATA_REQUEST_LINE.test(line) ? capFailedDataRequests(line) : line))
+    .join('\n')
+    .trim();
+}
+
 /** PR-comment footer for DEGRADED_BASELINE / head-only evidence; recapture language only when true. */
 export function formatDegradedBaselineComment(baseCaptureFailed: boolean): string {
   return wrapActionComment(
