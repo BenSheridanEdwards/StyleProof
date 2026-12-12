@@ -13,7 +13,7 @@
   ],
   "spec": "example/styleproof.spec.ts",
   "specHash": "bc8ddc1fce08137d86daa6c99a865024e28dc72dcd354b2565e49d57572af957",
-  "harnessHash": "b80c065cde3f9efd5a2fff6ab9bab09ec205616e085aee08abb55e0751202e1d",
+  "harnessHash": "12e7cb27b32bb891e3fad26e6ab3f7782802059d505a3b9f77313018c3e34a85",
   "lockfile": "pnpm-lock.yaml",
   "lockfileHash": "25302bb14acaf71a57a56308b0f95202e2906e9da73717229e727c725a2e56c4",
   "playwrightVersion": "1.61.1",
@@ -24,5 +24,5 @@
   "screenshots": true,
   "har": false,
   "compatibilityKey": "d3e8b48ff7af4b3a",
-  "createdAt": "2026-12-12T08:39:44.032Z"
+  "createdAt": "2026-12-12T09:41:47.973Z"
 }
