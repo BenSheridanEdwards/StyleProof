@@ -19,6 +19,7 @@ import {
 } from './structure-elevation.js';
 import { structureChangeIdentity, type ElevatedVisibleStructure } from './visible-structure-gate.js';
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
+import { readSpecChange, specChangeLines } from './map-store/spec-change.js';
 import {
   diffStyleMapDirs,
   auditLiveTextDirs,
@@ -207,6 +208,8 @@ export type ReportOptions = {
   deferHtml?: boolean;
   /** Migration mode (#566): add the Changed styles / New surfaces / New-removed elements gallery. Gates unchanged. */
   migration?: boolean;
+  /** A held capture-spec change (#1624): the opening sentence also says approval is asked for because of it. */
+  specChangeApproval?: boolean;
   /** Operational mode recorded in report.json (#580). Defaults to 'certify'. */
   gateMode?: 'certify' | 'review-gate' | 'migration' | 'advisory';
   /** Change Reach is advisory by default; gate holds non-reached J1 rules and J1 ledger gaps. */
@@ -683,6 +686,10 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         : reachStripLines(reach)
       : [];
   md.lines.push('## 🗺️ StyleProof report', '');
+  // A pull request that edits the capture spec: say so first, since its own pages may have left the compare.
+  specChangeLines(readSpecChange(beforeDir, afterDir), { approval: opts.specChangeApproval === true }).forEach(
+    (appended) => md.lines.push(appended),
+  );
   const opening =
     ctx.layout === 'visual-first'
       ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))

@@ -61,6 +61,9 @@ const cli = defineCli({
     'allow-unasserted-completeness': {
       help: "advisory mode (the Action passes it when mode is 'advisory'): when the spec declares no `expected` page list, open the report with one plain line naming the pages to declare, and record them in report.json as pageList",
     },
+    'spec-change-approval': {
+      help: 'when styleproof-ci recorded that the pull request changes the capture spec, the opening sentence also says that this is why approval is asked for (the Action passes it in review-gate and migration modes)',
+    },
   },
   notes: [
     'exit: 0 no changes, 1 report generated, 2 usage error.',
@@ -142,6 +145,7 @@ const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs,
     criticalStatesArmed: inputs.criticalStatesArmed,
     coverageExclusions: inputs.criticalStatesArmed ? Object.keys(coverageExclusions(inputs.afterDir)) : [],
     allowUnassertedCompleteness: Boolean(opts['allow-unasserted-completeness']),
+    specChangeApproval: Boolean(opts['spec-change-approval']),
   }),
 }));
 

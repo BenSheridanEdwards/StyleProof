@@ -196,9 +196,13 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [#1619](https://github.com/BenSheridanEdwards/StyleProof/issues/1619) follow-up: the generated two-job and split
-  workflows use `actions/download-artifact@v8` (Node.js 24) instead of `@v6` (Node.js 20), so their report job no
-  longer shows GitHub's Node.js 20 deprecation warning. Branch `fix/1619-artifact-node24`.
+- A pull request that edits the capture spec gets a report instead of failing with "maps were captured
+  with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
+  request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
+  the report and comment, and the base of a crawled site is not held to the pull request's `expected` list.
+  After the independent review: such a run is never green on its own in a gating mode (review-gate and
+  migration hold it for an approval bound to the spec and the files taken with it; certify fails it).
+  Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
 
 - Release 10.3.0, a minor: everything under `[Unreleased]` since 10.2.1, so a project on `styleproof@^10`
   and the `@v10` Action gets the two-job install with release storage and no write token in the job that runs
@@ -398,6 +402,11 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-12: merged [pull request #1626](https://github.com/BenSheridanEdwards/StyleProof/pull/1626) (main
+  4f9a5d11c), the [#1619](https://github.com/BenSheridanEdwards/StyleProof/issues/1619) follow-up: the generated
+  two-job and split workflows use `actions/download-artifact@v8` (Node.js 24) instead of `@v6` (Node.js 20), so their
+  report job no longer shows GitHub's Node.js 20 deprecation warning. The repository's own `ci.yml` pins follow in
+  their own pull request.
 - [#1434](https://github.com/BenSheridanEdwards/StyleProof/pull/1434): Check source-map guidance on the current report layouts.
 - 2026-12-10: released 10.1.0: merged [pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)
   (main 727a794da). npm published it with the `NPM_TOKEN` fallback, not trusted publishing: npm names a person

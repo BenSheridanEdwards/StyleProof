@@ -100,6 +100,28 @@ function listHarnessPaths(spec: string, specRef: string, cwd: string, cwdPrefix:
     .map((entry) => (cwdPrefix && entry.startsWith(cwdPrefix) ? entry.slice(cwdPrefix.length) : entry));
 }
 
+/** A file the overlay takes from `specRef`: its cwd-relative path, its blob there, and whether `base` differs. */
+export type SpecRefHarnessFile = { path: string; blob: string; changed: boolean };
+
+/** The files `applySpecRefOverlay` takes from `specRef` (the spec and its colocated harness), with
+ *  their blobs at `specRef` and whether each differs at `base` (absent there counts as changed). */
+export function specRefHarnessFiles(options: {
+  spec: string;
+  specRef: string;
+  base: string;
+  cwd: string;
+}): SpecRefHarnessFile[] {
+  const { specRef, base, cwd } = options;
+  const spec = normalizeRepoRelativeSpec(options.spec, cwd);
+  const cwdPrefix = runGit(cwd, ['rev-parse', '--show-prefix']).stdout.trim().replace(/\\/g, '/');
+  const blobAt = (ref: string, file: string): string =>
+    runGit(cwd, ['rev-parse', '--verify', '--quiet', specRevPath(ref, file)]).stdout.trim();
+  return [...new Set([spec, ...listHarnessPaths(spec, specRef, cwd, cwdPrefix)])].sort().map((file) => {
+    const blob = blobAt(specRef, file);
+    return { path: file, blob, changed: blobAt(base, file) !== blob };
+  });
+}
+
 /** Overlay `spec` and its colocated harness with blobs from `specRef`, leaving application
  *  code and package metadata pinned to the base checkout. Tracked base files are marked
  *  assume-unchanged; head-only files are covered by `dirtyAllow`. Run `restore` before

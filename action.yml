@@ -429,6 +429,9 @@ runs:
           *) echo "mode must be certify, review-gate, migration, or advisory" >&2; exit 2 ;;
         esac
         if [ "$STYLEPROOF_MODE" = advisory ]; then advisory_arguments+=(--allow-unasserted-completeness); fi
+        # A pull request that changes the capture spec needs a person in every gating mode (#1624).
+        spec_change_arguments=()
+        if [ "$STYLEPROOF_MODE" != advisory ]; then spec_change_arguments+=(--hold-spec-change); fi
         if [ -z "$STYLEPROOF_EXPECTED_BASE_SHA" ] || [ -z "$STYLEPROOF_EXPECTED_HEAD_SHA" ]; then
           echo "StyleProof: trusted base/head SHA context is required for certification" >&2
           exit 2
@@ -448,7 +451,7 @@ runs:
           exec 3>&1
         fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${policy_arguments[@]+"${policy_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt >&3
+        node "$GITHUB_ACTION_PATH/bin/styleproof-diff.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --max=200 --json styleproof-diff.json ${policy_arguments[@]+"${policy_arguments[@]}"} ${spec_change_arguments[@]+"${spec_change_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} | tee styleproof-diff.txt >&3
         code=${PIPESTATUS[0]}
         set -e
         # The head's own failed data requests need no base: their block stays in the log, as printed.
@@ -481,6 +484,7 @@ runs:
         STYLEPROOF_EXPECTED_BASE_SHA: ${{ steps.context.outputs.base-sha }}
         STYLEPROOF_EXPECTED_HEAD_SHA: ${{ steps.context.outputs.head-sha }}
         STYLEPROOF_MODE: ${{ inputs.mode }}
+        STYLEPROOF_REQUIRE_APPROVAL: ${{ inputs.require-approval }}
         STYLEPROOF_BASELINE_DIR: ${{ inputs.baseline-dir }}
         STYLEPROOF_FRESH_DIR: ${{ inputs.fresh-dir }}
         STYLEPROOF_POLICY_CONFIG: ${{ steps.policy.outputs.config-file }}
@@ -521,10 +525,16 @@ runs:
           *) echo "mode must be certify, review-gate, migration, or advisory" >&2; exit 2 ;;
         esac
         if [ "$STYLEPROOF_MODE" = advisory ]; then advisory_arguments+=(--allow-unasserted-completeness); fi
+        # A held capture-spec change says why approval is asked for where approval is the action (#1624).
+        spec_change_arguments=()
+        case "$STYLEPROOF_MODE" in
+          review-gate|migration) spec_change_arguments+=(--spec-change-approval) ;;
+          certify) if [ "${STYLEPROOF_REQUIRE_APPROVAL:-}" = true ]; then spec_change_arguments+=(--spec-change-approval); fi ;;
+        esac
         # A base that could not be captured: its summary line would count every head page as new (#1615).
         if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then exec 3>/dev/null; else exec 3>&1; fi
         set +e
-        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${policy_arguments[@]+"${policy_arguments[@]}"} ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} >&3
+        node "$GITHUB_ACTION_PATH/bin/styleproof-report.mjs" "$STYLEPROOF_BASELINE_DIR" "$STYLEPROOF_FRESH_DIR" --out styleproof-report ${policy_arguments[@]+"${policy_arguments[@]}"} ${spec_change_arguments[@]+"${spec_change_arguments[@]}"} ${report_budget_arguments[@]+"${report_budget_arguments[@]}"} ${trusted_sha_arguments[@]+"${trusted_sha_arguments[@]}"} ${report_content_arguments[@]+"${report_content_arguments[@]}"} ${state_identity_arguments[@]+"${state_identity_arguments[@]}"} ${migration_arguments[@]+"${migration_arguments[@]}"} ${advisory_arguments[@]+"${advisory_arguments[@]}"} >&3
         report_exit_code=$?
         set -e
         if [ "$report_exit_code" -ne 0 ] && [ "$report_exit_code" -ne 1 ]; then
@@ -845,6 +855,8 @@ runs:
             : null;
           const surfaceNews = pages?.base && pages.head ? onlySurfaceNews(diff, { base: pages.base, head: pages.head }) : null;
           if (surfaceNews) report.surfaceNews = surfaceNews;
+          // #1624: a held capture-spec change. Absent otherwise; the comment's certify line reads it.
+          if (diff.specChange?.held === true) report.specChangeHeld = true;
           // Always written by this trusted step (never inherited from generated output):
           // the approve workflow lets a maintainer sign off a clean verdict only when set.
           report.untrustedCapture = process.env.STYLEPROOF_UNTRUSTED_CAPTURE === 'true';
@@ -1105,6 +1117,8 @@ runs:
         STYLEPROOF_REPORT_STORAGE: ${{ inputs.report-storage }}
         STYLEPROOF_REQUIRE_APPROVAL: ${{ inputs.require-approval }}
         STYLEPROOF_CERTIFY_GATE: ${{ inputs.fail-on-diff == 'true' && inputs.require-approval != 'true' && inputs.mode == 'certify' }}
+        # #1624: the comment's last line in certify mode when the pull request changes the capture spec.
+        STYLEPROOF_SPEC_CHANGE_CERTIFY: "_Certify mode does not accept a pull request that changes the capture spec: the spec is what measures the change, so nothing done inside this pull request lets it through. Once merged it is the base's spec; to let a spec change through inside a pull request, use review-gate mode, where a reviewer approves it._"
         STYLEPROOF_MODE: ${{ inputs.mode }}
         STYLEPROOF_STATUS_CONTEXT: ${{ inputs.status-context }}
         STYLEPROOF_BASE_CAPTURE_FAILED: ${{ inputs.base-capture-failed }}
@@ -1337,7 +1351,7 @@ runs:
                 : untrustedCertify
                 ? untrustedCertifyGuidance
                 : certifyGate
-                ? (surfaceNews ? formatSurfaceNewsFooter(surfaceNews, { mode: 'certify', statusContext }) : certifyGuidance)
+                ? (verdictReport.specChangeHeld === true ? process.env.STYLEPROOF_SPEC_CHANGE_CERTIFY : surfaceNews ? formatSurfaceNewsFooter(surfaceNews, { mode: 'certify', statusContext }) : certifyGuidance)
                 : advisoryMode
                 ? (pageListFooter ?? advisoryGuidance)
                 : useReviewGate
@@ -1773,7 +1787,11 @@ runs:
       if: steps.diff.outputs.changed == 'true' && inputs.fail-on-diff == 'true' && inputs.require-approval != 'true' && inputs.mode == 'certify'
       shell: bash
       run: |
-        echo 'Style changes detected — review the PR comment. To accept, rebuild the map with styleproof-map and rerun the report.' >&2
+        if node -e "process.exit(require('./styleproof-diff.json').specChange?.held === true ? 0 : 1)" 2>/dev/null; then
+          echo 'This pull request changes the capture spec, and certify mode does not accept that: see the PR comment.' >&2
+        else
+          echo 'Style changes detected — review the PR comment. To accept, rebuild the map with styleproof-map and rerun the report.' >&2
+        fi
         exit 1
 
     # Inventory hard-gate (runs LAST, in BOTH modes, after the report + comment publish so

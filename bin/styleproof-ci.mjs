@@ -20,7 +20,7 @@ import {
 } from '../dist/browser-preflight.js';
 import { loadStyleProofConfigWithLocationAsync } from '../dist/config.js';
 import { ciOutputLines, detectPackageManagerPlan, npmLockfilesMatch, styleProofRuntimeSpec } from '../dist/ci.js';
-import { applySpecRefOverlay, CiSpecRefError, resolveSpecRefToSha } from '../dist/ci-spec-ref.js';
+import { applySpecRefOverlay, CiSpecRefError, resolveSpecRefToSha, specRefHarnessFiles } from '../dist/ci-spec-ref.js';
 import {
   CiProcessExit,
   CiWorktreeError,
@@ -55,7 +55,8 @@ import {
   tryComputeAffectedVerdict,
 } from '../dist/selective-remap.js';
 import { loadAffectedInputs, loadAffectedSurfaces } from '../dist/remap-trust.js';
-import { harnessMissingAtRef } from './spec-path-env.mjs';
+import { harnessMissingAtRef, specChangedBetweenRefs } from './spec-path-env.mjs';
+import { HEAD_SPEC_ON_BASE_ENV } from '../dist/crawl.js';
 import { binDir, childEnv, defineCli, emitOutputs, errorMessage, exitWhenDrained, fail } from './cli.mjs';
 import { ExitError, captureMap, checkoutSpec, dirtyAllowArgs, restoreMap } from './ci-shared.mjs';
 
@@ -86,7 +87,7 @@ const cli = defineCli({
     },
     'spec-ref-if-missing': {
       value: 'ref',
-      help: 'source that harness only when the base lacks the selected spec or playwright.styleproof.config.ts (first adoption)',
+      help: 'source that harness only when the base lacks the selected spec or playwright.styleproof.config.ts (first adoption), or when the selected spec differs between the base and <ref> (a pull request that edits the spec)',
       allowEmpty: true,
     },
     'base-dir': {
@@ -164,6 +165,8 @@ for (const [held, what] of [
     fail(NAME, `--base-dir ${root} is or contains ${what} (${held}); use a folder that holds only StyleProof maps`);
 }
 const env = childEnv(consumerCwd);
+// Only this run decides when a base capture runs the head's changed spec (#1624).
+delete env[HEAD_SPEC_ON_BASE_ENV];
 const log = (message) => console.error(`${NAME}: ${message}`);
 const bail = (code) => {
   throw new CiProcessExit(code);
@@ -256,12 +259,29 @@ try {
 }
 
 // For first adoption, select the harness ref only when the base lacks a generated component.
+// When the spec itself differs, two captures would run two specs and could never be compared
+// (the spec's bytes are part of the compatibility key), so both sides run the ref's spec.
+let specChangedFromBase = false;
+/** The overlaid files, with their blobs and whether this pull request changes them. */
+let specChangeFiles = [];
 if (specRefIfMissing) {
   const existsAtBase = (file) =>
     spawnSync('git', ['cat-file', '-e', `${base}:${file}`], { cwd: repoRoot }).status === 0;
+  const blobAt = (ref, file) =>
+    spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}:${file}`], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    }).stdout?.trim() ?? '';
   if (harnessMissingAtRef(spec, consumerRel, existsAtBase)) {
     specRef = specRefIfMissing;
     specRefProvided = true;
+  } else if (specChangedBetweenRefs(spec, consumerRel, blobAt, base, specRefIfMissing)) {
+    specRef = specRefIfMissing;
+    specRefProvided = true;
+    specChangedFromBase = true;
+    log(
+      `${spec} differs between the base commit and ${specRefIfMissing}: capturing both sides with the ${specRefIfMissing} version of the spec and the files beside it`,
+    );
   }
 }
 
@@ -277,6 +297,8 @@ if (specRefProvided) {
     const resolved = resolveSpecRefToSha(specRef, consumerCwd);
     if (resolved !== specRef) log(`--spec-ref ${specRef} resolved to ${resolved} in the consumer checkout`);
     specRef = resolved;
+    // What the report binds an approval to and names: every file the overlay takes (#1624).
+    if (specChangedFromBase) specChangeFiles = specRefHarnessFiles({ spec, specRef, base, cwd: consumerCwd });
   } catch (error) {
     console.error(errorMessage(error));
     process.exit(error instanceof CiSpecRefError ? error.exitCode : 1);
@@ -666,7 +688,14 @@ async function captureColdBase() {
         '--tolerate-surface-failures',
         ...dirtyAllow,
       ],
-      { cwd: coldBaseCwd, env: { ...withoutCaptureFilters(env), PATH: binFirstPath(coldBaseCwd) } },
+      {
+        cwd: coldBaseCwd,
+        env: {
+          ...withoutCaptureFilters(env),
+          PATH: binFirstPath(coldBaseCwd),
+          ...(specChangedFromBase && baseSpec === spec ? { [HEAD_SPEC_ON_BASE_ENV]: '1' } : {}),
+        },
+      },
     ),
   );
   if (status === 0) {
@@ -701,6 +730,16 @@ function isPublishablePartial(dir) {
   return captureKeysIn(dir).length > 0 && readMapManifest(dir) != null;
 }
 
+const MAX_RECORDED_FILES = 200;
+
+/** Present only when the base ran the head's changed spec: the report says so and binds it to these commits. */
+function specChangeOutput() {
+  if (!specChangedFromBase) return {};
+  // Bounded: a harness folder can hold many files; the report names a few and counts the rest.
+  const files = specChangeFiles.filter((file) => file.path !== spec);
+  return { specChanged: { spec, base, head, fileCount: files.length, files: files.slice(0, MAX_RECORDED_FILES) } };
+}
+
 function writeOutputs(baseCaptureFailed = false) {
   const outputs = ciOutputLines(baseHit, headHit, baseCaptureFailed, baseRestoredFromAncestorSha);
   if (process.env.GITHUB_OUTPUT) emitOutputs(outputs);
@@ -710,7 +749,7 @@ function writeOutputs(baseCaptureFailed = false) {
     fs.mkdirSync(baseDir, { recursive: true });
     fs.writeFileSync(
       path.join(baseDir, 'styleproof-ci-outputs.json'),
-      `${JSON.stringify({ version: 1, baseCaptureFailed: Boolean(baseCaptureFailed), baseHit, headHit }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, baseCaptureFailed: Boolean(baseCaptureFailed), baseHit, headHit, ...specChangeOutput() }, null, 2)}\n`,
     );
   } catch (error) {
     log(`could not write styleproof-ci-outputs.json: ${errorMessage(error)}`);
