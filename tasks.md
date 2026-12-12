@@ -196,6 +196,10 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- [#1619](https://github.com/BenSheridanEdwards/StyleProof/issues/1619) follow-up: the generated two-job and split
+  workflows use `actions/download-artifact@v8` (Node.js 24) instead of `@v6` (Node.js 20), so their report job no
+  longer shows GitHub's Node.js 20 deprecation warning. Branch `fix/1619-artifact-node24`.
+
 - Release 10.3.0, a minor: everything under `[Unreleased]` since 10.2.1, so a project on `styleproof@^10`
   and the `@v10` Action gets the two-job install with release storage and no write token in the job that runs
   pull request code (#1614), the new `policy-dir` Action input, `--policy-config` flag and `styleproof-policy`
