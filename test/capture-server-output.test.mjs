@@ -313,6 +313,9 @@ for (const shell of SHELLS) {
       process.kill(-child.pid, 'SIGTERM');
       await closed;
       const waited = Date.now() - started;
+      // The pipes close as the server exits. Where its parent shell already died on the signal (dash),
+      // it is a zombie until reaped, and a zombie still answers kill(pid, 0): give that a moment.
+      for (let tries = 0; alive(pid) && tries < 20; tries += 1) await new Promise((resolve) => setTimeout(resolve, 25));
       const serverAlive = alive(pid);
       if (serverAlive) process.kill(pid, 'SIGKILL');
       assert.equal(serverAlive, false, `the pipes closed after ${waited} ms while the server still ran`);
