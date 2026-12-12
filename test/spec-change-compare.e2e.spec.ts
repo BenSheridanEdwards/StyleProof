@@ -113,7 +113,9 @@ type Commit = { pages: string[]; spec: Spec; helper?: string };
 function specSource(generated: string, spec: Spec): string {
   let source = generated;
   if (spec.helper) {
-    source = `import { ignored } from './helper';\n${source}`.replace('  ignore: [],', '  ignore: ignored,');
+    // The consumer spec's own import, built so it never reads as one of this file's imports.
+    const helper = JSON.stringify('./helper').replaceAll('"', "'");
+    source = `import { ignored } from ${helper};\n${source}`.replace('  ignore: [],', '  ignore: ignored,');
   }
   if (spec.expected) {
     source = source.replace(
