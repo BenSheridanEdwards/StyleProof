@@ -196,6 +196,16 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- Release 10.3.0, a minor: everything under `[Unreleased]` since 10.2.1, so a project on `styleproof@^10`
+  and the `@v10` Action gets the two-job install with release storage and no write token in the job that runs
+  pull request code (#1614), the new `policy-dir` Action input, `--policy-config` flag and `styleproof-policy`
+  command, the plain-words failed base and red status, the right Playwright copy for the browser check and a
+  failed server's own output (#1616, #1620), and the explained missing source maps (#1434). The summary also
+  corrects two lines of the 10.2.1 notes. Minor, not major: maps of an unchanged sample site and Storybook
+  captured by the published 10.2.1 and by this build hold the same fields and elements and diff with 0
+  changes. Before it, one live run of main's two-job build on a private sample project. Branch
+  `chore/release-10-3-0`; merging publishes through `release.yml`. T3 thread:
+  [the T3 thread of the 10.3.0 release](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
 - [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
   project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so
   another package's older top-level copy no longer fails it, and its `Next:` line fits the case; a base that
@@ -215,7 +225,7 @@ breaks. Ordered by what a user meets first.
   verdict, exit code, `report.json` field, map field, exported type, CLI flag or Action input changes. Branch
   `chore/release-10-2-1` ([pull request #1613](https://github.com/BenSheridanEdwards/StyleProof/pull/1613)); merging
   publishes through `release.yml`. T3 thread:
-  [StyleProof release 10.2.0 pull request](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
+  [the T3 thread of the 10.2.1 release](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
 - [#1611](https://github.com/BenSheridanEdwards/StyleProof/issues/1611), items 1, 2 and 4: a new user's first
   advisory pull request reads true. The advisory `StyleProof` status no longer asks for a tick in a box the
   comment does not have; the report and the comment name each visible element added or removed and its page;

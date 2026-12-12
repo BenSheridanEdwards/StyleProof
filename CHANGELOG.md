@@ -7,6 +7,65 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [10.3.0] - 2026-12-12
+
+> **StyleProof 10.3.0: a new install shows before and after images, with no write token where pull request code runs**
+>
+> A minor release of the 10.x line, with no migration steps for an existing install.
+>
+> **What is new:**
+>
+> - **A new install shows images in the pull request comment by default.** `npx styleproof-init` (or
+>   `npx styleproof setup`) with no flags writes one workflow with two jobs and
+>   `report-storage: release`. The `capture` job checks out and runs the pull request's code with a
+>   read-only token; the `report` job holds the write permissions and never checks out or runs the
+>   repository's code.
+>   Fork and Dependabot pull requests still need `--workflow split`.
+> - **A base that cannot be built now says so plainly**: "StyleProof could not capture the base
+>   commit, so nothing was compared", with a pointer to the log line
+>   `styleproof-ci: base capture failed` for why.
+> - **A project with two Playwright versions is checked against the right one**: the CI browser
+>   check asks the copy `@playwright/test` loads, the one StyleProof installs the browser for.
+> - **A server or Storybook build that fails to start shows its own error**: the job log prints the
+>   last 50 lines of that command's output.
+> - **Missing script source maps are explained**: the report's warnings name the Next.js or
+>   Vite/webpack setting that keeps them.
+>
+> **What changes without you asking:**
+>
+> - In advisory mode, a base that could not be captured now turns the `StyleProof` status red, where
+>   it was green (pending on a fork pull request). It reads "StyleProof could not capture the base
+>   commit, so nothing was compared — the capture log says why". If your branch protection requires
+>   the `StyleProof` status, such a pull request is now blocked until the base builds.
+> - A failed capture's status reads "StyleProof capture failed — the capture's log says why" instead
+>   of "… — re-run for a verdict". A script or rule that matches the old text needs the new text.
+> - An existing install keeps its layout, storage and permissions. An existing install is one with at
+>   least one generated StyleProof workflow (or a hook from before 8.0.0) left; a project with only
+>   the spec and config files left counts as a new install, so `styleproof-init` gives it the two
+>   jobs and release storage, with `contents: write` in the report job. To switch an existing
+>   install, run `npx styleproof-init --upgrade --workflow two-job`.
+> - A server whose config sets `gracefulShutdown` (or `webServer.stdout`, `wait.stdout`, a `DEBUG`
+>   that turns on `pw:webserver`, or runs on Windows) gets no failed-start output: its log reads as in
+>   10.2.1 (#1621).
+>
+> **How you get it:** the status, the report and comment wording and the source-map explanation are
+> made by the `@v10` Action, so workflows on `@v10` get them once the alias moves. The new install
+> layout, the browser check and a failed server's output come from the StyleProof installed in your
+> project: run `npm install --save-dev styleproof@^10` (or `pnpm add -D styleproof@^10`, or
+> `yarn add -D styleproof@^10`) and commit the lockfile. As at every release, the package version is
+> part of the capture compatibility key, so updating it re-captures the base once.
+>
+> **Corrections to the 10.2.1 notes:**
+>
+> - A site with no declared page list in advisory mode (what `styleproof-init` writes for a site that
+>   is not Next.js) keeps its page-list status sentence, "Compared N pages found from your site's
+>   links; with no declared page list, StyleProof cannot tell if these are all of your pages", with
+>   or without changes to review. It never showed "StyleProof found changes to review — advisory, the
+>   check stays green".
+> - The 10.2.1 entry's "Review-gate, migration and certify statuses read exactly as before" holds
+>   only without a config `blocking: 'advisory'`. With it, review-gate and migration are advisory
+>   mode and take the new advisory texts, as the 10.2.1 summary said.
+
 - A new install from `styleproof setup` or `styleproof-init` with no flags writes one `pull_request` workflow with two jobs and `report-storage: release`, so the first pull request after the install is merged shows each change's before, after and Where images in the comment, on public and private repositories. The `capture` job checks out, installs and runs the pull request's code with a read-only token (`contents: read`, `actions: read`). The `report` job holds `pull-requests: write`, `statuses: write` and `contents: write`, never checks out or installs the repository's code, and reads what `capture` uploaded: the maps, the sidecar and a data-only snapshot of the project's StyleProof settings, written by the new `styleproof-policy` command and read through the Action's new `policy-dir` input and the diff and report commands' `--policy-config` flag. Acknowledgement files added in the pull request, `blocking`, `gateInventoryRemovals`, `changeReach` and the `productState` settings therefore give the same verdict, status and report as in the one-job layout. A `productState` file may be at any path inside the repository (spaces, parentheses and non-ASCII letters included); when the config loads but its settings cannot be carried (a path outside the repository or inside a dot-folder, `node_modules` or at a `styleproof.config.*` name, or more than 1 MiB), `styleproof-policy` exits 1 naming the setting and the path, so the capture job fails and the report says the capture failed: a loaded config is never replaced by the built-in defaults. When a snapshot reaches the report job missing, malformed or refused, the report job writes none of its files, and the comment and the job output say in one line that the built-in defaults were used. Fork and Dependabot pull requests get a read-only token for the whole run: as in the one-job layout the report job cannot post, and its output now says why and names `--workflow split`. Existing installs keep their layout, storage and permissions: an existing install here means one with at least one generated StyleProof workflow (or a hook from before 8.0.0) left, while a project with only the spec and config files left is a new install. `styleproof-init --check` and `--upgrade` leave an existing install's files byte for byte, and `styleproof-init --upgrade --workflow two-job` switches one. `--workflow single` and `--workflow split` keep artifact storage when no `--storage` is given.
 - J2 missing-map warnings name capture-build source-map settings for Next.js and Vite/webpack, distinguish refreshable base-only gaps, and add a strip notice. J2 remains warn-only (part of #1002).
 - With `report-storage: release`, when the images cannot be stored because the token is read-only and the run is a `pull_request` run for a fork's or Dependabot's pull request, the fallback line now says GitHub gives such a run a read-only token whatever the workflow asks for, and names the fix, `styleproof-init --upgrade --workflow split`. Before, it asked for `contents: write`, which such a run never gets. The line also goes to the job output as a warning, since such a run cannot post the comment either.
