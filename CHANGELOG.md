@@ -38,6 +38,19 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - Existing installs are fixed by upgrading the package; the generated workflow already passes
     `--spec-ref-if-missing "$HEAD_SHA"`, which now also covers a changed spec. Maps and manifests keep
     their format. A pull request that does not change the spec runs exactly as before.
+- The two-job and split workflows that `styleproof-init` writes download the capture's artifact with
+  `actions/download-artifact@v8` instead of `@v6`. Version 6 runs on Node.js 20, so every report job
+  showed GitHub's Node.js 20 deprecation warning; version 8 runs on Node.js 24, as every other action
+  in the generated workflows already does. Version 8 also fails a download whose hash does not match,
+  where version 6 only warned. (#1619)
+  - Existing two-job and split installs keep their files until `styleproof-init --upgrade`, which
+    rewrites only the workflow with the download step (`styleproof.yml` in the two-job layout,
+    `styleproof-report.yml` in the split one). Until then, after updating the package, the generated
+    "Verify StyleProof scaffold matches the installed release" step (`styleproof-init --check`) reports
+    that workflow as stale and fails, as it does for any template change. One-job installs have no
+    download step and are unchanged.
+  - Version 8 needs GitHub Actions runner 2.327.1 or newer; hosted runners already have it, and a
+    self-hosted runner older than that must be updated before the upgrade.
 
 ## [10.3.0] - 2026-12-12
 

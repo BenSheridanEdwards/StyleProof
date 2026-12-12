@@ -402,6 +402,11 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-12: merged [pull request #1626](https://github.com/BenSheridanEdwards/StyleProof/pull/1626) (main
+  4f9a5d11c), the [#1619](https://github.com/BenSheridanEdwards/StyleProof/issues/1619) follow-up: the generated
+  two-job and split workflows use `actions/download-artifact@v8` (Node.js 24) instead of `@v6` (Node.js 20), so their
+  report job no longer shows GitHub's Node.js 20 deprecation warning. The repository's own `ci.yml` pins follow in
+  their own pull request.
 - [#1434](https://github.com/BenSheridanEdwards/StyleProof/pull/1434): Check source-map guidance on the current report layouts.
 - 2026-12-10: released 10.1.0: merged [pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)
   (main 727a794da). npm published it with the `NPM_TOKEN` fallback, not trusted publishing: npm names a person
