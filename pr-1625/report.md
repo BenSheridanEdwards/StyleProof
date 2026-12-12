@@ -1,16 +1,33 @@
 ## 🗺️ StyleProof report
 
-✓ No reviewable computed-style changes among semantically matched elements. Content/structure was not evaluated.
+🧱 **1 visible element was added or removed** — it needs review.
+
+- The action was added on `home` at 320px wide.
+
+---
+
+## 📝 Content and structure changes
+
+<!-- styleproof-section text -->
+### `home@320` · 1 content/structure change(s)
+
+_1 content/structure change(s). Pure text, invisible/zero-size DOM churn, retags, and live/age/clock text stay advisory and do not alone change the verdict; the visible additions/removals are named at the top._
+
+**`button.action`**
+
+- element added
+
+_No distinct before/after crop where an element was added: the cropped region matches on both screenshots. That is missing evidence, not a claim that the change has no visible effect._
+
+<!-- styleproof-section-end -->
 <!-- styleproof-captured %7B%22v%22%3A1%2C%22pages%22%3A%5B%7B%22base%22%3A%22home%22%2C%22widths%22%3A%5B320%5D%2C%22states%22%3A%5B%5D%7D%5D%2C%22recipes%22%3A%5B%5D%2C%22rules%22%3A%5B%5D%7D -->
 
 <details>
 <summary>Evidence (warnings & failures)</summary>
 
 **Certification**
-- **Determinism** — ✗ NOT proven (base unproven, head unproven) — a clean diff could be two nondeterministic reads
 - **Inventory** — ⚠ not checked (no capture recorded a link or control: either the capture spec does not set `inventory: true`, which arms the navigable-removal gate, or no captured state has one)
-- **Confidence** — ⚠ limited (0 captured, 1 unproven-determinism)
 
 </details>
 
-<!-- styleproof-receipt head-sha:6c98351d405aa7f09fdf781b2196d01fac7a598b run-id:48953303196 run-attempt:1 -->
+<!-- styleproof-receipt head-sha:39d967e9c8c1519d013604f48d2c75a78d630192 run-id:48965814893 run-attempt:1 -->
