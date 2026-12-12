@@ -945,9 +945,21 @@ test('every shipped run or script block with an expression stays under the templ
     for (const { line, text } of scriptBlocks(fs.readFileSync(path.join(root, file), 'utf8'))) {
       if (!text.includes('${{')) continue;
       checked += 1;
+      // GitHub turns the block into one format('…', …) expression: the literal text with every
+      // quote and brace doubled and a placeholder per expression, then each expression as an argument.
+      // A raw character count missed a block GitHub rejected (#1623).
+      const expressions = [...text.matchAll(/\$\{\{\s*(.+?)\s*\}\}/g)].map((match) => match[1]);
+      const literal = text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, '');
+      const length =
+        'format('.length +
+        literal.length +
+        (literal.match(/['{}]/g) ?? []).length +
+        2 +
+        expressions.reduce((sum, expression, index) => sum + `{${index}}`.length + ', '.length + expression.length, 0) +
+        ')'.length;
       assert.ok(
-        text.length < EXPRESSION_TEMPLATE_LIMIT,
-        `${file}:${line}: a block with \${{ }} is ${text.length} chars; GitHub caps it at ${EXPRESSION_TEMPLATE_LIMIT}`,
+        length < EXPRESSION_TEMPLATE_LIMIT,
+        `${file}:${line}: a block with \${{ }} expands to ${length} chars; GitHub caps it at ${EXPRESSION_TEMPLATE_LIMIT}`,
       );
     }
   }

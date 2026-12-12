@@ -1272,7 +1272,7 @@ runs:
           const trustState = '${{ steps.verdict.outputs.state }}';
           // Advisory mode, when no `expected` page list (and nothing else) stops certification: the
           // footer is the report's one plain line, so the summary above does not repeat it.
-          const { formatRequiredPageListFooter, formatUndeclaredPageListBlock, formatUndeclaredPageListLine, withRequiredPageListTop } =
+          const { formatUndeclaredPageListBlock, formatUndeclaredPageListLine, requiredPageListComment } =
             await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
           // The trusted verdict step writes `pageListUndeclared` into report.json; generated output never sets it.
           const verdictReport = fs.existsSync('styleproof-report/report.json')
@@ -1288,10 +1288,7 @@ runs:
           const pageListFooter = pageListLine
             ? [`_${pageListLine}_`, ...(pageListBlock.length ? ['', ...pageListBlock] : [])].join('\n')
             : null;
-          // #1623: only the missing page list keeps this run from a normal result: open with the list to paste.
-          const pageListRequired = trustState === 'CERTIFICATION_FAILED' && !advisoryMode && verdictReport.pageListRequired === true;
-          const withPageListTop = (text) =>
-            pageListRequired ? withRequiredPageListTop(text, verdictReport.pageList, { approval: useReviewGate }) : text;
+          const required = requiredPageListComment(verdictReport, { trustState, advisoryMode, approval: useReviewGate, statusContext });
           const withoutOpeningLine = (text, line) => {
             const lines = text.split('\n');
             const at = lines.indexOf(line);
@@ -1332,9 +1329,7 @@ runs:
             const trustGuidance = {
               DATA_RESIDUE_UNACKNOWLEDGED: cannotClear('Captured data fallbacks are unacknowledged — fix or fixture the endpoints'),
               INVENTORY_REMOVAL_UNACKNOWLEDGED: cannotClear('A navigable affordance was removed without acknowledgement — repair or acknowledge it'),
-              CERTIFICATION_FAILED: pageListRequired
-                ? formatRequiredPageListFooter({ approval: useReviewGate, statusContext })
-                : cannotClear('Coverage, determinism, report/diff consistency, or Change Reach (`changeReach: \'gate\'`) evidence is incomplete — this is not a base recapture failure. Repair the named evidence in the report'),
+              CERTIFICATION_FAILED: required.footer ?? cannotClear('Coverage, determinism, report/diff consistency, or Change Reach (`changeReach: \'gate\'`) evidence is incomplete — this is not a base recapture failure. Repair the named evidence in the report'),
               PARTIAL_BASELINE: (useReviewGate
                 ? '_Reviewer approval cannot clear the missing baseline surfaces named above; repair them and rerun._'
                 : '_The check fails until the missing baseline surfaces named above are captured._'),
@@ -1388,7 +1383,7 @@ runs:
               ...(upload && artifactReport ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
             ];
 
-            const shownSummary = withPageListTop(pageListFooter && footer[1] === pageListFooter
+            const shownSummary = required.withTop(pageListFooter && footer[1] === pageListFooter
               ? withoutOpeningLine(summary, `⚠ ${pageListLine}`)
               : summary);
             // The two-job layout's settings snapshot could not be used (#1592): say so, once.

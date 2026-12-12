@@ -340,7 +340,7 @@ test('Action PARTIAL_BASELINE and CERTIFICATION_FAILED copy do not claim recaptu
   assert.equal(certificationCopy.length, 1);
   assert.equal(certificationCopy[0], 'Evidence incomplete on named surface+SHA — not a base recapture failure');
   const sharedCopy = actionYml.match(
-    new RegExp(String.raw`CERTIFICATION_FAILED: ${pageListBranch}cannotClear\(('(?:[^'\\]|\\.)*')\)`),
+    new RegExp(String.raw`CERTIFICATION_FAILED: (?:required\.footer \?\? )?cannotClear\(('(?:[^'\\]|\\.)*')\)`),
   );
   assert.ok(sharedCopy, 'comment certification copy uses cannotClear');
   const commentCopy = runInNewContext(sharedCopy[1]);

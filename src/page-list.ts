@@ -187,7 +187,7 @@ function formatRequiredPageListTop(list: UndeclaredPageList, { approval }: { app
 }
 
 /** `summary` (a report comment) with {@link formatRequiredPageListTop} under its heading; unchanged without a list. */
-export function withRequiredPageListTop(
+function withRequiredPageListTop(
   summary: string,
   list: UndeclaredPageList | null | undefined,
   { approval }: { approval: boolean },
@@ -210,7 +210,7 @@ export function formatRequiredPageListStatus({ approval }: { approval: boolean }
 }
 
 /** The comment's last line for the same case: what turns the check green. */
-export function formatRequiredPageListFooter({
+function formatRequiredPageListFooter({
   approval,
   statusContext,
 }: {
@@ -220,4 +220,25 @@ export function formatRequiredPageListFooter({
   return approval
     ? `_The **${statusContext}** check stays red until the capture spec declares its pages. With the list above in it, a reviewer can tick **Approve all changes** on the next run._`
     : '_Certify mode fails this check until the capture spec declares its pages; add the list above._';
+}
+
+/**
+ * The PR comment's part in #1623, decided here so the Action's script stays small: `withTop` opens
+ * the summary with the page list to paste and `footer` replaces the incomplete-evidence line, but
+ * only when report.json marks the missing page list as the only gap of a review-gate, migration or
+ * certify run. Otherwise `withTop` returns the summary unchanged and `footer` is null.
+ */
+export function requiredPageListComment(
+  report: { pageListRequired?: unknown; pageList?: UndeclaredPageList | null } | null | undefined,
+  options: { trustState: string; advisoryMode: boolean; approval: boolean; statusContext: string },
+): { withTop: (summary: string) => string; footer: string | null } {
+  const list = report?.pageListRequired === true ? report.pageList : null;
+  if (!list || options.trustState !== 'CERTIFICATION_FAILED' || options.advisoryMode) {
+    return { withTop: (summary) => summary, footer: null };
+  }
+  const { approval, statusContext } = options;
+  return {
+    withTop: (summary) => withRequiredPageListTop(summary, list, { approval }),
+    footer: formatRequiredPageListFooter({ approval, statusContext }),
+  };
 }
