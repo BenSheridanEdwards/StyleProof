@@ -381,12 +381,16 @@ async function expectApprovalBound(pr: PullRequest, gate: Run, next: Commit) {
 type Run = Awaited<ReturnType<typeof report>>;
 const red = 'rgb(200, 0, 0)';
 
-const HELD: Record<string, { base: Commit; head: Commit; others?: string; shows?: string; next?: Commit }> = {
+const HELD: Record<
+  string,
+  { base: Commit; head: Commit; others?: string; shows?: string; next?: Commit; advisory?: boolean }
+> = {
   // The reviewer's reproduction A: a surface deleted from the spec while its page is restyled.
   'deletes a surface from the spec and restyles its page': {
     base: { site: { pages: ['about', 'pricing'] }, spec: explicit(['home', 'about', 'pricing']) },
     head: { site: { pages: ['about', 'pricing'], colours: { pricing: red } }, spec: explicit(['home', 'about']) },
     others: HELPER,
+    advisory: true,
     next: {
       site: { pages: ['about', 'pricing'], colours: { pricing: red } },
       spec: explicit(['home', 'about'], { comment: '// tidy' }),
@@ -424,6 +428,7 @@ const HELD: Record<string, { base: Commit; head: Commit; others?: string; shows?
       spec: crawl({ expected: ['about', 'index'], ignore: "['main']" }),
     },
     others: HELPER,
+    advisory: true,
   },
   // A pinned width dropped while a rule only that width shows changes.
   'drops a width whose rule it changes': {
@@ -433,6 +438,7 @@ const HELD: Record<string, { base: Commit; head: Commit; others?: string; shows?
     },
     head: { site: { pages: ['about'], narrow: red }, spec: crawl({ expected: ['about', 'index'], widths: [1280] }) },
     others: HELPER,
+    advisory: true,
   },
   // The #1623 path: the page list the report asked for, pasted in, with no style change.
   'adds only the page list': {
@@ -451,7 +457,7 @@ const HELD: Record<string, { base: Commit; head: Commit; others?: string; shows?
   },
 };
 
-for (const [title, { base, head, others = '', shows, next }] of Object.entries(HELD)) {
+for (const [title, { base, head, others = '', shows, next, advisory }] of Object.entries(HELD)) {
   test(`a pull request that ${title}: held in review-gate, failed in certify`, async () => {
     test.setTimeout(300_000);
     const pr = await pullRequest(base, head);
@@ -461,6 +467,19 @@ for (const [title, { base, head, others = '', shows, next }] of Object.entries(H
       const certify = await report(pr, 'certify');
       expectHeld(gate, certify, others);
       if (shows) expect(gate.comment).toContain(shows);
+      // Advisory is informational: the same edit is green there, and the sentence says what it was not able to compare.
+      if (advisory) {
+        const run = await report(pr, 'advisory');
+        expect(run.failed, run.log).toBe(false);
+        expect(run.status.state).toBe('success');
+        expect(run.comment.split('\n')[3]).toBe(sentence(others));
+        expect(run.comment).not.toContain(APPROVE_BOX);
+        if (process.env.STYLEPROOF_RECORD_SPEC_CHANGE)
+          fs.appendFileSync(
+            process.env.STYLEPROOF_RECORD_SPEC_CHANGE,
+            `${JSON.stringify({ title, state: run.state, status: run.status.description, sentence: run.comment.split('\n')[3] })}\n`,
+          );
+      }
       if (next) await expectApprovalBound(pr, gate, next);
     } finally {
       fs.rmSync(pr.work, { recursive: true, force: true });

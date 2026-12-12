@@ -529,7 +529,7 @@ runs:
         spec_change_arguments=()
         case "$STYLEPROOF_MODE" in
           review-gate|migration) spec_change_arguments+=(--spec-change-approval) ;;
-          certify) if [ "$STYLEPROOF_REQUIRE_APPROVAL" = true ]; then spec_change_arguments+=(--spec-change-approval); fi ;;
+          certify) if [ "${STYLEPROOF_REQUIRE_APPROVAL:-}" = true ]; then spec_change_arguments+=(--spec-change-approval); fi ;;
         esac
         # A base that could not be captured: its summary line would count every head page as new (#1615).
         if [ "$(printf '%s' "${STYLEPROOF_BASE_CAPTURE_FAILED:-}" | tr '[:upper:]' '[:lower:]')" = true ]; then exec 3>/dev/null; else exec 3>&1; fi
