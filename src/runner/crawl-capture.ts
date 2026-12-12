@@ -1,7 +1,14 @@
 import { test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { types } from 'node:util';
-import { crawlCoverageError, dedupIdentity, selectCrawlLinks, selectObservedNavs, type CrawlLink } from '../crawl.js';
+import {
+  HEAD_SPEC_ON_BASE_ENV,
+  crawlCoverageError,
+  dedupIdentity,
+  selectCrawlLinks,
+  selectObservedNavs,
+  type CrawlLink,
+} from '../crawl.js';
 import { PRODUCT_STATE_IDENTITY_REASONS, ProductStateIdentityError, validateProductStateIdentity } from '../capture.js';
 import type { ProductStateIdentity } from '../capture/types.js';
 import { captureTestBudgetMs } from '../surface-progress.js';
@@ -420,7 +427,11 @@ export function defineCrawlCapture(options: CrawlOptions): void {
             exclude,
           )
         : null;
-      if (gap) throw new Error(gap);
+      if (gap && process.env[HEAD_SPEC_ON_BASE_ENV] === '1') {
+        process.stderr.write(
+          `styleproof: the base runs the pull request's capture spec, whose page list is checked on the head capture; on the base:\n${gap}\n`,
+        );
+      } else if (gap) throw new Error(gap);
     });
   });
 }

@@ -42,7 +42,7 @@ const map = (color, items, metadata) =>
  */
 function writeMaps(
   mapsRoot,
-  { headColor, headItems = ['home'], newPages = [], baseCaptureFailed = false, residue = false },
+  { headColor, headItems = ['home'], newPages = [], baseCaptureFailed = false, residue = false, specChanged = false },
 ) {
   const expected = ['index', ...newPages];
   for (const [side, sha, color, items, pages] of [
@@ -83,7 +83,9 @@ function writeMaps(
       }),
     );
   }
-  fs.writeFileSync(path.join(mapsRoot, 'styleproof-ci-outputs.json'), JSON.stringify({ baseCaptureFailed }));
+  // A pull request that edits the capture spec: styleproof-ci ran the head's spec on both sides (#1624).
+  const record = specChanged ? { specChanged: { spec: 'e2e/styleproof.spec.ts', base: BASE, head: HEAD } } : {};
+  fs.writeFileSync(path.join(mapsRoot, 'styleproof-ci-outputs.json'), JSON.stringify({ baseCaptureFailed, ...record }));
 }
 
 /** The pull request's head checkout: its settings files, and StyleProof installed. */
@@ -378,6 +380,36 @@ for (const [label, gate, mode] of MODES) {
       },
     );
     assert.match(footer, expected.lastLine);
+  });
+}
+
+// A pull request that edits the capture spec (#1624): the capture job records that both sides ran the
+// head's spec in the sidecar the artifact carries, so the report job, which has no checkout, opens the
+// comment with the same sentence as the one-job layout. Nothing else in the run changes.
+const SPEC_NOTE =
+  "ℹ️ **This pull request changes the capture spec (`e2e/styleproof.spec.ts`)**, so both sides were captured with the pull request's version of it. Pages the changed spec no longer captures are not compared, so read the change to the spec itself.";
+for (const [label, gate, mode] of MODES) {
+  test(`two-job and one-job both say a pull request changes the capture spec, ${mode ?? label} mode (#1624)`, async () => {
+    const scenario = { headColor: 'blue', files: { 'styleproof.config.ts': 'export default {};\n' } };
+    const single = await runLayout('single', { ...scenario, specChanged: true }, gate, { mode });
+    const twoJob = await runLayout('two-job', { ...scenario, specChanged: true }, gate, { mode });
+    const one = outcome(single);
+    assert.deepEqual(outcome(twoJob), one, `one-job log:\n${single.log}\n\ntwo-job log:\n${twoJob.log}`);
+    const lines = one.comments.at(-1).split('\n');
+    assert.deepEqual(lines.slice(1, 5), ['## 🗺️ StyleProof report', '', SPEC_NOTE, ''], one.comments.at(-1));
+    assert.ok(one.report.includes(`\n${SPEC_NOTE}\n`), 'report.md and the run summary carry it too');
+    // Without the record the run is what it was: the sentence is the only difference.
+    const unchanged = outcome(await runLayout('two-job', scenario, gate, { mode }));
+    const withoutNote = (text) => text?.replace(`${SPEC_NOTE}\n\n`, '');
+    assert.deepEqual(
+      {
+        ...one,
+        comments: one.comments.map(withoutNote),
+        report: withoutNote(one.report),
+        summary: withoutNote(one.summary),
+      },
+      unchanged,
+    );
   });
 }
 

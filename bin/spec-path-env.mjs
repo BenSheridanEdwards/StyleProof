@@ -45,9 +45,20 @@ export function validateRepoRelativeSpecPath(specPath) {
 
 /** True when the base ref lacks the spec or its Playwright config (first adoption). */
 export function harnessMissingAtRef(specPath, consumerRelativePath, existsAtRef) {
+  return [specPath, PLAYWRIGHT_CONFIG_PATH].some((file) => !existsAtRef(repositoryPathOf(consumerRelativePath, file)));
+}
+
+/** A consumer-relative file as a repository-root path. */
+function repositoryPathOf(consumerRelativePath, file) {
   const prefix = consumerRelativePath && consumerRelativePath !== '.' ? consumerRelativePath : '';
-  return [specPath, PLAYWRIGHT_CONFIG_PATH].some((file) => {
-    const repositoryPath = prefix ? `${prefix.replaceAll('\\', '/')}/${file}` : file;
-    return !existsAtRef(repositoryPath);
-  });
+  return prefix ? `${prefix.replaceAll('\\', '/')}/${file}` : file;
+}
+
+/** True when the selected spec exists at both refs with different bytes. `blobAt(ref, path)`
+ *  returns the git blob id, or an empty value when the ref has no such file. */
+export function specChangedBetweenRefs(specPath, consumerRelativePath, blobAt, baseRef, specRef) {
+  const repositoryPath = repositoryPathOf(consumerRelativePath, specPath);
+  const atBase = blobAt(baseRef, repositoryPath);
+  const atRef = blobAt(specRef, repositoryPath);
+  return Boolean(atBase && atRef && atBase !== atRef);
 }

@@ -7,6 +7,27 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+
+- **A pull request that edits the capture spec now gets a report**
+  ([#1624](https://github.com/BenSheridanEdwards/StyleProof/issues/1624)). Who is affected: any pull
+  request that changed `e2e/styleproof.spec.ts` (or the configured spec), in every layout and mode,
+  failed with "maps were captured with different capture compatibility contracts" and no report. That
+  included following the report's own advice to declare `productState` or an `expected` page list.
+  - When the spec differs between the base commit and the pull request, `styleproof-ci` captures both
+    sides with the pull request's spec and the files beside it, the way `--spec-ref` already does. The
+    spec stays part of the capture compatibility key: maps made by two different specs are still never
+    compared. Only the spec's own bytes decide, so a change to a helper beside it is compared as before.
+  - The capture log says so in one line, and the report, run summary and comment open with one sentence:
+    the pull request changes the capture spec, both sides used its version, and pages the changed spec
+    no longer captures are not compared, so the spec change itself needs reading.
+  - On a crawled site with an `expected` page list, the base capture no longer fails because the base's
+    links differ from the pull request's list: a page the pull request adds is reviewed as new, and a
+    page it removes is reported as removed. The head capture keeps the full check.
+  - Existing installs are fixed by upgrading the package; the generated workflow already passes
+    `--spec-ref-if-missing "$HEAD_SHA"`, which now also covers a changed spec. Maps and manifests keep
+    their format. A pull request that does not change the spec runs exactly as before.
+
 ## [10.3.0] - 2026-12-12
 
 > **StyleProof 10.3.0: a new install shows before and after images, with no write token where pull request code runs**

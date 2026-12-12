@@ -19,6 +19,7 @@ import {
 } from './structure-elevation.js';
 import { structureChangeIdentity, type ElevatedVisibleStructure } from './visible-structure-gate.js';
 import { readBaselineProvenance, type BaselineFailureReceipt } from './map-store.js';
+import { readSpecChange, specChangeLines } from './map-store/spec-change.js';
 import {
   diffStyleMapDirs,
   auditLiveTextDirs,
@@ -683,6 +684,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
         : reachStripLines(reach)
       : [];
   md.lines.push('## 🗺️ StyleProof report', '');
+  // A pull request that edits the capture spec: say so first, since its own pages may have left the compare.
+  specChangeLines(readSpecChange(beforeDir, afterDir)).forEach((appended) => md.lines.push(appended));
   const opening =
     ctx.layout === 'visual-first'
       ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
