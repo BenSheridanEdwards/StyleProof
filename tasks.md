@@ -204,7 +204,8 @@ breaks. Ordered by what a user meets first.
   corrects two lines of the 10.2.1 notes. Minor, not major: maps of an unchanged sample site and Storybook
   captured by the published 10.2.1 and by this build hold the same fields and elements and diff with 0
   changes. Before it, one live run of main's two-job build on a private sample project. Branch
-  `chore/release-10-3-0`; merging publishes through `release.yml`. T3 thread:
+  `chore/release-10-3-0` ([pull request #1622](https://github.com/BenSheridanEdwards/StyleProof/pull/1622)); merging
+  publishes through `release.yml`. T3 thread:
   [the T3 thread of the 10.3.0 release](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
 - [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
   project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so
