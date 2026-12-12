@@ -827,14 +827,15 @@ runs:
           const { reviewDiffDigest } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/review-digest.js`);
           const { onlySurfaceNews, surfacePagesIn } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/surface-news.js`);
           const diff = JSON.parse(fs.readFileSync('styleproof-diff.json', 'utf8'));
-          const verdict = classifyStyleProofVerdict(diff, {
+          const verdictOptions = {
             gateInventoryRemovals: '${{ steps.config.outputs.gate-inventory-removals }}' !== 'false',
             baseCaptureFailed: (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true',
             changed: '${{ steps.diff.outputs.changed }}' === 'true',
             certifyGate: process.env.STYLEPROOF_CERTIFY_GATE === 'true',
             // Advisory mode only: no `expected` page list, and nothing else, is flagged instead of failed.
             allowUnassertedCompleteness: process.env.STYLEPROOF_ADVISORY_MODE === 'true',
-          });
+          };
+          const verdict = classifyStyleProofVerdict(diff, verdictOptions);
           const { state, reviewableChanged, dataResidueKeys, pageListUndeclared } = verdict;
           const reviewDigest = reviewDiffDigest(diff, state);
           diff.actionTrustState = state;
@@ -848,6 +849,18 @@ runs:
           report.certifiesFully = diff.certifiesFully === true;
           // Advisory mode: no `expected` page list was the only gap. The comment and status read it here.
           report.pageListUndeclared = pageListUndeclared;
+          // Every other mode (#1623): the state stays CERTIFICATION_FAILED, but when the missing page list is
+          // the only thing keeping this run from a normal result, the comment and status say so and give the
+          // list. Written only then, so every other report.json is as before.
+          if (state === 'CERTIFICATION_FAILED' && !verdictOptions.allowUnassertedCompleteness &&
+              classifyStyleProofVerdict(diff, { ...verdictOptions, allowUnassertedCompleteness: true }).pageListUndeclared) {
+            const { readUndeclaredPageList } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+            const pageList = readUndeclaredPageList(process.env.STYLEPROOF_FRESH_DIR, process.env.STYLEPROOF_BASELINE_DIR);
+            if (pageList) {
+              report.pageList = pageList;
+              report.pageListRequired = true;
+            }
+          }
           // Only pages or stories wholly new or gone need review: the comment names them. Absent otherwise,
           // including for a width added or dropped on a page both sides have.
           const pages = state === 'STYLE_REVIEW_REQUIRED'
@@ -1259,8 +1272,12 @@ runs:
           const trustState = '${{ steps.verdict.outputs.state }}';
           // Advisory mode, when no `expected` page list (and nothing else) stops certification: the
           // footer is the report's one plain line, so the summary above does not repeat it.
-          const { formatUndeclaredPageListBlock, formatUndeclaredPageListLine } =
-            await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          const {
+            formatRequiredPageListFooter,
+            formatRequiredPageListTop,
+            formatUndeclaredPageListBlock,
+            formatUndeclaredPageListLine,
+          } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
           // The trusted verdict step writes `pageListUndeclared` into report.json; generated output never sets it.
           const verdictReport = fs.existsSync('styleproof-report/report.json')
             ? JSON.parse(fs.readFileSync('styleproof-report/report.json', 'utf8'))
@@ -1275,6 +1292,18 @@ runs:
           const pageListFooter = pageListLine
             ? [`_${pageListLine}_`, ...(pageListBlock.length ? ['', ...pageListBlock] : [])].join('\n')
             : null;
+          // Review-gate, migration and certify (#1623): the missing page list alone keeps this run from a normal
+          // result. The comment opens with what to do and the list to paste; its last line says what turns it green.
+          const pageListRequired = trustState === 'CERTIFICATION_FAILED' && !advisoryMode &&
+            verdictReport.pageListRequired === true && verdictReport.pageList != null;
+          const pageListTop = pageListRequired ? formatRequiredPageListTop(verdictReport.pageList, { approval: useReviewGate }) : null;
+          const withPageListTop = (text) => {
+            if (!pageListTop) return text;
+            const lines = text.split('\n');
+            const at = lines[0]?.startsWith('## ') ? 1 : 0;
+            lines.splice(at, 0, ...(at ? [''] : []), ...pageListTop, ...(at ? [] : ['']));
+            return lines.join('\n');
+          };
           const withoutOpeningLine = (text, line) => {
             const lines = text.split('\n');
             const at = lines.indexOf(line);
@@ -1315,7 +1344,9 @@ runs:
             const trustGuidance = {
               DATA_RESIDUE_UNACKNOWLEDGED: cannotClear('Captured data fallbacks are unacknowledged — fix or fixture the endpoints'),
               INVENTORY_REMOVAL_UNACKNOWLEDGED: cannotClear('A navigable affordance was removed without acknowledgement — repair or acknowledge it'),
-              CERTIFICATION_FAILED: cannotClear('Coverage, determinism, report/diff consistency, or Change Reach (`changeReach: \'gate\'`) evidence is incomplete — this is not a base recapture failure. Repair the named evidence in the report'),
+              CERTIFICATION_FAILED: pageListRequired
+                ? formatRequiredPageListFooter({ approval: useReviewGate, statusContext })
+                : cannotClear('Coverage, determinism, report/diff consistency, or Change Reach (`changeReach: \'gate\'`) evidence is incomplete — this is not a base recapture failure. Repair the named evidence in the report'),
               PARTIAL_BASELINE: (useReviewGate
                 ? '_Reviewer approval cannot clear the missing baseline surfaces named above; repair them and rerun._'
                 : '_The check fails until the missing baseline surfaces named above are captured._'),
@@ -1369,9 +1400,9 @@ runs:
               ...(upload && artifactReport ? [`_The report artifact expires ${process.env.STYLEPROOF_REPORT_RETENTION_DAYS} days after upload._`] : []),
             ];
 
-            const shownSummary = pageListFooter && footer[1] === pageListFooter
+            const shownSummary = withPageListTop(pageListFooter && footer[1] === pageListFooter
               ? withoutOpeningLine(summary, `⚠ ${pageListLine}`)
-              : summary;
+              : summary);
             // The two-job layout's settings snapshot could not be used (#1592): say so, once.
             const policyNote = process.env.STYLEPROOF_POLICY_NOTE || null;
             const body = [marker, shownSummary, ...(policyNote ? ['', policyNote] : []), ...(imagesNote ? ['', imagesNote] : []), ...box, '', link, '', ...footer].join('\n');
@@ -1522,7 +1553,8 @@ runs:
           const baselineFailures = parseBaselineFailureReceipts(reportJson.baselineFailures);
           const baseCaptureFailed = (process.env.STYLEPROOF_BASE_CAPTURE_FAILED || '').toLowerCase() === 'true';
           // Advisory mode, no `expected` page list and nothing else: say so in a plain sentence.
-          const { formatUndeclaredPageListStatus } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
+          const { formatRequiredPageListStatus, formatUndeclaredPageListStatus } =
+            await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
           const pageListStatus = reportJson.pageListUndeclared === true
             ? formatUndeclaredPageListStatus(reportJson.pageList ?? { declared: false, found: 'captured', pages: [], removed: [], spec: null })
             : null;
@@ -1626,7 +1658,10 @@ runs:
               ? 'Data residue must be fixed or acknowledged'
               : 'Data residue must be fixed or acknowledged — approval cannot clear it',
             INVENTORY_REMOVAL_UNACKNOWLEDGED: 'Navigable removal must be fixed or acknowledged',
-            CERTIFICATION_FAILED: 'Evidence incomplete on named surface+SHA — not a base recapture failure',
+            // The missing page list alone (#1623) says so; every other incomplete evidence keeps its sentence.
+            CERTIFICATION_FAILED: reportJson.pageListRequired === true && !advisoryMode
+              ? formatRequiredPageListStatus({ approval: !certify })
+              : 'Evidence incomplete on named surface+SHA — not a base recapture failure',
             PARTIAL_BASELINE: formatPartialBaselineStatusDescription(baselineFailures),
             DEGRADED_BASELINE: formatDegradedBaselineStatusDescription(baseCaptureFailed),
           };

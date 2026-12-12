@@ -1556,7 +1556,8 @@ test('styleproof-init --check / --upgrade: machine-owned files track the release
     assert.match(drifted.stdout, /stale {4}\.github\/workflows\/styleproof\.yml/);
     assert.match(drifted.stdout, /current {2}\.github\/workflows\/styleproof-approve\.yml/);
     assert.match(drifted.stdout, /styleproof-init --upgrade/);
-    assert.doesNotMatch(drifted.stdout, /styleproof\.spec\.ts/); // user-owned: not checked
+    // user-owned: not checked (the #1623 page-list step may name it as the file to edit)
+    assert.doesNotMatch(drifted.stdout, /^(missing|stale|current|unmanaged)\s+\S*styleproof\.spec\.ts/m);
     assert.equal(readFile(root, 'e2e/styleproof.spec.ts'), specBefore, '--check writes nothing');
 
     // --upgrade refreshes the owned workflow.
@@ -2533,5 +2534,103 @@ test('styleproof-init: an install that downloads with @v6 is stale until --upgra
     } finally {
       rmTmp(root);
     }
+  }
+});
+
+// #1623: review-gate and certify cannot pass a pull request while the crawl spec declares no page
+// list. The installer says so as the last thing it prints, with the file and line to edit, and
+// --check repeats it; advisory mode, a Next.js route list and a declared list print nothing new.
+const PAGE_LIST_STEP = /Required next step \((review-gate|certify) needs a page list\):/;
+test('styleproof-init: review-gate and certify on a crawled site end with the page-list step; others do not', () => {
+  for (const [label, args, expected] of [
+    ['review-gate', ['--mode', 'review-gate'], 'review-gate'],
+    ['certify', ['--mode', 'certify'], 'certify'],
+    ['advisory', ['--mode', 'advisory'], null],
+  ]) {
+    const root = mkTmp();
+    try {
+      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { build: 'true', start: 'true' } }));
+      const res = runInit(root, args);
+      assert.equal(res.status, 0, `${label}: ${res.stdout}${res.stderr}`);
+      if (!expected) {
+        assert.doesNotMatch(res.stdout, PAGE_LIST_STEP, label);
+        continue;
+      }
+      const spec = readSpec(root);
+      const exampleLine = spec.split('\n').findIndex((line) => /^\s*\/\/\s*expected\s*:/.test(line)) + 1;
+      assert.ok(exampleLine > 0, 'the generated crawl spec carries the commented example');
+      const step = res.stdout.slice(res.stdout.search(PAGE_LIST_STEP));
+      assert.match(step, new RegExp(`^Required next step \\(${expected} needs a page list\\):`), label);
+      assert.match(
+        step,
+        /e2e\/styleproof\.spec\.ts finds your pages by following your site's links and declares no page list,/,
+      );
+      assert.ok(
+        step.includes(
+          `Add your page keys to defineCrawlCapture in e2e/styleproof.spec.ts (line ${exampleLine} has the example):`,
+        ),
+        `${label}: ${step}`,
+      );
+      assert.match(
+        step,
+        /npx styleproof compare \.styleproof\/maps\/current \.styleproof\/maps\/current --allow-unasserted-completeness\n$/,
+      );
+      assert.match(
+        step,
+        expected === 'review-gate' ? /stays red and cannot be approved\./ : /StyleProof check fails\./,
+        label,
+      );
+      const checked = runInit(root, ['--check']);
+      assert.equal(checked.status, 0, `${label}: --check keeps its exit code: ${checked.stdout}`);
+      assert.match(
+        checked.stdout,
+        new RegExp(`Required next step \\(${expected} needs a page list\\):`),
+        `${label} --check`,
+      );
+    } finally {
+      rmTmp(root);
+    }
+  }
+});
+
+test('styleproof-init: a spec that declares its pages, or a Next.js route list, gets no page-list step', () => {
+  const declared = mkTmp();
+  const next = mkTmp();
+  try {
+    fs.writeFileSync(
+      path.join(declared, 'package.json'),
+      JSON.stringify({ scripts: { build: 'true', start: 'true' } }),
+    );
+    assert.equal(runInit(declared, ['--mode', 'advisory']).status, 0);
+    fs.writeFileSync(
+      path.join(declared, 'e2e/styleproof.spec.ts'),
+      readSpec(declared).replace(/^(\s*)\/\/\s*(expected: \['index', 'pricing'\],)$/m, '$1$2'),
+    );
+    assert.match(readSpec(declared), /^\s*expected: \['index', 'pricing'\],$/m);
+    const kept = runInit(declared, ['--upgrade', '--mode', 'review-gate']);
+    assert.equal(kept.status, 0, kept.stdout + kept.stderr);
+    assert.doesNotMatch(kept.stdout, PAGE_LIST_STEP, 'a kept spec that declares expected');
+    assert.doesNotMatch(runInit(declared, ['--check']).stdout, PAGE_LIST_STEP);
+
+    touch(next, 'app/page.tsx');
+    const res = runInit(next, ['--mode', 'review-gate']);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.doesNotMatch(res.stdout, PAGE_LIST_STEP, 'Next.js specs declare expected from their routes');
+  } finally {
+    rmTmp(declared);
+    rmTmp(next);
+  }
+});
+
+test('styleproof-init: a kept crawl spec without a page list gets the step when review-gate is chosen later', () => {
+  const root = mkTmp();
+  try {
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { build: 'true', start: 'true' } }));
+    assert.equal(runInit(root, ['--mode', 'advisory']).status, 0);
+    const res = runInit(root, ['--upgrade', '--mode', 'review-gate']);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.match(res.stdout, /Required next step \(review-gate needs a page list\):/);
+  } finally {
+    rmTmp(root);
   }
 });

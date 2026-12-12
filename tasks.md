@@ -203,6 +203,10 @@ breaks. Ordered by what a user meets first.
   After the independent review: such a run is never green on its own in a gating mode (review-gate and
   migration hold it for an approval bound to the spec and the files taken with it; certify fails it).
   Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
+- [#1623](https://github.com/BenSheridanEdwards/StyleProof/issues/1623): a first-time user who picks review-gate
+  or certify on a crawled site is told the spec needs an `expected` page list, at install time and in the pull
+  request (status and comment with the list to paste). The trust model is unchanged. Branch
+  `fix/1623-review-gate-page-list`.
 
 - Release 10.3.0, a minor: everything under `[Unreleased]` since 10.2.1, so a project on `styleproof@^10`
   and the `@v10` Action gets the two-job install with release storage and no write token in the job that runs
