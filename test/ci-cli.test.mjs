@@ -3186,14 +3186,20 @@ exit 0
       const failed = runCi(ciArgs, { ...sharedEnv, STYLEPROOF_TEST_CHROMIUM_EXECUTABLE: missingExecutable }, repo);
       assert.equal(failed.status, 1, failed.stderr + failed.stdout);
       assert.match(failed.stderr, /chromium_headless_shell-9999/, 'the failure names the missing revision');
-      // No @playwright/test here: the install ran the PATH shim while the check read the top-level
-      // playwright-core, so the fix is one Playwright for both (#1615), not the install that just ran.
+      // The project has no @playwright/test; the cold base resolves the one StyleProof's own runtime
+      // brought, whose playwright-core does not load here, so the check read the project's top-level
+      // copy and says so. The fix is not the install that just ran (#1615).
       assert.match(
         failed.stderr,
-        /Next: `npm install --save-dev @playwright\/test`, so the browser install and the capture use one Playwright/,
+        /browser preflight: checked playwright-core(?: \S+)? from the project, because the playwright-core @playwright\/test loads could not be loaded \(playwright-core: Cannot find module 'playwright-core'\)\n/,
+        'the log says which copy the check read, on one line',
+      );
+      assert.match(
+        failed.stderr,
+        /Next: `@playwright\/test` is installed, but the playwright-core it loads could not be loaded \(playwright-core: Cannot find module 'playwright-core'\), so this check read another copy\./,
         'the failure names a remedy that fixes this case',
       );
-      assert.doesNotMatch(failed.stderr, /npx playwright install chromium/);
+      assert.doesNotMatch(failed.stderr, /npx playwright install chromium|Require stack/);
       assert.match(fs.readFileSync(installLog, 'utf8'), /install/, 'the self-heal attempted a playwright install');
       assert.equal(fs.existsSync(path.join(mapRoot, 'base', 'home@900.json')), false, 'no base capture ran');
       assert.equal(fs.existsSync(path.join(mapRoot, 'head', 'home@900.json')), false, 'no head capture ran');

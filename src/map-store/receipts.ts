@@ -160,13 +160,38 @@ export function formatPartialBaselineFailEcho(receipts: unknown): string {
 /** The log line `styleproof-ci` prints when the base capture fails; the base-failure copy points at it. */
 const BASE_CAPTURE_FAILED_LOG_LINE = 'styleproof-ci: base capture failed';
 
+/** Where the capture ran: a step of this job (one-job layout), the capture job of this run
+ *  (two-job layout), or the capture workflow's run (split layout). */
+export type CaptureLogPlace = 'step' | 'job' | 'run';
+
+/** Which layout this report job is in: a `workflow_run` report is the split layout's, and a report
+ *  job reading the capture job's settings snapshot (`policy-dir`) is the two-job layout's. */
+export function captureLogPlaceFor(options: { eventName?: string; policyDir?: string }): CaptureLogPlace {
+  if (options.eventName === 'workflow_run') return 'run';
+  return options.policyDir ? 'job' : 'step';
+}
+
+function captureLogPlace(place: CaptureLogPlace): string {
+  if (place === 'run') return "the capture workflow's run that started this report";
+  return place === 'job' ? "this run's capture job" : "this job's capture step";
+}
+
+/** A head report's failed-data-request line, failing (✗) or recorded (⚠), as the Evidence block prints it. */
+const FAILED_DATA_REQUEST_LINE = /^- \*\*Failed data request\*\*: [✗⚠] /;
+
 /**
  * The report, PR-comment summary and job summary when the base could not be captured
  * (`base-capture-failed=true`, #1615): it says so instead of listing every page or story the
  * head captured as new, and points at the log line under which the build's own error sits.
+ * The head's own failed data requests need no base, so the lines `headReport` (the head-only
+ * report) shows for them stay, under the notice; nothing else from it does.
  */
-export function formatBaseCaptureFailedReport(baseSha?: string): string {
+export function formatBaseCaptureFailedReport(
+  options: { baseSha?: string; headReport?: string; place?: CaptureLogPlace } = {},
+): string {
+  const { baseSha, headReport = '', place = 'step' } = options;
   const commit = baseSha && /^[0-9a-f]{7,64}$/i.test(baseSha) ? ` \`${baseSha.slice(0, 7)}\`` : '';
+  const failedDataRequests = headReport.split('\n').filter((line) => FAILED_DATA_REQUEST_LINE.test(line));
   return [
     '## 🗺️ StyleProof report',
     '',
@@ -174,10 +199,58 @@ export function formatBaseCaptureFailedReport(baseSha?: string): string {
       'No page or story is listed: with no base, every one would read as new.',
     '',
     'StyleProof builds and captures the base in a fresh checkout of that commit, where only the package install runs. ' +
-      `The capture's log says why it failed: look above the line \`${BASE_CAPTURE_FAILED_LOG_LINE}\`, ` +
+      `The log of ${captureLogPlace(place)} says why it failed: look above the line \`${BASE_CAPTURE_FAILED_LOG_LINE}\`, ` +
       "where the server or Storybook build's own output is printed.",
     '',
+    ...(failedDataRequests.length
+      ? ["The pull request's own captures need no base, and they record:", '', ...failedDataRequests, '']
+      : []),
   ].join('\n');
+}
+
+/** How many failed data requests, and how many characters of them, the comment names. */
+const COMMENT_FAILED_REQUESTS = 10;
+const COMMENT_FAILED_REQUEST_CHARS = 3000;
+/** Where the Evidence block's failed-data-request line moves from what it means to the requests, and back. */
+const FAILED_REQUESTS_START = 'not the real data. ';
+const FAILED_REQUESTS_END = /\. Fixture the API, or declare| \(recorded, not gating: /;
+
+/** A failed-data-request line with its requests cut to the first few; the report keeps them all. */
+function capFailedDataRequests(line: string): string {
+  const start = line.indexOf(FAILED_REQUESTS_START);
+  const end = start === -1 ? -1 : line.slice(start).search(FAILED_REQUESTS_END);
+  if (start === -1 || end === -1) {
+    return line.length > COMMENT_FAILED_REQUEST_CHARS
+      ? `${line.slice(0, COMMENT_FAILED_REQUEST_CHARS)}… (the report artifact has the rest)`
+      : line;
+  }
+  const from = start + FAILED_REQUESTS_START.length;
+  const to = start + end;
+  // Entries are `<surface> called \`<endpoint>\` (<reason>)`; endpoints are URL paths, so "; " parts them.
+  const requests = line.slice(from, to).split('; ');
+  const kept: string[] = [];
+  let length = 0;
+  for (const request of requests) {
+    if (kept.length === COMMENT_FAILED_REQUESTS || length + request.length > COMMENT_FAILED_REQUEST_CHARS) break;
+    kept.push(request);
+    length += request.length + 2;
+  }
+  if (kept.length === requests.length) return line;
+  if (kept.length === 0) kept.push(`${requests[0].slice(0, COMMENT_FAILED_REQUEST_CHARS)}…`);
+  const more = requests.length - kept.length;
+  return `${line.slice(0, from)}${kept.join('; ')}, and ${more} more (all named in the report artifact)${line.slice(to)}`;
+}
+
+/** The PR comment of a run whose base could not be captured: the report the Action wrote, without
+ *  its run receipt and with any failed-data-request line cut to its first few requests, so a long
+ *  list can never take the comment past GitHub's size limit (#1620 review). */
+export function formatBaseCaptureFailedComment(report: string): string {
+  const text = report.replace(/\n*<!-- styleproof-receipt [^\n]*-->\s*$/, '') || formatBaseCaptureFailedReport();
+  return text
+    .split('\n')
+    .map((line) => (FAILED_DATA_REQUEST_LINE.test(line) ? capFailedDataRequests(line) : line))
+    .join('\n')
+    .trim();
 }
 
 /** PR-comment footer for DEGRADED_BASELINE / head-only evidence; recapture language only when true. */
@@ -202,10 +275,10 @@ export function formatDegradedBaselineStatusDescription(baseCaptureFailed: boole
     : 'Head-only evidence cannot certify this change — not a base recapture failure';
 }
 
-/** Job-fail stderr for DEGRADED_BASELINE / head-only evidence. */
-export function formatDegradedBaselineFailEcho(baseCaptureFailed: boolean): string {
+/** Job-fail stderr for DEGRADED_BASELINE / head-only evidence; `place` says where the capture's log is. */
+export function formatDegradedBaselineFailEcho(baseCaptureFailed: boolean, place: CaptureLogPlace = 'step'): string {
   return baseCaptureFailed
-    ? `StyleProof: could not capture the base commit, so nothing was compared. The capture's log says why, above the line "${BASE_CAPTURE_FAILED_LOG_LINE}".`
+    ? `StyleProof: could not capture the base commit, so nothing was compared. The log of ${captureLogPlace(place)} says why, above the line "${BASE_CAPTURE_FAILED_LOG_LINE}".`
     : 'StyleProof: head-only evidence is not a base-vs-head certification — this is not a base recapture failure. Repair the missing baseline evidence and rerun.';
 }
 

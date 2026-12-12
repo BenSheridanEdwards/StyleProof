@@ -516,6 +516,68 @@ test('styleproof-init: a review-gate install with an owner-managed CI workflow s
   }
 });
 
+test("styleproof-init: an owner-managed one-job workflow with no lint workflow is left alone and explained as the owner's", () => {
+  const root = mkTmp();
+  try {
+    const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+    assert.equal(runInit(root, [...SINGLE, ...dir]).status, 0);
+    ownCiWorkflow(root);
+    fs.rmSync(path.join(root, LINT_FILE), { force: true });
+    const owned = readFile(root, CI_FILE);
+    const res = runInit(root, dir);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    assert.equal(readFile(root, CI_FILE), owned, 'the owner-managed workflow is left as it is');
+    assert.doesNotMatch(res.stdout, /Two jobs per pull request/, 'no explanation of a layout that is not there');
+    assert.match(
+      res.stdout,
+      /How the gate works:\n {2}1\. \.github\/workflows\/styleproof\.yml is your own workflow \(it has no StyleProof header\), so it was left as it is\n {5}and the gate runs the way that file says\./,
+    );
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test("styleproof-init: an owner-managed workflow keeps main's explanation wherever the layout is not inferred as new", () => {
+  const OWN_LINE = /is your own workflow \(it has no StyleProof header\)/;
+  const dir = ['--dir', 'e2e/styleproof.spec.ts'];
+  const cases = [
+    // A lint workflow still marks the install: one job, as on main.
+    ['lint workflow present', [...SINGLE, ...dir], () => {}, dir, /One job per pull request/],
+    // The split install's report workflow marks it: the scaffold-PR lines, as on main.
+    ['split install', ['--workflow', 'split', ...dir], () => {}, dir, /Merge this scaffold PR first/],
+    // --workflow split names the layout and writes the report workflow.
+    [
+      '--workflow split',
+      [...SINGLE, ...dir],
+      (root) => fs.rmSync(path.join(root, LINT_FILE), { force: true }),
+      ['--workflow', 'split', ...dir],
+      /Merge this scaffold PR first/,
+    ],
+    // Any layout flag names the layout.
+    [
+      '--storage branch',
+      [...SINGLE, ...dir],
+      (root) => fs.rmSync(path.join(root, LINT_FILE), { force: true }),
+      ['--storage', 'branch', ...dir],
+      /Two jobs per pull request/,
+    ],
+  ];
+  for (const [name, install, after, args, expected] of cases) {
+    const root = mkTmp();
+    try {
+      assert.equal(runInit(root, install).status, 0, name);
+      ownCiWorkflow(root);
+      after(root);
+      const res = runInit(root, args);
+      assert.equal(res.status, 0, `${name}: ${res.stdout}${res.stderr}`);
+      assert.doesNotMatch(res.stdout, OWN_LINE, name);
+      assert.match(res.stdout, expected, name);
+    } finally {
+      rmTmp(root);
+    }
+  }
+});
+
 test('styleproof-init: a review-gate install whose CI workflow was deleted is rewritten as one job with its gate (#1592, case B)', () => {
   const root = mkTmp();
   try {

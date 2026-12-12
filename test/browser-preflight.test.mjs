@@ -6,7 +6,6 @@ import {
   browserRemedyMessage,
   browsersRequiredByCaptureConfig,
   evaluateBrowserPreflight,
-  playwrightInstallRemedyCommand,
   readCapturePlaywrightConfigText,
   resolveBrowserExecutablePath,
   revisionDirectoryFromExecutablePath,
@@ -30,17 +29,15 @@ function writeModule(root, moduleName, source, version) {
   fs.writeFileSync(path.join(moduleRoot, 'index.cjs'), source);
 }
 
-test('evaluateBrowserPreflight: a missing executable returns the exact remedy naming the revision', () => {
+test('evaluateBrowserPreflight: a missing executable names the missing revision', () => {
   const missingExecutablePath = '/nonexistent/ms-playwright/chromium_headless_shell-1234/chrome-linux/headless_shell';
   const verdict = evaluateBrowserPreflight('chromium', missingExecutablePath);
   assert.equal(verdict.status, 'missing');
   assert.equal(verdict.browserName, 'chromium');
   assert.equal(verdict.revisionDirectory, 'chromium_headless_shell-1234');
   assert.equal(verdict.executablePath, missingExecutablePath);
-  assert.equal(verdict.remedyCommand, 'npx playwright install chromium');
-  assert.match(verdict.message, /chromium_headless_shell-1234/, 'the remedy names the missing revision');
-  assert.match(verdict.message, /npx playwright install chromium/, 'the remedy is the exact command to run');
-  assert.match(verdict.message, new RegExp(missingExecutablePath), 'the remedy names the expected executable');
+  // #1615: the driver prints browserRemedyMessage; the verdict carries no second remedy text.
+  assert.deepEqual(Object.keys(verdict).sort(), ['browserName', 'executablePath', 'revisionDirectory', 'status']);
 });
 
 test('evaluateBrowserPreflight: an existing executable verifies with its revision', () => {
@@ -92,11 +89,6 @@ test('browsersRequiredByCaptureConfig: chromium always; webkit only when the con
     'chromium',
     'webkit',
   ]);
-});
-
-test('playwrightInstallRemedyCommand: the exact command for the missing browsers', () => {
-  assert.equal(playwrightInstallRemedyCommand(['chromium']), 'npx playwright install chromium');
-  assert.equal(playwrightInstallRemedyCommand(['chromium', 'webkit']), 'npx playwright install chromium webkit');
 });
 
 test('readCapturePlaywrightConfigText: prefers the dedicated styleproof config, else the repo config', () => {
@@ -177,7 +169,8 @@ test('resolveBrowserExecutablePath: checks the playwright-core @playwright/test 
       ),
       'the headless shell of the build @playwright/test installs and launches',
     );
-    assert.equal(resolution.viaTestRunner, true);
+    assert.equal(resolution.testRunner, 'used');
+    assert.equal(resolution.checked, 'playwright-core 1.66.0');
   } finally {
     rmTmp(consumerRoot);
   }
@@ -194,7 +187,35 @@ test('resolveBrowserExecutablePath: without @playwright/test the top-level playw
     const resolution = resolveBrowserExecutablePath(consumerRoot, 'chromium');
     assert.equal(resolution.kind, 'resolved');
     assert.equal(resolution.executablePath, '/fake/ms-playwright/chromium-1187/chrome');
-    assert.equal(resolution.viaTestRunner, false, 'the install may use another Playwright');
+    assert.equal(resolution.testRunner, 'absent', 'the install may use another Playwright');
+    assert.equal(resolution.checked, 'playwright-core');
+  } finally {
+    rmTmp(consumerRoot);
+  }
+});
+
+test('resolveBrowserExecutablePath: an installed @playwright/test whose own core cannot load is named, not hidden', () => {
+  const consumerRoot = mkTmp('styleproof-preflight-unloadable-');
+  try {
+    writeModule(
+      consumerRoot,
+      'playwright-core',
+      'module.exports = { chromium: { executablePath: () => "/fake/ms-playwright/chromium-1134/chrome" } };\n',
+      '1.47.2',
+    );
+    writeModule(consumerRoot, '@playwright/test', 'module.exports = {};\n', '1.66.0');
+    writeModule(consumerRoot, 'playwright', 'module.exports = {};\n', '1.66.0');
+    writeModule(
+      path.join(consumerRoot, 'node_modules', 'playwright'),
+      'playwright-core',
+      'throw new Error("broken install");\n',
+      '1.66.0',
+    );
+    const resolution = resolveBrowserExecutablePath(consumerRoot, 'chromium');
+    assert.equal(resolution.kind, 'resolved');
+    assert.equal(resolution.testRunner, 'unloadable');
+    assert.equal(resolution.checked, 'playwright-core 1.47.2', 'the top-level copy it fell back to');
+    assert.match(resolution.testRunnerFailure, /broken install/);
   } finally {
     rmTmp(consumerRoot);
   }
@@ -207,7 +228,7 @@ test('browserRemedyMessage: each case names a next step that can fix it, never a
   const installFailed = browserRemedyMessage({
     cause: 'install-failed',
     missing,
-    viaTestRunner: true,
+    testRunner: 'used',
     packageManager: 'pnpm',
   });
   assert.equal(
@@ -219,7 +240,7 @@ test('browserRemedyMessage: each case names a next step that can fix it, never a
   const twoCopies = browserRemedyMessage({
     cause: 'still-missing',
     missing,
-    viaTestRunner: false,
+    testRunner: 'absent',
     packageManager: 'npm',
   });
   assert.equal(
@@ -230,12 +251,26 @@ test('browserRemedyMessage: each case names a next step that can fix it, never a
   const sameCopy = browserRemedyMessage({
     cause: 'still-missing',
     missing,
-    viaTestRunner: true,
+    testRunner: 'used',
     packageManager: 'yarn',
   });
   assert.match(sameCopy, /used the same Playwright/);
   assert.match(sameCopy, /\/cache\/chromium_headless_shell-1259\/x/, 'names where the check looked');
-  for (const message of [installFailed, twoCopies, sameCopy]) {
+  const unloadable = browserRemedyMessage({
+    cause: 'still-missing',
+    missing,
+    testRunner: 'unloadable',
+    testRunnerFailure: "playwright-core: Cannot find module 'playwright-core'",
+    packageManager: 'npm',
+  });
+  assert.equal(
+    unloadable,
+    'playwright install completed but the executable is still missing — missing browser build(s): chromium_headless_shell-1259.\n' +
+      "Next: `@playwright/test` is installed, but the playwright-core it loads could not be loaded (playwright-core: Cannot find module 'playwright-core'), so this check read another copy. " +
+      "Reinstall the project's packages so `@playwright/test` loads its own, then re-run.",
+  );
+  assert.doesNotMatch(unloadable, /install --save-dev @playwright\/test/, 'it is installed: adding it is not the fix');
+  for (const message of [installFailed, twoCopies, sameCopy, unloadable]) {
     assert.doesNotMatch(message, /npx playwright install/, 'the install StyleProof already ran is not a remedy');
   }
 });
@@ -286,8 +321,6 @@ test('browser preflight: only the full chromium build installed is missing the h
     const fullBuildOnly = preflight(undefined);
     assert.equal(fullBuildOnly.status, 'missing', 'the full build alone cannot serve a headless capture');
     assert.equal(fullBuildOnly.revisionDirectory, 'chromium_headless_shell-1187');
-    assert.match(fullBuildOnly.message, /chromium_headless_shell-1187/, 'the remedy names the headless shell build');
-    assert.equal(fullBuildOnly.remedyCommand, 'npx playwright install chromium');
   });
 });
 
@@ -305,7 +338,6 @@ test('browser preflight: a shell install marker without its executable is missin
     const markerOnly = preflight(undefined);
     assert.equal(markerOnly.status, 'missing');
     assert.equal(markerOnly.revisionDirectory, 'chromium_headless_shell-1187');
-    assert.equal(markerOnly.remedyCommand, 'npx playwright install chromium');
     assert.match(markerOnly.executablePath, /chrome-headless-shell-linux64[/\\]chrome-headless-shell$/);
   }, '1.61.1');
 });

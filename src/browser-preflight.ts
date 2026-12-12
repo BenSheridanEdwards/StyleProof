@@ -25,11 +25,17 @@ export type BrowserExecutableResolution =
   | {
       kind: 'resolved';
       executablePath: string;
-      /** True when the path came from the playwright-core that `@playwright/test` loads: the
-       *  copy `playwright install` and every capture use. */
-      viaTestRunner: boolean;
+      /** `used`: the path came from the playwright-core that `@playwright/test` loads, the copy
+       *  `playwright install` and every capture use. `absent`: no `@playwright/test` is installed.
+       *  `unloadable`: it is, but the playwright-core it loads could not be loaded
+       *  (`testRunnerFailure` says why). The last two checked another copy, named in `checked`. */
+      testRunner: TestRunnerUse;
+      checked: string;
+      testRunnerFailure?: string;
     }
   | { kind: 'unresolvable'; reason: string };
+
+export type TestRunnerUse = 'used' | 'absent' | 'unloadable';
 
 export type BrowserPreflightVerdict =
   | {
@@ -43,8 +49,6 @@ export type BrowserPreflightVerdict =
       browserName: PreflightBrowserName;
       executablePath: string;
       revisionDirectory: string;
-      remedyCommand: string;
-      message: string;
     };
 
 /** The capture-side Playwright configs, most specific first: styleproof-map
@@ -169,23 +173,38 @@ export function resolveBrowserExecutablePath(
   const resolutionFailures: string[] = [];
   for (const [attemptIndex, [moduleRequire, playwrightModuleName]] of attempts.entries()) {
     const attempt = browserExecutableFromModule(moduleRequire, playwrightModuleName, browserName);
-    if ('executablePath' in attempt) {
-      const executablePath =
-        browserName === 'chromium'
-          ? chromiumBuildPathToVerify(
-              attempt.executablePath,
-              captureConfigText,
-              playwrightPackageVersion(moduleRequire, playwrightModuleName),
-            )
-          : attempt.executablePath;
-      if (!executablePath) {
-        return { kind: 'unresolvable', reason: `unknown Chromium headless shell layout: ${attempt.executablePath}` };
-      }
-      return { kind: 'resolved', executablePath, viaTestRunner: runnerRequire !== undefined && attemptIndex === 0 };
+    if ('failure' in attempt) {
+      resolutionFailures.push(attempt.failure);
+      continue;
     }
-    resolutionFailures.push(attempt.failure);
+    const version = playwrightPackageVersion(moduleRequire, playwrightModuleName);
+    const executablePath =
+      browserName === 'chromium'
+        ? chromiumBuildPathToVerify(attempt.executablePath, captureConfigText, version)
+        : attempt.executablePath;
+    if (!executablePath) {
+      return { kind: 'unresolvable', reason: `unknown Chromium headless shell layout: ${attempt.executablePath}` };
+    }
+    const checked = `${playwrightModuleName}${version ? ` ${version}` : ''}`;
+    return {
+      kind: 'resolved',
+      executablePath,
+      checked,
+      ...testRunnerUse(runnerRequire, attemptIndex, resolutionFailures),
+    };
   }
   return { kind: 'unresolvable', reason: resolutionFailures.join('; ') };
+}
+
+/** Whether a resolution went through `@playwright/test`'s own copy, and if not, why not. */
+function testRunnerUse(
+  runnerRequire: NodeJS.Require | undefined,
+  attemptIndex: number,
+  resolutionFailures: string[],
+): { testRunner: TestRunnerUse; testRunnerFailure?: string } {
+  if (runnerRequire === undefined) return { testRunner: 'absent' };
+  if (attemptIndex === 0) return { testRunner: 'used' };
+  return { testRunner: 'unloadable', testRunnerFailure: resolutionFailures[0].split('\n')[0] };
 }
 
 /** The resolved Playwright package's version, or undefined when unreadable. */
@@ -258,16 +277,10 @@ export function revisionDirectoryFromExecutablePath(executablePath: string): str
   return path.basename(executablePath);
 }
 
-/** The exact command a human runs on the affected host to install the
- *  missing browser build(s). */
-export function playwrightInstallRemedyCommand(browserNames: PreflightBrowserName[]): string {
-  return `npx playwright install ${browserNames.join(' ')}`;
-}
-
 /**
  * The preflight verdict for one browser: `verified` when the executable the
  * pinned Playwright release expects actually exists, otherwise `missing` with
- * the exact remedy command and the missing revision name. `executableExists`
+ * the missing revision name ({@link browserRemedyMessage} says what to do). `executableExists`
  * defaults to a real filesystem check (including the shell install marker)
  * and is injectable for tests.
  */
@@ -279,19 +292,7 @@ export function evaluateBrowserPreflight(
       fs.existsSync(path.join(path.dirname(path.dirname(executablePath)), 'INSTALLATION_COMPLETE'))),
 ): BrowserPreflightVerdict {
   const revisionDirectory = revisionDirectoryFromExecutablePath(executablePath);
-  if (executableExists) return { status: 'verified', browserName, executablePath, revisionDirectory };
-  const remedyCommand = playwrightInstallRemedyCommand([browserName]);
-  return {
-    status: 'missing',
-    browserName,
-    executablePath,
-    revisionDirectory,
-    remedyCommand,
-    message:
-      `the pinned ${browserName} browser build ${revisionDirectory} is missing — ` +
-      `expected at ${executablePath}. ` +
-      `Next: run \`${remedyCommand}\` on this host, then re-run.`,
-  };
+  return { status: executableExists ? 'verified' : 'missing', browserName, executablePath, revisionDirectory };
 }
 
 /** The command that adds a dev dependency with each package manager `styleproof-ci` detects. */
@@ -308,12 +309,14 @@ const ADD_DEV_DEPENDENCY: Record<string, string> = {
  * with a next step that fixes this case. `install-failed`: `playwright install` itself
  * failed (its own output is above in the log). `still-missing`: it succeeded, but the
  * build the check looks for is not there; when the check could not go through
- * `@playwright/test`, the install and the check may have used different Playwright copies.
+ * `@playwright/test` (not installed, or installed but unloadable), the install and the check
+ * may have used different Playwright copies.
  */
 export function browserRemedyMessage(options: {
   cause: 'install-failed' | 'still-missing';
   missing: Pick<BrowserPreflightVerdict, 'revisionDirectory' | 'executablePath'>[];
-  viaTestRunner: boolean;
+  testRunner: TestRunnerUse;
+  testRunnerFailure?: string;
   packageManager: string;
 }): string {
   const revisions = options.missing.map((verdict) => verdict.revisionDirectory).join(', ');
@@ -326,10 +329,18 @@ export function browserRemedyMessage(options: {
     );
   }
   const stillMissing = `playwright install completed but the executable is still missing — missing browser build(s): ${revisions}.\n`;
-  if (!options.viaTestRunner) {
+  if (options.testRunner === 'absent') {
     return (
       stillMissing +
       `Next: \`${addDevDependency} @playwright/test\`, so the browser install and the capture use one Playwright, then re-run.`
+    );
+  }
+  if (options.testRunner === 'unloadable') {
+    return (
+      stillMissing +
+      'Next: `@playwright/test` is installed, but the playwright-core it loads could not be loaded' +
+      `${options.testRunnerFailure ? ` (${options.testRunnerFailure})` : ''}, so this check read another copy. ` +
+      "Reinstall the project's packages so `@playwright/test` loads its own, then re-run."
     );
   }
   const expected = options.missing.map((verdict) => verdict.executablePath).join(', ');

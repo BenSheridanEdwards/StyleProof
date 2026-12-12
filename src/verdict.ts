@@ -165,11 +165,13 @@ function classifyStrict(receipt: StyleProofVerdictReceipt, options: StyleProofVe
     ? entryCount(receipt.inventory?.unacknowledged) + entryCount(receipt.inventory?.staleAcknowledgements)
     : 0;
   const partialBaseline = receipt.partialBaseline === true || entryCount(explainedMissing) > 0;
-  // First matching rule wins; precedence mirrors the composite Action.
+  // First matching rule wins; precedence mirrors the composite Action. A base that could not be
+  // captured ranks first: nothing was compared, so no removal can be judged, and the head's failed
+  // data requests are shown under that notice instead of deciding the state (#1615).
   const rules: [boolean, StyleProofTrustState][] = [
+    [options.baseCaptureFailed, 'DEGRADED_BASELINE'],
     [finiteCount(receipt.dataResidue?.blocking) > 0, 'DATA_RESIDUE_UNACKNOWLEDGED'],
     [inventoryFailures > 0, 'INVENTORY_REMOVAL_UNACKNOWLEDGED'],
-    [options.baseCaptureFailed, 'DEGRADED_BASELINE'],
     [!assessCertificationEvidence(receipt).certifies, 'CERTIFICATION_FAILED'],
     [options.certifyGate === true && reachHeld, 'CERTIFICATION_FAILED'],
     [partialBaseline, 'PARTIAL_BASELINE'],

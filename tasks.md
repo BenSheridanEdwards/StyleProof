@@ -203,6 +203,11 @@ breaks. Ordered by what a user meets first.
   is red in every mode; a server or Storybook build that fails to start shows its own last 50 lines in the log.
   Items 4 to 10 stay open in the issue. Branch `fix/1615-ci-run-faults`
   ([pull request #1616](https://github.com/BenSheridanEdwards/StyleProof/pull/1616)).
+  #1616 was merged before its independent review; the review's two findings (a failed base with a
+  failed data request on the head stayed green in advisory mode and lost the endpoint; server output
+  reached a passing log under the CI reporter), the second review's shutdown fix and the two
+  follow-ups from the review of #1614 are on branch `fix/1615-after-review`
+  ([pull request #1620](https://github.com/BenSheridanEdwards/StyleProof/pull/1620)).
 
 - Release 10.2.1, a patch: everything under `[Unreleased]` since 10.2.0, which is #1612 (#1611 items 1, 2
   and 4), so workflows on the `@v10` Action get the advisory status that no longer asks for a tick, the named

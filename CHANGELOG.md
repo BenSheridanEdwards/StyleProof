@@ -7,7 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
-- A new install from `styleproof setup` or `styleproof-init` with no flags writes one `pull_request` workflow with two jobs and `report-storage: release`, so the first pull request after the install is merged shows each change's before, after and Where images in the comment, on public and private repositories. The `capture` job checks out, installs and runs the pull request's code with a read-only token (`contents: read`, `actions: read`). The `report` job holds `pull-requests: write`, `statuses: write` and `contents: write`, never checks out or installs the repository's code, and reads what `capture` uploaded: the maps, the sidecar and a data-only snapshot of the project's StyleProof settings, written by the new `styleproof-policy` command and read through the Action's new `policy-dir` input and the diff and report commands' `--policy-config` flag. Acknowledgement files added in the pull request, `blocking`, `gateInventoryRemovals`, `changeReach` and the `productState` settings therefore give the same verdict, status and report as in the one-job layout. A `productState` file may be at any path inside the repository (spaces, parentheses and non-ASCII letters included); when the config loads but its settings cannot be carried (a path outside the repository or inside a dot-folder, `node_modules` or at a `styleproof.config.*` name, or more than 1 MiB), `styleproof-policy` exits 1 naming the setting and the path, so the capture job fails and the report says the capture failed: a loaded config is never replaced by the built-in defaults. When a snapshot reaches the report job missing, malformed or refused, the report job writes none of its files, and the comment and the job output say in one line that the built-in defaults were used. Fork and Dependabot pull requests get a read-only token for the whole run: as in the one-job layout the report job cannot post, and its output now says why and names `--workflow split`. Existing installs keep their layout, storage and permissions: `styleproof-init --check` and `--upgrade` leave their files byte for byte, and `styleproof-init --upgrade --workflow two-job` switches one. `--workflow single` and `--workflow split` keep artifact storage when no `--storage` is given.
+- A new install from `styleproof setup` or `styleproof-init` with no flags writes one `pull_request` workflow with two jobs and `report-storage: release`, so the first pull request after the install is merged shows each change's before, after and Where images in the comment, on public and private repositories. The `capture` job checks out, installs and runs the pull request's code with a read-only token (`contents: read`, `actions: read`). The `report` job holds `pull-requests: write`, `statuses: write` and `contents: write`, never checks out or installs the repository's code, and reads what `capture` uploaded: the maps, the sidecar and a data-only snapshot of the project's StyleProof settings, written by the new `styleproof-policy` command and read through the Action's new `policy-dir` input and the diff and report commands' `--policy-config` flag. Acknowledgement files added in the pull request, `blocking`, `gateInventoryRemovals`, `changeReach` and the `productState` settings therefore give the same verdict, status and report as in the one-job layout. A `productState` file may be at any path inside the repository (spaces, parentheses and non-ASCII letters included); when the config loads but its settings cannot be carried (a path outside the repository or inside a dot-folder, `node_modules` or at a `styleproof.config.*` name, or more than 1 MiB), `styleproof-policy` exits 1 naming the setting and the path, so the capture job fails and the report says the capture failed: a loaded config is never replaced by the built-in defaults. When a snapshot reaches the report job missing, malformed or refused, the report job writes none of its files, and the comment and the job output say in one line that the built-in defaults were used. Fork and Dependabot pull requests get a read-only token for the whole run: as in the one-job layout the report job cannot post, and its output now says why and names `--workflow split`. Existing installs keep their layout, storage and permissions: an existing install here means one with at least one generated StyleProof workflow (or a hook from before 8.0.0) left, while a project with only the spec and config files left is a new install. `styleproof-init --check` and `--upgrade` leave an existing install's files byte for byte, and `styleproof-init --upgrade --workflow two-job` switches one. `--workflow single` and `--workflow split` keep artifact storage when no `--storage` is given.
 - J2 missing-map warnings name capture-build source-map settings for Next.js and Vite/webpack, distinguish refreshable base-only gaps, and add a strip notice. J2 remains warn-only (part of #1002).
 - With `report-storage: release`, when the images cannot be stored because the token is read-only and the run is a `pull_request` run for a fork's or Dependabot's pull request, the fallback line now says GitHub gives such a run a read-only token whatever the workflow asks for, and names the fix, `styleproof-init --upgrade --workflow split`. Before, it asked for `contents: write`, which such a run never gets. The line also goes to the job output as a warning, since such a run cannot post the comment either.
 
@@ -16,26 +16,46 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - A project where another package pins an older `playwright-core` at the top of `node_modules` (a
   second visual-testing tool that is still installed, say) no longer fails the CI browser check right
   after a successful browser install. The check now asks the `playwright-core` that `@playwright/test`
-  loads, the copy StyleProof installs the browser for and captures with. When the check does fail,
-  its `Next:` line says what fixes that case instead of repeating the install that just ran: a failed
-  `playwright install` points at its own output and, for a system the project's Playwright does not
-  support, at updating `@playwright/test`; a build still missing when the check could not go through
-  `@playwright/test` says to add it. (#1615)
+  loads, the copy StyleProof installs the browser for and captures with. When it has to read another
+  copy instead (no `@playwright/test`, or one whose own `playwright-core` cannot be loaded), it logs
+  one line saying which copy it checked and why. When the check does fail, its `Next:` line says what
+  fixes that case instead of repeating the install that just ran: a failed `playwright install`
+  points at its own output and, for a system the project's Playwright does not support, at updating
+  `@playwright/test`; a build still missing says to add `@playwright/test` when it is not installed,
+  or, when it is installed but its `playwright-core` cannot be loaded, says so and to reinstall the
+  project's packages. (#1615)
 - A base that could not be built or captured no longer reads as a result. The comment, the report
   and the job summary say "StyleProof could not capture the base commit, so nothing was compared",
-  point at the log line `styleproof-ci: base capture failed` for why, and list no page or story as
-  new; the footer says what to do, including putting a step the project's own CI runs first at the
-  start of `webServer.command` in `playwright.styleproof.config.ts`. The job still fails in every
-  mode, and the `StyleProof` status is now red in advisory mode too (it was green, or pending on a fork
-  pull request, while saying the base capture failed), as for any failed capture. The status reads "StyleProof could not capture
-  the base commit, so nothing was compared — the capture log says why". `trust-state` stays
-  `DEGRADED_BASELINE`, and `report.json` keeps the head-only data. (#1615)
+  point at the log line `styleproof-ci: base capture failed` for why (naming where it is: this job's
+  capture step, the run's capture job in the two-job layout, or the capture workflow's run in the
+  split layout), and list no page or story as new. A failed data request on the pull
+  request's own captures needs no base, so its lines stay in the log, the report and the comment
+  under that notice (the comment names the first ten; the report artifact names them all). The footer says what to do, including putting a step the project's own CI runs
+  first at the start of `webServer.command` in `playwright.styleproof.config.ts`. `trust-state` is
+  `DEGRADED_BASELINE` whenever the base could not be captured, even when the head also has a failed
+  data request or a stale inventory acknowledgement, and `report.json` keeps the head-only data. The
+  job still fails in every mode. **In advisory mode the `StyleProof` status for a failed base changes
+  from green (pending on a fork pull request) to red**, in every mode that sets the status, as for
+  any failed capture; a branch protection rule that requires the `StyleProof` status now blocks such
+  a pull request. The status reads "StyleProof could not capture the base commit, so nothing was
+  compared — the capture log says why". (#1615)
 - When the server or Storybook build that StyleProof starts fails, the job log shows that command's
-  own output: its last 50 lines, then "styleproof-map: the server command did not start; its own
-  error is in its output above." Playwright drops a server's standard output by default, so before
-  this the log showed only "Broken build, fix the error above." with nothing above it. A run whose
-  server starts logs exactly what it did before, and a config that sets `webServer.stdout` keeps its
-  choice. (#1615)
+  own output: its last 50 lines (each cut at 500 characters, without escape sequences or other
+  control characters), then "styleproof-map: the server command did not start; its own error is in
+  its output above." ("… was not ready before its timeout; …" when it timed out). Playwright drops a
+  server's standard output by default, so before this the log showed only "Broken build, fix the
+  error above." with nothing above it. The capture keeps that output in a temporary file, so a run
+  whose server starts logs exactly what it did before, under any reporter and with or without `CI`
+  set, and the server is stopped as before. A server whose config sets `gracefulShutdown`,
+  `webServer.stdout` or `wait.stdout`, a `DEBUG` that turns on `pw:webserver`, and Windows keep
+  Playwright's own handling: such a server's command is left as it is, so it stops exactly as
+  without StyleProof, its passing-run log reads as in 10.2.1, and a failed start shows only what
+  Playwright shows (no tail), as in 10.2.1. (#1615)
+- `styleproof-init` with none of `--workflow`, `--storage` or `--mode`, on a project whose
+  `.github/workflows/styleproof.yml` is the owner's own (no StyleProof header) and that has no other
+  generated StyleProof workflow or hook (so it reads as a new install), leaves that workflow as it
+  is and now says so under "How the gate works", instead of explaining the two-job layout it did
+  not write. Every other install state prints what it did before. (#1614)
 - A failed capture's `StyleProof` status reads "StyleProof capture failed — the capture's log says
   why" instead of "… — re-run for a verdict", which a re-run cannot give when the capture fails for a
   real reason. A cancelled run still says to re-run. A script or rule that matches the old status
