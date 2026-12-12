@@ -718,7 +718,7 @@ ${UPLOAD_MAPS_STEP}
       - name: Download captured style maps
         id: download
         if: needs.capture.result == 'success'
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: styleproof-stylemaps
           path: \${{ runner.temp }}/styleproof-maps
@@ -779,7 +779,7 @@ jobs:
       - name: Download captured style maps
         id: download
         if: github.event.workflow_run.conclusion == 'success'
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: styleproof-stylemaps
           path: \${{ runner.temp }}/styleproof-maps

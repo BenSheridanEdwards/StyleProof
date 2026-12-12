@@ -393,7 +393,7 @@ test('styleproof-init: a no-flag install gets two jobs, release storage and no w
       assert.doesNotMatch(step.run ?? '', INSTALL_COMMAND);
       assert.doesNotMatch(step.run ?? '', /node_modules|styleproof-ci\.mjs|playwright/);
     }
-    const download = report.steps.find((step) => step.uses === 'actions/download-artifact@v6');
+    const download = report.steps.find((step) => step.uses === 'actions/download-artifact@v8');
     // This run's own artifact: no run-id, no token.
     assert.deepEqual(download.with, { name: 'styleproof-stylemaps', path: '${{ runner.temp }}/styleproof-maps' });
     const action = report.steps.find((step) => step.uses === 'BenSheridanEdwards/StyleProof@v10');
@@ -2478,3 +2478,60 @@ for (const mode of ['advisory', 'review-gate', 'certify']) {
     }
   });
 }
+
+// #1619: download-artifact@v6 runs on Node.js 20, so every generated report job showed GitHub's
+// deprecation warning. Both layouts that download the capture's artifact use @v8 (Node.js 24).
+test('styleproof-init: the two-job and split report jobs download with actions/download-artifact@v8', () => {
+  for (const [workflow, file] of [
+    ['two-job', '.github/workflows/styleproof.yml'],
+    ['split', '.github/workflows/styleproof-report.yml'],
+  ]) {
+    const root = mkTmp();
+    try {
+      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { build: 'true', start: 'true' } }));
+      assert.equal(runInit(root, ['--workflow', workflow]).status, 0, workflow);
+      const uses = [...readFile(root, file).matchAll(/uses: (actions\/download-artifact@\S+)/g)].map((m) => m[1]);
+      assert.deepEqual(uses, ['actions/download-artifact@v8'], workflow);
+    } finally {
+      rmTmp(root);
+    }
+  }
+});
+
+// #1619, what an existing install sees: a two-job or split install written by 10.3.0 downloads with
+// @v6. After the package update `--check` names that one workflow as stale and fails; `--upgrade`
+// rewrites it to @v8 and nothing else, and `--check` then passes.
+test('styleproof-init: an install that downloads with @v6 is stale until --upgrade moves it to @v8', () => {
+  for (const [workflow, file] of [
+    ['two-job', '.github/workflows/styleproof.yml'],
+    ['split', '.github/workflows/styleproof-report.yml'],
+  ]) {
+    const root = mkTmp();
+    try {
+      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { build: 'true', start: 'true' } }));
+      assert.equal(runInit(root, ['--workflow', workflow]).status, 0, workflow);
+      const current = readFile(root, file);
+      fs.writeFileSync(
+        path.join(root, file),
+        current.replace('actions/download-artifact@v8', 'actions/download-artifact@v6'),
+      );
+      const others = fs
+        .readdirSync(path.join(root, '.github/workflows'))
+        .filter((name) => `.github/workflows/${name}` !== file)
+        .map((name) => [name, readFile(root, `.github/workflows/${name}`)]);
+
+      const stale = runInit(root, ['--check']);
+      assert.equal(stale.status, 1, `${workflow}: ${stale.stdout}${stale.stderr}`);
+      assert.match(stale.stdout + stale.stderr, new RegExp(`stale\\s+${file.replaceAll('.', '\\.')}`), workflow);
+
+      assert.equal(runInit(root, ['--upgrade']).status, 0, workflow);
+      assert.equal(readFile(root, file), current, `${workflow}: --upgrade restores the @v8 template`);
+      for (const [name, text] of others)
+        assert.equal(readFile(root, `.github/workflows/${name}`), text, `${workflow}: ${name} untouched`);
+      const checked = runInit(root, ['--check']);
+      assert.equal(checked.status, 0, `${workflow}: ${checked.stdout}${checked.stderr}`);
+    } finally {
+      rmTmp(root);
+    }
+  }
+});
