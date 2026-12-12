@@ -331,13 +331,17 @@ test('Action PARTIAL_BASELINE and CERTIFICATION_FAILED copy do not claim recaptu
   const actionYml = fs.readFileSync(ACTION_YML, 'utf8');
   assert.match(actionYml, /formatDegradedBaselineComment/);
 
-  // Read complete literals, including escaped quotes, and check the displayed copy.
-  const certificationCopy = [...actionYml.matchAll(/CERTIFICATION_FAILED: ('(?:[^'\\]|\\.)*')/g)].map((match) =>
-    runInNewContext(match[1]),
-  );
+  // Read complete literals, including escaped quotes, and check the displayed copy. Since #1623 each
+  // follows a missing-page-list branch (`… ? formatRequiredPageList…(…)`), which has its own tests.
+  const pageListBranch = String.raw`(?:[^\n]*\n\s*\? formatRequiredPageList\w+\([^\n]*\n\s*: )?`;
+  const certificationCopy = [
+    ...actionYml.matchAll(new RegExp(String.raw`CERTIFICATION_FAILED: ${pageListBranch}('(?:[^'\\]|\\.)*')`, 'g')),
+  ].map((match) => runInNewContext(match[1]));
   assert.equal(certificationCopy.length, 1);
   assert.equal(certificationCopy[0], 'Evidence incomplete on named surface+SHA — not a base recapture failure');
-  const sharedCopy = actionYml.match(/CERTIFICATION_FAILED: cannotClear\(('(?:[^'\\]|\\.)*')\)/);
+  const sharedCopy = actionYml.match(
+    new RegExp(String.raw`CERTIFICATION_FAILED: ${pageListBranch}cannotClear\(('(?:[^'\\]|\\.)*')\)`),
+  );
   assert.ok(sharedCopy, 'comment certification copy uses cannotClear');
   const commentCopy = runInNewContext(sharedCopy[1]);
   assert.match(commentCopy, /Change Reach \(`changeReach: 'gate'`\)/);
