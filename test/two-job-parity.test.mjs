@@ -84,7 +84,10 @@ function writeMaps(
     );
   }
   // A pull request that edits the capture spec: styleproof-ci ran the head's spec on both sides (#1624).
-  const record = specChanged ? { specChanged: { spec: 'e2e/styleproof.spec.ts', base: BASE, head: HEAD } } : {};
+  const helper = { path: 'e2e/helper.ts', blob: 'b'.repeat(40), changed: true };
+  const record = specChanged
+    ? { specChanged: { spec: 'e2e/styleproof.spec.ts', base: BASE, head: HEAD, fileCount: 1, files: [helper] } }
+    : {};
   fs.writeFileSync(path.join(mapsRoot, 'styleproof-ci-outputs.json'), JSON.stringify({ baseCaptureFailed, ...record }));
 }
 
@@ -384,32 +387,73 @@ for (const [label, gate, mode] of MODES) {
 }
 
 // A pull request that edits the capture spec (#1624): the capture job records that both sides ran the
-// head's spec in the sidecar the artifact carries, so the report job, which has no checkout, opens the
-// comment with the same sentence as the one-job layout. Nothing else in the run changes.
-const SPEC_NOTE =
-  "ℹ️ **This pull request changes the capture spec (`e2e/styleproof.spec.ts`)**, so both sides were captured with the pull request's version of it. Pages the changed spec no longer captures are not compared, so read the change to the spec itself.";
+// head's spec, and which files beside it it took, in the sidecar the artifact carries. The report job,
+// which has no checkout, reads it like the one-job layout: the comment opens with the same sentence,
+// and every gating mode holds the run for a person even though no style changed. Advisory only says so.
+const SPEC_LINE_START =
+  "ℹ️ **This pull request changes the capture spec (`e2e/styleproof.spec.ts`)**, so both sides were measured with the pull request's version of it and of the 1 other file beside it that StyleProof takes with it (`e2e/helper.ts`, changed here). Anything that version no longer measures (pages, widths, ignored elements, routes it skips) was not compared, so read the change to those files.";
+const APPROVAL_CLAUSE = " A reviewer's approval is needed for this change, even where no style changed.";
+const SPEC_CERTIFY_LINE =
+  "_Certify mode does not accept a pull request that changes the capture spec: the spec is what measures the change, so nothing done inside this pull request lets it through. Once merged it is the base's spec; to let a spec change through inside a pull request, use review-gate mode, where a reviewer approves it._";
+const SPEC_HELD = {
+  advisory: {
+    verdict: 'NO_REVIEWABLE_STYLE_CHANGES',
+    failed: false,
+    finalStatus: 'success',
+    box: false,
+    approval: false,
+  },
+  certify: { verdict: 'STYLE_REVIEW_REQUIRED', failed: true, finalStatus: undefined, box: false, approval: false },
+  'review-gate': { verdict: 'STYLE_REVIEW_REQUIRED', failed: false, finalStatus: 'failure', box: true, approval: true },
+  migration: { verdict: 'STYLE_REVIEW_REQUIRED', failed: false, finalStatus: 'failure', box: true, approval: true },
+};
 for (const [label, gate, mode] of MODES) {
-  test(`two-job and one-job both say a pull request changes the capture spec, ${mode ?? label} mode (#1624)`, async () => {
-    const scenario = { headColor: 'blue', files: { 'styleproof.config.ts': 'export default {};\n' } };
+  test(`two-job and one-job hold a pull request that changes the capture spec alike, ${mode ?? label} mode (#1624)`, async () => {
+    // No style change and no removal: only the spec changed.
+    const scenario = {
+      headColor: 'red',
+      headItems: ['home', 'pricing'],
+      files: { 'styleproof.config.ts': 'export default {};\n' },
+    };
     const single = await runLayout('single', { ...scenario, specChanged: true }, gate, { mode });
     const twoJob = await runLayout('two-job', { ...scenario, specChanged: true }, gate, { mode });
     const one = outcome(single);
     assert.deepEqual(outcome(twoJob), one, `one-job log:\n${single.log}\n\ntwo-job log:\n${twoJob.log}`);
-    const lines = one.comments.at(-1).split('\n');
-    assert.deepEqual(lines.slice(1, 5), ['## 🗺️ StyleProof report', '', SPEC_NOTE, ''], one.comments.at(-1));
-    assert.ok(one.report.includes(`\n${SPEC_NOTE}\n`), 'report.md and the run summary carry it too');
-    // Without the record the run is what it was: the sentence is the only difference.
-    const unchanged = outcome(await runLayout('two-job', scenario, gate, { mode }));
-    const withoutNote = (text) => text?.replace(`${SPEC_NOTE}\n\n`, '');
+    const expected = SPEC_HELD[mode ?? label];
+    const comment = one.comments.at(-1);
+    const sentence = SPEC_LINE_START + (expected.approval ? APPROVAL_CLAUSE : '');
+    assert.deepEqual(comment.split('\n').slice(1, 5), ['## 🗺️ StyleProof report', '', sentence, ''], comment);
+    assert.ok(one.report.includes(`\n${sentence}\n`), 'report.md and the run summary carry it too');
     assert.deepEqual(
       {
-        ...one,
-        comments: one.comments.map(withoutNote),
-        report: withoutNote(one.report),
-        summary: withoutNote(one.summary),
+        verdict: one.verdict,
+        failed: one.failed,
+        finalStatus: one.statuses.at(-1)?.state,
+        box: comment.includes('- [ ] **Approve all changes**'),
       },
-      unchanged,
+      { verdict: expected.verdict, failed: expected.failed, finalStatus: expected.finalStatus, box: expected.box },
+      single.log,
     );
+    if ((mode ?? label) === 'certify')
+      assert.match(comment, new RegExp(SPEC_CERTIFY_LINE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    // Without the record the same maps are clean in every mode: the hold comes from the spec change alone.
+    const unchanged = outcome(await runLayout('two-job', scenario, gate, { mode }));
+    assert.equal(unchanged.verdict, 'NO_REVIEWABLE_STYLE_CHANGES');
+    assert.equal(unchanged.failed, false);
+    if ((mode ?? label) === 'advisory') {
+      const withoutNote = (text) => text?.replace(`${sentence}\n\n`, '');
+      assert.deepEqual(
+        {
+          ...one,
+          comments: one.comments.map(withoutNote),
+          report: withoutNote(one.report),
+          summary: withoutNote(one.summary),
+          diff: one.diff?.replace(/\nℹ the capture spec [^\n]*\n/, ''),
+        },
+        unchanged,
+        'advisory: the sentence and the diff log line saying so are the only differences',
+      );
+    }
   });
 }
 

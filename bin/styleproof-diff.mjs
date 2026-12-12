@@ -29,6 +29,7 @@ import {
 import { defineCli, errorMessage, exitWhenDrained, fail, number } from './cli.mjs';
 import { compareFlags, resolveCompareInputs, withCaptureDirs } from './compare.mjs';
 import { readCompareEvidence } from './diff/read.mjs';
+import { readSpecChange } from '../dist/map-store/spec-change.js';
 import { printSection } from './diff/output.mjs';
 import {
   printBaselineNotes,
@@ -63,6 +64,9 @@ const cli = defineCli({
     },
     'allow-unasserted': {
       help: 'diagnostic mode: permit unasserted completeness / unknown determinism without exit 1 (JSON marks certifiesFully=false)',
+    },
+    'hold-spec-change': {
+      help: 'when styleproof-ci recorded that the pull request changes the capture spec, exit 1 and record specChange.held: the change needs a person whatever the comparison found (the Action passes it in certify, review-gate and migration modes)',
     },
     'allow-unasserted-completeness': {
       help: "advisory mode (the Action passes it when mode is 'advisory'): a spec with no `expected` page list alone does not exit 1, and the output says which pages to declare; unknown determinism and every other gate still exit 1 (JSON marks certifiesFully=false and records pageList)",
@@ -124,7 +128,7 @@ const read = withCaptureDirs(NAME, inputs, () => {
     surfaceKeyOf: evidence.surfaceKeyOf,
   });
   const pageList = allowUnassertedCompleteness ? readUndeclaredPageList(inputs.afterDir, inputs.beforeDir) : null;
-  return { ...evidence, elevation, pageList };
+  return { ...evidence, elevation, pageList, specChange: readSpecChange(inputs.beforeDir, inputs.afterDir) };
 });
 const {
   result,
@@ -145,6 +149,10 @@ const {
 // Advisory: an undeclared page list alone is flagged in plain words, not failed; every other gate stands.
 const pageListUndeclared = allowUnassertedCompleteness && coverageVerdict?.basis === 'unasserted';
 const pageList = pageListUndeclared ? read.pageList : null;
+// #1624: the pull request changes the capture spec, so both sides ran its version. A gating mode holds
+// that for a person, whatever the comparison found: the spec is the measuring instrument.
+const specChange = read.specChange;
+const specChangeHeld = Boolean(opts['hold-spec-change']) && specChange !== null;
 const {
   surfaces,
   counts,
@@ -439,6 +447,8 @@ if (jsonOut) {
           partialBaseline,
           // Additive, only when present: base failures the base commit never declared.
           ...(undeclaredOnBase.length ? { undeclaredOnBase } : {}),
+          // Additive, only when styleproof-ci recorded a capture-spec change for this pair (#1624).
+          ...(specChange ? { specChange: { ...specChange, held: specChangeHeld } } : {}),
           // Subtrees excluded because a side auto-detected them as volatile at capture settle.
           volatileExcluded: volatile,
           // Subtrees volatile on the head but compared on the base: excluded, so they block certification.
@@ -517,8 +527,16 @@ function summaryLine() {
     : `✓ ${diagnostic}`;
 }
 printSection(summaryLine());
+if (specChange) {
+  printSection(
+    `${specChangeHeld ? '✗' : 'ℹ'} the capture spec ${specChange.spec} changed in this pull request; both sides were measured with its version` +
+      (specChange.fileCount ? ` and with ${specChange.fileCount} other file(s) beside it` : '') +
+      (specChangeHeld ? ', so a person must review the change (held)' : ''),
+  );
+}
 
-const exitCode = !clean || liveTextFreezeViolated ? 1 : greenfieldNewSurfaces > 0 ? 3 : 0;
+// A held spec change needs a person like any change: 1, unless 3 (only new surfaces) already says so.
+const exitCode = !clean || liveTextFreezeViolated ? 1 : greenfieldNewSurfaces > 0 ? 3 : specChangeHeld ? 1 : 0;
 
 // ── durable audit trail ────────────────────────────────────────────────────────
 const auditPath = opts['audit-json'] ?? (jsonOut ? path.join(path.dirname(jsonOut), AUDIT_FILE_NAME) : AUDIT_FILE_NAME);
@@ -534,6 +552,7 @@ try {
       ...(elevatedVisibleStructure ? { elevatedVisibleStructure } : {}),
       surfaces,
       inventory: inventoryReceipt,
+      ...(specChange ? { specChange: { held: specChangeHeld } } : {}),
       dataResidue: residueAudit && {
         blocking: residueFails,
         unacknowledged: residueAudit.unacknowledged.map((r) => r.key),

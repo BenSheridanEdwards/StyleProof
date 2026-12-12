@@ -83,6 +83,8 @@ export type StyleProofVerdictReceipt = CertificationEvidenceReceipt & {
   dataResidue?: { blocking?: unknown; unacknowledged?: unknown } | null;
   reach?: { blocking?: unknown } | null;
   liveTextFreeze?: { violated?: unknown } | null;
+  /** #1624: the pull request changes the capture spec and a gating mode holds that for a person. */
+  specChange?: { held?: unknown } | null;
 };
 
 export type StyleProofVerdictOptions = {
@@ -150,17 +152,24 @@ export function classifyStyleProofVerdict(
   return PAGE_LIST_RELAXABLE.has(relaxed.state) ? { ...relaxed, pageListUndeclared: true } : strict;
 }
 
-function classifyStrict(receipt: StyleProofVerdictReceipt, options: StyleProofVerdictOptions): StyleProofVerdict {
-  const explainedMissing = receipt.explainedMissingBaselineSurfaces;
-  const explained = new Set(Array.isArray(explainedMissing) ? explainedMissing : []);
-  const reachHeld = receipt.reach != null && receipt.reach.blocking !== 0;
-  const reviewableChanged =
+/** Anything a person must look at: a reviewable finding, a new or removed surface or element, a
+ *  base-only volatile region, or a held capture-spec change (#1624). */
+function hasReviewableEvidence(receipt: StyleProofVerdictReceipt, explained: Set<unknown>): boolean {
+  return (
     reviewableCount(receipt) > 0 ||
     hasReviewableSurface(receipt.surfaces, explained) ||
     entryCount(receipt.inventory?.added) > 0 ||
     entryCount(receipt.inventory?.removed) > 0 ||
     entryCount(receipt.volatility?.baseOnly) > 0 ||
-    reachHeld;
+    receipt.specChange?.held === true
+  );
+}
+
+function classifyStrict(receipt: StyleProofVerdictReceipt, options: StyleProofVerdictOptions): StyleProofVerdict {
+  const explainedMissing = receipt.explainedMissingBaselineSurfaces;
+  const explained = new Set(Array.isArray(explainedMissing) ? explainedMissing : []);
+  const reachHeld = receipt.reach != null && receipt.reach.blocking !== 0;
+  const reviewableChanged = hasReviewableEvidence(receipt, explained) || reachHeld;
   const inventoryFailures = options.gateInventoryRemovals
     ? entryCount(receipt.inventory?.unacknowledged) + entryCount(receipt.inventory?.staleAcknowledgements)
     : 0;

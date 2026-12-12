@@ -429,7 +429,7 @@ export function defineCrawlCapture(options: CrawlOptions): void {
         : null;
       if (gap && process.env[HEAD_SPEC_ON_BASE_ENV] === '1') {
         process.stderr.write(
-          `styleproof: the base runs the pull request's capture spec, whose page list is checked on the head capture; on the base:\n${gap}\n`,
+          `styleproof: ${HEAD_SPEC_ON_BASE_ENV}=1, so this capture's links are not held to the spec's page list; the gap it found:\n${gap}\n`,
         );
       } else if (gap) throw new Error(gap);
     });

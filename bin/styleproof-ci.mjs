@@ -20,7 +20,7 @@ import {
 } from '../dist/browser-preflight.js';
 import { loadStyleProofConfigWithLocationAsync } from '../dist/config.js';
 import { ciOutputLines, detectPackageManagerPlan, npmLockfilesMatch, styleProofRuntimeSpec } from '../dist/ci.js';
-import { applySpecRefOverlay, CiSpecRefError, resolveSpecRefToSha } from '../dist/ci-spec-ref.js';
+import { applySpecRefOverlay, CiSpecRefError, resolveSpecRefToSha, specRefHarnessFiles } from '../dist/ci-spec-ref.js';
 import {
   CiProcessExit,
   CiWorktreeError,
@@ -262,6 +262,8 @@ try {
 // When the spec itself differs, two captures would run two specs and could never be compared
 // (the spec's bytes are part of the compatibility key), so both sides run the ref's spec.
 let specChangedFromBase = false;
+/** The overlaid files, with their blobs and whether this pull request changes them. */
+let specChangeFiles = [];
 if (specRefIfMissing) {
   const existsAtBase = (file) =>
     spawnSync('git', ['cat-file', '-e', `${base}:${file}`], { cwd: repoRoot }).status === 0;
@@ -295,6 +297,8 @@ if (specRefProvided) {
     const resolved = resolveSpecRefToSha(specRef, consumerCwd);
     if (resolved !== specRef) log(`--spec-ref ${specRef} resolved to ${resolved} in the consumer checkout`);
     specRef = resolved;
+    // What the report binds an approval to and names: every file the overlay takes (#1624).
+    if (specChangedFromBase) specChangeFiles = specRefHarnessFiles({ spec, specRef, base, cwd: consumerCwd });
   } catch (error) {
     console.error(errorMessage(error));
     process.exit(error instanceof CiSpecRefError ? error.exitCode : 1);
@@ -726,9 +730,14 @@ function isPublishablePartial(dir) {
   return captureKeysIn(dir).length > 0 && readMapManifest(dir) != null;
 }
 
+const MAX_RECORDED_FILES = 200;
+
 /** Present only when the base ran the head's changed spec: the report says so and binds it to these commits. */
 function specChangeOutput() {
-  return specChangedFromBase ? { specChanged: { spec, base, head } } : {};
+  if (!specChangedFromBase) return {};
+  // Bounded: a harness folder can hold many files; the report names a few and counts the rest.
+  const files = specChangeFiles.filter((file) => file.path !== spec);
+  return { specChanged: { spec, base, head, fileCount: files.length, files: files.slice(0, MAX_RECORDED_FILES) } };
 }
 
 function writeOutputs(baseCaptureFailed = false) {

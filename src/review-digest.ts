@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import type { BaseOnlyVolatile, Finding, SurfaceDiff } from './diff.js';
 import type { ReportReach } from './report/reach.js';
 import type { StyleProofTrustState } from './verdict.js';
+import { specChangeBinding, type SpecChangeFile } from './map-store/spec-change.js';
 
 type ReviewDiff = {
   surfaces?: readonly SurfaceDiff[];
   inventory?: { added: readonly string[]; removed: readonly string[] } | null;
   volatility?: { baseOnly?: readonly BaseOnlyVolatile[] };
   reach?: Pick<ReportReach, 'level' | 'ledger' | 'counts' | 'blocking'>;
+  specChange?: { held?: boolean; spec: string; specHash: string; files: readonly SpecChangeFile[] };
 };
 
 /** Stable object keys without changing the order of semantic collections. */
@@ -65,6 +67,9 @@ export function reviewDiffDigest(diff: ReviewDiff, trustState: StyleProofTrustSt
       diff.reach?.level === 'gate'
         ? { ledger: diff.reach.ledger, counts: diff.reach.counts, blocking: diff.reach.blocking }
         : null,
+    // #1624: an approval of a held spec change covers that spec and the files taken with it, so a
+    // later edit to any of them needs a new one. Absent otherwise, so every other digest is unchanged.
+    ...(diff.specChange?.held === true ? { specChange: specChangeBinding(diff.specChange) } : {}),
   };
   return createHash('sha256').update(canonicalJson(review)).digest('hex');
 }

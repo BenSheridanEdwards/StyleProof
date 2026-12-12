@@ -9,7 +9,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
-- **A pull request that edits the capture spec now gets a report**
+- **A pull request that edits the capture spec now gets a report, and a person's yes in every gating mode**
   ([#1624](https://github.com/BenSheridanEdwards/StyleProof/issues/1624)). Who is affected: any pull
   request that changed `e2e/styleproof.spec.ts` (or the configured spec), in every layout and mode,
   failed with "maps were captured with different capture compatibility contracts" and no report. That
@@ -17,13 +17,24 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - When the spec differs between the base commit and the pull request, `styleproof-ci` captures both
     sides with the pull request's spec and the files beside it, the way `--spec-ref` already does. The
     spec stays part of the capture compatibility key: maps made by two different specs are still never
-    compared. Only the spec's own bytes decide, so a change to a helper beside it is compared as before.
-  - The capture log says so in one line, and the report, run summary and comment open with one sentence:
-    the pull request changes the capture spec, both sides used its version, and pages the changed spec
-    no longer captures are not compared, so the spec change itself needs reading.
-  - On a crawled site with an `expected` page list, the base capture no longer fails because the base's
-    links differ from the pull request's list: a page the pull request adds is reviewed as new, and a
-    page it removes is reported as removed. The head capture keeps the full check.
+    compared. Only the spec's own bytes decide, so a change to a helper beside it alone is compared as
+    before.
+  - **Such a run is never green on its own in a gating mode**, because the changed spec can stop
+    measuring something the base measured (a page, a route `match` now skips, an ignored element, a
+    width), and that is then on neither side. In review-gate and migration modes it is
+    `STYLE_REVIEW_REQUIRED` with the **Approve all changes** box even when no style changed, and the
+    approval is bound to the head spec and every file taken with it, so a later edit to any of them
+    needs a new one. In certify mode it fails, with one line saying certify does not accept a pull
+    request that changes the capture spec. Advisory mode only says so. This includes a pull request
+    that only adds the `expected` list the report asked for: in review-gate mode it now needs one tick.
+  - The capture log says so in one line, and the report, run summary and comment open with one sentence
+    naming the spec and the other files taken with it (the ones the pull request changes first), and
+    saying that anything the new version no longer measures was not compared.
+  - A page the pull request removes from the site, while the base still links it, is reported as
+    removed. A page that only leaves the spec is not compared; the hold above is what covers it. On a
+    crawled site with an `expected` page list, the base capture no longer fails because the base's links
+    differ from the pull request's list, so a page the pull request adds is reviewed as new. The head
+    capture keeps the full check.
   - Existing installs are fixed by upgrading the package; the generated workflow already passes
     `--spec-ref-if-missing "$HEAD_SHA"`, which now also covers a changed spec. Maps and manifests keep
     their format. A pull request that does not change the spec runs exactly as before.

@@ -200,6 +200,8 @@ breaks. Ordered by what a user meets first.
   with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
   request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
   the report and comment, and the base of a crawled site is not held to the pull request's `expected` list.
+  After the independent review: such a run is never green on its own in a gating mode (review-gate and
+  migration hold it for an approval bound to the spec and the files taken with it; certify fails it).
   Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
 
 - Release 10.3.0, a minor: everything under `[Unreleased]` since 10.2.1, so a project on `styleproof@^10`

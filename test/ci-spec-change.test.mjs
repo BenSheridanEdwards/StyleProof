@@ -174,7 +174,15 @@ test(
           `styleproof-ci: e2e/styleproof\\.spec\\.ts differs between the base commit and ${pr.head}: capturing both sides with the ${pr.head} version of the spec and the files beside it`,
         ),
       );
-      assert.deepEqual(run.outputs.specChanged, { spec: 'e2e/styleproof.spec.ts', base: pr.base, head: pr.head });
+      // The record names every other file the overlay took, its blob at the head, and whether the pull request changed it.
+      const blob = (file) => git(pr.repo, ['rev-parse', `${pr.head}:${file}`]);
+      assert.deepEqual(run.outputs.specChanged, {
+        spec: 'e2e/styleproof.spec.ts',
+        base: pr.base,
+        head: pr.head,
+        fileCount: 1,
+        files: [{ path: 'e2e/helper.ts', blob: blob('e2e/helper.ts'), changed: true }],
+      });
       // The head's page list is checked against the head's pages only: the base capture is told so.
       assert.equal(run.captured('base', 'captured-page-list-check.txt'), '1');
       assert.equal(run.captured('head', 'captured-page-list-check.txt'), 'unset');
