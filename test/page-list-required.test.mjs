@@ -188,6 +188,11 @@ for (const mode of ['review-gate', 'migration', 'certify']) {
         result.comment,
         /_The \*\*StyleProof\*\* check stays red until the capture spec declares its pages\./,
       );
+      // The approval workflow only runs from the default branch: before that, a tick does nothing at all.
+      assert.match(
+        result.comment,
+        /a reviewer can tick \*\*Approve all changes\*\* on the next run\. A tick only counts once `\.github\/workflows\/styleproof-approve\.yml` is on your default branch\._/,
+      );
       assert.deepEqual(
         [result.status.state, result.status.description],
         ['failure', formatRequiredPageListStatus({ approval: true })],

@@ -62,7 +62,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   - When the missing page list is the only thing keeping a pull request from a normal result, the
     comment opens with "This pull request cannot be approved yet: the capture spec declares no page
     list." (certify: "cannot pass yet") and a paste-ready `expected` list of the pages the run
-    captured, and its last line says what turns the check green. Past about 4,000 characters the
+    captured, and its last line says what turns the check green and, in review-gate mode, that a tick only counts once `.github/workflows/styleproof-approve.yml` is on the default branch (before that, ticking the box does nothing). Past about 4,000 characters the
     list names the first keys and counts the rest, which report.json has under `pageList.pages`.
     The findings and images are as before.
   - The `StyleProof` commit status for that case reads "Cannot be approved yet: the capture spec
