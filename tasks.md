@@ -199,9 +199,10 @@ breaks. Ordered by what a user meets first.
 - Release 10.3.0, a minor: everything under `[Unreleased]` since 10.2.1, so a project on `styleproof@^10`
   and the `@v10` Action gets the two-job install with release storage and no write token in the job that runs
   pull request code (#1614), the new `policy-dir` Action input, `--policy-config` flag and `styleproof-policy`
-  command, the plain-words failed base and red status, the right Playwright copy for the browser check and a
+  script (run by its path; not a package command), the plain-words failed base and red status, the right Playwright copy for the browser check and a
   failed server's own output (#1616, #1620), and the explained missing source maps (#1434). The summary also
-  corrects two lines of the 10.2.1 notes. Minor, not major: maps of an unchanged sample site and Storybook
+  corrects two lines of the 10.2.1 notes. After its independent review the notes give `--storage release` with
+  the switch command for an existing install, which without it keeps its current storage and shows no images. Minor, not major: maps of an unchanged sample site and Storybook
   captured by the published 10.2.1 and by this build hold the same fields and elements and diff with 0
   changes. Before it, one live run of main's two-job build on a private sample project. Branch
   `chore/release-10-3-0` ([pull request #1622](https://github.com/BenSheridanEdwards/StyleProof/pull/1622)); merging
