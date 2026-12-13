@@ -34,7 +34,13 @@ function reviewFinding(finding: Finding): unknown {
   if (finding.kind === 'dom') return { ...common, change: finding.change, detail: finding.detail };
   const props = sortedEntries(finding.props.map(({ prop, before, after }) => ({ prop, before, after })));
   return finding.kind === 'style'
-    ? { ...common, pseudo: finding.pseudo, props, contentLengthSignal: finding.contentLengthSignal }
+    ? {
+        ...common,
+        pseudo: finding.pseudo,
+        props,
+        contentLengthSignal: finding.contentLengthSignal,
+        ownBoxProps: finding.ownBoxProps && [...finding.ownBoxProps].sort(),
+      }
     : {
         ...common,
         state: finding.state,
