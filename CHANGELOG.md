@@ -72,6 +72,35 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     download step and are unchanged.
   - Version 8 needs GitHub Actions runner 2.327.1 or newer; hosted runners already have it, and a
     self-hosted runner older than that must be updated before the upgrade.
+- A first-time user who picks review-gate or certify on a site StyleProof crawls (any site that is
+  not Next.js) is now told what to do. Such a capture spec finds its pages by following the site's
+  links and declares no `expected` page list, so StyleProof cannot tell whether it compared all of
+  the pages; review-gate and certify do not pass on that, and approval cannot wave it through. That
+  does not change. What changes is what the user reads (#1623):
+  - `styleproof-init --mode review-gate` or `--mode certify`, `--upgrade` and `--check` end with a
+    "Required next step" naming the spec file, the line with the example `expected` list, and how to
+    get the page keys: the first pull request's comment lists them, or, locally, `npx styleproof capture` and then `styleproof compare` on that capture with `--allow-unasserted-completeness` print them. `--check` keeps its exit code.
+    In review-gate mode, when the StyleProof config has `blocking: 'advisory'` (a default install
+    writes it), the step first names that file and line to remove: until then the run is advisory and
+    its comment carries no list (#1631). A spec that declares `expected` as shorthand (`expected,`) or
+    as a quoted key gets no step.
+  - When the missing page list is the only thing keeping a pull request from a normal result, the
+    comment opens with "This pull request cannot be approved yet: the capture spec declares no page
+    list." (certify: "cannot pass yet") and a paste-ready `expected` list of the pages the run
+    captured, and its last line says what turns the check green and, in review-gate mode, that a tick only counts once `.github/workflows/styleproof-approve.yml` is on the default branch (before that, ticking the box does nothing). Past about 4,000 characters the
+    list holds only the first keys, and the comment says pasting it alone is not enough and that
+    report.json has them all under `pageList.pages`. Pages the base had and this run no longer has
+    are named up to ten and counted past that (report.json has them under `pageList.removed`). A key
+    containing `<!--` or `-->` is shown with a space inside those, and the comment says so. Certify
+    shows this comment whatever the config's `blocking` says, as its status and "Fail on diff" do.
+    The findings and images are as before.
+  - The `StyleProof` commit status for that case reads "Cannot be approved yet: the capture spec
+    declares no page list. Add `expected` (the comment has the list)" (certify: "Cannot pass yet:
+    …") instead of "Evidence incomplete on named surface+SHA — not a base recapture failure". A
+    script or rule that matches the old text for this case needs the new one. Every other cause of
+    incomplete evidence keeps the old sentence, and the trust state stays `CERTIFICATION_FAILED`.
+  - report.json gains `pageListRequired: true` and `pageList` in that case only; every other
+    report.json is unchanged.
 
 ## [10.3.0] - 2026-12-12
 

@@ -196,11 +196,6 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- [#1621](https://github.com/BenSheridanEdwards/StyleProof/issues/1621): a capture whose server sets
-  `gracefulShutdown` and fails to start points at `stdout: 'pipe'`; the server runs exactly as configured.
-  The first attempt held the server's output and was dropped after its independent review. Branch
-  `fix/1621-graceful-output-tail`.
-
 - A pull request that edits the capture spec gets a report instead of failing with "maps were captured
   with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
   request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
@@ -212,19 +207,11 @@ breaks. Ordered by what a user meets first.
   Follow-ups: [#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628) (spec changes not held yet),
   [#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629) (a stale branch).
   Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
+- [#1623](https://github.com/BenSheridanEdwards/StyleProof/issues/1623): a first-time user who picks review-gate
+  or certify on a crawled site is told the spec needs an `expected` page list, at install time and in the pull
+  request (status and comment with the list to paste). The trust model is unchanged. Branch
+  `fix/1623-review-gate-page-list`.
 
-- Release 10.3.0, a minor: everything under `[Unreleased]` since 10.2.1, so a project on `styleproof@^10`
-  and the `@v10` Action gets the two-job install with release storage and no write token in the job that runs
-  pull request code (#1614), the new `policy-dir` Action input, `--policy-config` flag and `styleproof-policy`
-  script (run by its path; not a package command), the plain-words failed base and red status, the right Playwright copy for the browser check and a
-  failed server's own output (#1616, #1620), and the explained missing source maps (#1434). The summary also
-  corrects two lines of the 10.2.1 notes. After its independent review the notes give `--storage release` with
-  the switch command for an existing install, which without it keeps its current storage and shows no images. Minor, not major: maps of an unchanged sample site and Storybook
-  captured by the published 10.2.1 and by this build hold the same fields and elements and diff with 0
-  changes. Before it, one live run of main's two-job build on a private sample project. Branch
-  `chore/release-10-3-0` ([pull request #1622](https://github.com/BenSheridanEdwards/StyleProof/pull/1622)); merging
-  publishes through `release.yml`. T3 thread:
-  [the T3 thread of the 10.3.0 release](t3-thread://v2/ff5e723c-72ed-4a43-a941-deab3df7dddc/mcp:8670b2b9-498a-4571-a15b-1477fe6911ea).
 - [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
   project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so
   another package's older top-level copy no longer fails it, and its `Next:` line fits the case; a base that
@@ -411,11 +398,24 @@ breaks. Ordered by what a user meets first.
 
 ## Done
 
+- 2026-12-12: merged [pull request #1627](https://github.com/BenSheridanEdwards/StyleProof/pull/1627) (main
+  c30bc1ad8), closing [#1621](https://github.com/BenSheridanEdwards/StyleProof/issues/1621): a capture whose
+  server config sets `gracefulShutdown` and fails to start or is not ready in time ends with one line pointing at
+  `stdout: 'pipe'`; the servers run exactly as configured. The first attempt held the server's output and was
+  dropped after its independent review. Follow-up: [#1632](https://github.com/BenSheridanEdwards/StyleProof/issues/1632)
+  (on Windows no server is wrapped, yet only a `gracefulShutdown` config gets the pointer, with a reason that is not
+  the real one there; not run on Windows).
 - 2026-12-12: merged [pull request #1626](https://github.com/BenSheridanEdwards/StyleProof/pull/1626) (main
   4f9a5d11c), the [#1619](https://github.com/BenSheridanEdwards/StyleProof/issues/1619) follow-up: the generated
   two-job and split workflows use `actions/download-artifact@v8` (Node.js 24) instead of `@v6` (Node.js 20), so their
   report job no longer shows GitHub's Node.js 20 deprecation warning. The repository's own `ci.yml` pins follow in
   their own pull request.
+- 2026-12-12: released 10.3.0: merged [pull request #1622](https://github.com/BenSheridanEdwards/StyleProof/pull/1622)
+  (main 27384b0ae). npm has `styleproof@10.3.0` (published 2026-12-12), and the `v10` and `v10.3.0` tags point at
+  that commit. It ships the two-job install with release storage (#1614), the `policy-dir` input, the
+  `--policy-config` flag and the `styleproof-policy` script, the plain-words failed base and red status, the
+  right Playwright copy for the browser check and a failed server's own output (#1616, #1620), and the explained
+  missing source maps (#1434).
 - [#1434](https://github.com/BenSheridanEdwards/StyleProof/pull/1434): Check source-map guidance on the current report layouts.
 - 2026-12-10: released 10.1.0: merged [pull request #1597](https://github.com/BenSheridanEdwards/StyleProof/pull/1597)
   (main 727a794da). npm published it with the `NPM_TOKEN` fallback, not trusted publishing: npm names a person

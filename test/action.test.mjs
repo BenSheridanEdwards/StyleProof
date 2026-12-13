@@ -2503,8 +2503,26 @@ test('composite action advisory mode comment shows advisory guidance (#580)', ()
   const commentStep = actionYml.match(/- name: Upsert PR comment[\s\S]*?(?=\n\s{4}#|\n\s{4}- name:)/);
   assert.ok(commentStep, 'action.yml should include the comment step');
   // Advisory mode should have specific guidance text
-  assert.match(commentStep[0], /const advisoryMode = mode === 'advisory'/);
+  // The comment and the status step decide "advisory" with one rule (#1623).
+  assert.match(commentStep[0], /const advisoryMode = runIsAdvisory\(mode, blocking, requireApproval\)/);
   assert.match(commentStep[0], /advisory.*check remains green|advisory-only/i);
+});
+
+test('one advisory rule for the comment and the status: certify ignores blocking (#1623)', async () => {
+  const { runIsAdvisory } = await import('../dist/review-status.js');
+  assert.equal(runIsAdvisory('advisory', undefined, false), true);
+  assert.equal(runIsAdvisory('review-gate', 'advisory', false), true);
+  assert.equal(runIsAdvisory('review-gate', 'required', false), false);
+  assert.equal(runIsAdvisory('certify', 'advisory', false), false);
+  assert.equal(runIsAdvisory('certify', 'advisory', 'false'), false);
+  // Certify with require-approval runs as a review gate, so blocking applies again.
+  assert.equal(runIsAdvisory('certify', 'advisory', 'TRUE'), true);
+  assert.equal(runIsAdvisory('certify', 'advisory', true), true);
+  const statusStep = actionYml.match(/- name: Set review status[\s\S]*?(?=\n\s{4}#|\n\s{4}- name:)/);
+  assert.match(
+    statusStep[0],
+    /const advisoryMode = runIsAdvisory\(mode, blocking, process\.env\.STYLEPROOF_REQUIRE_APPROVAL === 'true'\)/,
+  );
 });
 
 test('an artifact budget failure reports publication failure even when upload is skipped', async () => {

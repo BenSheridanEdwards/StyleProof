@@ -105,17 +105,11 @@ export function formatUndeclaredPageListLine(list: UndeclaredPageList): string {
 /** The folded block with every page key, when the line is too long to list them; else none. */
 export function formatUndeclaredPageListBlock(list: UndeclaredPageList): string[] {
   if (list.pages.length <= MAX_LISTED_PAGES) return [];
-  const snippet = `${expectedSnippet(list.pages)},`;
-  let longestRun = 2;
-  for (const run of snippet.matchAll(/`+/g)) longestRun = Math.max(longestRun, run[0].length);
-  const fence = '`'.repeat(longestRun + 1);
   return [
     '<details>',
     `<summary>${allKeysLabel(list.pages.length)}</summary>`,
     '',
-    `${fence}ts`,
-    snippet,
-    fence,
+    ...fenced(`${expectedSnippet(list.pages)},`, 'ts'),
     '',
     '</details>',
   ];
@@ -128,4 +122,147 @@ export function formatUndeclaredPageListStatus(list: UndeclaredPageList): string
       ? `Compared ${pageCount(list.pages.length)} found from your site's links`
       : `Compared ${pageCount(list.pages.length)}`;
   return `${compared}; with no declared page list, StyleProof cannot tell if these are all of your pages`;
+}
+
+/** The longest paste-ready `expected` list a comment shows; past it the rest of the keys are counted. */
+const MAX_PASTED_PAGE_LIST_CHARS = 4000;
+
+/** The first page keys whose `expected` entries fit in {@link MAX_PASTED_PAGE_LIST_CHARS}. */
+function pasteablePages(pages: string[]): string[] {
+  const shown: string[] = [];
+  let length = 0;
+  for (const key of pages) {
+    length += quoted(key).length + 2;
+    if (length > MAX_PASTED_PAGE_LIST_CHARS) break;
+    shown.push(key);
+  }
+  return shown;
+}
+
+/** `text` in a fenced code block whose fence is longer than any backtick run inside it. */
+function fenced(text: string, language: string): string[] {
+  let longestRun = 2;
+  for (const run of text.matchAll(/`+/g)) longestRun = Math.max(longestRun, run[0].length);
+  const fence = '`'.repeat(longestRun + 1);
+  return [`${fence}${language}`, text, fence];
+}
+
+/** Removed pages the note names; the rest are counted (report.json has them all). */
+const MAX_NAMED_REMOVED_PAGES = 10;
+
+/** A page key as the comment shows it: `<!--` and `-->` would open or close an HTML comment in the
+ *  rendered comment (and could pass for one of StyleProof's own markers), so a space breaks them. */
+const shownKey = (key: string): string => key.replaceAll('<!--', '<!- -').replaceAll('-->', '- ->');
+const altered = (key: string): boolean => shownKey(key) !== key;
+
+/** The note for pages the base had and this run no longer has, left out of the list; bounded. */
+function removedPagesNote(removed: string[]): string[] {
+  if (!removed.length) return [];
+  const one = removed.length === 1;
+  const named = removed.slice(0, MAX_NAMED_REMOVED_PAGES).map((key) => codeValue(shownKey(key)));
+  const rest = removed.length - named.length;
+  const list =
+    rest > 0
+      ? `${named.join(', ')} and ${rest} more (report.json lists all of them under \`pageList.removed\`)`
+      : named.join(', ');
+  return [
+    '',
+    `This run no longer has ${list}, so the list leaves ${one ? 'it' : 'them'} out; add ${one ? 'it' : 'them'} back if ${one ? 'that page' : 'those pages'} should still exist.`,
+  ];
+}
+
+/** Says which shown keys were changed so the comment could carry them, when any were. */
+function alteredKeysNote(keys: string[]): string[] {
+  const count = keys.filter(altered).length;
+  if (!count) return [];
+  return [
+    '',
+    `${count === 1 ? '1 page key contains' : `${count} page keys contain`} \`<!--\` or \`-->\`, which this comment cannot show as written, so a space was added inside each; write ${count === 1 ? 'that key' : 'those keys'} as report.json has ${count === 1 ? 'it' : 'them'} under \`pageList.pages\` or \`pageList.removed\`.`,
+  ];
+}
+
+/**
+ * Review-gate, migration and certify (#1623): when the spec declares no page list and that is the
+ * only thing keeping the run from a normal result, the comment opens with what is wrong, what to do
+ * and a paste-ready `expected` list of the pages this run captured. The list is bounded; past
+ * {@link MAX_PASTED_PAGE_LIST_CHARS} it says it is only the first keys, that pasting them alone is
+ * not enough, and that report.json has them all.
+ * `approval`: the mode asks a reviewer to approve (review-gate, migration); otherwise it certifies.
+ */
+function formatRequiredPageListTop(list: UndeclaredPageList, { approval }: { approval: boolean }): string[] {
+  const outcome = approval ? 'This pull request cannot be approved yet' : 'This pull request cannot pass yet';
+  const found = list.found === 'links' ? "it found by following your site's own links" : 'it captured';
+  const where = list.spec ? codeValue(list.spec) : 'your StyleProof capture spec';
+  const shown = pasteablePages(list.pages.map(shownKey));
+  const next = `commit and push; the next run can then ${approval ? 'be approved' : 'pass'}`;
+  const instruction =
+    shown.length < list.pages.length
+      ? `Add every page key to the capture options in ${where}, ${next}. Below are only the first ${shown.length} of ${list.pages.length}, so pasting this line alone is not enough; report.json in the report artifact lists all of them under \`pageList.pages\`:`
+      : `Add this line to the capture options in ${where}, ${next}:`;
+  return [
+    `⚠ **${outcome}: the capture spec declares no page list.** StyleProof compared the ${pageCount(list.pages.length)} ${found}, but without a declared list it cannot tell whether those are all of your pages.`,
+    '',
+    instruction,
+    '',
+    ...fenced(`${expectedSnippet(shown)},`, 'ts'),
+    ...alteredKeysNote([...list.pages.slice(0, shown.length), ...list.removed.slice(0, MAX_NAMED_REMOVED_PAGES)]),
+    ...removedPagesNote(list.removed),
+  ];
+}
+
+/** `summary` (a report comment) with {@link formatRequiredPageListTop} under its heading; unchanged without a list. */
+function withRequiredPageListTop(
+  summary: string,
+  list: UndeclaredPageList | null | undefined,
+  { approval }: { approval: boolean },
+): string {
+  if (!list) return summary;
+  const lines = summary.split('\n');
+  const heading = lines[0]?.startsWith('## ') ? 1 : 0;
+  return [
+    ...lines.slice(0, heading),
+    ...(heading ? [''] : []),
+    ...formatRequiredPageListTop(list, { approval }),
+    ...(heading ? [] : ['']),
+    ...lines.slice(heading),
+  ].join('\n');
+}
+
+/** The commit status for the same case, within GitHub's 140 characters. */
+export function formatRequiredPageListStatus({ approval }: { approval: boolean }): string {
+  return `${approval ? 'Cannot be approved yet' : 'Cannot pass yet'}: the capture spec declares no page list. Add \`expected\` (the comment has the list)`;
+}
+
+/** The comment's last line for the same case: what turns the check green. */
+function formatRequiredPageListFooter({
+  approval,
+  statusContext,
+}: {
+  approval: boolean;
+  statusContext: string;
+}): string {
+  return approval
+    ? `_The **${statusContext}** check stays red until the capture spec declares its pages. With the list above in it, a reviewer can tick **Approve all changes** on the next run. A tick only counts once \`.github/workflows/styleproof-approve.yml\` is on your default branch._`
+    : '_Certify mode fails this check until the capture spec declares its pages; add the list above._';
+}
+
+/**
+ * The PR comment's part in #1623, decided here so the Action's script stays small: `withTop` opens
+ * the summary with the page list to paste and `footer` replaces the incomplete-evidence line, but
+ * only when report.json marks the missing page list as the only gap of a review-gate, migration or
+ * certify run. Otherwise `withTop` returns the summary unchanged and `footer` is null.
+ */
+export function requiredPageListComment(
+  report: { pageListRequired?: unknown; pageList?: UndeclaredPageList | null } | null | undefined,
+  options: { trustState: string; advisoryMode: boolean; approval: boolean; statusContext: string },
+): { withTop: (summary: string) => string; footer: string | null } {
+  const list = report?.pageListRequired === true ? report.pageList : null;
+  if (!list || options.trustState !== 'CERTIFICATION_FAILED' || options.advisoryMode) {
+    return { withTop: (summary) => summary, footer: null };
+  }
+  const { approval, statusContext } = options;
+  return {
+    withTop: (summary) => withRequiredPageListTop(summary, list, { approval }),
+    footer: formatRequiredPageListFooter({ approval, statusContext }),
+  };
 }

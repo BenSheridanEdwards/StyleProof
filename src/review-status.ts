@@ -12,6 +12,20 @@
 export const UNTRUSTED_CAPTURE_STATUS_DESCRIPTION =
   'Fork PR — maps captured in an untrusted job; maintainer approval required';
 
+/**
+ * Whether a run is advisory: `mode: advisory`, or config `blocking: 'advisory'` outside the certify
+ * gate. Certify (without `require-approval`) fails on any diff whatever the config says, exactly as
+ * "Fail on diff" does, so it is never advisory. The comment and the status both decide with this.
+ */
+export function runIsAdvisory(
+  mode: string | undefined,
+  blocking: string | undefined,
+  requireApproval: boolean | string | undefined,
+): boolean {
+  const certify = mode === 'certify' && String(requireApproval).toLowerCase() !== 'true';
+  return mode === 'advisory' || (!certify && blocking === 'advisory');
+}
+
 export type ReviewStatusInput = {
   /** The canonical trust state from the verdict step. */
   trustState: string;
