@@ -319,7 +319,7 @@ export class ReportMarkdown {
   }
 
   /** Lay out the queued sections, then the tail (the Evidence block), inside the budget. */
-  finish(evidence: string[], notices: string[] = []): void {
+  finish(evidence: string[], notices: string[] = [], requireNotices = false): void {
     let tail = [...notices, ...evidence];
     const all = [...this.blocks.flatMap((b) => b.full), ...tail];
     if (this.push(all, 0) || (this.dropOptional() && this.push(all, 0))) return;
@@ -328,6 +328,9 @@ export class ReportMarkdown {
     // Evidence that leaves no room for the short notice and the count gives way to a stand-in line.
     if (!this.fits(tail, addedBytes(omittedNoticeLines(this.maxBytes)) + count)) {
       tail = [...notices, ...evidenceOmittedLines(this.maxBytes)];
+    }
+    if (requireNotices && !this.fits(tail, this.summariesFrom(0) ? count : 0)) {
+      throw new Error('report byte budget cannot show critical omission notices; increase maxReportBytes');
     }
     const closing = count + addedBytes(tail);
     const dropped = this.layOutCapped(closing);

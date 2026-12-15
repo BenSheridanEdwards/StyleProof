@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { generateStyleMapReport } from '../dist/report.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -38,7 +39,7 @@ function stampManifest(dir, sha, { exclude = {} } = {}) {
   );
 }
 
-function fixture({ productState, exclude } = {}) {
+function fixture({ productState, exclude, headColor } = {}) {
   const root = mkTmp('styleproof-critical-states-cli-');
   const before = path.join(root, 'before');
   const after = path.join(root, 'after');
@@ -51,6 +52,7 @@ function fixture({ productState, exclude } = {}) {
     ...(productState ? { metadata: { productState } } : {}),
   };
   writeCapture(before, 'home@1280', map, null);
+  if (headColor) map.elements['body > button:nth-child(1)'].style.color = headColor;
   writeCapture(after, 'home@1280', map, null);
   stampManifest(before, BASE_SHA, { exclude });
   stampManifest(after, HEAD_SHA, { exclude });
@@ -130,6 +132,7 @@ test('unresolved critical obligation with no paired evidence fails closed', () =
   assert.deepEqual(result.json.criticalStates.unresolved, ['cart']);
   assert.match(result.stdout, /unresolved critical obligation cart/);
   const audit = JSON.parse(fs.readFileSync(path.join(capture.root, 'styleproof-audit.json'), 'utf8'));
+  assert.equal(audit.trustDecision.exitReason, 'required evidence failed');
   assert.equal(
     audit.trustDecision.finalState,
     'CERTIFICATION_FAILED',
@@ -182,6 +185,12 @@ for (const extension of ['mjs', 'js']) {
       const receipt = JSON.parse(fs.readFileSync(path.join(capture.root, 'report', 'report.json'), 'utf8'));
       assert.equal(receipt.criticalStates.armed, true);
       assert.deepEqual(receipt.criticalStates.unresolved, ['cart']);
+      for (const file of ['report.md', 'report.html']) {
+        const opening = fs.readFileSync(path.join(capture.root, 'report', file), 'utf8').split('<details')[0];
+        assert.match(opening, /Certification failed.*Missing required evidence.*cart/s);
+        assert.doesNotMatch(opening, /✓ No reviewable/);
+      }
+      assert.match(report.stdout, /^✗ Certification failed.*cart/);
       fs.unlinkSync(path.join(capture.root, 'required.json'));
       const missing = spawnSync(process.execPath, [DIFF, ...compareArgs], { cwd: nested, encoding: 'utf8' });
       assert.equal(missing.status, 2, missing.stderr || missing.stdout);
@@ -254,6 +263,35 @@ test('config productState.critical stays armed with an empty environment overrid
   assert.deepEqual(blank.json.criticalStates, armed.json.criticalStates);
   rmTmp(capture.root);
 });
+
+for (const headColor of [undefined, 'red']) {
+  test('critical failure retains source warning and ' + (headColor ? 'colour finding' : 'unchanged summary'), (t) => {
+    const pair = fixture({ productState: { id: 'home', revision: 'v1' }, headColor });
+    t.after(() => rmTmp(pair.root));
+    writeObligations(pair.root, { cart: { owner: 'QA', reason: 'required' } });
+    if (headColor) {
+      assert.equal(runDiff(pair).status, 1);
+      const audit = JSON.parse(fs.readFileSync(path.join(pair.root, 'styleproof-audit.json'), 'utf8'));
+      assert.equal(audit.trustDecision.exitReason, 'required evidence failed and reviewable differences found');
+      assert.ok(audit.trustDecision.reasons.some((reason) => reason.check === 'reviewable-changes'));
+    }
+    for (const pinned of [false, true]) {
+      const args = pinned ? ['--expected-before-sha', BASE_SHA, '--expected-after-sha', HEAD_SHA] : [];
+      const out = path.join(pair.root, pinned ? 'bound' : 'unbound');
+      const report = spawnSync(process.execPath, [REPORT, pair.before, pair.after, '--out', out, ...args], {
+        cwd: pair.root,
+        encoding: 'utf8',
+      });
+      assert.equal(report.status, 1, report.stderr);
+      assert.match(report.stdout, /^✗ Certification failed.*cart/);
+      assert.equal(report.stdout.match(/UNVERIFIED DIAGNOSTIC/g)?.length ?? 0, pinned ? 0 : 1, report.stdout);
+      assert.match(report.stdout, headColor ? /1 changed surface.*1 finding/ : /no reviewable computed-style changes/);
+      const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+      assert.equal(md.includes('UNVERIFIED DIAGNOSTIC'), !pinned);
+      if (headColor) assert.match(md, /Certification failed.*cart.*color.*black.*red/s);
+    }
+  });
+}
 
 test('report CLI fails closed on failing obligations and certifies comparable ones', () => {
   const failing = fixture();
@@ -482,5 +520,64 @@ for (const issue of [
       fs.writeFileSync(policy, JSON.stringify({ [key]: { owner: 'QA', reason: 'required' } }));
       for (const [tool, flags] of commands) assert.equal(run(tool, flags).status, key === 'cart' ? 1 : 0);
     }
+  });
+}
+
+for (const layout of ['visual-first', 'legacy']) {
+  for (const count of [49, 100]) {
+    test('bounded critical headline keeps the warning and count: ' + layout + ' ' + count, (t) => {
+      const pair = fixture({ headColor: 'red' });
+      t.after(() => rmTmp(pair.root));
+      const keys = Array.from({ length: count }, (_, i) => 'missing-page-東京-' + i);
+      const result = generateStyleMapReport({
+        beforeDir: pair.before,
+        afterDir: pair.after,
+        outDir: path.join(pair.root, 'report'),
+        layout,
+        maxReportBytes: 1024,
+        criticalStatesArmed: true,
+        criticalObligations: Object.fromEntries(keys.map((key) => [key, { owner: 'QA', reason: 'required' }])),
+      });
+      const md = fs.readFileSync(result.reportMdPath, 'utf8');
+      assert.ok(Buffer.byteLength(md) <= 1024);
+      assert.match(md, /Certification failed/);
+      assert.match(md, /1 change (to|needs) review/);
+      assert.match(md, /could not confirm|identity unproven/);
+      const shown = md.match(/missing-page-東京-\d+/g)?.length ?? 0;
+      assert.ok(shown > 0 && shown < count);
+      assert.ok(md.includes('+' + (count - shown) + ' more'));
+    });
+  }
+}
+
+for (const [layout, maxReportBytes, count] of [
+  ['visual-first', 2048, 200],
+  ['visual-first', 420, 200],
+  ['visual-first', 520, 200],
+  ['legacy', 330, 49],
+]) {
+  test('required keys cannot displace findings or warnings: ' + layout + ' ' + maxReportBytes, (t) => {
+    const pair = fixture({ headColor: 'red' });
+    t.after(() => rmTmp(pair.root));
+    const keys = Array.from({ length: count }, (_, i) => 'missing-page-' + i);
+    const render = () =>
+      generateStyleMapReport({
+        beforeDir: pair.before,
+        afterDir: pair.after,
+        outDir: path.join(pair.root, 'report'),
+        layout,
+        maxReportBytes,
+        criticalStatesArmed: true,
+        criticalObligations: Object.fromEntries(keys.map((key) => [key, { owner: 'QA', reason: 'required' }])),
+      });
+    if (maxReportBytes < 1024) {
+      assert.throws(render, /cannot show critical.*increase maxReportBytes/);
+      return;
+    }
+    const md = fs.readFileSync(render().reportMdPath, 'utf8');
+    assert.ok(Buffer.byteLength(md) <= maxReportBytes);
+    assert.match(md, /Certification failed.*1 change to review.*could not confirm/s);
+    assert.match(md, /\|.*color.*black.*red/s);
+    assert.match(md, /Evidence .*omitted/);
   });
 }

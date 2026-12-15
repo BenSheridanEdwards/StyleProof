@@ -2980,6 +2980,25 @@ test('source-bound diff CLI fails closed on a cleaned :hover width delta next to
     changed: true,
   });
   assert.equal(verdict.state, 'CERTIFICATION_FAILED');
+  const policy = path.join(root, 'required.json');
+  const audit = path.join(root, 'audit.json');
+  fs.writeFileSync(policy, JSON.stringify({ cart: { owner: 'QA', reason: 'required' } }));
+  const missing = run(DIFF, [
+    A,
+    B,
+    '--expected-before-sha',
+    'a'.repeat(40),
+    '--expected-after-sha',
+    'b'.repeat(40),
+    '--critical-states',
+    policy,
+    '--audit-json',
+    audit,
+  ]);
+  assert.equal(missing.status, 1, missing.stderr);
+  const decision = JSON.parse(fs.readFileSync(audit, 'utf8')).trustDecision;
+  assert.equal(decision.exitReason, 'required evidence failed');
+  assert.ok(!decision.reasons.some((reason) => reason.check === 'reviewable-changes'));
   rmTmp(root);
 });
 
