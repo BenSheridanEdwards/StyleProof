@@ -9,6 +9,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Unreadable capture maps now replace previous comparison results with a failure diagnostic.
+  Revision-bound comparisons check the recorded width against the file name. Bound comparisons
+  and `--require-state-identity` check paired viewport heights when present. Use `--require-viewport`
+  to require recorded dimensions on both sides. Document and screenshot heights may still differ.
 - A capture whose config has a server that sets `gracefulShutdown` now says how to see a server's own
   output when a server fails to start or is not ready in time
   ([#1621](https://github.com/BenSheridanEdwards/StyleProof/issues/1621)). Such a config still runs

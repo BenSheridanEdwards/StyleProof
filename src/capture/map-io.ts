@@ -7,6 +7,9 @@ import type { NavigableItem } from '../inventory.js';
 import type { DataResidueEntry } from '../data-residue.js';
 import type { StyleMap } from './types.js';
 
+// Let CLI consumers distinguish unreadable maps without exposing raw parser or filesystem errors.
+export class CaptureReadError extends Error {}
+
 /** Write a style map to disk; gzipped when the path ends in `.gz`. */
 export function saveStyleMap(filePath: string, map: StyleMap): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -30,6 +33,52 @@ export function loadStyleMap(filePath: string, limits: StyleMapReadLimits = {}):
   return parseStyleMap(filePath, limits);
 }
 
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function valuesMatch(value: unknown, valid: (entry: unknown) => boolean): boolean {
+  if (!record(value)) return false;
+  for (const key in value) {
+    if (Object.hasOwn(value, key) && !valid(value[key])) return false;
+  }
+  return true;
+}
+
+const props = (value: unknown): boolean => valuesMatch(value, (v) => typeof v === 'string');
+const elementEntry = (value: unknown): boolean =>
+  record(value) && typeof value.tag === 'string' && typeof value.cls === 'string' && props(value.style);
+
+const positiveSize = (value: unknown): boolean => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+function validViewport(value: unknown): boolean {
+  if (!record(value) || !positiveSize(value.width) || !positiveSize(value.height)) return false;
+  for (const key of ['scrollX', 'scrollY']) {
+    if (Object.hasOwn(value, key) && !Number.isFinite(value[key])) return false;
+  }
+  for (const key of ['documentHeight', 'screenshotHeight']) {
+    if (Object.hasOwn(value, key) && !positiveSize(value[key])) return false;
+  }
+  return true;
+}
+
+function validLayers(value: unknown): boolean {
+  // An explicit empty list means no forced layers. Keep new layer names forwards-compatible.
+  return Array.isArray(value) && value.every((layer) => typeof layer === 'string' && layer.trim().length > 0);
+}
+
+// Check the required wire shape before caching or comparing. Legacy maps need no
+// viewport, stateLayers or metadata. An empty record at any layer is legitimate.
+function validCore(value: unknown): value is StyleMap {
+  return (
+    record(value) &&
+    (!Object.hasOwn(value, 'viewport') || validViewport(value.viewport)) &&
+    (!Object.hasOwn(value, 'stateLayers') || validLayers(value.stateLayers)) &&
+    valuesMatch(value.defaults, props) &&
+    valuesMatch(value.elements, elementEntry) &&
+    valuesMatch(value.states, (owner) => valuesMatch(owner, (targets) => valuesMatch(targets, props)))
+  );
+}
+
 function parseStyleMap(filePath: string, limits: StyleMapReadLimits = {}): StyleMap {
   const maxFileBytes = limits.maxFileBytes ?? MAX_STYLE_MAP_FILE_BYTES;
   const maxDecompressedBytes = limits.maxDecompressedBytes ?? MAX_STYLE_MAP_DECOMPRESSED_BYTES;
@@ -37,10 +86,10 @@ function parseStyleMap(filePath: string, limits: StyleMapReadLimits = {}): Style
   try {
     raw = readRegularFileNoFollow(filePath, maxFileBytes);
   } catch (e) {
-    throw new Error(`styleproof: cannot read capture ${filePath}: ${(e as Error).message}`, { cause: e });
+    throw new CaptureReadError(`styleproof: cannot read capture ${filePath}: ${(e as Error).message}`, { cause: e });
   }
   const oversized = (): Error =>
-    new Error(
+    new CaptureReadError(
       `styleproof: capture ${filePath} is larger than the ${maxDecompressedBytes}-byte style-map limit once ` +
         'decompressed — refusing to parse it. A real map is far smaller; re-capture it.',
     );
@@ -52,26 +101,32 @@ function parseStyleMap(filePath: string, limits: StyleMapReadLimits = {}): Style
     throw e instanceof RangeError ? oversized() : corruptCapture(filePath, e);
   }
   if (bytes.length > maxDecompressedBytes) throw oversized();
+  let parsed: unknown;
   try {
-    return JSON.parse(bytes.toString('utf8'));
+    parsed = JSON.parse(bytes.toString('utf8'));
   } catch (e) {
     throw corruptCapture(filePath, e);
   }
+  if (!validCore(parsed)) throw new CaptureReadError('styleproof: invalid style map structure');
+  return parsed;
 }
 
 const MAX_SHARED_MAPS = 128;
 const sharedMaps = new Map<string, { id: string; map: StyleMap }>();
 let scopedMaps: typeof sharedMaps | undefined;
+let requireNamedWidth = false;
 
 /** Retain maps across a synchronous compare's audit passes; release them even if a reader throws. */
-export function withStyleMapReadScope<T>(read: () => T): T {
+export function withStyleMapReadScope<T>(read: () => T, checkWidth = false): T {
   if (scopedMaps) return read();
   scopedMaps = new Map();
+  requireNamedWidth = checkWidth;
 
   try {
     return read();
   } finally {
     scopedMaps = undefined;
+    requireNamedWidth = false;
   }
 }
 
@@ -104,6 +159,18 @@ function deepFreeze(map: StyleMap): StyleMap {
 
 /** Bounded internal process memo at default limits. Deep-frozen; keeps the StyleMap type for reader compatibility. */
 export function loadSharedStyleMap(filePath: string): StyleMap {
+  const map = readSharedMap(filePath);
+  // Only bound comparisons treat the numeric artifact suffix as a claimed capture width.
+  if (requireNamedWidth && map.viewport) {
+    const width = /@(\d+)\.json(?:\.gz)?$/u.exec(path.basename(filePath))?.[1];
+    if (width !== undefined && Number(width) !== map.viewport.width) {
+      throw new CaptureReadError('styleproof: capture width does not match its name');
+    }
+  }
+  return map;
+}
+
+function readSharedMap(filePath: string): StyleMap {
   const id = fileIdentity(filePath);
 
   if (id === undefined) return parseStyleMap(filePath);
@@ -129,7 +196,7 @@ export function loadSharedStyleMap(filePath: string): StyleMap {
 }
 
 function corruptCapture(filePath: string, e: unknown): Error {
-  return new Error(
+  return new CaptureReadError(
     `styleproof: capture ${filePath} is corrupt or truncated (${(e as Error).message}). ` +
       'Re-capture it — a partial write or interrupted upload produces an unreadable .gz.',
     { cause: e },

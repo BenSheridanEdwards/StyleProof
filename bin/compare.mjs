@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { captureMap, ExitError } from './ci-shared.mjs';
 import path from 'node:path';
-import { withStyleMapReadScope } from '../dist/capture/map-io.js';
+import { CaptureReadError, loadDirMaps, withStyleMapReadScope } from '../dist/capture/map-io.js';
 import { cachedMapsUnavailableMessage, missingManualCaptureMessage, projectConfigOrExit } from '../dist/cli-errors.js';
 import {
   loadStyleProofConfigWithLocation,
@@ -50,6 +50,9 @@ export function compareFlags() {
     },
     'cache-branch': { value: 'b', help: `map store branch for cached-map mode (default: ${DEFAULT_MAP_STORE_BRANCH})` },
     remote: { value: 'name', help: `git remote for the map store (default: ${DEFAULT_REMOTE})` },
+    'require-viewport': {
+      help: 'require recorded viewport width and height on every capture and matching dimensions on paired captures',
+    },
     'require-state-identity': {
       help: 'require explicit matching productState {id, revision} on every paired capture; undeclared pairs are non-certifying',
     },
@@ -146,6 +149,7 @@ export function resolveCompareInputs(name, { opts, args, purpose, usage }) {
   const dirs = args.length <= 1 ? cachedDirs(name, opts, args, purpose, usage) : explicitDirs(name, args);
   return {
     ...dirs,
+    requireViewport: opts['require-viewport'] === true,
     requireStateIdentity,
     expectedBeforeSha,
     expectedAfterSha,
@@ -267,10 +271,56 @@ export function coverageExclusions(afterDir) {
   return JSON.parse(fs.readFileSync(ledgerPath, 'utf8'))?.exclude ?? {};
 }
 
+class ViewportEvidenceError extends Error {
+  constructor(check, reason) {
+    super(`INCOMPLETE EVIDENCE — ${reason}. Recapture both sides at the same viewport dimensions.`);
+    this.check = check;
+  }
+}
+
+function requireDimensions(beforeMaps, afterMaps) {
+  const missing = [];
+  if (beforeMaps.some(([, map]) => !map.viewport)) missing.push('before');
+  if (afterMaps.some(([, map]) => !map.viewport)) missing.push('after');
+  if (missing.length) {
+    throw new ViewportEvidenceError('viewport-required', 'missing viewport dimensions on ' + missing.join(' and '));
+  }
+}
+
+// Pair by complete capture key. Document and screenshot heights may change.
+// Map loading already validates dimensions when present.
+function checkViewports(beforeDir, afterDir, required) {
+  const beforeMaps = loadDirMaps(beforeDir);
+  const afterMaps = loadDirMaps(afterDir);
+  if (required) requireDimensions(beforeMaps, afterMaps);
+  const viewports = new Map(beforeMaps.map(([key, map]) => [key, map.viewport]));
+  for (const [key, map] of afterMaps) {
+    const before = viewports.get(key);
+    const after = map.viewport;
+    if (!before || !after) continue;
+    if (required && before.width !== after.width) {
+      throw new ViewportEvidenceError('viewport-width', 'viewport widths differ');
+    }
+    if (before.height !== after.height) {
+      throw new ViewportEvidenceError(
+        'viewport-height',
+        `viewport heights differ (before ${before.height}px, after ${after.height}px)`,
+      );
+    }
+  }
+}
+
 /** Bind both manifests to the trusted SHAs, run `read`, and prove the evidence did not change
  *  underneath it. Restored dirs are removed afterwards, so read everything inside `read`. Exits 2 on failure. */
-export function withCaptureDirs(name, inputs, read) {
+export function withCaptureDirs(name, inputs, read, onFailure) {
   const { beforeDir, afterDir } = inputs;
+  function saveFailure(message, status, check) {
+    try {
+      onFailure?.({ message, status, check });
+    } catch {
+      console.error('Could not save the failure report. Discard any previous output.');
+    }
+  }
   // `read` and the catch below may exit the process (a ledger `fail()`), which skips `finally`;
   // an exit hook still removes the restored dirs. Removal is idempotent, so both paths are safe.
   const cleanup = () => cleanupCachedCaptureDirs(inputs.cacheCapture);
@@ -284,14 +334,30 @@ export function withCaptureDirs(name, inputs, read) {
       afterSha: inputs.expectedAfterSha,
     });
 
-    const result = withStyleMapReadScope(() => read(sourceBinding));
+    const bound = sourceBinding.status === 'bound';
+    const result = withStyleMapReadScope(() => {
+      if (bound || inputs.requireStateIdentity || inputs.requireViewport) {
+        checkViewports(beforeDir, afterDir, inputs.requireViewport);
+      }
+      return read(sourceBinding);
+    }, bound || inputs.requireViewport);
     const evidenceBinding = captureEvidenceBindingReceipt(beforeDir, afterDir);
     if (JSON.stringify(evidenceBinding) !== JSON.stringify(initialEvidenceBinding)) {
       throw new Error(`capture evidence changed while ${name} was reading it`);
     }
     return { ...result, sourceBinding, evidenceBinding };
   } catch (error) {
-    console.error(errorMessage(error));
+    if (error instanceof ViewportEvidenceError) {
+      saveFailure(error.message, 'incomplete-evidence', error.check);
+      console.error(error.message);
+    } else if (error instanceof CaptureReadError) {
+      const message =
+        'UNREADABLE CAPTURE — A style map is unreadable, corrupt or truncated. Recapture in a fresh directory.';
+      saveFailure(message, 'unreadable-capture', 'capture-read');
+      console.error(message);
+    } else {
+      console.error(errorMessage(error));
+    }
     process.exit(2);
   } finally {
     process.removeListener('exit', cleanup);

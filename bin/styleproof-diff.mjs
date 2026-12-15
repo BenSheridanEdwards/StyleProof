@@ -12,6 +12,7 @@ import { printReachAudit } from './diff/print-gates.mjs';
 // receipt, print the summary, then write the audit trail (bin/diff/audit-trail.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
+import { replaceFile } from '../dist/report/sections.js';
 import { summarizeComparability } from '../dist/diff.js';
 import { assessCertificationEvidence, classifyStyleProofVerdict } from '../dist/verdict.js';
 import { collectStructureElevation, elevateReviewable } from '../dist/structure-elevation.js';
@@ -96,6 +97,7 @@ const cli = defineCli({
 const { opts, args } = cli.parse();
 const MAX = number(NAME, 'max', opts.max);
 const jsonOut = opts.json ?? null;
+const auditPath = opts['audit-json'] ?? (jsonOut ? path.join(path.dirname(jsonOut), AUDIT_FILE_NAME) : AUDIT_FILE_NAME);
 const allowUnasserted = Boolean(opts['allow-unasserted']);
 const allowUnassertedCompleteness = Boolean(opts['allow-unasserted-completeness']);
 const pixels = Boolean(opts.pixels);
@@ -108,28 +110,66 @@ const inputs = resolveCompareInputs(NAME, {
 });
 const { requireStateIdentity, expectedBeforeSha, expectedAfterSha } = inputs;
 
-// ── read everything while the (possibly restored) dirs still exist ─────────────
-const read = withCaptureDirs(NAME, inputs, () => {
-  const evidence = readCompareEvidence(NAME, inputs, { migration, pixels });
-  const before = readMapManifest(inputs.beforeDir);
-  const after = readMapManifest(inputs.afterDir);
-  if (before && after && (before.spec === MAP_MANIFEST) !== (after.spec === MAP_MANIFEST)) {
-    console.error(
-      'UNVERIFIED DIAGNOSTIC: mixed spec/ad-hoc pairs skip spec, StyleProof version, Playwright runtime hash, and base URL checks.',
-    );
-  }
-
-  // #766 navigable Global chrome + visible paired-surface add/remove, read from the maps before cleanup.
-  const elevation = collectStructureElevation({
-    beforeDir: inputs.beforeDir,
-    afterDir: inputs.afterDir,
-    migration,
-    surfacePaths: evidence.surfacePaths,
-    surfaceKeyOf: evidence.surfaceKeyOf,
+// A rejected capture never reaches the normal writers. Invalidate each receipt independently
+// so a failed write cannot leave an unrelated, writable destination showing success.
+function saveFailure({ message, status, check }) {
+  const audit = createAudit({
+    runId: `local-${Date.now()}`,
+    headSha: '',
+    baseSha: null,
+    trustDecision: {
+      finalState: 'CERTIFICATION_FAILED',
+      gateMode: migration ? 'migration' : 'certify',
+      reasons: [{ check, result: 'failed', detail: message }],
+      exitCode: 2,
+      exitReason: message,
+    },
   });
-  const pageList = allowUnassertedCompleteness ? readUndeclaredPageList(inputs.afterDir, inputs.beforeDir) : null;
-  return { ...evidence, elevation, pageList, specChange: readSpecChange(inputs.beforeDir, inputs.afterDir) };
-});
+  const invalid = { status, certifiesFully: false, message };
+  const save = (flag, file, receipt) => {
+    try {
+      const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+      if (entry && !entry.isFile() && !entry.isSymbolicLink()) throw new Error('Not a file');
+      replaceFile(file, JSON.stringify(receipt, null, 2) + '\n');
+    } catch {
+      console.error(`${NAME}: could not replace ${flag} output. Discard any previous result for that destination.`);
+    }
+  };
+  if (jsonOut && path.resolve(jsonOut) === path.resolve(auditPath)) {
+    save('--json and --audit-json', auditPath, { ...audit, ...invalid });
+    return;
+  }
+  if (jsonOut) save('--json', jsonOut, invalid);
+  save('--audit-json', auditPath, audit);
+}
+
+// ── read everything while the (possibly restored) dirs still exist ─────────────
+const read = withCaptureDirs(
+  NAME,
+  inputs,
+  () => {
+    const evidence = readCompareEvidence(NAME, inputs, { migration, pixels });
+    const before = readMapManifest(inputs.beforeDir);
+    const after = readMapManifest(inputs.afterDir);
+    if (before && after && (before.spec === MAP_MANIFEST) !== (after.spec === MAP_MANIFEST)) {
+      console.error(
+        'UNVERIFIED DIAGNOSTIC: mixed spec/ad-hoc pairs skip spec, StyleProof version, Playwright runtime hash, and base URL checks.',
+      );
+    }
+
+    // #766 navigable Global chrome + visible paired-surface add/remove, read from the maps before cleanup.
+    const elevation = collectStructureElevation({
+      beforeDir: inputs.beforeDir,
+      afterDir: inputs.afterDir,
+      migration,
+      surfacePaths: evidence.surfacePaths,
+      surfaceKeyOf: evidence.surfaceKeyOf,
+    });
+    const pageList = allowUnassertedCompleteness ? readUndeclaredPageList(inputs.afterDir, inputs.beforeDir) : null;
+    return { ...evidence, elevation, pageList, specChange: readSpecChange(inputs.beforeDir, inputs.afterDir) };
+  },
+  saveFailure,
+);
 const {
   result,
   inventoryAudit,
@@ -549,7 +589,6 @@ if (specChange) {
 const exitCode = !clean || liveTextFreezeViolated ? 1 : greenfieldNewSurfaces > 0 ? 3 : specChangeHeld ? 1 : 0;
 
 // ── durable audit trail ────────────────────────────────────────────────────────
-const auditPath = opts['audit-json'] ?? (jsonOut ? path.join(path.dirname(jsonOut), AUDIT_FILE_NAME) : AUDIT_FILE_NAME);
 try {
   const verdict = classifyStyleProofVerdict(
     {

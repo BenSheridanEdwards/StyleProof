@@ -485,3 +485,112 @@ test('source-bound diff and report keep a pair with no product-state declared fa
     rmTmp(capture.root);
   }
 });
+test('strict height evidence compares only paired viewport heights and supports legacy maps', (t) => {
+  const state = { id: 'home', revision: 'v1' };
+  const pair = fixture({ beforeState: state, afterState: state });
+  t.after(() => rmTmp(pair.root));
+  const write = (dir, viewport) =>
+    writeCapture(dir, 'home@1280', { ...makeMap(), metadata: { productState: state }, viewport }, null);
+  const tall = { width: 1280, height: 844 };
+  const short = { width: 1280, height: 650 };
+  for (const [before, after] of [
+    [tall, short],
+    [short, tall],
+  ]) {
+    write(pair.before, before);
+    write(pair.after, after);
+    const blocked = runDiff(pair);
+    assert.equal(blocked.status, 2);
+    assert.equal(blocked.json.certifiesFully, false);
+    assert.equal(blocked.json.status, 'incomplete-evidence');
+    assert.match(blocked.stderr, /INCOMPLETE EVIDENCE.*viewport heights differ/);
+    assert.equal(runDiffRaw(pair, ['--require-state-identity']).status, 2);
+    assert.equal(runDiffRaw(pair).status, 0);
+  }
+  for (const [before, after] of [
+    [undefined, undefined],
+    [tall, undefined],
+    [undefined, short],
+    [short, short],
+    [tall, { ...tall, documentHeight: 1300 }],
+    [tall, { ...tall, screenshotHeight: 2200 }],
+  ]) {
+    write(pair.before, before);
+    write(pair.after, after);
+    const restored = runDiff(pair, ['--require-state-identity']);
+    assert.equal(restored.status, 0, restored.stderr);
+    assert.equal(restored.json.certifiesFully, true);
+  }
+});
+
+test('--require-viewport blocks missing dimensions on either side and clears seeded success', (t) => {
+  const state = { id: 'home', revision: 'v1' };
+  const pair = fixture({ beforeState: state, afterState: state });
+  t.after(() => rmTmp(pair.root));
+  const viewport = { width: 1280, height: 844 };
+  const write = (dir, dimensions) =>
+    writeCapture(dir, 'home@1280', { ...makeMap(), metadata: { productState: state }, viewport: dimensions }, null);
+  const strict = ['--require-viewport'];
+  for (const missing of [[pair.before], [pair.after], [pair.before, pair.after]]) {
+    write(pair.before, viewport);
+    write(pair.after, viewport);
+    assert.equal(runDiff(pair, strict).json.certifiesFully, true);
+    for (const dir of missing) write(dir, undefined);
+    assert.equal(runDiff(pair).json.certifiesFully, true);
+    const blocked = runDiff(pair, strict);
+    assert.equal(blocked.status, 2);
+    assert.equal(blocked.json.certifiesFully, false);
+    assert.equal(blocked.json.status, 'incomplete-evidence');
+    assert.match(blocked.stderr, /INCOMPLETE EVIDENCE.*missing viewport/);
+    assert.match(runDiffRaw(pair, strict).stderr, /missing viewport/);
+  }
+});
+
+test('an unreadable map replaces clean outputs on either side and fresh evidence recovers', (t) => {
+  const state = { id: 'home', revision: 'v1' };
+  const pair = fixture({ beforeState: state, afterState: state });
+  t.after(() => rmTmp(pair.root));
+  const report = () =>
+    spawnSync(
+      process.execPath,
+      [
+        REPORT,
+        pair.before,
+        pair.after,
+        '--out',
+        'out',
+        '--expected-before-sha',
+        BASE_SHA,
+        '--expected-after-sha',
+        HEAD_SHA,
+      ],
+      { cwd: pair.root, encoding: 'utf8' },
+    );
+  const read = (file) => fs.readFileSync(path.join(pair.root, file), 'utf8');
+  for (const dir of [pair.before, pair.after]) {
+    const file = path.join(dir, 'home@1280.json.gz');
+    const saved = fs.readFileSync(file);
+    assert.equal(runDiff(pair).json.certifiesFully, true);
+    assert.equal(report().status, 0);
+    fs.writeFileSync(file, 'truncated-fixture');
+    const diff = runDiff(pair);
+    assert.equal(diff.status, 2);
+    assert.equal(diff.json.certifiesFully, false);
+    assert.equal(report().status, 2);
+    assert.equal(JSON.parse(read('styleproof-audit.json')).trustDecision.finalState, 'CERTIFICATION_FAILED');
+    for (const name of [
+      'diff-0.json',
+      'styleproof-audit.json',
+      'out/report.md',
+      'out/report.html',
+      'out/report.json',
+    ]) {
+      assert.match(read(name), /UNREADABLE CAPTURE/);
+      assert.doesNotMatch(read(name), /truncated-fixture|home@1280|NO_REVIEWABLE_STYLE_CHANGES/);
+    }
+    fs.writeFileSync(file, saved);
+    assert.equal(runDiff(pair).json.certifiesFully, true);
+    assert.equal(report().status, 0);
+    assert.doesNotMatch(read('out/report.md'), /UNREADABLE CAPTURE/);
+  }
+});

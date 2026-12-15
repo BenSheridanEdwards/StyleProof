@@ -70,11 +70,11 @@ test('loadStyleMap caps compressed reads and decompressed output, failing closed
       /larger than the 1048576-byte style-map limit once decompressed/,
     );
     const plain = path.join(workspace, 'about@1280.json');
-    fs.writeFileSync(plain, JSON.stringify({ elements: {}, padding: 'x'.repeat(4096) }));
+    fs.writeFileSync(plain, JSON.stringify({ defaults: {}, elements: {}, states: {}, padding: 'x'.repeat(4096) }));
     assert.throws(() => loadStyleMap(plain, { maxFileBytes: 1024 }), /refusing oversized filesystem entry/);
     assert.throws(() => loadStyleMap(plain, { maxDecompressedBytes: 1024 }), /style-map limit/);
     // Normal maps are untouched by the default caps.
-    assert.deepEqual(Object.keys(loadStyleMap(plain)), ['elements', 'padding']);
+    assert.deepEqual(Object.keys(loadStyleMap(plain)), ['defaults', 'elements', 'states', 'padding']);
     assert.equal(mapIo.MAX_STYLE_MAP_FILE_BYTES, 256 * 1024 * 1024);
     assert.equal(mapIo.MAX_STYLE_MAP_DECOMPRESSED_BYTES, 1024 * 1024 * 1024);
   } finally {

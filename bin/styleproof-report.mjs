@@ -116,38 +116,67 @@ for (const [flag, value] of [
 const migration = Boolean(opts.migration);
 const includeContent = Boolean(opts['include-content']);
 
-const { result, sourceBinding, evidenceBinding } = withCaptureDirs(NAME, inputs, (binding) => ({
-  result: generateStyleMapReport({
-    beforeDir: inputs.beforeDir,
-    afterDir: inputs.afterDir,
-    outDir: opts.out,
-    imageBaseUrl: opts['image-base-url'] || undefined,
-    pad: numeric('pad'),
-    htmlMaxBytes,
-    deferHtml: true,
-    maxArtifactBytes,
-    maxCrops: numeric('max-crops'),
-    maxCropFiles,
-    maxCropBytes,
-    foldDetailsAt,
-    minWidth: numeric('min-width'),
-    minHeight: numeric('min-height'),
-    includeLayoutNoise: Boolean(opts['include-layout-noise']),
-    includeContent,
-    layout: opts.layout,
-    requireStateIdentity: inputs.requireStateIdentity,
-    changeReach: inputs.changeReach,
-    diagnostic: binding.status !== 'bound',
-    migration,
-    legacyPairDeclarations: inputs.legacyPairDeclarations,
-    legacyPairsArmed: inputs.legacyPairsArmed,
-    criticalObligations: inputs.criticalObligations,
-    criticalStatesArmed: inputs.criticalStatesArmed,
-    coverageExclusions: inputs.criticalStatesArmed ? Object.keys(coverageExclusions(inputs.afterDir)) : [],
-    allowUnassertedCompleteness: Boolean(opts['allow-unasserted-completeness']),
-    specChangeApproval: Boolean(opts['spec-change-approval']),
+// The comparison never ran. Replace any earlier verdict with a non-certifying diagnostic.
+function saveFailure({ message, status }) {
+  fs.mkdirSync(opts.out, { recursive: true });
+  const save = (name, data) => {
+    try {
+      replaceFile(path.join(opts.out, name), data);
+    } catch {
+      console.error(`Could not replace ${name}. Discard any previous output for that file.`);
+    }
+  };
+  const md = '# ' + message + '\n';
+  save(
+    'report.html',
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Comparison blocked</title><h1>Comparison blocked</h1><p>' +
+      message +
+      '</p></html>',
+  );
+  save('report.md', md);
+  save('report.json', JSON.stringify({ status, certifiesFully: false, message }) + '\n');
+  for (const name of [UNFOLDED_REPORT_MD, IDENTICAL_FOLDED_REPORT_MD]) {
+    if (isRegularFile(path.join(opts.out, name))) save(name, md);
+  }
+}
+
+const { result, sourceBinding, evidenceBinding } = withCaptureDirs(
+  NAME,
+  inputs,
+  (binding) => ({
+    result: generateStyleMapReport({
+      beforeDir: inputs.beforeDir,
+      afterDir: inputs.afterDir,
+      outDir: opts.out,
+      imageBaseUrl: opts['image-base-url'] || undefined,
+      pad: numeric('pad'),
+      htmlMaxBytes,
+      deferHtml: true,
+      maxArtifactBytes,
+      maxCrops: numeric('max-crops'),
+      maxCropFiles,
+      maxCropBytes,
+      foldDetailsAt,
+      minWidth: numeric('min-width'),
+      minHeight: numeric('min-height'),
+      includeLayoutNoise: Boolean(opts['include-layout-noise']),
+      includeContent,
+      layout: opts.layout,
+      requireStateIdentity: inputs.requireStateIdentity,
+      changeReach: inputs.changeReach,
+      diagnostic: binding.status !== 'bound',
+      migration,
+      legacyPairDeclarations: inputs.legacyPairDeclarations,
+      legacyPairsArmed: inputs.legacyPairsArmed,
+      criticalObligations: inputs.criticalObligations,
+      criticalStatesArmed: inputs.criticalStatesArmed,
+      coverageExclusions: inputs.criticalStatesArmed ? Object.keys(coverageExclusions(inputs.afterDir)) : [],
+      allowUnassertedCompleteness: Boolean(opts['allow-unasserted-completeness']),
+      specChangeApproval: Boolean(opts['spec-change-approval']),
+    }),
   }),
-}));
+  saveFailure,
+);
 
 const reportJson = JSON.parse(fs.readFileSync(result.reportJsonPath, 'utf8'));
 fs.writeFileSync(
