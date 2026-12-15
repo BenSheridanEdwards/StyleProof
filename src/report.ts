@@ -637,11 +637,13 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
-  const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
+  const reportBudget = opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES;
+  const md = new ReportMarkdown(reportBudget, ctx.layout === 'visual-first');
   const named = ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation, surfaceKeyOf) : [];
   md.optional = namedStructureLines(named);
-  const failure = criticalFailureSummary(gates.criticalStates, escapeInlineMarkdown);
-  const lead = failure ? [`✗ **Certification failed**. ${failure}`, ''] : [];
+  const critical = gates.criticalStates;
+  const failure =
+    critical?.armed && (critical.unresolved.length || critical.failing.length || critical.contradictory.length);
   const headlineInput = (fold?: FoldResult) => ({
     ...(ctx.layout === 'visual-first'
       ? sectionSummary(
@@ -698,6 +700,11 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ctx.layout === 'visual-first'
       ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
       : [...openingWarnings(productStateWarningLines(comparison, gates.legacyPairs)), ...headline.lines];
+  // Leave the existing headline and warnings intact before spending bytes on key names.
+  const verdict = '✗ **Certification failed**. ';
+  const reserved = [...md.lines, verdict, '', ...bodyOpening, ...reachStrip].join('\n') + '\n';
+  const detail = criticalFailureSummary(critical, escapeInlineMarkdown, reportBudget - Buffer.byteLength(reserved));
+  const lead = detail ? [verdict + detail, ''] : [];
   const opening = [...lead, ...bodyOpening];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));

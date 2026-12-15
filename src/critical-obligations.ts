@@ -118,6 +118,7 @@ export function applyCriticalObligationReceipts<T extends CriticalObligationRece
 export function criticalFailureSummary(
   audit: CriticalObligationAudit | undefined,
   display: (key: string) => string,
+  maxBytes = Infinity,
 ): string {
   if (!audit?.armed) return '';
   const groups: [string, string[]][] = [
@@ -125,8 +126,29 @@ export function criticalFailureSummary(
     ['Required evidence failed', audit.failing],
     ['Required but excluded', audit.contradictory],
   ];
-  return groups
+  const parts = groups
     .filter(([, keys]) => keys.length)
-    .map(([label, keys]) => label + ' for ' + keys.map(display).join(', ') + '.')
-    .join(' ');
+    .flatMap(([label, keys], group) =>
+      keys.map((key, index) => {
+        const prefix = group ? '. ' : '';
+        return (index ? ', ' : prefix + label + ' for ') + display(key);
+      }),
+    );
+  return fitCriticalKeys(parts, maxBytes);
+}
+
+function fitCriticalKeys(parts: string[], maxBytes: number): string {
+  if (!parts.length) return '';
+  const full = parts.join('') + '.';
+  if (Buffer.byteLength(full) <= maxBytes) return full;
+  let bytes = 0;
+  let shown = 0;
+  for (const [index, part] of parts.entries()) {
+    bytes += Buffer.byteLength(part);
+    const suffix = `. (+${parts.length - index - 1} more)`;
+    if (bytes + Buffer.byteLength(suffix) > maxBytes) break;
+    shown++;
+  }
+  const count = `(+${parts.length - shown} more)`;
+  return shown ? parts.slice(0, shown).join('') + '. ' + count : count;
 }

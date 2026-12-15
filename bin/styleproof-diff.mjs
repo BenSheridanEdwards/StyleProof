@@ -613,7 +613,7 @@ try {
       exitCode,
       exitReason:
         exitCode === 1 && criticalAudit.armed && (criticalFails || criticalAudit.failing.length)
-          ? total > 0
+          ? gateHasReviewableEvidence
             ? 'required evidence failed and reviewable differences found'
             : 'required evidence failed'
           : exitReason(exitCode, { certifiesFully, bound: sourceBinding.status === 'bound', clean }),

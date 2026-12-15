@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { generateStyleMapReport } from '../dist/report.js';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -268,6 +269,11 @@ for (const headColor of [undefined, 'red']) {
     const pair = fixture({ productState: { id: 'home', revision: 'v1' }, headColor });
     t.after(() => rmTmp(pair.root));
     writeObligations(pair.root, { cart: { owner: 'QA', reason: 'required' } });
+    if (headColor) {
+      assert.equal(runDiff(pair).status, 1);
+      const audit = JSON.parse(fs.readFileSync(path.join(pair.root, 'styleproof-audit.json'), 'utf8'));
+      assert.equal(audit.trustDecision.exitReason, 'required evidence failed and reviewable differences found');
+    }
     for (const pinned of [false, true]) {
       const args = pinned ? ['--expected-before-sha', BASE_SHA, '--expected-after-sha', HEAD_SHA] : [];
       const out = path.join(pair.root, pinned ? 'bound' : 'unbound');
@@ -514,4 +520,31 @@ for (const issue of [
       for (const [tool, flags] of commands) assert.equal(run(tool, flags).status, key === 'cart' ? 1 : 0);
     }
   });
+}
+
+for (const layout of ['visual-first', 'legacy']) {
+  for (const count of [49, 100]) {
+    test('bounded critical headline keeps the warning and count: ' + layout + ' ' + count, (t) => {
+      const pair = fixture({ headColor: 'red' });
+      t.after(() => rmTmp(pair.root));
+      const keys = Array.from({ length: count }, (_, i) => 'missing-page-東京-' + i);
+      const result = generateStyleMapReport({
+        beforeDir: pair.before,
+        afterDir: pair.after,
+        outDir: path.join(pair.root, 'report'),
+        layout,
+        maxReportBytes: 1024,
+        criticalStatesArmed: true,
+        criticalObligations: Object.fromEntries(keys.map((key) => [key, { owner: 'QA', reason: 'required' }])),
+      });
+      const md = fs.readFileSync(result.reportMdPath, 'utf8');
+      assert.ok(Buffer.byteLength(md) <= 1024);
+      assert.match(md, /Certification failed/);
+      assert.match(md, /1 change (to|needs) review/);
+      assert.match(md, /could not confirm|identity unproven/);
+      const shown = md.match(/missing-page-東京-\d+/g)?.length ?? 0;
+      assert.ok(shown > 0 && shown < count);
+      assert.ok(md.includes('+' + (count - shown) + ' more'));
+    });
+  }
 }
