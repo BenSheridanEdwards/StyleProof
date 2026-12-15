@@ -167,6 +167,8 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
+- [#1638](https://github.com/BenSheridanEdwards/StyleProof/issues/1638) Reject dangling default critical policy links in two-job snapshots before the next release.
+
 - [#1636](https://github.com/BenSheridanEdwards/StyleProof/issues/1636) Show pointer-only focus changes in the report summary before the next release.
 
 - North-star gaps left after the 10.0.0 audit, in order:
@@ -209,11 +211,12 @@ breaks. Ordered by what a user meets first.
   Follow-ups: [#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628) (spec changes not held yet),
   [#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629) (a stale branch).
   Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
-- [#1634](https://github.com/BenSheridanEdwards/StyleProof/pull/1634) Keep configured critical evidence requirements from silently disappearing.
 - [#1623](https://github.com/BenSheridanEdwards/StyleProof/issues/1623): a first-time user who picks review-gate
   or certify on a crawled site is told the spec needs an `expected` page list, at install time and in the pull
   request (status and comment with the list to paste). The trust model is unchanged. Branch
   `fix/1623-review-gate-page-list`.
+
+- [#1635](https://github.com/BenSheridanEdwards/StyleProof/pull/1635) Lead reports with failing critical evidence and list missing required surfaces.
 
 - [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
   project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so
@@ -400,6 +403,8 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- [#1637](https://github.com/BenSheridanEdwards/StyleProof/pull/1637) Keep configured critical evidence requirements from silently disappearing.
 
 - [#1633](https://github.com/BenSheridanEdwards/StyleProof/pull/1633) captures pointer-only focus styles without activating controls.
 

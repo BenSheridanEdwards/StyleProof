@@ -611,7 +611,12 @@ try {
         baseOnlyVolatile,
       }),
       exitCode,
-      exitReason: exitReason(exitCode, { certifiesFully, bound: sourceBinding.status === 'bound', clean }),
+      exitReason:
+        exitCode === 1 && criticalAudit.armed && (criticalFails || criticalAudit.failing.length)
+          ? gateHasReviewableEvidence
+            ? 'required evidence failed and reviewable differences found'
+            : 'required evidence failed'
+          : exitReason(exitCode, { certifiesFully, bound: sourceBinding.status === 'bound', clean }),
     },
   });
   fs.writeFileSync(auditPath, `${JSON.stringify(audit, null, 2)}\n`);

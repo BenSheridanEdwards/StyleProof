@@ -113,3 +113,42 @@ export function applyCriticalObligationReceipts<T extends CriticalObligationRece
     audit.failing.some((key) => obligationMatches(key, receipt.surface)) ? { ...receipt, required: true } : receipt,
   );
 }
+
+/** Summarise only blocking keys. Owner and reason stay in the detailed evidence. */
+export function criticalFailureSummary(
+  audit: CriticalObligationAudit | undefined,
+  display: (key: string) => string,
+  maxBytes = Infinity,
+): string {
+  if (!audit?.armed) return '';
+  const groups: [string, string[]][] = [
+    ['Missing required evidence', audit.unresolved],
+    ['Required evidence failed', audit.failing],
+    ['Required but excluded', audit.contradictory],
+  ];
+  const parts = groups
+    .filter(([, keys]) => keys.length)
+    .flatMap(([label, keys], group) =>
+      keys.map((key, index) => {
+        const prefix = group ? '. ' : '';
+        return (index ? ', ' : prefix + label + ' for ') + display(key);
+      }),
+    );
+  return fitCriticalKeys(parts, maxBytes);
+}
+
+function fitCriticalKeys(parts: string[], maxBytes: number): string {
+  if (!parts.length) return '';
+  const full = parts.join('') + '.';
+  if (Buffer.byteLength(full) <= maxBytes) return full;
+  let bytes = 0;
+  let shown = 0;
+  for (const [index, part] of parts.entries()) {
+    bytes += Buffer.byteLength(part);
+    const suffix = `. (+${parts.length - index - 1} more)`;
+    if (bytes + Buffer.byteLength(suffix) > maxBytes) break;
+    shown++;
+  }
+  const count = `(+${parts.length - shown} more)`;
+  return shown ? parts.slice(0, shown).join('') + '. ' + count : count;
+}
