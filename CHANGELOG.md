@@ -11,6 +11,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - When required evidence is missing, excluded or failing, the report names it before any
   findings. A clean comparison of the available pages no longer leads with a success tick.
+- Capture now checks CSS for pointer focus separately from keyboard focus on buttons, links,
+  summary controls, checkboxes and radio buttons. It checks the current selection without clicking.
+  Capture both sides again to compare this state with an older baseline.
 - A capture whose config has a server that sets `gracefulShutdown` now says how to see a server's own
   output when a server fails to start or is not ready in time
   ([#1621](https://github.com/BenSheridanEdwards/StyleProof/issues/1621)). Such a config still runs
@@ -21,6 +24,10 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   reporter that prints to the terminal (`list`, `line` or `dot`) and without `quiet: true`. It appears
   only when at least one server has no `stdout` of its own and `DEBUG` does not already print its
   output. A run whose server starts prints exactly what it did before.
+- A blank `STYLEPROOF_CRITICAL_STATES` now keeps the configured policy in force. Remove the
+  configuration to opt out. Rename unused empty policy files to `styleproof.critical-states.example.json`.
+  Empty critical policies, duplicate JSON keys and unsupported or misplaced product state options now
+  stop comparisons with exit 2. Previously saved results are stale until a successful rerun.
 - **A pull request whose capture spec differs from the base's now gets a report, and a person's yes in
   every gating mode** ([#1624](https://github.com/BenSheridanEdwards/StyleProof/issues/1624)). Who is
   affected: any pull request that changed `e2e/styleproof.spec.ts` (or the configured spec), in every

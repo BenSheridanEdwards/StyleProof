@@ -868,3 +868,88 @@ test('loadStyleProofConfig: productState is a known key (no unknown-key warning)
     assert.doesNotMatch(map.stderr, /unknown key\(s\) ignored:.*productState/);
   });
 });
+
+test('productState rejects unsupported fields even alongside valid policy options', () => {
+  for (const name of ['critcal', 'criticalStates', 'requireIdenity', 'extra']) {
+    withConfig({ productState: { critical: 'required.json', [name]: 'do-not-print.json' } }, (dir) => {
+      assert.throws(
+        () => loadStyleProofConfig(dir),
+        (error) =>
+          error instanceof StyleProofConfigError &&
+          error.message.includes(`productState.${name}`) &&
+          error.message.includes('critical') &&
+          !error.message.includes('do-not-print.json'),
+      );
+    });
+  }
+});
+
+test('unknown sections cannot silently discard a critical policy path', () => {
+  for (const name of ['productStates', 'releasePolicy']) {
+    withConfig({ [name]: { critical: 'private.json' } }, (dir) => {
+      assert.throws(
+        () => loadStyleProofConfig(dir),
+        (error) =>
+          error instanceof StyleProofConfigError &&
+          error.message.includes(`${name}.critical`) &&
+          error.message.includes('productState.critical') &&
+          !error.message.includes('private.json'),
+      );
+    });
+  }
+});
+
+test('unrelated extensions retain warning-only behaviour alongside a critical policy', () => {
+  const extensions = { plugin: { critical: true }, another: { nested: { critical: 'other' } }, future: 'value' };
+  withConfig({ ...extensions, productState: { critical: 'required.json' } }, (dir) => {
+    assert.equal(loadStyleProofConfig(dir).productState.critical, 'required.json');
+  });
+});
+
+test('flattened productState keys must be nested even alongside a valid productState block', () => {
+  for (const field of ['critical', 'requireIdentity', 'legacyPairs', 'critcal']) {
+    const key = `productState.${field}`;
+    withConfig({ productState: { requireIdentity: true }, [key]: 'private.json' }, (dir) => {
+      assert.throws(
+        () => loadStyleProofConfig(dir),
+        (error) =>
+          error instanceof StyleProofConfigError &&
+          error.message.includes(key) &&
+          error.message.includes('nested') &&
+          !error.message.includes('private.json'),
+      );
+    });
+  }
+});
+
+test('dotted extensions outside productState do not block valid configuration', () => {
+  const extensions = { 'plugin.critical': 'x', 'productStateExtra.critical': 'y' };
+  withConfig({ ...extensions, productState: { critical: 'required.json' } }, (dir) => {
+    assert.equal(loadStyleProofConfig(dir).productState.critical, 'required.json');
+  });
+});
+
+test('root policy fields must be nested without exposing their values', () => {
+  for (const [field, value] of Object.entries({
+    critical: 'private.json',
+    legacyPairs: 'private.json',
+    requireIdentity: true,
+  })) {
+    withConfig({ [field]: value }, (dir) => {
+      assert.throws(
+        () => loadStyleProofConfig(dir),
+        (error) =>
+          error instanceof StyleProofConfigError &&
+          error.message.includes(`productState.${field}`) &&
+          error.message.includes('nested') &&
+          !error.message.includes('private.json'),
+      );
+    });
+  }
+});
+
+test('unrelated root extension values remain warning-only', () => {
+  withConfig({ critical: true, legacyPairs: [], requireIdentity: 'extension' }, (dir) => {
+    assert.equal(loadStyleProofConfig(dir).productState, undefined);
+  });
+});

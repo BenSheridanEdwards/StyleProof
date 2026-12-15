@@ -367,7 +367,15 @@ async function captureStateLayer(
   ignore: string[],
   volatile: string[],
 ): Promise<
-  Pick<StyleMap, 'states' | 'stateLayers' | 'stateLayerOmissions' | 'stateTargets' | 'stateComputedValueStyle'> & {
+  Pick<
+    StyleMap,
+    | 'states'
+    | 'stateLayers'
+    | 'stateLayerOmissions'
+    | 'stateTargets'
+    | 'pointerFocusNoRules'
+    | 'stateComputedValueStyle'
+  > & {
     statesSkipped: boolean;
   }
 > {
@@ -387,6 +395,7 @@ async function captureStateLayer(
     stateLayers: forced.stateLayers,
     ...(forced.stateLayerOmissions ? { stateLayerOmissions: forced.stateLayerOmissions } : {}),
     stateTargets: forced.stateTargets,
+    pointerFocusNoRules: forced.pointerFocusNoRules,
     statesSkipped: forced.skipped,
     ...(proof ? { stateComputedValueStyle: proof } : {}),
   };
@@ -422,8 +431,15 @@ async function readSettledPage(page: Page, read: SettledRead): Promise<StyleMap>
   warnUntraversed(base.shadowHosts, base.sameOriginFrames);
   mergeMotion(base.elements, read.motion);
 
-  const { states, stateLayers, stateLayerOmissions, stateTargets, statesSkipped, stateComputedValueStyle } =
-    await captureStateLayer(page, options, read.limits, read.ignore, volatile);
+  const {
+    states,
+    stateLayers,
+    stateLayerOmissions,
+    stateTargets,
+    pointerFocusNoRules,
+    statesSkipped,
+    stateComputedValueStyle,
+  } = await captureStateLayer(page, options, read.limits, read.ignore, volatile);
   const shadowRoots = options.captureReach ? await captureAuthorShadowRoots(page) : undefined;
   // Chromium clears print emulation when the forced-state reader detaches its CDP session.
   await restoreDeclaredMediaState(page, options.metadata);
@@ -451,6 +467,7 @@ async function readSettledPage(page: Page, read: SettledRead): Promise<StyleMap>
     stateLayers,
     ...(stateLayerOmissions ? { stateLayerOmissions } : {}),
     ...(stateTargets ? { stateTargets } : {}),
+    ...(pointerFocusNoRules ? { pointerFocusNoRules } : {}),
     ...(stateComputedValueStyle ? { stateComputedValueStyle } : {}),
     ...(statesSkipped ? { statesSkipped: true } : {}),
     ...(volatile.length ? { volatile } : {}),

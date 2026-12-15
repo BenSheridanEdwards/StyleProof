@@ -2251,6 +2251,13 @@ certification. Form allowance/shared-baseline omissions are recorded in
 One-sided layers, read failures, and resting drift remain uncertified. See
 [forced-state capture](forced-state-capture.md) for the full contract.
 
+Chromium checks pointer focus separately from keyboard focus. On pages with focus
+rules, the pointer sweep uses the remaining forced-state budget after the legacy
+states. A `pointer-incomplete` omission means pointer focus was not compared,
+even when both sides report that omission. Check that the controls stay mounted
+and increase `maxForcedStateScanWork` if needed. Recapture both sides and verify
+that `stateLayerOmissions` no longer lists `focus:not(:focus-visible)`.
+
 Set `maxForcedStateElements`, `maxForcedStateScanWork`, and `maxFormStateScanWork` on
 `captureStyleMap`, `defineStyleMapCapture`, or `defineCrawlCapture` to choose an
 explicit allowance. All three must be positive safe integers. For example:
@@ -2609,7 +2616,7 @@ consumer-owned and are not rewritten; capture still enforces the refusal policy.
 | `--remote <name>`             | `origin`                 | Git remote for the map store.                                                                                                                                                                                                                                                                                                       |
 | `--require-state-identity`    | off                      | Require explicit, matching `productState {id, revision}` on every paired capture; undeclared pairs are non-certifying.                                                                                                                                                                                                              |
 | `--legacy-pairs <file>`       | none                     | Declare pairs with no product-state declared (`{"<surface>":"<why>"}`); undeclared unproven pairs fail closed, declared pairs stay advisory. The flag and `STYLEPROOF_PRODUCT_STATE` override config; an empty env value drops the config path, but a default file in cwd still arms the gate.                                      |
-| `--critical-states <file>`    | none                     | Declare obligations that must produce certifying evidence (`{"<surface>":{"owner":"...","reason":"..."}}`); unproven, unresolved, or coverage-excluded obligations fail closed. The flag and `STYLEPROOF_CRITICAL_STATES` override config; an empty env value drops the config path, but a default file in cwd still arms the gate. |
+| `--critical-states <file>`    | none                     | Declare obligations that must produce certifying evidence (`{"<surface>":{"owner":"...","reason":"..."}}`); unproven, unresolved, or coverage-excluded obligations fail closed. The flag takes priority over nonempty `STYLEPROOF_CRITICAL_STATES`, then config. An empty variable retains config. Without a path, the default file in cwd still arms the gate. |
 | `--policy-config <file>`      | none                     | Read the gate-policy keys from this JSON file (data only) instead of discovering a config; paths in it resolve from the working directory. The Action passes it with `policy-dir`.                                                                                                                                                  |
 | `--expected-before-sha <sha>` | none                     | Trusted full base commit SHA; pair with `--expected-after-sha`.                                                                                                                                                                                                                                                                     |
 | `--expected-after-sha <sha>`  | none                     | Trusted full head commit SHA; pair with `--expected-before-sha`.                                                                                                                                                                                                                                                                    |

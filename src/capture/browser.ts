@@ -966,6 +966,7 @@ export type MarkArgs = { selector: string; skipSel: string; attr: string };
 export type MarkedInteractive = {
   id: string;
   path: string;
+  pointerFocus?: 'read' | 'no-focus-rules';
   formStateLayers?: Array<'checked' | 'disabled' | 'placeholder-shown'>;
 };
 
@@ -979,6 +980,26 @@ export function markInteractiveElements({ selector, skipSel, attr }: MarkArgs): 
   const pathWindow = window as Window & WithPathOf;
   const pathOf = pathWindow.__spCreatePathOf?.() ?? pathWindow.__spPathOf ?? ((): string => '');
   let i = 0;
+  // SAFETY: freezeMotion owns this optional sheet. It contains no focus rules.
+  const freeze = (window as Window & WithFreeze).__spFreeze;
+  // Only skip proven plain sheets with no pointer focus selectors. Imports, nesting,
+  // escapes and unreadable rules must still go through the browser probe.
+  const mayStyleFocus = [...document.styleSheets, ...document.adoptedStyleSheets].some((sheet) => {
+    if (sheet === freeze) return false;
+    try {
+      for (const rule of sheet.cssRules) {
+        if (
+          !(rule instanceof CSSStyleRule) ||
+          rule.cssRules?.length ||
+          /:focus(?!-visible\b)|\\/i.test(rule.selectorText)
+        )
+          return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  });
   return [...document.querySelectorAll(selector)].flatMap((el) => {
     if (el.matches('input[type="hidden"]') || (skipSel && el.matches(skipSel))) return [];
     const id = `sp-${i++}`;
@@ -1003,7 +1024,16 @@ export function markInteractiveElements({ selector, skipSel, attr }: MarkArgs): 
     )
       formStateLayers.push('placeholder-shown');
 
-    return [{ id, path: pathOf(el), formStateLayers }];
+    const pointerFocus =
+      el.matches(
+        'button, a[href], summary, input:is([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio]), [role=button][tabindex]',
+      ) &&
+      // ARIA communicates availability but does not prevent browser focus.
+      !el.matches(':disabled, :focus') &&
+      !el.closest('[inert]');
+    const marked: MarkedInteractive = { id, path: pathOf(el), formStateLayers };
+    if (pointerFocus) marked.pointerFocus = mayStyleFocus ? 'read' : 'no-focus-rules';
+    return [marked];
   });
 }
 

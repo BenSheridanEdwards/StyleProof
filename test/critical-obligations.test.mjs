@@ -138,8 +138,8 @@ test('criticalStatesGateArmed and resolveConfiguredCriticalStatesPath honor flag
   assert.equal(resolveConfiguredCriticalStatesPath(undefined, '/config.json', {}), '/config.json');
   assert.equal(
     resolveConfiguredCriticalStatesPath(undefined, '/config.json', { STYLEPROOF_CRITICAL_STATES: '' }),
-    undefined,
-    'empty env must unarm a config-discovered obligation file',
+    '/config.json',
+    'empty env must retain a configured obligation file',
   );
   assert.equal(criticalStatesGateArmed('/explicit.json'), true);
 });
