@@ -45,7 +45,12 @@ server.listen(0, '127.0.0.1', () => { fs.writeFileSync('port', String(server.add
   const captureFile = path.join(root, 'capture.json');
   fs.writeFileSync(
     captureFile,
-    JSON.stringify({ scriptReach: { version: 1, window: 'navigation', status: 'measured', scripts: [] } }),
+    JSON.stringify({
+      defaults: {},
+      elements: {},
+      states: {},
+      scriptReach: { version: 1, window: 'navigation', status: 'measured', scripts: [] },
+    }),
   );
   persistServerCoverage(root, root);
   expect(loadStyleMap(captureFile).scriptReach?.scripts).toEqual(scripts);

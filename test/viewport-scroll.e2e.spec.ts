@@ -15,8 +15,10 @@ const HEAD_SHA = 'b'.repeat(40);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function stampPair(dir: string, map: StyleMap, sha: string, png: Buffer): void {
-  saveStyleMap(path.join(dir, 'home@400.json.gz'), map);
-  fs.writeFileSync(path.join(dir, 'home@400.png'), png);
+  if (!map.viewport) throw new Error('Expected a recorded browser viewport');
+  const stem = path.join(dir, `home@${map.viewport.width}`);
+  saveStyleMap(stem + '.json.gz', map);
+  fs.writeFileSync(stem + '.png', png);
   // Controlled CLI inputs, with repeat-capture hashes verified by the test below.
   fs.writeFileSync(
     path.join(dir, 'styleproof-manifest.json'),

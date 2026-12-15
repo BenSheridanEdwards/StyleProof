@@ -196,8 +196,6 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- Replace stale comparison results when a map is unreadable or viewport evidence conflicts.
-
 - A pull request that edits the capture spec gets a report instead of failing with "maps were captured
   with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
   request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
@@ -209,6 +207,8 @@ breaks. Ordered by what a user meets first.
   Follow-ups: [#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628) (spec changes not held yet),
   [#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629) (a stale branch).
   Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
+- Replace stale comparison results when a map is unreadable or viewport evidence conflicts.
+
 - [#1623](https://github.com/BenSheridanEdwards/StyleProof/issues/1623): a first-time user who picks review-gate
   or certify on a crawled site is told the spec needs an `expected` page list, at install time and in the pull
   request (status and comment with the list to paste). The trust model is unchanged. Branch
