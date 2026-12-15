@@ -68,7 +68,11 @@ export function resolveLedgerPath(
 
 /** True when the gate is armed: a path was requested, or the default file exists in cwd. */
 export function ledgerArmed(spec: LedgerSpec, explicitPath?: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(explicitPath || envPath(spec, env)) || fs.existsSync(path.resolve(spec.file));
+  if (explicitPath || envPath(spec, env)) return true;
+  const file = path.resolve(spec.file);
+  if (spec.env !== CRITICAL_STATES_LEDGER.env) return fs.existsSync(file);
+  // A dangling default link still declares a policy. Never treat it as an opt-out.
+  return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 }
 
 /** Assert a ledger key is a plain, non-empty, single path segment. */
@@ -103,6 +107,8 @@ export function readLedger<T = string>(
   const requested = explicitPath || envPath(spec, env);
   const filePath = path.resolve(requested ?? spec.file);
   if (!fs.existsSync(filePath)) {
+    if (spec.env === CRITICAL_STATES_LEDGER.env && !requested && ledgerArmed(spec, undefined, env))
+      throw new Error(`${filePath} is not readable. Check the critical states file or symbolic link target.`);
     if (requested && !spec.lenient)
       throw new Error(`${filePath} is not readable — the ${spec.label} file is required when the gate is requested`);
     return {};
@@ -120,12 +126,13 @@ export function readLedger<T = string>(
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error(`${filePath} must be a JSON object of {"<surface>": ...}`);
   }
-  const ledger: Record<string, T> = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (spec.keyLabel) assertSafeLedgerKey(spec.keyLabel, key);
-    ledger[key] = parseValue(spec, value, key, filePath);
-  }
-  return ledger;
+  // Define own data properties even for a surface named __proto__.
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).map(([key, value]) => {
+      if (spec.keyLabel) assertSafeLedgerKey(spec.keyLabel, key);
+      return [key, parseValue(spec, value, key, filePath)];
+    }),
+  );
 }
 
 /** Split observed keys into acknowledged / unacknowledged, and name ledger entries that match nothing. */

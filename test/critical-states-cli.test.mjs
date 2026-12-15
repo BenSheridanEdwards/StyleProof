@@ -387,7 +387,15 @@ test('discovered empty critical policy fails closed while absent and empty ackno
   }
 });
 
-for (const issue of ['coverage.critical', 'duplicate owner']) {
+for (const issue of [
+  'coverage.critical',
+  'duplicate owner',
+  'dangling link',
+  'missing value',
+  'empty value',
+  'blank value',
+  'mixed keys',
+]) {
   test(issue + ' cannot replace earlier evidence with a clean verdict', (t) => {
     const capture = fixture({ productState: { id: 'home', revision: 'one' } });
     t.after(() => rmTmp(capture.root));
@@ -421,19 +429,53 @@ for (const issue of ['coverage.critical', 'duplicate owner']) {
     fs.writeFileSync(config, proper);
     for (const [tool, flags] of commands) assert.equal(run(tool, flags).status, 0);
     const seeded = read();
-    const extra = issue === 'duplicate owner' ? ['--critical-states', policy] : [];
-    if (issue === 'duplicate owner')
-      fs.writeFileSync(policy, '{"home":{"owner":"QA","owner":"Ops","reason":"required"}}');
-    else {
-      fs.writeFileSync(config, JSON.stringify({ coverage: { critical: 'required.json' } }));
-      fs.writeFileSync(policy, JSON.stringify({ cart: { owner: 'QA', reason: 'required' } }));
-    }
-    for (const [tool, flags] of commands) {
-      const failure = run(tool, flags, extra);
-      assert.equal(failure.status, 2, failure.stdout);
-      assert.match(failure.stderr, issue === 'duplicate owner' ? /duplicate JSON key/ : /coverage\.critical/);
-      assert.match(failure.stderr, /stale.*unchanged/);
-      assert.deepEqual(read(), seeded);
+    const defaultPath = path.join(capture.root, 'styleproof.critical-states.json');
+    const missing = path.join(capture.root, 'missing.json');
+    const extra = ['--critical-states', policy];
+    let error = /non-empty file path/;
+    if (issue === 'mixed keys') {
+      const obligation = { owner: 'QA', reason: 'required' };
+      writeObligations(capture.root, { home: obligation, ['__proto__']: obligation }, 'required.json');
+      for (const [tool, flags] of commands) assert.equal(run(tool, flags).status, 1);
+      for (const output of ['diff.json', 'out/report.md']) {
+        const saved = fs.readFileSync(path.join(capture.root, output), 'utf8');
+        if (output.endsWith('.md')) assert.ok(saved.includes(String.raw`\_\_proto\_\_`));
+        else assert.match(saved, /"__proto__"/);
+      }
+    } else {
+      if (issue === 'duplicate owner') {
+        fs.writeFileSync(policy, '{"home":{"owner":"QA","owner":"Ops","reason":"required"}}');
+        error = /duplicate JSON key/;
+      } else if (issue === 'coverage.critical') {
+        fs.writeFileSync(config, JSON.stringify({ coverage: { critical: 'required.json' } }));
+        fs.writeFileSync(policy, JSON.stringify({ cart: { owner: 'QA', reason: 'required' } }));
+        extra.length = 0;
+        error = /coverage\.critical/;
+      } else if (issue === 'dangling link') {
+        fs.writeFileSync(config, '{}');
+        fs.symlinkSync(missing, defaultPath, 'file');
+        extra.length = 0;
+        error = /styleproof\.critical-states\.json.*not readable/;
+      } else {
+        extra.unshift(
+          issue === 'missing value'
+            ? '--critical-states'
+            : issue === 'empty value'
+              ? '--critical-states='
+              : '--critical-states=  ',
+        );
+      }
+      for (const [tool, flags] of commands) {
+        const failure = run(tool, flags, extra);
+        assert.equal(failure.status, 2, failure.stdout);
+        assert.match(failure.stderr, error);
+        assert.match(failure.stderr, /stale.*unchanged/);
+        assert.deepEqual(read(), seeded);
+      }
+      if (issue === 'dangling link') {
+        fs.copyFileSync(policy, missing);
+        for (const [tool, flags] of commands) assert.equal(run(tool, flags).status, 0);
+      }
     }
     fs.writeFileSync(config, proper);
     for (const key of ['cart', 'home']) {

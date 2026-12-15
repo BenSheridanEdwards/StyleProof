@@ -59,7 +59,7 @@ export function compareFlags() {
     },
     'critical-states': {
       value: 'file',
-      allowEmpty: true, // Route a missing path through the same stale-output diagnostic.
+      blankError: '--critical-states requires a non-empty file path. ' + staleOutputs,
       help: 'declare at least one obligation that must produce certifying evidence ({"<surface>":{"owner":"...","reason":"..."}}); unproven, unresolved, or coverage-excluded obligations fail closed. Flag overrides $STYLEPROOF_CRITICAL_STATES, then config. An empty environment value keeps config. Without a path, the default file in cwd still arms the gate and must contain an obligation',
     },
     'expected-before-sha': {
