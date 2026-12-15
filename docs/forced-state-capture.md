@@ -46,7 +46,11 @@ Forced-state capture discovers the same semantic interactive targets as the exis
 
 Each resting or forced scan reads a target-first scope capped at 2,000 elements. The target and its descendants are visited first to preserve existing descendant coverage, followed by the rest of the document in DOM order to detect cross-element effects. Each sweep has its own deterministic allowance of **32,000 element snapshots per surface**: one for hover/focus/active, and one for form states. Once a sweep exhausts its allowance, it stops immediately. If a target's scope exceeds 2,000 elements, StyleProof completes that target's three legacy target-first forced reads and then stops rather than repeating known-incomplete document scans for every remaining control.
 
-The legacy hover/focus/active sweep keeps its 32,000-snapshot allowance.
+The legacy hover/focus/active sweep has first use of its 32,000-snapshot allowance.
+Pointer focus uses what remains. If that sweep cannot finish, StyleProof discards
+its partial deltas, warns and records `pointer-incomplete`. The earlier layers
+remain available. Check target stability and raise `maxForcedStateScanWork`
+when needed. Capture both commits again before trusting the pointer comparison.
 Form states have a separate 32,000-snapshot allowance, configured by
 `maxFormStateScanWork` (the same positive-safe-integer validation and runner,
 surface, and variant inheritance as the legacy limit). Neither consumes the

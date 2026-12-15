@@ -43,6 +43,16 @@ async function observeSession<T>(
 }
 
 const TARGETS = 4;
+const pointer = 'focus:not(:focus-visible)';
+const pointerCommands = [
+  ...Array.from({ length: TARGETS }, () => [
+    'Runtime.evaluate',
+    'CSS.forcePseudoState',
+    'Runtime.evaluate',
+    'CSS.forcePseudoState',
+  ]).flat(),
+  'Runtime.evaluate',
+];
 function fixture(ancestor: boolean): string {
   return `<!doctype html><html><head><style>
     button { color: rgb(10, 20, 30); outline: 0; }
@@ -114,7 +124,7 @@ for (const mode of ['document', 'stylesheet', 'fallback'] as const) {
     expect(map.statesSkipped).toBeFalsy();
     expect(Object.keys(map.states)).toHaveLength(TARGETS);
     for (const states of Object.values(map.states)) {
-      expect(Object.keys(states)).toEqual(['hover', 'focus', 'active', 'disabled']);
+      expect(Object.keys(states)).toEqual(['hover', 'focus', 'active', 'disabled', pointer]);
       expect(Object.values(states.hover).some((props) => props.color === 'rgb(100, 110, 120)')).toBe(true);
       expect(Object.values(states.hover).some((props) => props.color === 'rgb(120, 130, 140)')).toBe(true);
       expect(Object.values(states.focus).some((props) => props['outline-color'] === 'rgb(60, 70, 80)')).toBe(true);
@@ -131,10 +141,13 @@ for (const mode of ['document', 'stylesheet', 'fallback'] as const) {
     // states), one final reset barrier, plus shared save/check for document reads.
     // Form work reuses nodes and shared counts, overlaps resets, and checks rest once after the sweep.
 
+    // Pointer focus adds a baseline and snapshot per control plus one reset barrier.
     const sharedBaseline = mode !== 'stylesheet';
     expect(evaluates).toBe(
       1 +
         TARGETS * 4 +
+        TARGETS * 2 +
+        1 +
         1 +
         (sharedBaseline ? 2 : 0) +
         TARGETS * (sharedBaseline ? 2 : 1) +
@@ -169,11 +182,13 @@ for (const mode of ['document', 'stylesheet', 'fallback'] as const) {
       ]).flat(),
       'Runtime.evaluate',
       'Runtime.evaluate',
+      ...pointerCommands,
       'detach',
     ]);
     expect(forces.map(({ params }) => params?.forcedPseudoClasses)).toEqual([
       ...Array.from({ length: TARGETS }, () => [['hover'], ['focus', 'focus-visible'], ['active'], []]).flat(),
       ...Array.from({ length: TARGETS }, () => [['disabled'], []]).flat(),
+      ...Array.from({ length: TARGETS }, () => [['focus'], []]).flat(),
     ]);
     await expectClean(page, commands);
     expect(after).toEqual(rest);
@@ -237,6 +252,9 @@ test('subtree scope shares one resting baseline: call sequence', async ({ page }
               'outline-color': 'rgb(60, 70, 80)',
             },
           },
+          [pointer]: {
+            [button]: { 'border-top-color': 'rgb(30, 40, 50)', 'border-block-start-color': 'rgb(30, 40, 50)' },
+          },
           active: { [button]: { 'background-color': 'rgb(90, 100, 110)' } },
           disabled: {
             [button]: {
@@ -262,6 +280,7 @@ test('subtree scope shares one resting baseline: call sequence', async ({ page }
     expected[link] = {
       hover: { [link]: { 'background-color': 'rgb(180, 190, 200)' } },
       focus: { [link]: { 'background-color': 'rgb(150, 160, 170)', 'outline-offset': '1px' } },
+      [pointer]: { [link]: { 'background-color': 'rgb(150, 160, 170)' } },
       active: { [link]: { 'background-color': 'rgb(210, 220, 230)' } },
     };
     expect(map.states).toEqual(expected);
@@ -291,6 +310,7 @@ test('subtree scope shares one resting baseline: call sequence', async ({ page }
       ]).flat(),
       'Runtime.evaluate',
       'Runtime.evaluate',
+      ...pointerCommands,
       'detach',
     ]);
     expect(
@@ -300,6 +320,7 @@ test('subtree scope shares one resting baseline: call sequence', async ({ page }
     ).toEqual([
       ...Array.from({ length: TARGETS }, () => [['hover'], ['focus', 'focus-visible'], ['active'], []]).flat(),
       ...Array.from({ length: buttons.length }, () => [['disabled'], []]).flat(),
+      ...Array.from({ length: TARGETS }, () => [['focus'], []]).flat(),
     ]);
     expect(await restingStyles(page, originals)).toEqual(rest);
     await expectClean(page, commands);
