@@ -1,3 +1,4 @@
+import { escapeInlineMarkdown } from './code-span.js';
 import { createSectionRegistry } from './report/section-meta.js';
 import { finishSections } from './report/change-sections.js';
 import type { ReportBlock } from './report/sections.js';
@@ -42,6 +43,7 @@ import {
 import {
   applyCriticalObligationReceipts,
   auditCriticalObligations,
+  criticalFailureSummary,
   type CriticalObligationAudit,
   type DeclaredCriticalObligations,
 } from './critical-obligations.js';
@@ -638,6 +640,8 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
   const named = ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation, surfaceKeyOf) : [];
   md.optional = namedStructureLines(named);
+  const failure = criticalFailureSummary(gates.criticalStates, escapeInlineMarkdown);
+  const lead = failure ? [`✗ **Certification failed**. ${failure}`, ''] : [];
   const headlineInput = (fold?: FoldResult) => ({
     ...(ctx.layout === 'visual-first'
       ? sectionSummary(
@@ -672,7 +676,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     rawCounts: comparison.rawCounts,
     baseline,
     confidenceBlocked: confidence.counts.inaccessible > 0,
-    comparisonBlocked: comparison.blocksCertification,
+    comparisonBlocked: comparison.blocksCertification || Boolean(failure),
     reachBlocking: reach?.blocking ?? 0,
     liveTextFreezeViolated: comparison.liveTextFreezeViolated,
   });
@@ -690,10 +694,11 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   specChangeLines(readSpecChange(beforeDir, afterDir), { approval: opts.specChangeApproval === true }).forEach(
     (appended) => md.lines.push(appended),
   );
-  const opening =
+  const bodyOpening =
     ctx.layout === 'visual-first'
       ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
       : [...openingWarnings(productStateWarningLines(comparison, gates.legacyPairs)), ...headline.lines];
+  const opening = [...lead, ...bodyOpening];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));
   if (ctx.layout !== 'visual-first') stateCoverageLines(ctx).forEach((appended) => md.lines.push(appended));
@@ -832,11 +837,13 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     downscaled: { block: downscaledBlock, lines: downscaledLines },
     headline: {
       opening,
-      folded: (f) =>
-        reportOpening(
+      folded: (f) => [
+        ...lead,
+        ...reportOpening(
           headlineParts(headlineInput(f), true),
           openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)),
         ),
+      ],
     },
   });
   artifacts.unfoldedMd = fallbacks.unfolded;

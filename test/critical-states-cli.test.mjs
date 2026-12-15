@@ -130,6 +130,7 @@ test('unresolved critical obligation with no paired evidence fails closed', () =
   assert.deepEqual(result.json.criticalStates.unresolved, ['cart']);
   assert.match(result.stdout, /unresolved critical obligation cart/);
   const audit = JSON.parse(fs.readFileSync(path.join(capture.root, 'styleproof-audit.json'), 'utf8'));
+  assert.equal(audit.trustDecision.exitReason, 'required evidence failed');
   assert.equal(
     audit.trustDecision.finalState,
     'CERTIFICATION_FAILED',
@@ -182,6 +183,12 @@ for (const extension of ['mjs', 'js']) {
       const receipt = JSON.parse(fs.readFileSync(path.join(capture.root, 'report', 'report.json'), 'utf8'));
       assert.equal(receipt.criticalStates.armed, true);
       assert.deepEqual(receipt.criticalStates.unresolved, ['cart']);
+      for (const file of ['report.md', 'report.html']) {
+        const opening = fs.readFileSync(path.join(capture.root, 'report', file), 'utf8').split('<details')[0];
+        assert.match(opening, /Certification failed.*Missing required evidence.*cart/s);
+        assert.doesNotMatch(opening, /✓ No reviewable/);
+      }
+      assert.match(report.stdout, /^✗ Certification failed.*cart/);
       fs.unlinkSync(path.join(capture.root, 'required.json'));
       const missing = spawnSync(process.execPath, [DIFF, ...compareArgs], { cwd: nested, encoding: 'utf8' });
       assert.equal(missing.status, 2, missing.stderr || missing.stdout);

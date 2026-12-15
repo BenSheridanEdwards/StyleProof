@@ -113,3 +113,20 @@ export function applyCriticalObligationReceipts<T extends CriticalObligationRece
     audit.failing.some((key) => obligationMatches(key, receipt.surface)) ? { ...receipt, required: true } : receipt,
   );
 }
+
+/** Summarise only blocking keys. Owner and reason stay in the detailed evidence. */
+export function criticalFailureSummary(
+  audit: CriticalObligationAudit | undefined,
+  display: (key: string) => string,
+): string {
+  if (!audit?.armed) return '';
+  const groups: [string, string[]][] = [
+    ['Missing required evidence', audit.unresolved],
+    ['Required evidence failed', audit.failing],
+    ['Required but excluded', audit.contradictory],
+  ];
+  return groups
+    .filter(([, keys]) => keys.length)
+    .map(([label, keys]) => label + ' for ' + keys.map(display).join(', ') + '.')
+    .join(' ');
+}

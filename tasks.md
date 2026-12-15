@@ -196,6 +196,8 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- Lead reports with failing critical evidence and list missing required surfaces.
+
 - A pull request that edits the capture spec gets a report instead of failing with "maps were captured
   with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
   request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
