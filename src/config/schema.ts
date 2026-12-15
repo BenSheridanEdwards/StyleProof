@@ -1,8 +1,8 @@
 /**
  * The `styleproof.config.*` shape and its key-by-key validators. A wrongly-typed
  * known key throws {@link StyleProofConfigError}: config the user wrote is never
- * silently dropped. Unknown keys warn loudly instead of failing so a config from
- * a newer release does not brick every CLI during a version skew.
+ * silently dropped. Unknown keys normally warn for version compatibility. Unsupported
+ * productState fields and misplaced critical policy paths fail closed.
  */
 
 /** `styleproof-affected` inputs a consumer can pin once instead of per-invocation. */
@@ -174,8 +174,19 @@ const block =
   (fields: Fields, dense = false): Validator =>
   (v, key, file) => {
     const record = plainObject(v, `"${key}"`, file);
-    warnUnknownKeys(record, Object.keys(fields), `"${key}" `, file);
-    return parseFields(record, fields, `${key}.`, file, dense);
+    if (key !== 'productState') warnUnknownKeys(record, Object.keys(fields), `"${key}" `, file);
+    const parsed = parseFields(record, fields, `${key}.`, file, dense);
+    // Ignoring a misspelt policy option can turn a missing required capture into a pass.
+    if (key === 'productState') {
+      const unknown = Object.keys(record).find((name) => !Object.hasOwn(fields, name));
+      if (unknown !== undefined) {
+        fail(
+          file,
+          `Unsupported option ${JSON.stringify(`${key}.${unknown}`)}. Supported options: ${Object.keys(fields).join(', ')}.`,
+        );
+      }
+    }
+    return parsed;
   };
 
 const SCHEMA: Fields = {
@@ -225,8 +236,42 @@ const SCHEMA: Fields = {
   productState: block({ requireIdentity: boolean, legacyPairs: string, critical: string }),
 };
 
+function checkMisplacedPolicy(record: Record<string, unknown>, section: string, file: string): void {
+  if (section.startsWith('productState.')) {
+    fail(
+      file,
+      `Unsupported dotted key ${JSON.stringify(section)}. Use a nested productState object with critical, legacyPairs or requireIdentity. ` +
+        'Example: {"productState":{"critical":"policy.json"}}',
+    );
+  }
+  const value = Object.getOwnPropertyDescriptor(record, section)?.value;
+  if (
+    ((section === 'critical' || section === 'legacyPairs') && typeof value === 'string') ||
+    (section === 'requireIdentity' && typeof value === 'boolean')
+  ) {
+    const example = section === 'requireIdentity' ? true : 'policy.json';
+    fail(
+      file,
+      `Misplaced root key "${section}". Use productState.${section} as a nested field. ` +
+        `Example: ${JSON.stringify({ productState: { [section]: example } })}`,
+    );
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  if (typeof Object.getOwnPropertyDescriptor(value, 'critical')?.value === 'string') {
+    fail(
+      file,
+      `Misplaced policy ${JSON.stringify(`${section}.critical`)}. Use productState.critical as a nested field, for example {"productState":{"critical":"policy.json"}}.`,
+    );
+  }
+}
+
 /** Validate a raw config record (from JSON or a module's default export) into a typed config. */
 export function parseConfigRecord(record: Record<string, unknown>, file: string): StyleProofConfig {
+  // Only inspect direct data properties. Do not run getters in unrelated extensions.
+  for (const section of Object.keys(record)) {
+    if (Object.hasOwn(SCHEMA, section)) continue;
+    checkMisplacedPolicy(record, section, file);
+  }
   warnUnknownKeys(record, Object.keys(SCHEMA), '', file);
   return parseFields(record, SCHEMA, '', file, true) as StyleProofConfig;
 }

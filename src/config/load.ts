@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hasDuplicateJsonKeys } from '../map-store/json.js';
 import { errorMessage } from '../util.js';
 import {
   evaluateTypeScriptConfigSync,
@@ -58,7 +59,9 @@ function readJsonConfigObject(dir: string): Record<string, unknown> | undefined 
     throw configError(CONFIG_JSON, `could not read the file — ${errorMessage(e)}`);
   }
   try {
-    return plainObject(JSON.parse(raw), 'the file', CONFIG_JSON);
+    const parsed: unknown = JSON.parse(raw);
+    if (hasDuplicateJsonKeys(raw)) throw configError(CONFIG_JSON, 'duplicate JSON key. Keep one value per key.');
+    return plainObject(parsed, 'the file', CONFIG_JSON);
   } catch (e) {
     if (e instanceof StyleProofConfigError) throw e;
     throw configError(CONFIG_JSON, `invalid JSON — ${errorMessage(e)}`);

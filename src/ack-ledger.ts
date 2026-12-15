@@ -11,7 +11,7 @@ export type LedgerSpec = {
   label: string;
   /** Default file name, resolved from cwd. */
   file: string;
-  /** Environment variable that overrides the path. An empty value drops the config path, but a default file in cwd still arms the gate. */
+  /** Environment variable that overrides the path. Empty values retain configured critical obligations. Default discovery still applies without a path. */
   env: string;
   /** When set, keys must be safe single path segments (surface or capture keys). */
   keyLabel?: string;
@@ -50,7 +50,7 @@ function envPath(spec: LedgerSpec, env: NodeJS.ProcessEnv): string | undefined {
   return Object.hasOwn(env, spec.env) && env[spec.env] ? env[spec.env] : undefined;
 }
 
-/** Flag > env (an empty value drops the config path; `ledgerArmed` still sees the default file) > config. */
+/** Flag > env > config. Empty critical-state overrides cannot remove configured obligations. */
 export function resolveLedgerPath(
   spec: LedgerSpec,
   flagPath: string | undefined,
@@ -58,7 +58,10 @@ export function resolveLedgerPath(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (flagPath !== undefined) return flagPath;
-  if (Object.hasOwn(env, spec.env)) return envPath(spec, env);
+  if (Object.hasOwn(env, spec.env)) {
+    const override = envPath(spec, env);
+    return spec.env === CRITICAL_STATES_LEDGER.env ? (override ?? configPath) : override;
+  }
   return configPath;
 }
 

@@ -233,7 +233,7 @@ test('an obligation entry without bounded owner and reason exits 2', () => {
   rmTmp(capture.root);
 });
 
-test('config productState.critical arms the gate and an empty env unarms it', () => {
+test('config productState.critical stays armed with an empty environment override', () => {
   const capture = fixture();
   const obligations = writeObligations(
     capture.root,
@@ -248,9 +248,10 @@ test('config productState.critical arms the gate and an empty env unarms it', ()
   assert.equal(armed.status, 1, armed.stderr || armed.stdout);
   assert.deepEqual(armed.json.criticalStates.failing, ['home']);
 
-  const unarmed = runDiff(capture, [], { STYLEPROOF_CRITICAL_STATES: '' });
-  assert.equal(unarmed.status, 0, unarmed.stderr || unarmed.stdout);
-  assert.equal(unarmed.json.criticalStates.armed, false);
+  const blank = runDiff(capture, [], { STYLEPROOF_CRITICAL_STATES: '' });
+  assert.equal(blank.status, 1, blank.stderr || blank.stdout);
+  assert.equal(blank.json.certifiesFully, false);
+  assert.deepEqual(blank.json.criticalStates, armed.json.criticalStates);
   rmTmp(capture.root);
 });
 
@@ -327,4 +328,61 @@ test('styleproof-diff passes criticalStates into classifyStyleProofVerdict so Ac
     /classifyStyleProofVerdict\(\s*\{[\s\S]*?criticalStates:\s*criticalAudit/,
     'the CLI verdict receipt must include the critical-obligation audit, not only comparison.blocksCertification',
   );
+});
+
+test('explicit empty and malformed critical files warn about stale outputs without replacing them', (t) => {
+  const capture = fixture({ productState: { id: 'home-ready', revision: 'fixture-v1' } });
+  t.after(() => rmTmp(capture.root));
+  const policy = path.join(capture.root, 'required.json');
+  for (const [tool, file, flags] of [
+    [DIFF, 'diff.json', ['--json', 'diff.json']],
+    [REPORT, 'report.md', ['--out', '.']],
+  ]) {
+    const output = path.join(capture.root, file);
+    fs.writeFileSync(output, 'preserve previous result');
+    for (const value of ['{}', '{']) {
+      fs.writeFileSync(policy, value);
+      const args = [tool, capture.before, capture.after, '--critical-states', policy, ...flags];
+      const result = spawnSync(process.execPath, args, { cwd: capture.root, encoding: 'utf8' });
+      assert.equal(result.status, 2, result.stdout);
+      assert.match(result.stderr, /stale.*unchanged/);
+      assert.doesNotMatch(result.stdout, /✓/);
+      assert.equal(fs.readFileSync(output, 'utf8'), 'preserve previous result');
+      assert.equal(fs.readFileSync(policy, 'utf8'), value);
+    }
+  }
+});
+
+test('discovered empty critical policy fails closed while absent and empty acknowledgement templates work', (t) => {
+  const capture = fixture({ productState: { id: 'home-ready', revision: 'fixture-v1' } });
+  t.after(() => rmTmp(capture.root));
+  const file = path.join(capture.root, 'styleproof.critical-states.json');
+  fs.writeFileSync(path.join(capture.root, 'styleproof.product-state.json'), '{}');
+  for (const tool of [DIFF, REPORT]) {
+    const args = [
+      tool,
+      capture.before,
+      capture.after,
+      '--expected-before-sha',
+      BASE_SHA,
+      '--expected-after-sha',
+      HEAD_SHA,
+    ];
+    const run = () =>
+      spawnSync(process.execPath, args, {
+        cwd: capture.root,
+        encoding: 'utf8',
+        env: { ...process.env, STYLEPROOF_CRITICAL_STATES: '' },
+      });
+    assert.equal(run().status, 0);
+    fs.writeFileSync(file, '{}');
+    const blocked = run();
+    assert.equal(blocked.status, 2);
+    assert.match(blocked.stderr, /styleproof\.critical-states\.json.*empty/);
+    assert.match(blocked.stderr, /stale.*unchanged/);
+    assert.doesNotMatch(blocked.stdout, /✓/);
+    fs.writeFileSync(file, JSON.stringify({ cart: { owner: 'QA', reason: 'required' } }));
+    assert.equal(run().status, 1);
+    fs.renameSync(file, path.join(capture.root, tool === DIFF ? 'diff.example.json' : 'report.example.json'));
+  }
 });
