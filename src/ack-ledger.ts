@@ -5,6 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { hasDuplicateJsonKeys } from './map-store/json.js';
 
 export type LedgerSpec = {
   /** Human label for the file in error messages. */
@@ -108,7 +109,11 @@ export function readLedger<T = string>(
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const source = fs.readFileSync(filePath, 'utf8');
+    raw = JSON.parse(source);
+    if (spec.env === CRITICAL_STATES_LEDGER.env && hasDuplicateJsonKeys(source)) {
+      throw new Error('duplicate JSON key in critical states file. Keep one value per key.');
+    }
   } catch (e) {
     throw new Error(`${filePath} is not valid JSON — ${(e as Error).message}`, { cause: e });
   }

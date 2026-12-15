@@ -269,7 +269,7 @@ function checkMisplacedPolicy(record: Record<string, unknown>, section: string, 
 export function parseConfigRecord(record: Record<string, unknown>, file: string): StyleProofConfig {
   // Only inspect direct data properties. Do not run getters in unrelated extensions.
   for (const section of Object.keys(record)) {
-    if (Object.hasOwn(SCHEMA, section)) continue;
+    if (section === 'productState') continue;
     checkMisplacedPolicy(record, section, file);
   }
   warnUnknownKeys(record, Object.keys(SCHEMA), '', file);

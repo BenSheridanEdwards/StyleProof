@@ -386,3 +386,59 @@ test('discovered empty critical policy fails closed while absent and empty ackno
     fs.renameSync(file, path.join(capture.root, tool === DIFF ? 'diff.example.json' : 'report.example.json'));
   }
 });
+
+for (const issue of ['coverage.critical', 'duplicate owner']) {
+  test(issue + ' cannot replace earlier evidence with a clean verdict', (t) => {
+    const capture = fixture({ productState: { id: 'home', revision: 'one' } });
+    t.after(() => rmTmp(capture.root));
+    const config = path.join(capture.root, 'styleproof.config.json');
+    const policy = writeObligations(capture.root, { home: { owner: 'QA', reason: 'required' } }, 'required.json');
+    const run = (command, flags, extra = []) =>
+      spawnSync(
+        process.execPath,
+        [
+          command,
+          capture.before,
+          capture.after,
+          '--expected-before-sha',
+          BASE_SHA,
+          '--expected-after-sha',
+          HEAD_SHA,
+          ...flags,
+          ...extra,
+        ],
+        { cwd: capture.root, encoding: 'utf8' },
+      );
+    const commands = [
+      [DIFF, ['--json', 'diff.json', '--audit-json', 'audit.json']],
+      [REPORT, ['--out', 'out']],
+    ];
+    const read = () =>
+      ['diff.json', 'audit.json', 'out/report.html', 'out/report.md', 'out/report.json'].map((file) =>
+        fs.readFileSync(path.join(capture.root, file), 'utf8'),
+      );
+    const proper = JSON.stringify({ productState: { critical: 'required.json' } });
+    fs.writeFileSync(config, proper);
+    for (const [tool, flags] of commands) assert.equal(run(tool, flags).status, 0);
+    const seeded = read();
+    const extra = issue === 'duplicate owner' ? ['--critical-states', policy] : [];
+    if (issue === 'duplicate owner')
+      fs.writeFileSync(policy, '{"home":{"owner":"QA","owner":"Ops","reason":"required"}}');
+    else {
+      fs.writeFileSync(config, JSON.stringify({ coverage: { critical: 'required.json' } }));
+      fs.writeFileSync(policy, JSON.stringify({ cart: { owner: 'QA', reason: 'required' } }));
+    }
+    for (const [tool, flags] of commands) {
+      const failure = run(tool, flags, extra);
+      assert.equal(failure.status, 2, failure.stdout);
+      assert.match(failure.stderr, issue === 'duplicate owner' ? /duplicate JSON key/ : /coverage\.critical/);
+      assert.match(failure.stderr, /stale.*unchanged/);
+      assert.deepEqual(read(), seeded);
+    }
+    fs.writeFileSync(config, proper);
+    for (const key of ['cart', 'home']) {
+      fs.writeFileSync(policy, JSON.stringify({ [key]: { owner: 'QA', reason: 'required' } }));
+      for (const [tool, flags] of commands) assert.equal(run(tool, flags).status, key === 'cart' ? 1 : 0);
+    }
+  });
+}
