@@ -207,8 +207,6 @@ breaks. Ordered by what a user meets first.
   Follow-ups: [#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628) (spec changes not held yet),
   [#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629) (a stale branch).
   Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
-- Replace stale comparison results when a map is unreadable or viewport evidence conflicts.
-
 - [#1623](https://github.com/BenSheridanEdwards/StyleProof/issues/1623): a first-time user who picks review-gate
   or certify on a crawled site is told the spec needs an `expected` page list, at install time and in the pull
   request (status and comment with the list to paste). The trust model is unchanged. Branch
@@ -226,6 +224,8 @@ breaks. Ordered by what a user meets first.
   reached a passing log under the CI reporter), the second review's shutdown fix and the two
   follow-ups from the review of #1614 are on branch `fix/1615-after-review`
   ([pull request #1620](https://github.com/BenSheridanEdwards/StyleProof/pull/1620)).
+
+- Replace stale comparison results when a map is unreadable or viewport evidence conflicts.
 
 - Release 10.2.1, a patch: everything under `[Unreleased]` since 10.2.0, which is #1612 (#1611 items 1, 2
   and 4), so workflows on the `@v10` Action get the advisory status that no longer asks for a tick, the named
