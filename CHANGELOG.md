@@ -9,6 +9,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Capture now checks CSS for pointer focus separately from keyboard focus on buttons, links,
+  summary controls, checkboxes and radio buttons. It checks the current selection without clicking.
+  Capture both sides again to compare this state with an older baseline.
 - A capture whose config has a server that sets `gracefulShutdown` now says how to see a server's own
   output when a server fails to start or is not ready in time
   ([#1621](https://github.com/BenSheridanEdwards/StyleProof/issues/1621)). Such a config still runs

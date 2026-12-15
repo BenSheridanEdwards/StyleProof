@@ -127,10 +127,12 @@ export type StyleMap = {
   states: Record<string, Record<string, Record<string, Props>>>;
   /** Captured forced layers, including empty deltas. Absent means hover/focus/active only. */
   stateLayers?: string[];
-  /** Optional form layers omitted for resource reasons. Matching omissions on both maps retain legacy certification. */
-  stateLayerOmissions?: Record<string, 'form-scan-work' | 'shared-baseline-unavailable'>;
-  /** Resting-applicable owners per form layer, including layers with zero qualifying controls. */
+  /** Reasons for omitted probes. Only matching optional form omissions retain legacy certification. */
+  stateLayerOmissions?: Record<string, 'form-scan-work' | 'shared-baseline-unavailable' | 'pointer-incomplete'>;
+  /** Eligible owners per form layer and CSS-only pointer focus. An empty list means no qualifying controls. */
   stateTargets?: Record<string, string[]>;
+  /** The capture found no applicable authored pointer-focus rules. */
+  pointerFocusNoRules?: boolean;
   /**
    * CSS Typed OM computed values of the four horizontal margins (`margin-left`/`-right`,
    * `margin-inline-start`/`-end`) of forced-state targets, keyed like `states` (owner → state →

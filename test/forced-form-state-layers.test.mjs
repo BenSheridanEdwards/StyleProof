@@ -78,7 +78,10 @@ test('interactive discovery records only meaningful form states that are false a
     setAttribute() {},
   }));
 
-  Object.assign(globalThis, { window: {}, document: { querySelectorAll: () => controls } });
+  Object.assign(globalThis, {
+    window: {},
+    document: { styleSheets: [], adoptedStyleSheets: [], querySelectorAll: () => controls },
+  });
   context.after(() => {
     delete globalThis.window;
     delete globalThis.document;

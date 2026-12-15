@@ -2251,6 +2251,13 @@ certification. Form allowance/shared-baseline omissions are recorded in
 One-sided layers, read failures, and resting drift remain uncertified. See
 [forced-state capture](forced-state-capture.md) for the full contract.
 
+Chromium checks pointer focus separately from keyboard focus. On pages with focus
+rules, the pointer sweep uses the remaining forced-state budget after the legacy
+states. A `pointer-incomplete` omission means pointer focus was not compared,
+even when both sides report that omission. Check that the controls stay mounted
+and increase `maxForcedStateScanWork` if needed. Recapture both sides and verify
+that `stateLayerOmissions` no longer lists `focus:not(:focus-visible)`.
+
 Set `maxForcedStateElements`, `maxForcedStateScanWork`, and `maxFormStateScanWork` on
 `captureStyleMap`, `defineStyleMapCapture`, or `defineCrawlCapture` to choose an
 explicit allowance. All three must be positive safe integers. For example:

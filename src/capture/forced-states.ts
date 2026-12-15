@@ -28,6 +28,8 @@ const MAX_FORCED_STATE_SCAN_WORK = 32_000;
 const FORCED_STATE_SCOPES: readonly ForcedStateScope[] = ['document', 'stylesheet'];
 
 export const LEGACY_STATE_LAYER_NAMES = ['hover', 'focus', 'active'] as const;
+// Computed CSS only. Keep the keyboard and active probes, pixel layers and old maps intact.
+export const POINTER_FOCUS = 'focus:not(:focus-visible)';
 export const FORM_STATE_LAYER_NAMES = ['checked', 'disabled', 'placeholder-shown'] as const;
 export const STATE_LAYER_NAMES = [...LEGACY_STATE_LAYER_NAMES, ...FORM_STATE_LAYER_NAMES] as const;
 const STATE_SETS: Record<(typeof STATE_LAYER_NAMES)[number], string[]> = {
@@ -549,7 +551,7 @@ async function resetFormStateTargets(formContext: ForcedStateCaptureContext): Pr
   }
 }
 
-function mergeFormStateProof(context: ForcedStateCaptureContext, formContext: ForcedStateCaptureContext): void {
+function mergeStateProof(context: ForcedStateCaptureContext, formContext: ForcedStateCaptureContext): void {
   if (!context.stateComputedValueStyle || !formContext.stateComputedValueStyle) return;
   for (const [owner, variations] of Object.entries(formContext.stateComputedValueStyle))
     Object.assign((context.stateComputedValueStyle[owner] ??= {}), variations);
@@ -575,7 +577,7 @@ async function finishFormStateLayers(
       'styleproof: resting styles changed after form-state capture; all form layers are not compared.',
     );
   if (!formContext.incomplete && !drifted) {
-    mergeFormStateProof(context, formContext);
+    mergeStateProof(context, formContext);
     return [...STATE_LAYER_NAMES];
   }
 
@@ -592,6 +594,58 @@ async function finishFormStateLayers(
   return formContext.scanWorkRemaining === 0 && !drifted
     ? omitFormStateLayers(context, 'form-scan-work')
     : [...LEGACY_STATE_LAYER_NAMES];
+}
+
+/** Use only remaining scan work after legacy and form capture. No DOM focus, input or clicks.
+ * A fresh per-target baseline avoids reusing a form sweep's wider or narrower scope.
+ */
+async function probePointerTarget(
+  probe: ForcedStateCaptureContext,
+  marked: MarkedInteractive,
+  target: ForcedStateTarget | undefined,
+): Promise<boolean> {
+  if (!target || budgetExhausted(probe)) return false;
+  const baseline = await readRestingBaseline(probe, target);
+  if (baseline.targetMissing || baseline.truncated) return false;
+  const flow = await captureForcedStateVariation(probe, target, marked.id, marked.path, POINTER_FOCUS, ['focus'], true);
+  return flow === 'continue' && !probe.incomplete;
+}
+
+async function capturePointerFocus(
+  context: ForcedStateCaptureContext,
+  targets: MarkedInteractive[],
+  resolved: Array<ForcedStateTarget | undefined>,
+  stateTargets: NonNullable<StyleMap['stateTargets']>,
+): Promise<void> {
+  const probe: ForcedStateCaptureContext = {
+    ...context,
+    states: {},
+    stateComputedValueStyle: {},
+    sharedBaseline: false,
+    pendingSettle: undefined,
+  };
+  const owners: string[] = [];
+  for (const [index, marked] of targets.entries()) {
+    if (!marked.pointerFocus) continue;
+    if (marked.pointerFocus === 'no-focus-rules') {
+      owners.push(marked.path);
+      continue;
+    }
+    if (!(await probePointerTarget(probe, marked, resolved[index]))) break;
+    owners.push(marked.path);
+  }
+  await flushPendingSettle(probe);
+  if (probe.incomplete || owners.length !== targets.filter((target) => target.pointerFocus).length) {
+    context.stateLayerOmissions = { ...context.stateLayerOmissions, [POINTER_FOCUS]: 'pointer-incomplete' };
+    context.warnings.push(
+      'styleproof: pointer focus incomplete. No pointer-focus deltas compared. Check target stability and maxForcedStateScanWork.',
+    );
+    return;
+  }
+  stateTargets[POINTER_FOCUS] = owners;
+  for (const [owner, variations] of Object.entries(probe.states))
+    Object.assign((context.states[owner] ??= {}), variations);
+  mergeStateProof(context, probe);
 }
 
 function formStateTargets(targets: MarkedInteractive[]): NonNullable<StyleMap['stateTargets']> {
@@ -668,6 +722,7 @@ export async function captureForcedStates(
   states: StyleMap['states'];
   stateLayers: string[];
   stateLayerOmissions?: StyleMap['stateLayerOmissions'];
+  pointerFocusNoRules?: boolean;
   stateTargets: NonNullable<StyleMap['stateTargets']>;
   skipped: boolean;
   stateComputedValueStyle?: StyleMap['stateComputedValueStyle'];
@@ -770,7 +825,12 @@ export async function captureForcedStates(
         const stateComputedValueStyle = skipped ? undefined : context.stateComputedValueStyle;
         const stateLayers = await captureFormStateLayers(context, targets, resolved, readScopes.form);
         const stateTargets = formStateTargets(targets);
+        if (!skipped) await capturePointerFocus(context, targets, resolved, stateTargets);
         return {
+          // An empty target set says nothing about authored CSS. Preserve the legacy
+          // map shape there and only record a completed, nonempty no-rule sweep.
+          pointerFocusNoRules:
+            Boolean(stateTargets[POINTER_FOCUS]?.length) && targets.every((target) => target.pointerFocus !== 'read'),
           states: context.states,
           stateLayers,
           ...(context.stateLayerOmissions ? { stateLayerOmissions: context.stateLayerOmissions } : {}),
@@ -794,6 +854,7 @@ export async function captureForcedStates(
     stateLayers,
     ...(stateLayerOmissions ? { stateLayerOmissions } : {}),
     stateTargets,
+    ...(captured.pointerFocusNoRules ? { pointerFocusNoRules: true } : {}),
     skipped,
     ...(stateComputedValueStyle ? { stateComputedValueStyle } : {}),
   };
