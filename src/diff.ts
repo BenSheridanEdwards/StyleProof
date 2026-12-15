@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isUnder, validateProductStateIdentity, type StyleMap } from './capture.js';
 import { loadSharedStyleMap } from './capture/map-io.js';
-import { FORM_STATE_LAYER_NAMES, LEGACY_STATE_LAYER_NAMES, STATE_LAYER_NAMES } from './capture/forced-states.js';
+import {
+  POINTER_FOCUS,
+  FORM_STATE_LAYER_NAMES,
+  LEGACY_STATE_LAYER_NAMES,
+  STATE_LAYER_NAMES,
+} from './capture/forced-states.js';
 import { type ProductStateComparabilityStatus } from './comparability-status.js';
 export {
   isProductStateComparabilityStatus,
@@ -445,8 +450,18 @@ function stateTargetFindings(
     if (!ctx.includeStructure && !pairedSameTag(ctx, host)) continue;
     // No rect-based margin drop here (#877); only a Typed OM `auto` proof drops an echo (#917).
     const rawProps = diffProps(da[sub] ?? {}, db[sub] ?? {}, {}, {}, STATE_ADDS, STATE_DROPS);
-    const withoutAutoMargins = dropAutoEchoMarginPairs(ctx, owner, sub, rawProps);
-    if (withoutAutoMargins.length < rawProps.length) autoMarginEchoDropped = true;
+    // A shared :focus declaration already has a keyboard finding. Only report
+    // the pointer variant separately when its delta differs on either side.
+    const distinct =
+      owner.state === POINTER_FOCUS
+        ? rawProps.filter(
+            ({ prop }) =>
+              da[sub]?.[prop] !== ctx.a.states[owner.path]?.focus?.[sub]?.[prop] ||
+              db[sub]?.[prop] !== ctx.b.states[owner.path]?.focus?.[sub]?.[prop],
+          )
+        : rawProps;
+    const withoutAutoMargins = dropAutoEchoMarginPairs(ctx, owner, sub, distinct);
+    if (withoutAutoMargins.length < distinct.length) autoMarginEchoDropped = true;
     const props = dropSubpixelOriginProps(withoutAutoMargins);
     if (props.length) findings.push({ kind: 'state', ...owner, sub, props });
   }
@@ -455,16 +470,20 @@ function stateTargetFindings(
 }
 
 function capturedStateLayers(map: StyleMap): readonly string[] {
-  return map.stateLayers ?? LEGACY_STATE_LAYER_NAMES;
+  const layers = map.stateLayers ?? LEGACY_STATE_LAYER_NAMES;
+  // Pointer focus is CSS-only. Its target list doubles as evidence of a completed sweep.
+  return map.pointerFocusNoRules || map.stateTargets?.[POINTER_FOCUS] ? [...layers, POINTER_FOCUS] : layers;
 }
 
 function uncomparedStateLayers(before: StyleMap, after: StyleMap): string[] {
   const beforeLayers = capturedStateLayers(before);
   const afterLayers = capturedStateLayers(after);
 
-  return [...new Set([...beforeLayers, ...afterLayers])].filter(
-    (state) => beforeLayers.includes(state) !== afterLayers.includes(state),
-  );
+  return [...new Set([...beforeLayers, ...afterLayers])]
+    .filter(
+      (state) => state !== POINTER_FOCUS || before.stateTargets?.[state]?.length || after.stateTargets?.[state]?.length,
+    )
+    .filter((state) => beforeLayers.includes(state) !== afterLayers.includes(state));
 }
 
 /** Forced-state deltas for one owner element, restricted to mutually captured layers. */
@@ -732,6 +751,7 @@ function forcedStateEvidenceIncomplete(map: StyleMap, counterpart: StyleMap): bo
 
   return (
     map.statesSkipped === true ||
+    map.stateLayerOmissions?.[POINTER_FOCUS] === 'pointer-incomplete' ||
     (map as StyleMapWithStateEvidence).statesCaptured === false ||
     (stateLayers !== undefined &&
       STATE_LAYER_NAMES.some(
