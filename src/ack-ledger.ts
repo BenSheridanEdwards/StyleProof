@@ -5,13 +5,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { hasDuplicateJsonKeys } from './map-store/json.js';
 
 export type LedgerSpec = {
   /** Human label for the file in error messages. */
   label: string;
   /** Default file name, resolved from cwd. */
   file: string;
-  /** Environment variable that overrides the path. An empty value drops the config path, but a default file in cwd still arms the gate. */
+  /** Environment variable that overrides the path. Empty values retain configured critical obligations. Default discovery still applies without a path. */
   env: string;
   /** When set, keys must be safe single path segments (surface or capture keys). */
   keyLabel?: string;
@@ -50,7 +51,7 @@ function envPath(spec: LedgerSpec, env: NodeJS.ProcessEnv): string | undefined {
   return Object.hasOwn(env, spec.env) && env[spec.env] ? env[spec.env] : undefined;
 }
 
-/** Flag > env (an empty value drops the config path; `ledgerArmed` still sees the default file) > config. */
+/** Flag > env > config. Empty critical-state overrides cannot remove configured obligations. */
 export function resolveLedgerPath(
   spec: LedgerSpec,
   flagPath: string | undefined,
@@ -58,13 +59,20 @@ export function resolveLedgerPath(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (flagPath !== undefined) return flagPath;
-  if (Object.hasOwn(env, spec.env)) return envPath(spec, env);
+  if (Object.hasOwn(env, spec.env)) {
+    const override = envPath(spec, env);
+    return spec.env === CRITICAL_STATES_LEDGER.env ? (override ?? configPath) : override;
+  }
   return configPath;
 }
 
 /** True when the gate is armed: a path was requested, or the default file exists in cwd. */
 export function ledgerArmed(spec: LedgerSpec, explicitPath?: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(explicitPath || envPath(spec, env)) || fs.existsSync(path.resolve(spec.file));
+  if (explicitPath || envPath(spec, env)) return true;
+  const file = path.resolve(spec.file);
+  if (spec.env !== CRITICAL_STATES_LEDGER.env) return fs.existsSync(file);
+  // A dangling default link still declares a policy. Never treat it as an opt-out.
+  return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 }
 
 /** Assert a ledger key is a plain, non-empty, single path segment. */
@@ -99,25 +107,32 @@ export function readLedger<T = string>(
   const requested = explicitPath || envPath(spec, env);
   const filePath = path.resolve(requested ?? spec.file);
   if (!fs.existsSync(filePath)) {
+    if (spec.env === CRITICAL_STATES_LEDGER.env && !requested && ledgerArmed(spec, undefined, env))
+      throw new Error(`${filePath} is not readable. Check the critical states file or symbolic link target.`);
     if (requested && !spec.lenient)
       throw new Error(`${filePath} is not readable — the ${spec.label} file is required when the gate is requested`);
     return {};
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const source = fs.readFileSync(filePath, 'utf8');
+    raw = JSON.parse(source);
+    if (spec.env === CRITICAL_STATES_LEDGER.env && hasDuplicateJsonKeys(source)) {
+      throw new Error('duplicate JSON key in critical states file. Keep one value per key.');
+    }
   } catch (e) {
     throw new Error(`${filePath} is not valid JSON — ${(e as Error).message}`, { cause: e });
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new Error(`${filePath} must be a JSON object of {"<surface>": ...}`);
   }
-  const ledger: Record<string, T> = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (spec.keyLabel) assertSafeLedgerKey(spec.keyLabel, key);
-    ledger[key] = parseValue(spec, value, key, filePath);
-  }
-  return ledger;
+  // Define own data properties even for a surface named __proto__.
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).map(([key, value]) => {
+      if (spec.keyLabel) assertSafeLedgerKey(spec.keyLabel, key);
+      return [key, parseValue(spec, value, key, filePath)];
+    }),
+  );
 }
 
 /** Split observed keys into acknowledged / unacknowledged, and name ledger entries that match nothing. */

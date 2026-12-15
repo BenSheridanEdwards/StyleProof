@@ -59,7 +59,8 @@ export function compareFlags() {
     },
     'critical-states': {
       value: 'file',
-      help: 'declare obligations that must produce certifying evidence ({"<surface>":{"owner":"...","reason":"..."}}); unproven, unresolved, or coverage-excluded obligations fail closed. Flag and $STYLEPROOF_CRITICAL_STATES override config; an empty env value drops the config path, but a default file in cwd still arms the gate',
+      blankError: '--critical-states requires a non-empty file path. ' + staleOutputs,
+      help: 'declare at least one obligation that must produce certifying evidence ({"<surface>":{"owner":"...","reason":"..."}}); unproven, unresolved, or coverage-excluded obligations fail closed. Flag overrides $STYLEPROOF_CRITICAL_STATES, then config. An empty environment value keeps config. Without a path, the default file in cwd still arms the gate and must contain an obligation',
     },
     'expected-before-sha': {
       value: 'sha',
@@ -96,6 +97,8 @@ function captureSource(name, opts) {
   };
 }
 
+const staleOutputs = 'Comparison stopped. Any previous outputs are stale and unchanged. Fix the policy and rerun.';
+
 /** The capture dirs (restored or explicit), trusted SHAs, and armed ledgers a compare needs. Exits 2 on usage problems. */
 export function resolveCompareInputs(name, { opts, args, purpose, usage }) {
   if (opts['capture-base'] && args.length > 1)
@@ -108,7 +111,7 @@ export function resolveCompareInputs(name, { opts, args, purpose, usage }) {
         ? loadStyleProofConfigWithLocation()
         : { config: readPolicyConfigFile(opts['policy-config']), configDir: process.cwd() });
   } catch (error) {
-    fail(name, errorMessage(error));
+    fail(name, errorMessage(error) + '\n' + staleOutputs);
   }
   const configPath = (value) => (value ? resolveStyleProofConfigPath(value, configDir) : undefined);
   const requireStateIdentity = opts['require-state-identity'] || config.productState?.requireIdentity === true;
@@ -132,14 +135,29 @@ export function resolveCompareInputs(name, { opts, args, purpose, usage }) {
 
   let ledgers;
   try {
+    if (criticalStatesPath?.trim() === '') throw new Error('--critical-states requires a non-empty file path');
+    const criticalStatesArmed = criticalStatesGateArmed(criticalStatesPath);
+    const criticalObligations = criticalStatesArmed ? readCriticalStatesFile(criticalStatesPath) : {};
+    if (criticalStatesArmed && Object.keys(criticalObligations).length === 0) {
+      if (criticalStatesPath === undefined) {
+        throw new Error(
+          'Discovered styleproof.critical-states.json is empty. Declare a required surface or surface@width. ' +
+            'Rename unused templates to styleproof.critical-states.example.json.',
+        );
+      }
+      throw new Error(
+        'Explicit critical states file is empty. Declare at least one required surface or surface@width.',
+      );
+    }
     ledgers = {
       legacyPairDeclarations: readLegacyPairsAckFile(legacyPairsPath),
       legacyPairsArmed: legacyPairsGateArmed(legacyPairsPath),
-      criticalObligations: readCriticalStatesFile(criticalStatesPath),
-      criticalStatesArmed: criticalStatesGateArmed(criticalStatesPath),
+      criticalObligations,
+      criticalStatesArmed,
     };
   } catch (error) {
     console.error(errorMessage(error));
+    console.error(staleOutputs);
     process.exit(2);
   }
 
