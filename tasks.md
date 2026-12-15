@@ -196,8 +196,6 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- Lead reports with failing critical evidence and list missing required surfaces.
-
 - A pull request that edits the capture spec gets a report instead of failing with "maps were captured
   with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
   request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
@@ -213,6 +211,8 @@ breaks. Ordered by what a user meets first.
   or certify on a crawled site is told the spec needs an `expected` page list, at install time and in the pull
   request (status and comment with the list to paste). The trust model is unchanged. Branch
   `fix/1623-review-gate-page-list`.
+
+- Lead reports with failing critical evidence and list missing required surfaces.
 
 - [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
   project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so

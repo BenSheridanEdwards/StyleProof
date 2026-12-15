@@ -38,7 +38,7 @@ function stampManifest(dir, sha, { exclude = {} } = {}) {
   );
 }
 
-function fixture({ productState, exclude } = {}) {
+function fixture({ productState, exclude, headColor } = {}) {
   const root = mkTmp('styleproof-critical-states-cli-');
   const before = path.join(root, 'before');
   const after = path.join(root, 'after');
@@ -51,6 +51,7 @@ function fixture({ productState, exclude } = {}) {
     ...(productState ? { metadata: { productState } } : {}),
   };
   writeCapture(before, 'home@1280', map, null);
+  if (headColor) map.elements['body > button:nth-child(1)'].style.color = headColor;
   writeCapture(after, 'home@1280', map, null);
   stampManifest(before, BASE_SHA, { exclude });
   stampManifest(after, HEAD_SHA, { exclude });
@@ -335,3 +336,26 @@ test('styleproof-diff passes criticalStates into classifyStyleProofVerdict so Ac
     'the CLI verdict receipt must include the critical-obligation audit, not only comparison.blocksCertification',
   );
 });
+
+for (const headColor of [undefined, 'red']) {
+  test('critical failure retains source warning and ' + (headColor ? 'colour finding' : 'unchanged summary'), (t) => {
+    const pair = fixture({ productState: { id: 'home', revision: 'v1' }, headColor });
+    t.after(() => rmTmp(pair.root));
+    writeObligations(pair.root, { cart: { owner: 'QA', reason: 'required' } });
+    for (const pinned of [false, true]) {
+      const args = pinned ? ['--expected-before-sha', BASE_SHA, '--expected-after-sha', HEAD_SHA] : [];
+      const out = path.join(pair.root, pinned ? 'bound' : 'unbound');
+      const report = spawnSync(process.execPath, [REPORT, pair.before, pair.after, '--out', out, ...args], {
+        cwd: pair.root,
+        encoding: 'utf8',
+      });
+      assert.equal(report.status, 1, report.stderr);
+      assert.match(report.stdout, /^✗ Certification failed.*cart/);
+      assert.equal(report.stdout.match(/UNVERIFIED DIAGNOSTIC/g)?.length ?? 0, pinned ? 0 : 1, report.stdout);
+      assert.match(report.stdout, headColor ? /1 changed surface.*1 finding/ : /no reviewable computed-style changes/);
+      const md = fs.readFileSync(path.join(out, 'report.md'), 'utf8');
+      assert.equal(md.includes('UNVERIFIED DIAGNOSTIC'), !pinned);
+      if (headColor) assert.match(md, /Certification failed.*cart.*color.*black.*red/s);
+    }
+  });
+}

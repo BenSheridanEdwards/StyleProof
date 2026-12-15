@@ -248,7 +248,10 @@ function unchangedSummary() {
 }
 
 const criticalFailure = criticalFailureSummary(result.criticalStates, (key) => key.replace(/\p{Cc}/gu, ' '));
-if (criticalFailure) console.log('✗ Certification failed. ' + criticalFailure);
+if (criticalFailure) {
+  console.log('✗ Certification failed. ' + criticalFailure);
+  if (sourceBindingFailed) console.log('⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.');
+}
 if (consistencyFailed) {
   console.log(`⚠ report consistency: ${result.reportConsistency.reason} — not a clean no-change (fail closed)`);
 }
