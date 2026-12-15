@@ -106,7 +106,7 @@ test('reconcileLedger never names a ledger key stale while it matches an observe
   }
 });
 
-test('an empty env value drops a config path but a default file in cwd still arms the gate', () => {
+test('empty env retains critical config and preserves legacy acknowledgement discovery', () => {
   const root = mkTmp();
   const previous = process.cwd();
   try {
@@ -119,12 +119,14 @@ test('an empty env value drops a config path but a default file in cwd still arm
       const env = { [spec.env]: '' };
       fs.writeFileSync('configured.json', JSON.stringify({ configured: parse ? obligation : 'why' }));
       const resolved = resolveLedgerPath(spec, undefined, 'configured.json', env);
-      assert.equal(resolved, undefined, `${spec.env}="" must ignore the config path`);
-      assert.equal(ledgerArmed(spec, resolved, env), false, `${spec.env}="" with no default file is unarmed`);
+      const critical = spec === CRITICAL_STATES_LEDGER;
+      assert.equal(resolved, critical ? 'configured.json' : undefined);
+      assert.equal(ledgerArmed(spec, resolved, env), critical);
 
       fs.writeFileSync(spec.file, JSON.stringify({ home: parse ? obligation : 'legacy shell' }));
       assert.equal(ledgerArmed(spec, resolved, env), true, `${spec.env}="" must not unarm ${spec.file}`);
-      assert.deepEqual(Object.keys(readLedger(spec, resolved, parse, env)), ['home']);
+      assert.deepEqual(Object.keys(readLedger(spec, resolved, parse, env)), [critical ? 'configured' : 'home']);
+      assert.deepEqual(Object.keys(readLedger(spec, undefined, parse, env)), ['home']);
     }
   } finally {
     process.chdir(previous);

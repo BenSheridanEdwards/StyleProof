@@ -40,7 +40,7 @@ export async function run(name, main, { exitCode = 1, annotate = false } = {}) {
 }
 
 /**
- * Define a command from a flag table. Each flag: `{ help, value?, repeat?, default?, negate?, required?, allowEmpty? }`.
+ * Define a command from a flag table. Each flag: `{ help, value?, repeat?, default?, negate?, required?, allowEmpty?, blankError? }`.
  * A flag with `value` takes `--k v` or `--k=v`; without it, the flag is boolean (`--no-k` when `negate`)
  * and also accepts an inline `--k=true|false|1|0` (`--no-k=false` means `--k`).
  * `parse(argv)` yields `{ opts, args, passthrough }`; `-h/--help` prints the generated help.
@@ -90,6 +90,16 @@ function assertRequired(name, flags, opts) {
   }
 }
 
+// Validate each occurrence before a later flag can replace its value.
+function flagValue(name, token, next) {
+  let value = token.inline ?? next;
+  const missing = value === undefined || (token.inline === undefined && value.startsWith('--'));
+  if (token.spec.blankError && (missing || !value.trim())) fail(name, token.spec.blankError);
+  if (token.spec.allowEmpty && missing) value = '';
+  else if (missing || (value === '' && !token.spec.allowEmpty)) fail(name, `--${token.flag} requires a value`);
+  return { value, missing };
+}
+
 /** Apply the flag at argv[i]; returns the index of the last consumed argument. */
 function applyFlag(name, flags, opts, argv, i) {
   const token = resolveFlag(name, flags, argv[i]);
@@ -97,10 +107,7 @@ function applyFlag(name, flags, opts, argv, i) {
     opts[token.key] = booleanFlag(name, token);
     return i;
   }
-  let value = token.inline ?? argv[i + 1];
-  const missing = value === undefined || (token.inline === undefined && value.startsWith('--'));
-  if (token.spec.allowEmpty && missing) value = '';
-  else if (missing || (value === '' && !token.spec.allowEmpty)) fail(name, `--${token.flag} requires a value`);
+  const { value, missing } = flagValue(name, token, argv[i + 1]);
   if (token.spec.repeat) opts[token.key].push(value);
   else opts[token.key] = value;
   // The next token was consumed as the value unless it was inline or absent.

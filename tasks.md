@@ -167,6 +167,8 @@ breaks. Ordered by what a user meets first.
 
 ## Queued
 
+- [#1636](https://github.com/BenSheridanEdwards/StyleProof/issues/1636) Show pointer-only focus changes in the report summary before the next release.
+
 - North-star gaps left after the 10.0.0 audit, in order:
   [#1565](https://github.com/BenSheridanEdwards/StyleProof/issues/1565) (setup turns on `captureReach`, gap 9),
   [#1564](https://github.com/BenSheridanEdwards/StyleProof/issues/1564) (a capped report names its recovery
@@ -196,7 +198,6 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
-- Capture pointer-only focus styles without activating controls.
 - A pull request that edits the capture spec gets a report instead of failing with "maps were captured
   with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
   request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
@@ -208,6 +209,7 @@ breaks. Ordered by what a user meets first.
   Follow-ups: [#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628) (spec changes not held yet),
   [#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629) (a stale branch).
   Branch `fix/spec-change-compare`. Blocks the next release together with #1623, which is stacked on it.
+- [#1634](https://github.com/BenSheridanEdwards/StyleProof/pull/1634) Keep configured critical evidence requirements from silently disappearing.
 - [#1623](https://github.com/BenSheridanEdwards/StyleProof/issues/1623): a first-time user who picks review-gate
   or certify on a crawled site is told the spec needs an `expected` page list, at install time and in the pull
   request (status and comment with the list to paste). The trust model is unchanged. Branch
@@ -398,6 +400,8 @@ breaks. Ordered by what a user meets first.
 - Change Reach clock-control investigation, parked.
 
 ## Done
+
+- [#1633](https://github.com/BenSheridanEdwards/StyleProof/pull/1633) captures pointer-only focus styles without activating controls.
 
 - 2026-12-12: merged [pull request #1627](https://github.com/BenSheridanEdwards/StyleProof/pull/1627) (main
   c30bc1ad8), closing [#1621](https://github.com/BenSheridanEdwards/StyleProof/issues/1621): a capture whose

@@ -1560,3 +1560,21 @@ test(
     }
   },
 );
+
+test('JSON discovery rejects repeated decoded names within a single object before policy validation', async (t) => {
+  const dir = mkTmp('duplicate-config-');
+  t.after(() => rmTmp(dir));
+  const file = path.join(dir, 'styleproof.config.json');
+  for (const source of [
+    '{"productState":{"critical":"required.json"},"productState":{}}',
+    '{"productState":{"critical":"required.json","critical":"other.json"}}',
+    String.raw`{"productState":{},"product\u0053tate":{}}`,
+    String.raw`{"productState":{"criti\u0063al":"required.json","critical":"other.json"}}`,
+  ]) {
+    fs.writeFileSync(file, source);
+    assert.throws(() => loadStyleProofConfig(dir), /styleproof\.config\.json.*duplicate/);
+    await assert.rejects(() => loadStyleProofConfigAsync(dir), /styleproof\.config\.json.*duplicate/);
+  }
+  fs.writeFileSync(file, String.raw`{"productState":{"criti\u0063al":"required.json"}}`);
+  assert.equal(loadStyleProofConfig(dir).productState.critical, 'required.json');
+});
