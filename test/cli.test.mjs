@@ -2996,7 +2996,9 @@ test('source-bound diff CLI fails closed on a cleaned :hover width delta next to
     audit,
   ]);
   assert.equal(missing.status, 1, missing.stderr);
-  assert.equal(JSON.parse(fs.readFileSync(audit, 'utf8')).trustDecision.exitReason, 'required evidence failed');
+  const decision = JSON.parse(fs.readFileSync(audit, 'utf8')).trustDecision;
+  assert.equal(decision.exitReason, 'required evidence failed');
+  assert.ok(!decision.reasons.some((reason) => reason.check === 'reviewable-changes'));
   rmTmp(root);
 });
 

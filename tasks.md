@@ -216,7 +216,7 @@ breaks. Ordered by what a user meets first.
   request (status and comment with the list to paste). The trust model is unchanged. Branch
   `fix/1623-review-gate-page-list`.
 
-- [#1635](https://github.com/BenSheridanEdwards/StyleProof/pull/1635) Lead reports with failing critical evidence and list missing required surfaces.
+- [#1639](https://github.com/BenSheridanEdwards/StyleProof/pull/1639) Lead reports with failing critical evidence and list missing required surfaces.
 
 - [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), items 1 to 3: the faults that stop a
   project's first run in CI. The browser check asks the `playwright-core` that `@playwright/test` loads, so

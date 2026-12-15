@@ -150,5 +150,6 @@ function fitCriticalKeys(parts: string[], maxBytes: number): string {
     shown++;
   }
   const count = `(+${parts.length - shown} more)`;
+  if (Buffer.byteLength(count) > maxBytes) return '';
   return shown ? parts.slice(0, shown).join('') + '. ' + count : count;
 }

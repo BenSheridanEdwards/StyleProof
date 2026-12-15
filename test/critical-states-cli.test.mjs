@@ -273,6 +273,7 @@ for (const headColor of [undefined, 'red']) {
       assert.equal(runDiff(pair).status, 1);
       const audit = JSON.parse(fs.readFileSync(path.join(pair.root, 'styleproof-audit.json'), 'utf8'));
       assert.equal(audit.trustDecision.exitReason, 'required evidence failed and reviewable differences found');
+      assert.ok(audit.trustDecision.reasons.some((reason) => reason.check === 'reviewable-changes'));
     }
     for (const pinned of [false, true]) {
       const args = pinned ? ['--expected-before-sha', BASE_SHA, '--expected-after-sha', HEAD_SHA] : [];
@@ -547,4 +548,36 @@ for (const layout of ['visual-first', 'legacy']) {
       assert.ok(md.includes('+' + (count - shown) + ' more'));
     });
   }
+}
+
+for (const [layout, maxReportBytes, count] of [
+  ['visual-first', 2048, 200],
+  ['visual-first', 420, 200],
+  ['visual-first', 520, 200],
+  ['legacy', 330, 49],
+]) {
+  test('required keys cannot displace findings or warnings: ' + layout + ' ' + maxReportBytes, (t) => {
+    const pair = fixture({ headColor: 'red' });
+    t.after(() => rmTmp(pair.root));
+    const keys = Array.from({ length: count }, (_, i) => 'missing-page-' + i);
+    const render = () =>
+      generateStyleMapReport({
+        beforeDir: pair.before,
+        afterDir: pair.after,
+        outDir: path.join(pair.root, 'report'),
+        layout,
+        maxReportBytes,
+        criticalStatesArmed: true,
+        criticalObligations: Object.fromEntries(keys.map((key) => [key, { owner: 'QA', reason: 'required' }])),
+      });
+    if (maxReportBytes < 1024) {
+      assert.throws(render, /cannot show critical.*increase maxReportBytes/);
+      return;
+    }
+    const md = fs.readFileSync(render().reportMdPath, 'utf8');
+    assert.ok(Buffer.byteLength(md) <= maxReportBytes);
+    assert.match(md, /Certification failed.*1 change to review.*could not confirm/s);
+    assert.match(md, /\|.*color.*black.*red/s);
+    assert.match(md, /Evidence .*omitted/);
+  });
 }

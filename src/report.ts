@@ -566,6 +566,24 @@ function evidenceLines(input: {
   ];
 }
 
+// Each folded or unfolded version has its own spare bytes after layout.
+function expandCriticalKeys(
+  versions: (string[] | undefined)[],
+  critical: CriticalObligationAudit | undefined,
+  budget: number,
+  placeholder: string,
+  remaining: string,
+): void {
+  for (const lines of versions) {
+    if (!lines) continue;
+    const at = lines.indexOf(placeholder);
+    if (at < 0) throw new Error('report byte budget cannot show critical verdict; increase maxReportBytes');
+    const available = budget - Buffer.byteLength(lines.join('\n') + '\n') + Buffer.byteLength(remaining);
+    const detail = criticalFailureSummary(critical, escapeInlineMarkdown, available);
+    if (detail) lines[at] = placeholder.slice(0, -remaining.length) + detail;
+  }
+}
+
 function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: boolean): ReportResult {
   const { beforeDir, afterDir, outDir, gateMode = 'certify' } = opts;
   const includeContent = opts.includeContent === true;
@@ -642,8 +660,9 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const named = ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation, surfaceKeyOf) : [];
   md.optional = namedStructureLines(named);
   const critical = gates.criticalStates;
-  const failure =
-    critical?.armed && (critical.unresolved.length || critical.failing.length || critical.contradictory.length);
+  const failure = critical?.armed
+    ? critical.unresolved.length + critical.failing.length + critical.contradictory.length
+    : 0;
   const headlineInput = (fold?: FoldResult) => ({
     ...(ctx.layout === 'visual-first'
       ? sectionSummary(
@@ -700,14 +719,18 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ctx.layout === 'visual-first'
       ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
       : [...openingWarnings(productStateWarningLines(comparison, gates.legacyPairs)), ...headline.lines];
-  // Leave the existing headline and warnings intact before spending bytes on key names.
+  // Reserve only the verdict and count until the findings and omission notices are laid out.
   const verdict = '✗ **Certification failed**. ';
-  const reserved = [...md.lines, verdict, '', ...bodyOpening, ...reachStrip].join('\n') + '\n';
-  const detail = criticalFailureSummary(critical, escapeInlineMarkdown, reportBudget - Buffer.byteLength(reserved));
-  const lead = detail ? [verdict + detail, ''] : [];
+  const remaining = `(+${failure} more)`;
+  const lead = failure ? [verdict + remaining, ''] : [];
   const opening = [...lead, ...bodyOpening];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));
+  if (failure) {
+    md.trimToBudget();
+    if (md.cut())
+      throw new Error('report byte budget cannot show critical verdict and warnings; increase maxReportBytes');
+  }
   if (ctx.layout !== 'visual-first') stateCoverageLines(ctx).forEach((appended) => md.lines.push(appended));
   md.trimToBudget();
   // A byte cap must never leave the verdict visible while silently dropping reach evidence.
@@ -823,6 +846,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 
   // The versions after report.md, when it is folded: report.html and the PR comment fall back to them.
   const fallbacks = finishMarkdown(ctx, md, {
+    requireNotices: Boolean(failure),
     fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
     pages: changed.pages,
     banner: changed.banner,
@@ -853,6 +877,9 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
       ],
     },
   });
+  if (failure) {
+    expandCriticalKeys([md.lines, fallbacks.unfolded, fallbacks.identical], critical, reportBudget, lead[0], remaining);
+  }
   artifacts.unfoldedMd = fallbacks.unfolded;
   artifacts.identicalMd = fallbacks.identical;
 
@@ -895,6 +922,7 @@ function finishMarkdown(
   ctx: RenderCtx,
   md: ReportMarkdown,
   a: {
+    requireNotices: boolean;
     fold: boolean;
     pages: Parameters<typeof foldAcrossPages>[1];
     banner: ChromeBanner | undefined;
@@ -913,7 +941,7 @@ function finishMarkdown(
       for (const [i, line] of cropGapLines(gaps, limits).entries()) target.lines.splice(a.gapIndex + i, 0, line);
     }
     if (a.captured) target.append([a.captured]);
-    target.finish(a.evidence, a.notices);
+    target.finish(a.evidence, a.notices, a.requireNotices);
   };
   if (!a.fold) {
     layOut(md, ctx.cropGaps ?? []);

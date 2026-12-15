@@ -11,6 +11,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 - When required evidence is missing, excluded or failing, the report names it before any
   findings. A clean comparison of the available pages no longer leads with a success tick.
+  Long lists use the space left after findings and warnings. If the verdict, warnings or
+  omission notices cannot fit, increase `maxReportBytes` to generate the report.
 - Capture now checks CSS for pointer focus separately from keyboard focus on buttons, links,
   summary controls, checkboxes and radio buttons. It checks the current selection without clicking.
   Capture both sides again to compare this state with an older baseline.

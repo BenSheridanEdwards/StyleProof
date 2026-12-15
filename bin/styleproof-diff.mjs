@@ -601,7 +601,7 @@ try {
         determinismVerdict,
         residueFails,
         invRemovals,
-        total,
+        total: reviewableTotal,
         reachBlocking,
         greenfieldNewSurfaces,
         partialBaseline,
