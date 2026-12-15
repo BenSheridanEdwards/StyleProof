@@ -36,7 +36,7 @@ if (!seen.includes(process.env.STYLEMAP_DIR)) seen.push(process.env.STYLEMAP_DIR
 fs.writeFileSync(counterPath, JSON.stringify(seen));
 const run = seen.indexOf(process.env.STYLEMAP_DIR) + 1;
 const color = run === ${driftOnRun} ? 'blue' : 'red';
-const map = { defaults: {}, elements: { body: { tag: 'body', style: { color: color } } } };
+const map = { defaults: {}, states: {}, elements: { body: { tag: 'body', cls: '', style: { color: color } } } };
 fs.writeFileSync(path.join(dir, 'home@1280.json'), JSON.stringify(map));
 fs.writeFileSync(
   path.join(dir, ${JSON.stringify(COVERAGE_LEDGER)}),

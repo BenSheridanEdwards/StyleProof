@@ -1115,6 +1115,7 @@ test('visual-first Global chrome uses clean pairs and shorter intro', () => {
   after.elements['body > nav:nth-child(1) > a:nth-child(1)'] = {
     tag: 'a',
     cls: 'link',
+    style: {},
     rect: [20, 20, 80, 20],
     text: 'Next',
   };

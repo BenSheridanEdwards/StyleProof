@@ -99,6 +99,9 @@ test('runCapture wrapper and persistence isolate primary and oracle coverage', a
         fs.writeFileSync(
           path.join(directory, 'map.json'),
           JSON.stringify({
+            defaults: {},
+            elements: {},
+            states: {},
             scriptReach: { version: 1, window: 'navigation', status: 'measured', scripts: [] },
           }),
         );

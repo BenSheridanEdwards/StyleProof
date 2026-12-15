@@ -204,8 +204,8 @@ const ZERO_SIZE_WRAPPERS = {
 function gateVerdicts(before, after) {
   const dirs = tmpDirs();
   const productState = { id: 'fixture', revision: '1' };
-  writeCapture(dirs.beforeDir, 'access@1280', { ...before, metadata: { productState } }, solidPng(400, 300));
-  writeCapture(dirs.afterDir, 'access@1280', { ...after, metadata: { productState } }, solidPng(400, 300, [9, 9, 9]));
+  writeCapture(dirs.beforeDir, 'access@400', { ...before, metadata: { productState } }, solidPng(400, 300));
+  writeCapture(dirs.afterDir, 'access@400', { ...after, metadata: { productState } }, solidPng(400, 300, [9, 9, 9]));
   writePairManifests(dirs);
   const ledger = { version: 1, expected: ['access'], exclude: {}, determinism: 'self-checked' };
   for (const dir of [dirs.beforeDir, dirs.afterDir]) {
