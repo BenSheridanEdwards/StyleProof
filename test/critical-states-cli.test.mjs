@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COVERAGE_LEDGER } from '../dist/coverage.js';
-import { makeMap, mkTmp, rmTmp, writeCapture } from './helpers.mjs';
+import { makeMap, mkTmp, rmTmp, solidPng, writeCapture } from './helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIFF = path.join(ROOT, 'bin/styleproof-diff.mjs');
@@ -608,4 +608,35 @@ test('one failed and excluded key keeps both reasons and occupies one slot', asy
   assert.deepEqual(audit.contradictory, ['home']);
   assert.equal(criticalFailureSummary(audit, String), 'Required evidence failed and was excluded for home.');
   assert.equal(criticalFailureSummary(audit, String, 12), '(+1 more)');
+});
+
+test('critical legacy reports protect the missing crop notice alongside the verdict', (t) => {
+  const pair = fixture({ headColor: 'red' });
+  t.after(() => rmTmp(pair.root));
+  for (const [dir, color] of [
+    [pair.before, 'black'],
+    [pair.after, 'red'],
+  ]) {
+    const button = { tag: 'button', rect: [10, 10, 50, 30], style: { color } };
+    writeCapture(dir, 'home@1280', makeMap({ elements: { 'body > button:nth-child(1)': button } }), solidPng(200, 200));
+  }
+  const render = (maxReportBytes) =>
+    generateStyleMapReport({
+      beforeDir: pair.before,
+      afterDir: pair.after,
+      outDir: path.join(pair.root, 'report-' + maxReportBytes),
+      layout: 'legacy',
+      maxCropFiles: 0,
+      maxReportBytes,
+      criticalStatesArmed: true,
+      criticalObligations: { cart: { owner: 'QA', reason: 'required' } },
+    });
+  for (const limit of [1024, 1536, 4096]) {
+    const md = fs.readFileSync(render(limit).reportMdPath, 'utf8');
+    assert.ok(Buffer.byteLength(md) <= limit);
+    assert.match(md, /Certification failed/);
+    assert.match(md, /black → red/);
+    assert.equal(md.match(/1 crop\(s\) omitted/g)?.length, 1, md);
+  }
+  assert.throws(() => render(540), /cannot show critical.*increase maxReportBytes/);
 });

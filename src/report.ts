@@ -751,12 +751,15 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     surfaceKeyOf,
   });
 
+  const cropNotice: string[] = [];
   if (ctx.layout !== 'visual-first' && ctx.crops.omitted > 0) {
-    md.append([
-      '',
-      `_${ctx.crops.omitted} crop(s) omitted by crop size or report budget limits ` +
-        `(${ctx.crops.maxFiles} files / ${ctx.crops.maxBytes / 1_000_000} MB, \`--max-crop-files\` / \`--max-crop-bytes\`); every change is still listed and counted; full findings remain in the original diff input (not included in the report artifact)._`,
-    ]);
+    if (failure) cropNotice.push('', `_${ctx.crops.omitted} crop(s) omitted by crop size or report budget limits._`);
+    else
+      md.append([
+        '',
+        `_${ctx.crops.omitted} crop(s) omitted by crop size or report budget limits ` +
+          `(${ctx.crops.maxFiles} files / ${ctx.crops.maxBytes / 1_000_000} MB, \`--max-crop-files\` / \`--max-crop-bytes\`); every change is still listed and counted; full findings remain in the original diff input (not included in the report artifact)._`,
+      ]);
   }
 
   const downscaledLines = (n: number) =>
@@ -864,7 +867,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
       }),
     ),
     // Every page key when the opening line is too long to list them (it says they are below).
-    notices: [...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
+    notices: [...cropNotice, ...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
     downscaled: { block: downscaledBlock, lines: downscaledLines },
     headline: {
       opening,
