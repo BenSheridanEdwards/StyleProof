@@ -121,10 +121,13 @@ export function criticalFailureSummary(
   maxBytes = Infinity,
 ): string {
   if (!audit?.armed) return '';
+  const excluded = new Set(audit.contradictory);
+  const failed = new Set(audit.failing);
   const groups: [string, string[]][] = [
     ['Missing required evidence', audit.unresolved],
-    ['Required evidence failed', audit.failing],
-    ['Required but excluded', audit.contradictory],
+    ['Required evidence failed', audit.failing.filter((key) => !excluded.has(key))],
+    ['Required evidence failed and was excluded', audit.failing.filter((key) => excluded.has(key))],
+    ['Required but excluded', audit.contradictory.filter((key) => !failed.has(key))],
   ];
   const parts = groups
     .filter(([, keys]) => keys.length)

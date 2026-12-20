@@ -661,7 +661,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   md.optional = namedStructureLines(named);
   const critical = gates.criticalStates;
   const failure = critical?.armed
-    ? critical.unresolved.length + critical.failing.length + critical.contradictory.length
+    ? new Set([...critical.unresolved, ...critical.failing, ...critical.contradictory]).size
     : 0;
   const headlineInput = (fold?: FoldResult) => ({
     ...(ctx.layout === 'visual-first'

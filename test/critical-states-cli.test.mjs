@@ -581,3 +581,31 @@ for (const [layout, maxReportBytes, count] of [
     assert.match(md, /Evidence .*omitted/);
   });
 }
+
+test('missing head evidence has the same review signal in both audit fields', (t) => {
+  const pair = fixture({ productState: { id: 'home', revision: 'v1' } });
+  t.after(() => rmTmp(pair.root));
+  writeCapture(pair.before, 'extra@1280', makeMap({ elements: { body: { tag: 'body' } } }), null);
+  writeObligations(pair.root, { extra: { owner: 'QA', reason: 'required' } });
+  const result = runDiff(pair);
+  assert.equal(result.status, 1, result.stderr);
+  const { trustDecision } = JSON.parse(fs.readFileSync(path.join(pair.root, 'styleproof-audit.json'), 'utf8'));
+  assert.equal(trustDecision.exitReason, 'required evidence failed and reviewable differences found');
+  assert.ok(
+    trustDecision.reasons.some((r) => r.check === 'reviewable-changes' && r.detail.includes('1 baseline-only')),
+  );
+});
+
+test('one failed and excluded key keeps both reasons and occupies one slot', async () => {
+  const { criticalFailureSummary, auditCriticalObligations } = await import('../dist/critical-obligations.js');
+  const audit = auditCriticalObligations(
+    [{ surface: 'home@390', status: 'unproven', required: true }],
+    { home: { owner: 'QA', reason: 'required' } },
+    ['home'],
+    true,
+  );
+  assert.deepEqual(audit.failing, ['home']);
+  assert.deepEqual(audit.contradictory, ['home']);
+  assert.equal(criticalFailureSummary(audit, String), 'Required evidence failed and was excluded for home.');
+  assert.equal(criticalFailureSummary(audit, String, 12), '(+1 more)');
+});
