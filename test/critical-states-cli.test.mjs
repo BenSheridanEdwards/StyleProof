@@ -640,3 +640,60 @@ test('critical legacy reports protect the missing crop notice alongside the verd
   }
   assert.throws(() => render(540), /cannot show critical.*increase maxReportBytes/);
 });
+
+for (const side of ['before', 'after']) {
+  test('public report rejects corrupt coverage in the ' + side + ' bundle', (t) => {
+    const pair = fixture();
+    t.after(() => rmTmp(pair.root));
+    const outDir = path.join(pair.root, 'out');
+    const render = () => generateStyleMapReport({ beforeDir: pair.before, afterDir: pair.after, outDir });
+    const file = path.join(pair[side], COVERAGE_LEDGER);
+    for (const invalid of [
+      '{PRIVATE',
+      '{"version":1,"version":1,"expected":[],"exclude":{}}',
+      '{"version":1,"expected":[],"exclude":{"PRIVATE":""}}',
+    ]) {
+      fs.writeFileSync(file, invalid);
+      assert.throws(render, (err) => {
+        assert.match(
+          err.message,
+          new RegExp('corrupt coverage ledger on ' + (side === 'before' ? 'base' : 'head') + '.*recapture'),
+        );
+        assert.doesNotMatch(err.message, /PRIVATE/);
+        return true;
+      });
+      assert(!fs.existsSync(path.join(outDir, 'report.json')));
+    }
+    fs.renameSync(file, file + '.old');
+    assert.doesNotThrow(render);
+  });
+}
+
+for (const check of ['coverage', 'determinism']) {
+  test('audit distinguishes ' + check + ' failure alone from one alongside a colour change', (t) => {
+    for (const headColor of [undefined, 'red']) {
+      const pair = fixture({ productState: { id: 'home', revision: 'v1' }, headColor });
+      t.after(() => rmTmp(pair.root));
+      const file = path.join(pair.after, COVERAGE_LEDGER);
+      const ledger = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (check === 'coverage') ledger.expected.push('missing');
+      else ledger.determinism = 'unproven';
+      fs.writeFileSync(file, JSON.stringify(ledger));
+      const result = runDiff(pair);
+      assert.equal(result.status, 1, result.stderr);
+      const { trustDecision } = JSON.parse(fs.readFileSync(path.join(pair.root, 'styleproof-audit.json'), 'utf8'));
+      assert.ok(
+        trustDecision.reasons.some((r) => r.check === check && r.result === 'failed'),
+        JSON.stringify(trustDecision),
+      );
+      assert.equal(
+        trustDecision.reasons.some((r) => r.check === 'reviewable-changes'),
+        Boolean(headColor),
+      );
+      assert.equal(
+        trustDecision.exitReason,
+        headColor ? 'required evidence failed and reviewable differences found' : 'required evidence failed',
+      );
+    }
+  });
+}

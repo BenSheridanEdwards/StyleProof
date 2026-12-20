@@ -47,7 +47,12 @@ import {
   type CriticalObligationAudit,
   type DeclaredCriticalObligations,
 } from './critical-obligations.js';
-import { resolveBundleConfidence, summarizeConfidence, type ConfidenceSummary } from './confidence-ledger.js';
+import {
+  assertValidCoverage,
+  resolveBundleConfidence,
+  summarizeConfidence,
+  type ConfidenceSummary,
+} from './confidence-ledger.js';
 import { formatUndeclaredPageListBlock, formatUndeclaredPageListLine, readUndeclaredPageList } from './page-list.js';
 import {
   assessComparisonTruth,
@@ -587,6 +592,7 @@ function expandCriticalKeys(
 
 function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: boolean): ReportResult {
   const { beforeDir, afterDir, outDir, gateMode = 'certify' } = opts;
+  assertValidCoverage(beforeDir, afterDir);
   const includeContent = opts.includeContent === true;
   const migration = opts.migration === true;
 

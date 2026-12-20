@@ -614,7 +614,10 @@ try {
       }),
       exitCode,
       exitReason:
-        exitCode === 1 && criticalAudit.armed && (criticalFails || criticalAudit.failing.length)
+        exitCode === 1 &&
+        (coverageBlocks ||
+          determinismBlocks ||
+          (criticalAudit.armed && (criticalFails || criticalAudit.failing.length)))
           ? gateHasReviewableEvidence
             ? 'required evidence failed and reviewable differences found'
             : 'required evidence failed'

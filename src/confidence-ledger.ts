@@ -4,6 +4,7 @@
  * cannot be enumerated (`basis: 'unasserted'`), pre-ledger bundles degrade to `unknown` and never
  * block retroactively, and every non-`captured` entry carries a non-empty reason.
  */
+import { hasDuplicateJsonKeys } from './map-store/json.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { COVERAGE_LEDGER, type CoverageLedger } from './coverage.js';
@@ -336,4 +337,32 @@ function plainReasonMap(value: unknown): value is Record<string, string> {
   return Object.entries(value).every(
     ([key, reason]) => key.trim() !== '' && typeof reason === 'string' && reason.trim() !== '',
   );
+}
+
+// Older bundles may omit coverage. Never downgrade a present but invalid file to that case.
+function validOptionalCoverage(dir: string) {
+  try {
+    const file = path.join(dir, COVERAGE_LEDGER);
+    const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!entry) return true;
+    return (
+      entry.isFile() &&
+      readCoverageLedgerLenient(dir) !== null &&
+      !hasDuplicateJsonKeys(readRegularFileNoFollow(file).toString('utf8'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function assertValidCoverage(beforeDir: string, afterDir: string): void {
+  for (const [side, dir] of [
+    ['base', beforeDir],
+    ['head', afterDir],
+  ] as const) {
+    if (!validOptionalCoverage(dir))
+      throw new Error(
+        `Comparison stopped: corrupt coverage ledger on ${side}. Check the registry, exclusion reasons and determinism, then recapture that revision. Previous outputs are stale and unchanged.`,
+      );
+  }
 }
