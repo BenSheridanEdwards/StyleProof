@@ -135,8 +135,9 @@ export function auditCoverage(capturedKeys: Iterable<string>, ledger: CoverageLe
   if (!ledger || ledger.expected == null) {
     return { basis: 'unasserted', registrySize: null, uncovered: [], staleExclusions: [] };
   }
-  const gaps = coverageGaps(capturedKeys, ledger.expected, ledger.exclude);
-  return { basis: gaps.uncovered.length ? 'incomplete' : 'complete', registrySize: ledger.expected.length, ...gaps };
+  const registry = new Set(ledger.expected);
+  const gaps = coverageGaps(capturedKeys, registry, ledger.exclude);
+  return { basis: gaps.uncovered.length ? 'incomplete' : 'complete', registrySize: registry.size, ...gaps };
 }
 
 // ── coverage manifest loading (config-driven expected surfaces) ──────────────────

@@ -239,7 +239,13 @@ function summaryLine() {
 }
 
 function unchangedSummary() {
-  const prefix = criticalFailure ? 'Compared pairs only,' : sourceBindingFailed ? '⚠ UNVERIFIED DIAGNOSTIC:' : '✓';
+  const prefix = criticalFailure
+    ? 'Compared pairs only,'
+    : sourceBindingFailed
+      ? '⚠ UNVERIFIED DIAGNOSTIC:'
+      : result.certificationFailure
+        ? 'Compared pairs only,'
+        : '✓';
   if (!includeContent) return `${prefix} no reviewable computed-style changes — content/structure not evaluated`;
   if (contentChanges > 0) {
     return `${prefix} no reviewable computed-style changes — ${contentChanges} advisory content/structure change(s) written`;
@@ -255,6 +261,7 @@ if (criticalFailure) {
 if (consistencyFailed) {
   console.log(`⚠ report consistency: ${result.reportConsistency.reason} — not a clean no-change (fail closed)`);
 }
+if (result.certificationFailure) console.log(result.certificationFailure.message);
 console.log(summaryLine());
 console.log(`report: ${result.reportMdPath}`);
 if (includeContent && contentChanges > 0) {
@@ -268,6 +275,7 @@ if (includeContent && contentChanges > 0) {
 // Exit 1 when there is anything to review or any evidence that cannot certify.
 const armedFailure = (audit, keys) => Boolean(audit?.armed) && keys.some((key) => (audit[key]?.length ?? 0) > 0);
 const clean =
+  !result.certificationFailure &&
   (result.reach?.blocking ?? 0) === 0 &&
   changedSurfaces === 0 &&
   oneSidedSurfaces === 0 &&

@@ -13,6 +13,8 @@ import {
   resolveStyleProofConfigPath,
   specPathForCwd,
 } from '../dist/config.js';
+import { readCoverageLedgerLenient } from '../dist/confidence-ledger.js';
+import { hasDuplicateJsonKeys } from '../dist/map-store/json.js';
 import { COVERAGE_LEDGER } from '../dist/coverage.js';
 import { readPolicyConfigFile } from '../dist/policy-snapshot.js';
 import { detectPackageManagerPlan } from '../dist/ci.js';
@@ -285,6 +287,20 @@ export function coverageExclusions(afterDir) {
   return JSON.parse(fs.readFileSync(ledgerPath, 'utf8'))?.exclude ?? {};
 }
 
+// Older bundles may omit coverage. Never downgrade a present but invalid file to that case.
+function validOptionalCoverage(dir) {
+  try {
+    const file = path.join(dir, COVERAGE_LEDGER);
+    const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!entry) return true;
+    return (
+      entry.isFile() && readCoverageLedgerLenient(dir) !== null && !hasDuplicateJsonKeys(fs.readFileSync(file, 'utf8'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Bind both manifests to the trusted SHAs, run `read`, and prove the evidence did not change
  *  underneath it. Restored dirs are removed afterwards, so read everything inside `read`. Exits 2 on failure. */
 export function withCaptureDirs(name, inputs, read) {
@@ -302,6 +318,15 @@ export function withCaptureDirs(name, inputs, read) {
       afterSha: inputs.expectedAfterSha,
     });
 
+    for (const [side, dir] of [
+      ['base', beforeDir],
+      ['head', afterDir],
+    ]) {
+      if (!validOptionalCoverage(dir))
+        throw new Error(
+          `Comparison stopped: corrupt coverage ledger on ${side}. Check the registry, exclusion reasons and determinism, then recapture that revision. Previous outputs are stale and unchanged.`,
+        );
+    }
     const result = withStyleMapReadScope(() => read(sourceBinding));
     const evidenceBinding = captureEvidenceBindingReceipt(beforeDir, afterDir);
     if (JSON.stringify(evidenceBinding) !== JSON.stringify(initialEvidenceBinding)) {

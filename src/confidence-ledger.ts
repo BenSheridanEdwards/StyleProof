@@ -297,6 +297,7 @@ export function readCoverageLedgerLenient(dir: string): CoverageLedger | null {
     if (parsed?.version !== 1) return false;
     if (parsed.expected !== null && !stringArray(parsed.expected)) return false;
     if (!plainReasonMap(parsed.exclude)) return false;
+    if (parsed.discovery !== undefined && parsed.discovery !== 'crawl') return false;
     if (parsed.determinism !== undefined && !DETERMINISM.includes(parsed.determinism)) return false;
     return parsed.dataResidue === undefined || parsed.dataResidue === 'warn' || parsed.dataResidue === 'gate';
   });

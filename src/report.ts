@@ -243,6 +243,7 @@ export type ReportResult = {
   criticalStates?: CriticalObligationAudit;
   /** Presentation-vs-certification coherence. Any false value must fail closed. */
   reportConsistency: ReportConsistency;
+  certificationFailure?: ReturnType<typeof certificationLines>['failure'];
   /** Public baseline capture failures; raw exception details are deliberately excluded. */
   baselineFailures: BaselineFailureReceipt[];
   partialBaseline: boolean;
@@ -659,6 +660,12 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const md = new ReportMarkdown(reportBudget, ctx.layout === 'visual-first');
   const named = ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation, surfaceKeyOf) : [];
   md.optional = namedStructureLines(named);
+  const { lines: certIssues, failure: certificationFailure } = certificationLines(
+    beforeDir,
+    afterDir,
+    { ledger: confidenceLedger, summary: confidence },
+    elevation.chrome.count,
+  );
   const critical = gates.criticalStates;
   const failure = critical?.armed
     ? new Set([...critical.unresolved, ...critical.failing, ...critical.contradictory]).size
@@ -697,7 +704,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     rawCounts: comparison.rawCounts,
     baseline,
     confidenceBlocked: confidence.counts.inaccessible > 0,
-    comparisonBlocked: comparison.blocksCertification || Boolean(failure),
+    comparisonBlocked: comparison.blocksCertification || Boolean(failure || certificationFailure),
     reachBlocking: reach?.blocking ?? 0,
     liveTextFreezeViolated: comparison.liveTextFreezeViolated,
   });
@@ -723,10 +730,11 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const verdict = '✗ **Certification failed**. ';
   const remaining = `(+${failure} more)`;
   const lead = failure ? [verdict + remaining, ''] : [];
+  if (certificationFailure) lead.push(certificationFailure.message, '');
   const opening = [...lead, ...bodyOpening];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));
-  if (failure) {
+  if (failure || certificationFailure) {
     md.trimToBudget();
     if (md.cut())
       throw new Error('report byte budget cannot show critical verdict and warnings; increase maxReportBytes');
@@ -767,12 +775,6 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const downscaledBlock = md.append(downscaledLines(ctx.crops.downscaled));
 
   // Evidence (failures/warnings only) collapses by default under the fold.
-  const certIssues = certificationLines(
-    beforeDir,
-    afterDir,
-    { ledger: confidenceLedger, summary: confidence },
-    elevation.chrome.count,
-  );
   // "Nothing else" when restyles exist but no advisory content / inventory issues.
   const inventoryTouched = certIssues.some((l) => /Inventory/.test(l));
   if (
@@ -800,6 +802,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     comparison,
     comparability: gates.comparability,
     reportConsistency,
+    ...(certificationFailure ? { certificationFailure } : {}),
     baselineFailures: baseline.failures,
     undeclaredOnBase: baseline.undeclaredOnBase,
     content: {
@@ -899,6 +902,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ...(gates.legacyPairs ? { legacyPairs: gates.legacyPairs } : {}),
     ...(gates.criticalStates ? { criticalStates: gates.criticalStates } : {}),
     reportConsistency,
+    ...(certificationFailure ? { certificationFailure } : {}),
     baselineFailures: baseline.failures,
     partialBaseline: baseline.failures.length > 0,
     confidence,

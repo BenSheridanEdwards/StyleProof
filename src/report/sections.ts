@@ -529,6 +529,7 @@ export type ReportArtifacts = Pick<
   | 'comparison'
   | 'comparability'
   | 'reportConsistency'
+  | 'certificationFailure'
   | 'baselineFailures'
   | 'confidence'
   | 'legacyPairs'
@@ -579,6 +580,7 @@ export function buildReportJson(a: ReportArtifacts) {
     comparison: a.comparison,
     comparability: a.comparability,
     reportConsistency: a.reportConsistency,
+    certificationFailure: a.certificationFailure,
     baselineFailures: a.baselineFailures,
     partialBaseline: a.baselineFailures.length > 0,
     // Additive, only when present, so reports without it keep their bytes.

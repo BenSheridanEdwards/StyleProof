@@ -9,6 +9,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Reports now fail certification for missing registered pages or unproven determinism.
+  Invalid coverage files stop comparison with instructions to recapture.
 - When required evidence is missing, excluded or failing, the report names it before any
   findings. A clean comparison of the available pages no longer leads with a success tick.
   Long lists use the space left after findings and warnings. If the verdict, warnings or
