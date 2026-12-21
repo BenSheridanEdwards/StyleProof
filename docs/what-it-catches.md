@@ -100,7 +100,7 @@ J1 rules and ledger gaps: certify fails, review-gate and migration require
 approval, and advisory mode remains non-blocking. Approval clears the verdict,
 not the finding. A changed stylesheet no capture loaded is **Not checked** and
 does not hold the gate. Unresolved J2/J3 evidence prevents reach-complete even
-when the visual verdict passes. See the [reach contract](REFERENCE.md#optional-served-rule-ledger-change-reach-opt-in)
+when the visual verdict passes. See the [reach contract](change-reach.md)
 for statuses, named residuals, and report limits.
 
 The remaining capture gaps, and how to close each:

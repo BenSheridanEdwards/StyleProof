@@ -21,7 +21,7 @@ scope.
 
 StyleProof loads the `styleproof.config.*` it discovers; a `.ts`, `.mjs` or `.js` config
 runs with your permissions. The limits of that discovery are documented under
-[Configuration](README.md#configuration): on POSIX, parent folders and their config files
+[Configuration](docs/guide.md#configuration): on POSIX, parent folders and their config files
 are trusted when owned by you or root and not world-writable, even if group-writable. On
 Windows no owner or write check applies, so a `.git` entry in a shared ancestor lets a
 config in that ancestor, or in any folder between it and the start folder, load when

@@ -37,7 +37,7 @@ on unpaired elements or unchanged class lists, stays unknown.
 ## Before/after (#1001)
 
 The baseline is main after #1000 / PR #1302 (`0cc4bd2dc`). Its corpus log is retained
-in `docs/proof/class-delta-1001/corpus-before.log`.
+in [corpus-before.log](https://github.com/BenSheridanEdwards/StyleProof/blob/f99339f/docs/proof/class-delta-1001/corpus-before.log).
 
 | Measurement                   | Before: src J1/J2, separate J3 prototype | After: src J1/J2/J3 |
 | ----------------------------- | ---------------------------------------- | ------------------- |

@@ -4,6 +4,9 @@ Thanks for helping make a CSS refactor provable. This is a small, focused TypeSc
 library plus three CLIs and a composite GitHub Action; contributions that keep it that
 way (one job, done well, no native deps) are the easiest to merge.
 
+StyleProof is in a [feature freeze](.agents/decisions/0012-feature-freeze.md) until 21 June 2027. Fixes, setup
+improvements, dependency updates and code removal are welcome. New commands, flags and options are not.
+
 ## Getting set up
 
 ```sh

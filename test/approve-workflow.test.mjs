@@ -14,7 +14,7 @@ const reusableApproveYml = fs.readFileSync(
   'utf8',
 );
 const actionYml = fs.readFileSync(path.join(root, 'action.yml'), 'utf8');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+const examplePage = fs.readFileSync(path.join(root, 'docs/example-report.md'), 'utf8');
 const reference = fs.readFileSync(path.join(root, 'docs/REFERENCE.md'), 'utf8');
 const liveReportScript = fs.readFileSync(path.join(root, 'scripts/live-readme-report.mjs'), 'utf8');
 const liveComment = fs.readFileSync(path.join(root, 'docs/readme/live-report/comment.md'), 'utf8');
@@ -687,7 +687,7 @@ test('every rendered approval caption names the author rule (#477)', () => {
   const clause = 'write access required, and not the pull request author.';
   for (const [name, source] of [
     ['action.yml', actionYml],
-    ['README.md', readme],
+    ['docs/example-report.md', examplePage],
     ['scripts/live-readme-report.mjs', liveReportScript],
     ['docs/readme/live-report/comment.md', liveComment],
   ]) {

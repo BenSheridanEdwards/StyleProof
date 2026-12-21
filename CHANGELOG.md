@@ -7,8 +7,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Changed
+
+- The README is one page and leads with one use: proving that a CSS refactor changed nothing. The detail moved to
+  `docs/guide.md`, `docs/upgrading.md`, `docs/change-reach.md` and `docs/example-report.md`; links to old README
+  sections need the new page. The guide, upgrade and Change Reach pages ship in the package.
+- StyleProof is in a feature freeze until 2027-06-21 (ADR 0012).
+
 ### Fixed
 
+- Setup reaches a first report on more projects
+  ([#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615)). It keeps the project's own Playwright
+  version, writes workspace workflows at the Git root, and checks for an ignored npm lockfile, Histoire, Ladle and
+  unsupported Storybook versions before it installs anything. New Storybook configs use every CPU on GitHub Actions.
+  Certify comments no longer say to rebuild the map.
 - A focus change that only pointer users see is now stated in the report's sentence, for example
   "text colour changes from black to red when focused with a pointer". It was only in the CSS table
   ([#1636](https://github.com/BenSheridanEdwards/StyleProof/issues/1636)).
@@ -239,8 +251,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   why" instead of "… — re-run for a verdict", which a re-run cannot give when the capture fails for a
   real reason. A cancelled run still says to re-run. A script or rule that matches the old status
   text needs the new text. (#1615)
-
-- Setup preserves existing Playwright pins and writes workspace workflows at the Git root. It detects ignored npm lockfiles and unsupported Storybook setups before installation. New Storybook configs use available GitHub Actions CPUs. Certify comments point to the approval steps.
 
 ## [10.2.1] - 2026-12-11
 
