@@ -391,7 +391,17 @@ release is yours: `styleproof-init --upgrade` leaves it as it is, so add
 `captureReach: true` to it yourself to get the count.
 
 `--project-dir` changes where dependencies are installed and all setup commands
-run. `--dir` remains the capture-spec path inside that project, for example
+run. Inside a Git workspace declared with `workspaces` or `pnpm-workspace.yaml`,
+setup puts the workflow at the repository root. CI installs from the root
+lockfile and runs the capture inside the package. Choose one package per generated
+workflow. Pin pnpm with `packageManager` in the root manifest. Without a pin,
+the pnpm workflow uses 11.7.0. Commit the lockfile before opening a pull request.
+
+New Storybook configs use one worker per available CPU on GitHub Actions.
+For memory-constrained builds set `STYLEPROOF_WORKERS=1`. For Angular, use
+`--server-command` if the project needs the Angular CLI to build and serve Storybook.
+
+`--dir` remains the capture-spec path inside that project, for example
 `--project-dir apps/web --dir e2e/styleproof.custom.spec.ts`.
 
 Opt-in flags select the other architectures:

@@ -277,7 +277,7 @@ test('a build whose project.json names a Storybook before 8.5 fails once, at the
         path.join(dir, 'project.json'),
         JSON.stringify({ storybookPackages: { storybook: { version } } }),
       );
-    for (const version of ['8.4.7', '8.0.0', '7.6.24']) {
+    for (const version of ['8.4.7', 'v8.4.7', '8.4', '8.0.0', '7.6.24']) {
       project(version);
       assert.throws(
         () => storybookSurfaces({ cwd: root }),
@@ -288,6 +288,8 @@ test('a build whose project.json names a Storybook before 8.5 fails once, at the
         version,
       );
     }
+    project('0.0.0-pr-123-sha-abc');
+    assert.throws(() => storybookSurfaces({ cwd: root }), /canary build/);
     for (const version of ['8.5.0', '8.6.19', '11.0.4', 'next']) {
       project(version);
       assert.equal(storybookSurfaces({ cwd: root }).surfaces.length, 2, version);
@@ -346,4 +348,15 @@ test("the recorded Storybook builds list their stories, and Storybook's frame CS
   } finally {
     rmTmp(root);
   }
+});
+
+test('rejects invalid widths and empty story ids before opening the browser', () => {
+  withBuild(INDEX, (cwd) => {
+    for (const widths of [[0], [-1], [1.5], ['1280'], [1280, NaN], '1280']) {
+      assert.throws(() => storybookSurfaces({ cwd, widths }), /positive whole numbers/);
+    }
+  });
+  withBuild({ v: 5, entries: { '': story('', 'Invalid', 'Empty') } }, (cwd) => {
+    assert.throws(() => storybookSurfaces({ cwd }), /is empty/);
+  });
 });

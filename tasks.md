@@ -1,5 +1,9 @@
 # Tasks
 
+## Setup and first run
+
+- [x] Fix workspace setup and dependency checks (#1615), Storybook validation (#1609), CLI fixture isolation (#1608) and certify guidance (#1607).
+
 ## North-star audit of the released 10.0.0, 8 Dec 2026
 
 Run for real with `styleproof@10.0.0` installed from the npm registry (`npm install`, resolved from

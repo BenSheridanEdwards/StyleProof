@@ -158,3 +158,35 @@ test('the serve command refuses a folder that does not exist', () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /no-such-build is not a folder\. Build it first \(for a Storybook: storybook build\)/);
 });
+
+test('aborting a large GET closes its file stream', async (t) => {
+  const dir = mkTmp();
+  const file = path.join(dir, 'large.txt');
+  fs.writeFileSync(file, '');
+  fs.truncateSync(file, 32 * 1024 * 1024);
+  const server = await serveStatic(dir);
+  const original = fs.createReadStream;
+  let input;
+  t.mock.method(fs, 'createReadStream', (...args) => {
+    input = original(...args);
+    return input;
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port: server.address().port, path: '/large.txt' }, (res) => {
+          res.once('data', () => {
+            res.destroy();
+            resolve();
+          });
+        })
+        .on('error', reject);
+    });
+    for (let tries = 0; tries < 100 && !input.closed; tries++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(input.closed, true);
+  } finally {
+    input?.destroy();
+    server.close();
+    rmTmp(dir);
+  }
+});
