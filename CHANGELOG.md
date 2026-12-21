@@ -9,6 +9,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- A focus change that only pointer users see is now stated in the report's sentence, for example
+  "text colour changes from black to red when focused with a pointer". It was only in the CSS table
+  ([#1636](https://github.com/BenSheridanEdwards/StyleProof/issues/1636)).
+- In the two-job layout, a `styleproof.critical-states.json` that links to a missing file now stops the
+  capture job and says how to fix it. The report job used to read it as no policy
+  ([#1638](https://github.com/BenSheridanEdwards/StyleProof/issues/1638)).
 - Capture now checks CSS for pointer focus separately from keyboard focus on buttons, links,
   summary controls, checkboxes and radio buttons. It checks the current selection without clicking.
   Capture both sides again to compare this state with an older baseline.

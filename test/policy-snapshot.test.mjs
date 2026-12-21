@@ -394,3 +394,39 @@ test('--policy-config gives styleproof-diff and styleproof-report the settings, 
     assert.equal(ran(), !flag.length, label);
   }
 });
+
+const CRITICAL = 'styleproof.critical-states.json';
+
+test('a default critical-states link to a missing file stops the capture job instead of reading as no policy (#1638)', (t) => {
+  const dir = checkout(t, {});
+  fs.symlinkSync('policy.json', path.join(dir, CRITICAL));
+  assert.throws(() => collectPolicySnapshot(dir), /styleproof\.critical-states\.json links to a missing file/);
+
+  const out = path.join(dir, 'out');
+  const run = spawnSync(process.execPath, [POLICY, '--out', out], { cwd: dir, encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /links to a missing file\. Restore its target, or delete the link/);
+  // The report job then has no snapshot, so it cannot mistake the broken link for no policy.
+  assert.equal(applyPolicySnapshot(out, checkout(t, {})).applied, false);
+
+  const policy = '{ "home": "required" }\n';
+  fs.writeFileSync(path.join(dir, 'policy.json'), policy);
+  const restored = spawnSync(process.execPath, [POLICY, '--out', out], { cwd: dir, encoding: 'utf8' });
+  assert.equal(restored.status, 0, restored.stderr);
+  const workspace = checkout(t, {});
+  assert.equal(applyPolicySnapshot(out, workspace).applied, true);
+  assert.equal(fs.readFileSync(path.join(workspace, CRITICAL), 'utf8'), policy);
+});
+
+test('no critical-states file, an unused default link and other dangling settings links are still accepted', (t) => {
+  assert.deepEqual(collectPolicySnapshot(checkout(t, {})).files, {});
+  const configured = checkout(t, {
+    'styleproof.config.json': '{ "productState": { "critical": "state/critical.json" } }',
+    'state/critical.json': '{}\n',
+  });
+  fs.symlinkSync('gone.json', path.join(configured, CRITICAL));
+  assert.deepEqual(Object.keys(collectPolicySnapshot(configured).files), ['state/critical.json']);
+  const other = checkout(t, {});
+  fs.symlinkSync('gone.json', path.join(other, 'styleproof.inventory.json'));
+  assert.deepEqual(collectPolicySnapshot(other).files, {});
+});

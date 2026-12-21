@@ -27,6 +27,7 @@ import { pageBoxes, writeWhereMap, whereReceipt, whereMapLine, type WhereMap } f
 import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
 import { codeValue, escapeHtmlAttribute } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
+import { POINTER_FOCUS } from '../capture/forced-states.js';
 import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
 import { sectionNoun, sectionText, type SectionSubject, sectionTitle, shortText } from './section-title.js';
@@ -71,6 +72,12 @@ function stateLayerFold(findings: Finding[]): string[] {
 
 export type PairState = 'rest' | (typeof STATE_LAYER_NAMES)[number];
 
+/** The states a section states in words: every screenshot layer, plus pointer focus, which has CSS only. */
+type StatedState = Exclude<PairState, 'rest'> | typeof POINTER_FOCUS;
+const STATED_STATES: readonly StatedState[] = STATE_LAYER_NAMES.flatMap((state) =>
+  state === 'focus' ? [state, POINTER_FOCUS] : [state],
+);
+
 export type ChangeSection = {
   title: string;
   noun: string;
@@ -93,7 +100,7 @@ export type ChangeSection = {
  * element's own state is always its own clause. Nothing is counted across owners.
  */
 export type StateSource = {
-  state: Exclude<PairState, 'rest'>;
+  state: StatedState;
   /** The element's own state made this change. */
   own: boolean;
   /** The owner paths that made it (none for the element's own state). */
@@ -119,7 +126,7 @@ type StatedKey = (changes: StateFinding[]) => string;
  * clause, as main collapses identical blocks.
  */
 function elementSources(findings: StateFinding[], keyOf: StatedKey): StateSource[] {
-  return STATE_LAYER_NAMES.flatMap((state) => {
+  return STATED_STATES.flatMap((state) => {
     const byOwner = new Map<string, StateFinding[]>();
     for (const f of findings.filter((finding) => finding.state === state)) {
       const owner = ownState(f) ? '' : f.path;
@@ -368,7 +375,7 @@ type CssRow = { key: string; head: string; line: string; owners: string[] };
 
 /**
  * One element's CSS rows in main's order: resting rows (colour first, followers last), then each
- * state owner's rows with states in STATE_LAYER_NAMES order, whatever order the map lists them in.
+ * state owner's rows with states in STATED_STATES order, whatever order the map lists them in.
  * A state row lists every owner path that makes it, for main's owner heading and ×N.
  */
 function elementRows(findings: Finding[], summarize: PropertySummary): CssRow[] {
@@ -376,7 +383,7 @@ function elementRows(findings: Finding[], summarize: PropertySummary): CssRow[] 
     const line = tableLine(row);
     return { key: `\n${line}`, head: '', line, owners: [] };
   });
-  const rank = (f: StateFinding) => (STATE_LAYER_NAMES as readonly string[]).indexOf(f.state);
+  const rank = (f: StateFinding) => (STATED_STATES as readonly string[]).indexOf(f.state);
   const owners = new Map<string, StateFinding[]>();
   for (const f of findings.filter(isStateFinding).sort((l, r) => rank(l) - rank(r))) {
     const owned = owners.get(f.path);

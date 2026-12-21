@@ -136,9 +136,15 @@ export function collectPolicySnapshot(root: string): PolicySnapshot {
   const files: Record<string, string> = {};
   const names = policyFileNames(picked);
   checkWritableNames(names);
+  const criticalFile = picked.productState?.critical ?? CRITICAL_STATES_LEDGER.file;
   for (const name of names) {
     const file = path.join(root, name);
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) {
+      // Skipping a dangling link would tell the report job that no critical states were declared.
+      if (name === criticalFile && fs.lstatSync(file, { throwIfNoEntry: false }))
+        refuse(`${name} links to a missing file. Restore its target, or delete the link to declare no critical states`);
+      continue;
+    }
     if (!fs.statSync(file).isFile()) refuse(`${name} is not a regular file`);
     files[name] = fs.readFileSync(file, 'utf8');
   }
