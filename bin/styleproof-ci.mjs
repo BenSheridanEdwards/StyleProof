@@ -465,6 +465,14 @@ const link = (target, at) => {
 /** Install the head's exact StyleProof release beside the cold base and make every
  *  party (CLI, config, spec, runner) share ONE @playwright/test instance — Playwright
  *  forbids loading it twice in one process. */
+/** The Playwright a project uses: its own copy, or the one its workspace hoists beside the shared lockfile. */
+function installedPlaywright(cwd) {
+  const { root: installRoot } = workspaceFor(cwd);
+  return [cwd, installRoot]
+    .map((dir) => path.join(dir, 'node_modules', '@playwright', 'test'))
+    .find((peer) => fs.existsSync(peer));
+}
+
 function installExactStyleProof(pm, coldBaseCwd) {
   const exactRuntimeRoot = path.join(worktrees.scratchRoot(), 'exact-styleproof-runtime');
   let headPackageJson = {};
@@ -486,9 +494,10 @@ function installExactStyleProof(pm, coldBaseCwd) {
   }
   const isolatedPeer = path.join(exactRuntimeRoot, 'node_modules', '@playwright', 'test');
   const adopterPeer = path.join(coldBaseCwd, 'node_modules', '@playwright', 'test');
-  const consumerPeer = path.join(consumerCwd, 'node_modules', '@playwright', 'test');
-  if (fs.existsSync(adopterPeer)) link(adopterPeer, isolatedPeer);
-  else if (fs.existsSync(consumerPeer)) {
+  const basePeer = installedPlaywright(coldBaseCwd);
+  const consumerPeer = installedPlaywright(consumerCwd);
+  if (basePeer) link(basePeer, isolatedPeer);
+  else if (consumerPeer) {
     // First adoption adds StyleProof and its Playwright peer on the head only.
     link(consumerPeer, isolatedPeer);
     link(consumerPeer, adopterPeer);

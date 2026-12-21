@@ -61,6 +61,23 @@ after crops and Where map, on private repositories too, to anyone who can read t
 `pr-<n>/`; runs without a resolved PR use `run-<run_id>/`. Branch sweeps prune closed PR reports and dated run reports oldest first, protecting open PRs
 and folders whose age is unknown. If publication or receipt verification fails, StyleProof posts no delivery claim for that run.
 
+## What it catches
+
+- a button recoloured by a token, utility class, CSS module, inline style, or
+  design-system change;
+- a layout shift at one breakpoint but not another;
+- a dropped `:hover`, `:focus`, or `:active` style, plus `:checked`, `:disabled`,
+  and `:placeholder-shown` changes on applicable form controls (with an independent
+  `maxFormStateScanWork` capture allowance);
+- a modal, menu, listbox, popover, sheet, or toast whose open state changed;
+- a supposedly no-op refactor, such as CSS-to-Tailwind, that changed rendered
+  output;
+- a restyle on an element the PR also re-nested (a wrapper added or removed),
+  paired back by geometry so the structural churn cannot hide it;
+- a required route, component, or UI state that exists but has no capture.
+
+[What StyleProof catches](what-it-catches.md) has the full contract and the test for each line.
+
 ## How it works
 
 1. A **surface** is one UI state to certify: a route, tab, modal-open state,
@@ -542,3 +559,10 @@ Route state recipes scope their one-shot network mock to that capture. Unused mo
 
 Failed capture setup steps report their one-based step number, action, and author-written
 selector (except for `goto`). Driver URLs, field values, and original causes are omitted.
+
+## Deeper contracts
+
+[Component manifests](component-manifest.md) · [Inventory guard](inventory-guard.md) ·
+[Product-state comparability](product-state-comparability.md) · [Report delivery](report-delivery-contract.md) ·
+[Setup server contract](setup.md) · [Forced-state limits](forced-state-capture.md) ·
+[Moving a pinned version](consumer-pin-bump.md)

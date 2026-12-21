@@ -20,7 +20,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   ([#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615)). It keeps the project's own Playwright
   version, writes workspace workflows at the Git root, and checks for an ignored npm lockfile, Histoire, Ladle and
   unsupported Storybook versions before it installs anything. New Storybook configs use every CPU on GitHub Actions.
-  Certify comments no longer say to rebuild the map.
+  Certify comments no longer say to rebuild the map. In an npm workspace, the base capture uses the Playwright at the
+  workspace root; it used to install the newest release and open a different browser from the head capture.
 - A focus change that only pointer users see is now stated in the report's sentence, for example
   "text colour changes from black to red when focused with a pointer". It was only in the CSS table
   ([#1636](https://github.com/BenSheridanEdwards/StyleProof/issues/1636)).
