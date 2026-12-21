@@ -198,6 +198,17 @@ breaks. Ordered by what a user meets first.
 
 ## In progress
 
+- Focus and cleanup pass, 21 Dec 2026, from an outside review of the project. Branch `ccr-f1a87321-36665z`;
+  [thread](https://claude.ai/code/session_01Kn83FXLKkmx9ZZivcvW14s); no pull request yet.
+  1. Setup faults of [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615), by taking in
+     [#1617](https://github.com/BenSheridanEdwards/StyleProof/pull/1617), and the release blockers
+     [#1636](https://github.com/BenSheridanEdwards/StyleProof/issues/1636) and
+     [#1638](https://github.com/BenSheridanEdwards/StyleProof/issues/1638).
+  2. A feature freeze, written as an ADR.
+  3. A one-page README that leads with proving a refactor changed nothing; Change Reach moves to its own page.
+  4. A script for watching outside teams install it.
+  5. Remove merged proof images, finished release notes and old receipts; shorten this file.
+
 - A pull request that edits the capture spec gets a report instead of failing with "maps were captured
   with different capture compatibility contracts" (#1624). `styleproof-ci` captures both sides with the pull
   request's spec when the spec's bytes differ from the base's, says so in the capture log and at the top of
