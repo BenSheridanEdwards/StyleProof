@@ -9,7 +9,8 @@ The [feature freeze](.agents/decisions/0012-feature-freeze.md) decides what may 
 ## In progress
 
 - Close-out before the six-month pause, 21 and 22 Dec 2026. Branch `ccr-f1a87321-36665z`;
-  [thread](https://claude.ai/code/session_01Kn83FXLKkmx9ZZivcvW14s); pull request: PR_LINK. It takes in
+  [thread](https://claude.ai/code/session_01Kn83FXLKkmx9ZZivcvW14s); pull request:
+  [#1642](https://github.com/BenSheridanEdwards/StyleProof/pull/1642). It takes in
   [#1617](https://github.com/BenSheridanEdwards/StyleProof/pull/1617) and
   [#1641](https://github.com/BenSheridanEdwards/StyleProof/pull/1641) (which replaces #1634, #1635, #1639 and #1640),
   freezes features, cuts the README to one page, removes merged proof files and finished notes, and fixes every open
