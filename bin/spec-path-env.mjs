@@ -43,11 +43,6 @@ export function validateRepoRelativeSpecPath(specPath) {
   return normalized;
 }
 
-/** True when the base ref lacks the spec or its Playwright config (first adoption). */
-export function harnessMissingAtRef(specPath, consumerRelativePath, existsAtRef) {
-  return [specPath, PLAYWRIGHT_CONFIG_PATH].some((file) => !existsAtRef(repositoryPathOf(consumerRelativePath, file)));
-}
-
 /** A consumer-relative file as a repository-root path. */
 export function repositoryPathOf(consumerRelativePath, file) {
   const prefix = consumerRelativePath && consumerRelativePath !== '.' ? consumerRelativePath : '';

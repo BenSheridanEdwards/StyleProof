@@ -25,8 +25,8 @@ const PLAYWRIGHT_STANDIN = `#!/bin/sh
 if [ "$1" = "install" ]; then exit 0; fi
 mkdir -p "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR"
 printf '{}' > "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/home@900.json"
-spec=e2e/styleproof.spec.ts
-if [ ! -f "$spec" ]; then spec=visual/moved.spec.ts; fi
+spec=visual/moved.spec.ts
+if [ ! -f "$spec" ]; then spec=e2e/styleproof.spec.ts; fi
 cp "$spec" "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-spec.ts"
 if [ -f e2e/helper.ts ]; then cp e2e/helper.ts "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-helper.ts"; fi
 cp app.txt "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-app.txt"
@@ -197,8 +197,13 @@ test(
     }),
 );
 
-for (const [title, edit] of [
+for (const [title, edit, before] of [
   ['changes only the app', () => {}],
+  [
+    'changes only a helper, on a base with no generated Playwright config,',
+    (repo) => fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
+    (repo) => fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts')),
+  ],
   [
     'changes only a helper beside the spec',
     (repo) => fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
@@ -206,7 +211,7 @@ for (const [title, edit] of [
 ]) {
   test(`a pull request that ${title} runs each side's own harness, as before`, { timeout: 60_000 }, () =>
     withRoot('styleproof-ci-spec-same-', (root) => {
-      const pr = pullRequest(root, edit);
+      const pr = pullRequest(root, edit, before);
       assert.equal(pr.headSpec, pr.baseSpec);
       const run = runGeneratedMapStep(root, pr);
       assert.equal(run.captured('base', 'captured-helper.ts'), 'export const helper = "base";\n');
@@ -233,8 +238,31 @@ const moveSpec = (repo) => {
 };
 
 // #1628: each of these ran the pull request's spec on the base with nothing to say so.
+const dropGenerated = (repo) => {
+  fs.unlinkSync(path.join(repo, 'styleproof.config.json'));
+  fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts'));
+};
+const rewriteMoved = (repo) => {
+  moveSpec(repo);
+  fs.writeFileSync(path.join(repo, 'visual', 'moved.spec.ts'), '// a much smaller spec\n');
+};
 for (const [title, edit, before] of [
   ['moves the spec', moveSpec],
+  [
+    'moves a spec that the base config names',
+    moveSpec,
+    (repo) => fs.writeFileSync(path.join(repo, 'styleproof.config.json'), '{"spec":"e2e/styleproof.spec.ts"}\n'),
+  ],
+  ['moves and rewrites the spec of a project that has no generated files on the base', rewriteMoved, dropGenerated],
+  [
+    'adds a smaller spec at a new path and keeps the old one',
+    (repo) => {
+      const old = fs.readFileSync(path.join(repo, 'e2e', 'styleproof.spec.ts'));
+      rewriteMoved(repo);
+      fs.writeFileSync(path.join(repo, 'e2e', 'old.spec.ts'), old);
+    },
+    dropGenerated,
+  ],
   [
     'moves the spec of a project that has no generated files on the base',
     (repo) => {
@@ -318,6 +346,36 @@ test('an explicit --spec-ref is marked when a commit holds another spec, and onl
     assert.equal(marked(root).specRef, pr.base, 'neither side ran the pull request’s spec');
   });
 });
+
+test('an explicit --spec-ref that brings another helper to the base is marked too', { timeout: 60_000 }, () =>
+  withRoot('styleproof-ci-spec-ref-helper-', (root) => {
+    const pr = pullRequest(root, (repo) =>
+      fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
+    );
+    const run = runGeneratedMapStep(root, pr, withSpecRef(pr.head));
+    assert.equal(run.captured('base', 'captured-helper.ts'), 'export const helper = "head";\n');
+    assert.equal(marked(root)?.markedSide, 'base');
+  }),
+);
+
+test(
+  'a branch behind the base that changed a helper itself is not told that it changed nothing',
+  { timeout: 60_000 },
+  () =>
+    withRoot('styleproof-ci-spec-stale-helper-', (root) => {
+      const pr = pullRequest(root, (repo) =>
+        fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
+      );
+      git(pr.repo, ['checkout', '-q', '-b', 'upstream', pr.base]);
+      editSpec(pr.repo);
+      git(pr.repo, ['commit', '-qam', 'spec changed on the base branch']);
+      const base = git(pr.repo, ['rev-parse', 'HEAD']);
+      git(pr.repo, ['checkout', '-q', 'main']);
+      runGeneratedMapStep(root, { ...pr, base });
+      assert.equal(marked(root).changedBy, undefined);
+      assert.ok(marked(root).files.some((file) => file.path === 'e2e/helper.ts' && file.changed));
+    }),
+);
 
 test('a branch behind a base that changed the spec is told so (#1629)', { timeout: 60_000 }, () =>
   withRoot('styleproof-ci-spec-stale-', (root) => {

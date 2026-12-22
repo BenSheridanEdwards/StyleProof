@@ -42,7 +42,8 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   to review.
 - A run measured with another commit's capture spec is now always held for a person. A moved spec, a spec edit in a
   project without the generated Playwright config, and an explicit `--spec-ref` used to run unmarked, so a dropped page
-  could end green. A pull request's own Playwright config can no longer turn off the head's page-list check
+  could end green. A change to a helper beside the spec is compared, not applied to both sides, in projects without that
+  config too. The head capture is always held to its page list
   ([#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628)).
 - A branch that is behind its base is no longer told that it changed the capture spec: the sentence says the base did
   ([#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629)).

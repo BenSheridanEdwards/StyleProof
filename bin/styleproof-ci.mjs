@@ -262,7 +262,12 @@ try {
 // Both sides run one spec when the base lacks it (first adoption) or holds other bytes: the spec's
 // bytes are part of the compatibility key, so two specs could never be compared. Unless the base had
 // no StyleProof at all, such a pair is marked and held, whichever flag asked for it (#1628).
-const overlay = planSpecOverlay({ repoRoot, consumerRel, spec, base, head, specRef, specRefIfMissing });
+let overlay;
+try {
+  overlay = planSpecOverlay({ repoRoot, consumerRel, spec, base, head, specRef, specRefIfMissing });
+} catch (error) {
+  fail(NAME, errorMessage(error));
+}
 const { held: specHeld, headRunsAnother, changedBy: specChangedBy } = overlay;
 specRef = overlay.specRef;
 const specRefProvided = specRef !== '';
@@ -668,7 +673,8 @@ async function captureColdBase() {
     if (tracked) runOrDie(['git', 'checkout', '--', file], `restore ${file}`, { cwd: coldBaseCwd });
   }
   ensurePlaywrightBrowsersOrDie(coldBaseCwd);
-  const baseSpec = await specFor(coldBaseCwd);
+  // A held pair runs the head's spec at the head's path, even where the base's own config names another (#1628).
+  const baseSpec = specHeld ? spec : await specFor(coldBaseCwd);
   const specPath = path.isAbsolute(baseSpec) ? baseSpec : path.join(coldBaseCwd, baseSpec);
   const baseDirPath = path.join(root, 'base');
   if (!fs.existsSync(specPath) && !(specRef && baseSpec === spec)) {
@@ -698,7 +704,7 @@ async function captureColdBase() {
         env: {
           ...withoutCaptureFilters(env),
           PATH: binFirstPath(coldBaseCwd),
-          ...(specHeld && baseSpec === spec ? { [HEAD_SPEC_ON_BASE_ENV]: '1' } : {}),
+          ...(specHeld ? { [HEAD_SPEC_ON_BASE_ENV]: '1' } : {}),
         },
       },
     ),

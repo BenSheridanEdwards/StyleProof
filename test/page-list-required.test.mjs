@@ -346,7 +346,7 @@ for (const mode of ['review-gate', 'migration'])
       assert.match(result.comment, /```ts\nexpected: \['about-html', 'index'\],\n```/);
       assert.match(
         result.comment,
-        /_This job and the \*\*StyleProof\*\* check fail until the capture spec declares its pages; add the list above\. Style changes stay advisory \(config `blocking: 'advisory'`\)\._/,
+        /_This job fails, and the \*\*StyleProof\*\* check is not green, until the capture spec declares its pages; add the list above\. Style changes stay advisory \(config `blocking: 'advisory'`\)\._/,
       );
       assert.doesNotMatch(result.comment, /Approve all changes|named surface\+SHA/);
       // With the list declared, the same run is advisory again: green, with the change named.

@@ -929,6 +929,7 @@ test('only a base capture with the head’s spec is not held to the page list; a
   const relaxed = (STYLEMAP_DIR, value = '1') => pageListRelaxed({ STYLEMAP_DIR, STYLEPROOF_HEAD_SPEC_ON_BASE: value });
   assert.equal(relaxed('base'), true);
   assert.equal(relaxed('head'), false, 'a pull request’s own Playwright config can set the variable');
+  for (const dir of ['./head', 'head/', 'base/../head', undefined]) assert.equal(relaxed(dir), false, String(dir));
   assert.equal(relaxed('base', '0'), false);
   assert.equal(pageListRelaxed({ STYLEMAP_DIR: 'base' }), false);
 });

@@ -43,6 +43,10 @@ Found in reviews and left as they are. Open an issue only when a user meets one.
 - A `playwright` install without `@playwright/test`, beside an older `playwright-core`, is checked against the older
   copy; the log names the copy (#1615).
 - A `--min-width` that is not a whole number moves a crop by one pixel (#1605).
+- When a pull request adds StyleProof to a workspace package and the workspace root already holds an older
+  `@playwright/test`, the base capture uses the older one; the run then stops instead of comparing (#1615).
+- With config `blocking: 'advisory'`, evidence failures other than a missing page list fail the job and leave the status
+  green, as documented. Require the job as well as the status in branch protection (#1631).
 - The two-job layout has not run live for certify or migration mode, or for a real fork or Dependabot pull request
   (#1619). Tests cover them.
 
