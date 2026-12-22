@@ -93,7 +93,7 @@ test('with the commit-bound branch URL the comment embeds the Where map and the 
   assert.match(
     comment,
     new RegExp(
-      `\\| <img src="${BASE}crops/shop-1280-1-before\\.png\\?raw=1" width="340" alt="Before: the first card title"> \\| <img src="${BASE}crops/shop-1280-1-after\\.png\\?raw=1"`,
+      `\\| <img src="${BASE}crops/shop-1280-1-before\\.png\\?raw=1" width="340" alt="Before: both changed card titles"> \\| <img src="${BASE}crops/shop-1280-1-after\\.png\\?raw=1"`,
     ),
   );
   assert.doesNotMatch(comment, /src="crops\//, 'every image is absolute');

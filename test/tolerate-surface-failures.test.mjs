@@ -1264,8 +1264,14 @@ test('styleproof-report on the default layout states the partial baseline in rep
   const html = fs.readFileSync(path.join(out, 'report.html'), 'utf8');
   const sha = fixtureCommitSha('base-sha');
 
-  assert.match(md, /^> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified\.\n/);
-  assert.match(html, /<main>\n<blockquote>⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified\.<\/blockquote>/);
+  assert.match(
+    md,
+    /^> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified\. StyleProof was not told which commits these captures came from, so this report certifies nothing\.\n/,
+  );
+  assert.match(
+    html,
+    /<main>\n<blockquote>⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified\. StyleProof was not told which commits these captures came from, so this report certifies nothing\.<\/blockquote>/,
+  );
   assert.ok(
     md.includes(
       `⚠️ **2 surfaces failed to capture on the base:** \`failed@auto\` at \`${sha}\`, \`other@1280\` at \`${sha}\`.`,

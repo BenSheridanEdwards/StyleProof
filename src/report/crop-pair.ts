@@ -3,7 +3,7 @@ import type { PNG } from 'pngjs';
 import type { Rect } from '../capture.js';
 import { pad, union, unionRects, type Box } from './geometry.js';
 import { annotateCrop, compositePair, cropPng, cropStem, cutRect, zoomCrop, type Crop } from './png.js';
-import { cropBudgetNote, cropBudgetOpen, writeBudgetedPair, writeBudgetedPng } from './crop-budget.js';
+import { cropBudgetNote, cropBudgetOpen, wouldDownscale, writeBudgetedPair, writeBudgetedPng } from './crop-budget.js';
 import { snapWindow, type Sheet } from './crop-snap.js';
 import type { RenderCtx } from './shared.js';
 
@@ -247,13 +247,17 @@ export function keepWith(box: Box, other: Box): Box {
   return box;
 }
 
+const sameBox = (a: Box, b: Box): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
 /** Snapped windows already worked out for a pair of screenshots: a section asks for the same one many times. */
 const snapped = new WeakMap<PNG, WeakMap<PNG, Map<string, Box>>>();
 
 /**
  * The window with its edges moved off the neighbouring content (#1593), once per pair of screenshots
  * and offsets. The crop keeps `keep` (the element's box on each side) and every pixel inside `window`
- * that differs between the two screenshots, as far as they lie inside `window`.
+ * that differs between the two screenshots, as far as they lie inside `window`. A snap that would take
+ * the pair past the per-image byte limit, where the starting window fits it, is not made: a full-size
+ * crop is easier to read than a half-size one with cleaner edges (#1605).
  */
 function snappedWindow(ctx: RenderCtx, start: Box, keep: Box, sheets: Sheet[]): Box {
   // Whole pixels only: a crop size such as --min-width 320.5 is cut 320 wide, as main cuts it.
@@ -268,7 +272,10 @@ function snappedWindow(ctx: RenderCtx, start: Box, keep: Box, sheets: Sheet[]): 
   if (hit) return hit;
   const limits = { maxW: MAX_CROP_W, maxH: ctx.maxHeight, maxArea: MAX_CROP_AREA };
   const changed = a.png === b.png ? null : differingBox(window, a, b);
-  const out = snapWindow(window, changed ? union(keep, changed) : keep, a.png === b.png ? [a] : [a, b], limits);
+  const snap = snapWindow(window, changed ? union(keep, changed) : keep, a.png === b.png ? [a] : [a, b], limits);
+  const cuts = (box: Box) => sheets.map(({ png, dx, dy }) => ({ png, box: { ...box, x: box.x + dx, y: box.y + dy } }));
+  const halvedBySnap = !sameBox(snap, window) && wouldDownscale(ctx, cuts(snap)) && !wouldDownscale(ctx, cuts(window));
+  const out = halvedBySnap ? window : snap;
   known.set(key, out);
   return out;
 }

@@ -13,6 +13,12 @@ test('a colour is named only when its nearest named colour is genuinely close', 
     ['rgb(255, 255, 255)', 'white'],
     ['rgb(0, 0, 0)', 'black'],
     ['rgb(156, 163, 175)', 'gray'],
+    // #1611: a deep orange read as red, so an orange that darkened read "orange to red".
+    ['rgb(180, 83, 9)', 'orange'],
+    ['rgb(194, 65, 12)', 'orange'],
+    ['rgb(185, 28, 28)', 'red'],
+    ['rgb(153, 27, 27)', 'dark red'],
+    ['rgb(127, 29, 29)', 'dark red'],
   ]) {
     assert.equal(colorNameIfClose(value), name, value);
   }

@@ -172,7 +172,9 @@ if (sourceBindingFailed) {
       '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
     );
     const labeled =
-      relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
+      relabeled === markdown
+        ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified. StyleProof was not told which commits these captures came from, so this report certifies nothing.\n\n${markdown}`
+        : relabeled;
     // report.md is written as main writes it; a twin's entry is replaced, never written through.
     if (file !== result.reportMdPath) replaceFile(file, labeled);
     else fs.writeFileSync(file, labeled);

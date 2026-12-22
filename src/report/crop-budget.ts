@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { PNG } from 'pngjs';
 import { writeEntry } from './entry.js';
-import { encodePng, halvePng } from './png.js';
+import type { Box } from './geometry.js';
+import { cropPng, encodePng, halvePng } from './png.js';
 import type { RenderCtx } from './shared.js';
 
 export type CropBudget = {
@@ -23,12 +24,28 @@ export const cropBudgetOpen = (b: CropBudget): boolean => !b.exhausted && b.file
 
 export const MAX_CROP_FILE_BYTES = 300_000;
 
+/** The most bytes one image may take: the per-file cap, or the report's own byte limit when it is smaller. */
+const fileCap = (b: CropBudget): number => Math.min(MAX_CROP_FILE_BYTES, b.maxBytes);
+
+/**
+ * Whether cutting `cuts` from their screenshots would leave a file past the per-file cap, so the writer
+ * would halve the pair. A crop whose raw pixels are already under the cap is never encoded to find out.
+ */
+export function wouldDownscale(ctx: RenderCtx, cuts: Array<{ png: PNG; box: Box }>): boolean {
+  const cap = fileCap(ctx.crops);
+  // PNG adds one filter byte a row and, on pixels that do not compress, under 1% of framing.
+  const surelyFits = ({ box }: { box: Box }) => (box.w * 4 + 1) * box.h * 1.01 + 1024 <= cap;
+  return cuts.some(
+    (cut) => !surelyFits(cut) && encodePng(cropPng(cut.png, cut.box, cut.box.w, cut.box.h).png).length > cap,
+  );
+}
+
 /** Downscale large PNGs; stop encoding once the shared budget is exhausted. */
 export function writeBudgetedPng(ctx: RenderCtx, rel: string, png: PNG): boolean {
   const b = ctx.crops;
 
   if (!cropBudgetOpen(b)) return false;
-  const cap = Math.min(MAX_CROP_FILE_BYTES, b.maxBytes);
+  const cap = fileCap(b);
   const originalWidth = png.width;
   let encoded = encodePng(png);
 
@@ -74,7 +91,7 @@ export function writeBudgetedPair(
 ): [PNG, PNG] | null {
   const b = ctx.crops;
   if (!cropBudgetOpen(b)) return null;
-  const cap = Math.min(MAX_CROP_FILE_BYTES, b.maxBytes);
+  const cap = fileCap(b);
   let pair: PNG[] = [pngA, pngB];
   let encoded = pair.map(encodePng);
   let halved = false;

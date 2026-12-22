@@ -28,6 +28,29 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - In the two-job layout, a `styleproof.critical-states.json` that links to a missing file now stops the
   capture job and says how to fix it. The report job used to read it as no policy
   ([#1638](https://github.com/BenSheridanEdwards/StyleProof/issues/1638)).
+- A crop stays at full size when moving its edges to plain background would take the pair past the
+  300,000-byte per-image limit. It used to come out at half size
+  ([#1605](https://github.com/BenSheridanEdwards/StyleProof/issues/1605)).
+- When one crop holds a whole group of changed elements, its image text says so ("Before: both changed cards") and no
+  longer names only the first. The Where map keeps at least half its height, so a solid band behind the change no longer
+  cuts it to a strip ([#1606](https://github.com/BenSheridanEdwards/StyleProof/issues/1606)).
+- A review-gate or migration run with config `blocking: 'advisory'` whose spec declares no page list now says one thing.
+  The job failed, the status was green, and the comment did not say what to do. Now the status is red too, and the
+  comment opens with the list to paste ([#1631](https://github.com/BenSheridanEdwards/StyleProof/issues/1631)).
+- First-run wording ([#1611](https://github.com/BenSheridanEdwards/StyleProof/issues/1611)): a deep orange such as
+  `rgb(180, 83, 9)` is called orange, not red. In advisory mode with no page list, the status says when there are changes
+  to review.
+- A run measured with another commit's capture spec is now always held for a person. A moved spec, a spec edit in a
+  project without the generated Playwright config, and an explicit `--spec-ref` used to run unmarked, so a dropped page
+  could end green. A pull request's own Playwright config can no longer turn off the head's page-list check
+  ([#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628)).
+- A branch that is behind its base is no longer told that it changed the capture spec: the sentence says the base did
+  ([#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629)).
+- On Windows, a capture whose server fails to start now says how to see the server's output for every config, and gives
+  the real reason. A long output line is cut at a whole character ([#1632](https://github.com/BenSheridanEdwards/StyleProof/issues/1632)).
+- In the two-job layout, the settings snapshot refuses the Action's own output names and path segments that Windows
+  reads as another name ([#1619](https://github.com/BenSheridanEdwards/StyleProof/issues/1619)).
+- `styleproof --version` prints the version. It used to exit 2.
 - Reports now fail certification for missing registered pages or unproven determinism.
   Invalid coverage files stop comparison with instructions to recapture.
 - When required evidence is missing, excluded or failing, the report names it before any

@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { types } from 'node:util';
 import {
   HEAD_SPEC_ON_BASE_ENV,
+  pageListRelaxed,
   crawlCoverageError,
   dedupIdentity,
   selectCrawlLinks,
@@ -427,9 +428,7 @@ export function defineCrawlCapture(options: CrawlOptions): void {
             exclude,
           )
         : null;
-      // The head is always held to its own page list, whatever its Playwright config sets (#1628).
-      const relaxed = process.env[HEAD_SPEC_ON_BASE_ENV] === '1' && process.env.STYLEMAP_DIR !== 'head';
-      if (gap && relaxed) {
+      if (gap && pageListRelaxed(process.env)) {
         process.stderr.write(
           `styleproof: ${HEAD_SPEC_ON_BASE_ENV}=1, so this capture's links are not held to the spec's page list; the gap it found:\n${gap}\n`,
         );

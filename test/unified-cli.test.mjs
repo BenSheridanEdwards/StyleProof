@@ -390,3 +390,10 @@ test('setup respects a declared Playwright and the preview preserves shell argum
     rmTmp(project);
   }
 });
+
+test('styleproof --version prints the installed version and exits 0', () => {
+  for (const flag of ['--version', '-v', 'version']) {
+    const result = run([flag]);
+    assert.deepEqual([result.status, result.stdout, result.stderr], [0, `${manifest.version}\n`, ''], flag);
+  }
+});

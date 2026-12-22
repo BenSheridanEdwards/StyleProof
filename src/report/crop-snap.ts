@@ -213,8 +213,10 @@ const EDGES = [
 /**
  * The snapped edges, each move checked against the final window: once every edge has moved, a moved
  * edge must still cut nothing along the other edges as they ended. A move that does not goes back to
- * where the edge started. When the edges left still do not all hold, or the window is past the size
- * limits, it is the window it started as.
+ * where the edge started, which can uncover content at another edge, so the check repeats. Each round
+ * takes back at least one of the four edges and an edge at its start is never taken back, so four
+ * rounds always end with every moved edge clean. A window past the size limits by then is the one it
+ * started as.
  */
 function checked(sides: Sides, start: Sides, canvas: Canvas, plainIn: PlainIn, limits: SnapLimits): Box {
   const cuts = (at: Sides) =>
@@ -232,5 +234,5 @@ function checked(sides: Sides, start: Sides, canvas: Canvas, plainIn: PlainIn, l
   const box = ([l, t, r, b]: Sides): Box => ({ x: l, y: t, w: r - l + 1, h: b - t + 1 });
   const final = box(out);
   const tooBig = final.w > limits.maxW || final.h > limits.maxH || final.w * final.h > limits.maxArea;
-  return cuts(out).length || tooBig ? box(start) : final;
+  return tooBig ? box(start) : final;
 }

@@ -415,3 +415,49 @@ test('a result under the floor once edges have gone back is the starting window'
   assert.ok(out.w >= 12 && out.h >= 12, JSON.stringify(out));
   assert.deepEqual(out, window);
 });
+
+// #1606: checks no test held, each found by removing the line and searching for a page that then differs.
+
+test('taking one edge back can uncover content at another, and that one goes back too', () => {
+  const png = page(160, 160, [
+    [110, 25, 6, 60],
+    [88, 97, 51, 1],
+    [105, 95, 5, 65],
+    [9, 90, 28, 6],
+    [54, 89, 73, 1],
+  ]);
+  const out = snapWindow({ x: 59, y: 40, w: 56, h: 58 }, { x: 81, y: 63, w: 4, h: 4 }, [png], LIMITS);
+  // The bottom edge goes back to row 97, where the line at [88..138, 97] runs through the right edge's
+  // new place, so the right edge goes back to 114 as well. The left and top edges keep their moves.
+  assert.deepEqual(out, { x: 48, y: 19, w: 67, h: 79 });
+});
+
+test('a window that is past the area limit once an edge has gone back is the starting window', () => {
+  const png = page(160, 160, [
+    [32, 70, 51, 4],
+    [86, 0, 4, 44],
+    [99, 44, 2, 63],
+  ]);
+  const window = { x: 57, y: 45, w: 43, h: 45 };
+  const out = snapWindow(window, { x: 86, y: 74, w: 4, h: 4 }, [png], { ...LIMITS, maxArea: 43 * 45 });
+  assert.deepEqual(out, window);
+});
+
+test('the canvas of a screenshot read at an offset starts at that offset, not at 0', () => {
+  const left = page(141, 124, [[2, 18, 48, 8]]);
+  // The page's own left edge is window column -10: the window may move out to it.
+  assert.deepEqual(
+    snapWindow({ x: 3, y: 5, w: 60, h: 73 }, { x: 19, y: 13, w: 4, h: 4 }, [{ png: left, dx: 10, dy: 0 }], LIMITS),
+    { x: -10, y: 5, w: 73, h: 73 },
+  );
+  const top = page(156, 130, [[4, 51, 39, 8]]);
+  // The window starts above row 0 and is still on the page, so its left edge moves in off the block.
+  assert.deepEqual(
+    snapWindow({ x: 39, y: -4, w: 73, h: 57 }, { x: 67, y: 35, w: 4, h: 4 }, [{ png: top, dx: 0, dy: 9 }], {
+      maxW: 90,
+      maxH: 70,
+      maxArea: 4956,
+    }),
+    { x: 43, y: -4, w: 69, h: 60 },
+  );
+});

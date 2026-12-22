@@ -323,6 +323,37 @@ for (const layout of ['single', 'split']) {
   });
 }
 
+// #1631: review-gate with `blocking: 'advisory'` is an advisory run, but a missing page list still
+// fails its job. The job, the status and the comment now agree, and the comment has the list.
+for (const mode of ['review-gate', 'migration'])
+  for (const layout of ['single', 'split'])
+    test(`${mode} with config blocking advisory, ${layout} layout: job, status and comment agree on the missing list`, async () => {
+      const config = "export default { blocking: 'advisory' };\n";
+      const result = await run(mode, {}, { config, layout });
+      assert.equal(result.state, 'CERTIFICATION_FAILED', result.log);
+      assert.equal(result.failed, true);
+      assert.deepEqual(
+        [result.status?.state, result.status?.description],
+        ['failure', formatRequiredPageListStatus({ approval: false })],
+        result.log,
+      );
+      assert.deepEqual(
+        result.statuses.filter((status) => status.state === 'success'),
+        [],
+      );
+      // An advisory run has no approval box, so nothing here speaks of approving.
+      assert.equal(result.comment.split('\n')[3], TOP.pass, result.comment);
+      assert.match(result.comment, /```ts\nexpected: \['about-html', 'index'\],\n```/);
+      assert.match(
+        result.comment,
+        /_This job and the \*\*StyleProof\*\* check fail until the capture spec declares its pages; add the list above\. Style changes stay advisory \(config `blocking: 'advisory'`\)\._/,
+      );
+      assert.doesNotMatch(result.comment, /Approve all changes|named surface\+SHA/);
+      // With the list declared, the same run is advisory again: green, with the change named.
+      const declared = await run(mode, { declared: true }, { config, layout });
+      assert.deepEqual([declared.failed, declared.status?.state], [false, 'success'], declared.log);
+    });
+
 // Second review of #1630: the status step keeps main's exact comparison of `require-approval`
 // (`=== 'true'`), so certify with `blocking: 'advisory'` and `require-approval: TRUE` stays red as on
 // main. Only the comment step reads it case-insensitively.

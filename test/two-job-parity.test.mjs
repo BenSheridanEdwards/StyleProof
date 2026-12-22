@@ -558,9 +558,9 @@ test('a configured path the snapshot cannot carry fails the capture job, and rep
 });
 
 // The job summary shows only a report.md that this run's report step wrote (#1592 review). Here the
-// pull request names `styleproof-report/report.md` as its critical-states file: the snapshot (or
-// the checkout) puts it where the report goes, the diff step stops on it, and the report step never
-// runs. Before, the `always()` summary step printed the planted Markdown.
+// pull request names `styleproof-report/report.md` as its critical-states file. In one job the
+// checkout puts it where the report goes and the diff step stops on it; in two jobs the capture job
+// refuses to carry a file under the Action's own output name (#1619). The report step never runs. Before, the `always()` summary step printed the planted Markdown.
 test('the job summary never shows a report.md the report step did not write (#1592)', async () => {
   const planted = 'styleproof-report/report.md';
   const scenario = {
@@ -573,7 +573,9 @@ test('the job summary never shows a report.md the report step did not write (#15
   for (const layout of ['single', 'two-job']) {
     const run = await runLayout(layout, scenario, 'review-gate');
     const step = (label) => run.steps.find((entry) => entry.label === label)?.outcome;
-    assert.equal(step('diff'), 'failure', `${layout}:\n${run.log}`);
+    assert.equal(run.failed, true, layout);
+    assert.equal(step('diff'), layout === 'single' ? 'failure' : 'skipped', `${layout}:\n${run.log}`);
+    if (layout === 'two-job') assert.match(run.captureError, /styleproof-report\/report\.md/);
     assert.equal(step('report'), 'skipped', layout);
     assert.equal(step('Publish the report to the job summary'), 'skipped', layout);
     assert.doesNotMatch(run.summary, /Planted heading|planted link/, layout);

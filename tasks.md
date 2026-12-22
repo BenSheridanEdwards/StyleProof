@@ -8,37 +8,43 @@ The [feature freeze](.agents/decisions/0012-feature-freeze.md) decides what may 
 
 ## In progress
 
-- Focus and cleanup pass, 21 Dec 2026: takes in
-  [#1617](https://github.com/BenSheridanEdwards/StyleProof/pull/1617) (setup faults of
-  [#1615](https://github.com/BenSheridanEdwards/StyleProof/issues/1615)), fixes the release blockers
-  [#1636](https://github.com/BenSheridanEdwards/StyleProof/issues/1636) and
-  [#1638](https://github.com/BenSheridanEdwards/StyleProof/issues/1638), freezes features, cuts the README to one page,
-  and removes merged proof files and finished notes. Branch `ccr-f1a87321-36665z`;
-  [thread](https://claude.ai/code/session_01Kn83FXLKkmx9ZZivcvW14s); no pull request yet.
+- Close-out before the six-month pause, 21 and 22 Dec 2026. Branch `ccr-f1a87321-36665z`;
+  [thread](https://claude.ai/code/session_01Kn83FXLKkmx9ZZivcvW14s); pull request: PR_LINK. It takes in
+  [#1617](https://github.com/BenSheridanEdwards/StyleProof/pull/1617) and
+  [#1641](https://github.com/BenSheridanEdwards/StyleProof/pull/1641) (which replaces #1634, #1635, #1639 and #1640),
+  freezes features, cuts the README to one page, removes merged proof files and finished notes, and fixes every open
+  issue.
 
 ## Queued
 
 In order.
 
-1. **npm publishing, before npm refuses the current token (around January 2027).** Trusted publishing was set up in
+1. Merge the close-out pull request with a merge commit, then release.
+2. **npm publishing, before npm refuses the current token (around January 2027).** Trusted publishing was set up in
    [#1588](https://github.com/BenSheridanEdwards/StyleProof/pull/1588), but 10.3.0 still went out with the `NPM_TOKEN`
    fallback: npm names a person as its publisher. Register the trusted publisher on npmjs.com just before the next
    release. Once a release log says "published by GitHub Actions", remove `NODE_AUTH_TOKEN` and the fallback, delete the
    secret and revoke the token.
-2. Review and merge [#1641](https://github.com/BenSheridanEdwards/StyleProof/pull/1641): a missing registered page must
-   not give a clean result. It replaces #1634, #1635, #1639 and #1640.
 3. Run five outside trials with [docs/outside-trials.md](docs/outside-trials.md).
-4. Spec changes that are not held yet: [#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628),
-   [#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629).
-5. First-run faults: [#1611](https://github.com/BenSheridanEdwards/StyleProof/issues/1611) items 3, 5 and 6,
-   [#1619](https://github.com/BenSheridanEdwards/StyleProof/issues/1619),
-   [#1631](https://github.com/BenSheridanEdwards/StyleProof/issues/1631) and
-   [#1632](https://github.com/BenSheridanEdwards/StyleProof/issues/1632).
-6. Report fixes: [#1580](https://github.com/BenSheridanEdwards/StyleProof/pull/1580),
-   [#1582](https://github.com/BenSheridanEdwards/StyleProof/pull/1582),
-   [#1605](https://github.com/BenSheridanEdwards/StyleProof/issues/1605) and
-   [#1606](https://github.com/BenSheridanEdwards/StyleProof/issues/1606).
-7. Small: `styleproof --version` exits 2, and the docs do not say that selective remap needs Git 2.28 or later.
+4. Decide on [#1580](https://github.com/BenSheridanEdwards/StyleProof/pull/1580) (own section for size and position) and
+   [#1582](https://github.com/BenSheridanEdwards/StyleProof/pull/1582) (recovery of a capped report). Both have open
+   blocking review findings.
+5. `ci.yml` still uses `actions/download-artifact@v6` in two places. It is a gate file, so the owner changes it.
+
+## Known limits, accepted
+
+Found in reviews and left as they are. Open an issue only when a user meets one.
+
+- `report.md` inside a report artifact is text only; the images are in `report.html` (#1611).
+- An added element is named, not pictured. A link with no text is named from its class (#1611).
+- The width probe logs "NON-deterministic" for its one live load, which is accurate (#1611).
+- A server's temporary output file has no size limit during a capture (#1615).
+- A line break inside a failed request's reason ends that log block early; the report escapes it (#1615).
+- A `playwright` install without `@playwright/test`, beside an older `playwright-core`, is checked against the older
+  copy; the log names the copy (#1615).
+- A `--min-width` that is not a whole number moves a crop by one pixel (#1605).
+- The two-job layout has not run live for certify or migration mode, or for a real fork or Dependabot pull request
+  (#1619). Tests cover them.
 
 ## Waiting
 
