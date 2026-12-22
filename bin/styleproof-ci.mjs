@@ -56,7 +56,7 @@ import {
   tryComputeAffectedVerdict,
 } from '../dist/selective-remap.js';
 import { loadAffectedInputs, loadAffectedSurfaces } from '../dist/remap-trust.js';
-import { harnessMissingAtRef, specChangedBetweenRefs } from './spec-path-env.mjs';
+import { planSpecOverlay } from './spec-overlay.mjs';
 import { HEAD_SPEC_ON_BASE_ENV } from '../dist/crawl.js';
 import { specChangeRecord } from '../dist/map-store/spec-change.js';
 import { binDir, childEnv, defineCli, emitOutputs, errorMessage, exitWhenDrained, fail } from './cli.mjs';
@@ -84,12 +84,12 @@ const cli = defineCli({
     spec: { value: 'path', help: 'StyleProof spec (default: e2e/styleproof.spec.ts)' },
     'spec-ref': {
       value: 'ref',
-      help: 'source the spec and its colocated harness from <ref> for both base and head; app code and lockfiles stay pinned to --base/--head',
+      help: 'source the spec and its colocated harness from <ref> for both base and head; app code and lockfiles stay pinned to --base/--head. When a commit holds another version of the spec, the report holds the run for a person',
       allowEmpty: true,
     },
     'spec-ref-if-missing': {
       value: 'ref',
-      help: 'source that harness only when the base lacks the selected spec or playwright.styleproof.config.ts (first adoption), or when the selected spec differs between the base and <ref> (a pull request that edits the spec)',
+      help: 'source that harness only when the base lacks the selected spec or playwright.styleproof.config.ts (first adoption), or when the selected spec differs between the base and <ref> (a pull request that edits or moves the spec; the report then holds the run for a person)',
       allowEmpty: true,
     },
     'base-dir': {
@@ -134,7 +134,6 @@ const { base, head } = opts;
 if (!base || !head) fail(NAME, '--base <sha> and --head <sha> are required');
 let spec = opts.spec;
 let specRef = opts['spec-ref'] ?? '';
-let specRefProvided = specRef !== '';
 const specRefIfMissing = opts['spec-ref-if-missing'] ?? '';
 const baseDir =
   opts['base-dir'] ??
@@ -145,7 +144,7 @@ const noUpload = !opts.upload || noStore;
 if (opts['spec-ref'] !== undefined && !specRef.trim()) fail(NAME, '--spec-ref requires a non-empty git ref');
 if (opts['spec-ref-if-missing'] !== undefined && !specRefIfMissing.trim())
   fail(NAME, '--spec-ref-if-missing requires a non-empty git ref');
-if (specRefProvided && specRefIfMissing) fail(NAME, '--spec-ref and --spec-ref-if-missing are mutually exclusive');
+if (specRef && specRefIfMissing) fail(NAME, '--spec-ref and --spec-ref-if-missing are mutually exclusive');
 if (!process.env.CI && !opts.force) {
   fail(
     NAME,
@@ -260,31 +259,21 @@ try {
   fail(NAME, errorMessage(error));
 }
 
-// For first adoption, select the harness ref only when the base lacks a generated component.
-// When the spec itself differs, two captures would run two specs and could never be compared
-// (the spec's bytes are part of the compatibility key), so both sides run the ref's spec.
-let specChangedFromBase = false;
+// Both sides run one spec when the base lacks it (first adoption) or holds other bytes: the spec's
+// bytes are part of the compatibility key, so two specs could never be compared. Unless the base had
+// no StyleProof at all, such a pair is marked and held, whichever flag asked for it (#1628).
+const overlay = planSpecOverlay({ repoRoot, consumerRel, spec, base, head, specRef, specRefIfMissing });
+const { held: specHeld, headRunsAnother, changedBy: specChangedBy } = overlay;
+specRef = overlay.specRef;
+const specRefProvided = specRef !== '';
 /** The overlaid files, with their blobs and whether this pull request changes them. */
 let specChangeFiles = [];
-if (specRefIfMissing) {
-  const existsAtBase = (file) =>
-    spawnSync('git', ['cat-file', '-e', `${base}:${file}`], { cwd: repoRoot }).status === 0;
-  const blobAt = (ref, file) =>
-    spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}:${file}`], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-    }).stdout?.trim() ?? '';
-  if (harnessMissingAtRef(spec, consumerRel, existsAtBase)) {
-    specRef = specRefIfMissing;
-    specRefProvided = true;
-  } else if (specChangedBetweenRefs(spec, consumerRel, blobAt, base, specRefIfMissing)) {
-    specRef = specRefIfMissing;
-    specRefProvided = true;
-    specChangedFromBase = true;
-    log(
-      `${spec} differs between the base commit and ${specRefIfMissing}: capturing both sides with the ${specRefIfMissing} version of the spec and the files beside it`,
-    );
-  }
+if (specHeld) {
+  const why =
+    specChangedBy === 'base'
+      ? `${spec} changed on the base branch and not in this pull request (update the branch from the base to compare with the current spec)`
+      : `${spec} differs between the base commit and ${specRef}`;
+  log(`${why}: capturing both sides with the ${specRef} version of the spec and the files beside it`);
 }
 
 function exitSpecRefError(error) {
@@ -300,7 +289,7 @@ if (specRefProvided) {
     if (resolved !== specRef) log(`--spec-ref ${specRef} resolved to ${resolved} in the consumer checkout`);
     specRef = resolved;
     // What the report binds an approval to and names: every file the overlay takes (#1624).
-    if (specChangedFromBase) specChangeFiles = specRefHarnessFiles({ spec, specRef, base, cwd: consumerCwd });
+    if (specHeld) specChangeFiles = specRefHarnessFiles({ spec, specRef, base, cwd: consumerCwd });
   } catch (error) {
     console.error(errorMessage(error));
     process.exit(error instanceof CiSpecRefError ? error.exitCode : 1);
@@ -462,9 +451,6 @@ const link = (target, at) => {
   fs.symlinkSync(target, at, 'junction');
 };
 
-/** Install the head's exact StyleProof release beside the cold base and make every
- *  party (CLI, config, spec, runner) share ONE @playwright/test instance — Playwright
- *  forbids loading it twice in one process. */
 /** The Playwright a project uses: its own copy, or the one its workspace hoists beside the shared lockfile. */
 function installedPlaywright(cwd) {
   const { root: installRoot } = workspaceFor(cwd);
@@ -473,6 +459,9 @@ function installedPlaywright(cwd) {
     .find((peer) => fs.existsSync(peer));
 }
 
+/** Install the head's exact StyleProof release beside the cold base and make every
+ *  party (CLI, config, spec, runner) share ONE @playwright/test instance — Playwright
+ *  forbids loading it twice in one process. */
 function installExactStyleProof(pm, coldBaseCwd) {
   const exactRuntimeRoot = path.join(worktrees.scratchRoot(), 'exact-styleproof-runtime');
   let headPackageJson = {};
@@ -613,6 +602,8 @@ async function tryRestoreNearestAncestorBaseline(baseProbeCwd) {
 }
 
 const uploadFlag = noUpload ? '--no-upload' : '--upload';
+// The store holds only maps that ran their own commit's spec.
+const headUploadFlag = headRunsAnother ? '--no-upload' : uploadFlag;
 
 /** The declared surface keys, from the inline map or the JSON file `affected.surfaces` names. */
 function declaredSurfaceKeys(inputs) {
@@ -707,7 +698,7 @@ async function captureColdBase() {
         env: {
           ...withoutCaptureFilters(env),
           PATH: binFirstPath(coldBaseCwd),
-          ...(specChangedFromBase && baseSpec === spec ? { [HEAD_SPEC_ON_BASE_ENV]: '1' } : {}),
+          ...(specHeld && baseSpec === spec ? { [HEAD_SPEC_ON_BASE_ENV]: '1' } : {}),
         },
       },
     ),
@@ -744,11 +735,12 @@ function isPublishablePartial(dir) {
   return captureKeysIn(dir).length > 0 && readMapManifest(dir) != null;
 }
 
-/** Present only when the base ran the head's changed spec: the report says so and binds it to these commits. */
+/** Present only when a side ran a spec that is not its own: the report says so and binds it to these commits. */
 function specChangeOutput() {
-  if (!specChangedFromBase) return {};
+  if (!specHeld) return {};
   // Bounded: a harness folder can hold many files; the report names a few and counts the rest.
-  return { specChanged: specChangeRecord({ spec, base, head, files: specChangeFiles }) };
+  const origin = { changedBy: specChangedBy, specRef: headRunsAnother ? specRef : undefined };
+  return { specChanged: specChangeRecord({ spec, base, head, files: specChangeFiles, ...origin }) };
 }
 
 function writeOutputs(baseCaptureFailed = false) {
@@ -765,7 +757,7 @@ function writeOutputs(baseCaptureFailed = false) {
   } catch (error) {
     log(
       `could not write styleproof-ci-outputs.json: ${errorMessage(error)}` +
-        (specChangedFromBase
+        (specHeld
           ? '\nThe maps still say the capture spec differs; the report will not list the files taken with it.'
           : ''),
     );
@@ -783,7 +775,10 @@ try {
   } else {
     // Probe both sides from detached worktrees so the consumer never visits --base.
     const baseRunCwd = worktreeRunCwd(worktrees.addDetached(base, 'probe-base'), consumerRel);
-    const baseRestore = await restore(base, 'base', baseRunCwd);
+    // A stored map of the base ran the base's spec, or a spec nobody was told about: never use it here.
+    const baseRestore = specHeld
+      ? { hit: false, coldReason: 'ancestor_spec_ref' }
+      : await restore(base, 'base', baseRunCwd);
     baseHit = baseRestore.hit;
     if (baseHit) {
       recordBaselineProvenance({ baseline: 'exact-restore', restoredSha: base });
@@ -812,11 +807,9 @@ try {
         });
       }
     }
-    const headRestore = await restore(
-      head,
-      'head',
-      worktreeRunCwd(worktrees.addDetached(head, 'probe-head'), consumerRel),
-    );
+    const headRestore = headRunsAnother
+      ? { hit: false, coldReason: 'ancestor_spec_ref' }
+      : await restore(head, 'head', worktreeRunCwd(worktrees.addDetached(head, 'probe-head'), consumerRel));
     headHit = headRestore.hit;
     if (headHit) {
       logMapRestoreDecision({ side: 'head', sha: head, baseHit: 'exact', restoredSha: head });
@@ -868,7 +861,7 @@ try {
     const status = await withOverlay(consumerCwd, spec, 'head capture', (dirtyAllow) =>
       captureMap(
         NAME,
-        ['--spec', spec, '--dir', 'head', '--base-dir', root, '--sha', head, uploadFlag, ...dirtyAllow],
+        ['--spec', spec, '--dir', 'head', '--base-dir', root, '--sha', head, headUploadFlag, ...dirtyAllow],
         {
           cwd: consumerCwd,
           env: { ...headEnv, ...replay, STYLEPROOF_BASE_MAPS: path.join(root, 'base') },

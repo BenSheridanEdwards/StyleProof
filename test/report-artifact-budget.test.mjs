@@ -335,7 +335,7 @@ test('report CLI rejects corrupt coverage on either side before writing reports'
     const raw = fs.readFileSync(file, 'utf8');
     for (const bad of [
       '{PRIVATE',
-      raw.replace('{', '{"version":1,'),
+      `{"version":1,${raw.trimStart().slice(1)}`,
       JSON.stringify({ ...JSON.parse(raw), discovery: 'PRIVATE' }),
       JSON.stringify({ ...JSON.parse(raw), exclude: { PRIVATE: '' } }),
       JSON.stringify({ ...JSON.parse(raw), determinism: 'PRIVATE' }),

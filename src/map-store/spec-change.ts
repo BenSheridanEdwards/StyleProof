@@ -33,14 +33,28 @@ export type SpecChange = {
   markedSide: 'base' | 'head';
   fileCount: number | null;
   files: SpecChangeFile[] | null;
+} & SpecOrigin;
+
+/** Where the difference comes from, when it is not the pull request's own edit. */
+type SpecOrigin = {
+  /** Only the base branch changed the spec since the two branched (#1629). */
+  changedBy?: 'base';
+  /** `--spec-ref` named a commit whose spec is not the pull request's either (#1628). */
+  specRef?: string;
 };
 
 type CiOutputs = {
-  specChanged?: { spec?: unknown; base?: unknown; head?: unknown; fileCount?: unknown; files?: unknown };
+  specChanged?: Partial<Record<'spec' | 'base' | 'head' | 'fileCount' | 'files' | 'changedBy' | 'specRef', unknown>>;
 };
 
 const BLOB = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 const MAX_FILES = 200;
+
+/** Only a well-formed origin is kept: the sidecar is untrusted, and the sentence is built from it. */
+const specOrigin = (from: { changedBy?: unknown; specRef?: unknown }): SpecOrigin => ({
+  ...(from.changedBy === 'base' ? { changedBy: 'base' } : {}),
+  ...(typeof from.specRef === 'string' && SHA.test(from.specRef) ? { specRef: from.specRef } : {}),
+});
 
 /** The sidecar's `specChanged` record, written by `styleproof-ci`: the files the pull request changes
  *  come first and only then is the list cut to 200, so a changed file is always named and bound. */
@@ -49,6 +63,8 @@ export function specChangeRecord(change: {
   base: string;
   head: string;
   files: readonly SpecChangeFile[];
+  changedBy?: 'base';
+  specRef?: string;
 }) {
   const files = change.files
     .filter((file) => file.path !== change.spec)
@@ -59,6 +75,7 @@ export function specChangeRecord(change: {
     head: change.head,
     fileCount: files.length,
     files: files.slice(0, MAX_FILES),
+    ...specOrigin(change),
   };
 }
 
@@ -85,7 +102,7 @@ function recordedFileList(
   beforeDir: string,
   afterDir: string,
   shas: { base: string; head: string },
-): { fileCount: number; files: SpecChangeFile[] } | null {
+): ({ fileCount: number; files: SpecChangeFile[] } & SpecOrigin) | null {
   const parent = path.dirname(path.resolve(beforeDir));
   if (path.dirname(path.resolve(afterDir)) !== parent) return null;
   const recorded = readJsonSidecar<CiOutputs>(path.join(parent, CI_OUTPUTS_FILE), MAX_CI_OUTPUTS_BYTES)?.specChanged;
@@ -93,7 +110,7 @@ function recordedFileList(
   const files = recordedFiles(recorded.files);
   const fileCount = recorded.fileCount ?? files?.length;
   if (!files || typeof fileCount !== 'number' || !Number.isInteger(fileCount) || fileCount < files.length) return null;
-  return { fileCount, files };
+  return { fileCount, files, ...specOrigin(recorded) };
 }
 
 /** The spec change the maps themselves carry for this base/head pair, or null when neither is marked. */
@@ -110,6 +127,7 @@ export function readSpecChange(beforeDir: string, afterDir: string): SpecChange 
     markedSide,
     fileCount: list?.fileCount ?? null,
     files: list?.files ?? null,
+    ...specOrigin(list ?? {}),
   };
 }
 
@@ -141,9 +159,19 @@ export function specChangeLines(
 ): string[] {
   if (!change) return [];
   const spec = code(change.spec);
+  if (change.changedBy === 'base')
+    return [
+      `ℹ️ **The base branch changed the capture spec${spec ? ` (${spec})` : ''} after this branch started; this pull request did not.** ` +
+        "Both sides were measured with this branch's older version, so anything only the newer version measures (pages, widths) was not compared. " +
+        `Update this branch from the base and run again to compare with the current spec${approval ? ', or have a reviewer approve this run as it is' : ''}.`,
+      '',
+    ];
   const read = change.fileCount === 0 ? 'read the change to it' : 'read the change to those files';
+  const measured = change.specRef
+    ? `Both sides were measured with the capture spec${spec ? ` (${spec})` : ''} from commit \`${change.specRef.slice(0, 12)}\`** (\`--spec-ref\`), which is not the pull request's own version`
+    : `The capture spec${spec ? ` (${spec})` : ''} differs between the base and this pull request**, so both sides were measured with the pull request's version`;
   return [
-    `ℹ️ **The capture spec${spec ? ` (${spec})` : ''} differs between the base and this pull request**, so both sides were measured with the pull request's version of it${otherFilesClause(change)}. ` +
+    `ℹ️ **${measured} of it${otherFilesClause(change)}. ` +
       `Anything that version no longer measures (pages, widths, ignored elements, routes it skips) was not compared, so ${read}.` +
       (approval ? " A reviewer's approval is needed for this change, even where no style changed." : ''),
     '',

@@ -49,16 +49,7 @@ export function harnessMissingAtRef(specPath, consumerRelativePath, existsAtRef)
 }
 
 /** A consumer-relative file as a repository-root path. */
-function repositoryPathOf(consumerRelativePath, file) {
+export function repositoryPathOf(consumerRelativePath, file) {
   const prefix = consumerRelativePath && consumerRelativePath !== '.' ? consumerRelativePath : '';
   return prefix ? `${prefix.replaceAll('\\', '/')}/${file}` : file;
-}
-
-/** True when the selected spec exists at both refs with different bytes. `blobAt(ref, path)`
- *  returns the git blob id, or an empty value when the ref has no such file. */
-export function specChangedBetweenRefs(specPath, consumerRelativePath, blobAt, baseRef, specRef) {
-  const repositoryPath = repositoryPathOf(consumerRelativePath, specPath);
-  const atBase = blobAt(baseRef, repositoryPath);
-  const atRef = blobAt(specRef, repositoryPath);
-  return Boolean(atBase && atRef && atBase !== atRef);
 }

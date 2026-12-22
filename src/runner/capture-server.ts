@@ -108,30 +108,37 @@ export function captureServerOutput<T>(
   return (Array.isArray(webServer) ? redirected : redirected[0]) as T;
 }
 
-/** The file that says a config with a `gracefulShutdown` server ran as configured, with output Playwright does not print. */
+/** Why no server's output went to the capture's file. */
+type LeftAsConfigured = 'windows' | 'graceful-shutdown';
+
+/** The file that says why the servers ran as configured, with output Playwright does not print. */
 export const leftAsConfiguredMarker = (outputFile: string): string => `${outputFile}.left-as-configured`;
 
 /**
  * Inside the capture's Playwright config, next to {@link captureServerOutput}: when a server whose
- * config sets `gracefulShutdown` leaves the whole config as configured, and at least one server has
+ * config sets `gracefulShutdown`, or Windows, leaves the whole config as configured, and at least one server has
  * no `stdout` of its own (so Playwright does not print its output) and `DEBUG` does not print it
- * either, write {@link leftAsConfiguredMarker}, so a failed start says how to see that output (#1621).
+ * either, write the reason to {@link leftAsConfiguredMarker}, so a failed start says how to see that
+ * output (#1621, #1632).
  * Writes nothing else and changes no config.
  */
 export function markLeftAsConfigured(
   configured: unknown,
   outputFile: string,
-  { debug = process.env.DEBUG }: { debug?: string } = {},
+  { platform = process.platform, debug = process.env.DEBUG }: { platform?: string; debug?: string } = {},
 ): boolean {
   const servers = (Array.isArray(configured) ? configured : [configured]).filter(
     (server): server is WebServerOptions => typeof server === 'object' && server !== null,
   );
-  const left =
-    !webServerDebugEnabled(debug) &&
-    servers.some((server) => server.gracefulShutdown !== undefined) &&
-    servers.some((server) => server.stdout === undefined);
-  if (left) fs.writeFileSync(leftAsConfiguredMarker(outputFile), '');
-  return left;
+  const reason: LeftAsConfigured | undefined =
+    platform === 'win32'
+      ? 'windows'
+      : servers.some((server) => server.gracefulShutdown !== undefined)
+        ? 'graceful-shutdown'
+        : undefined;
+  if (!reason || webServerDebugEnabled(debug) || servers.every((server) => server.stdout !== undefined)) return false;
+  fs.writeFileSync(leftAsConfiguredMarker(outputFile), reason);
+  return true;
 }
 
 /** C0 and C1 control characters other than tab: a terminal or log viewer may act on them. */
@@ -142,10 +149,11 @@ function isControlCharacter(character: string): boolean {
 
 /** A server output line made safe to print: escape sequences and other control bytes out, length capped. */
 function printableServerLine(line: string): string {
-  const plain = [...stripVTControlCharacters(line)].filter((character) => !isControlCharacter(character)).join('');
+  // Whole characters, so the cut never splits an emoji.
+  const plain = [...stripVTControlCharacters(line)].filter((character) => !isControlCharacter(character));
   return plain.length > SERVER_OUTPUT_LINE_CHARS
-    ? `${plain.slice(0, SERVER_OUTPUT_LINE_CHARS)}… (${plain.length - SERVER_OUTPUT_LINE_CHARS} more characters)`
-    : plain;
+    ? `${plain.slice(0, SERVER_OUTPUT_LINE_CHARS).join('')}… (${plain.length - SERVER_OUTPUT_LINE_CHARS} more characters)`
+    : plain.join('');
 }
 
 /** The last lines of the server's output file and how many lines it holds in all. */
@@ -197,11 +205,20 @@ function wrappedServerLines(outputFile: string, command: string, failure: 'start
   ];
 }
 
-/** The pointer for a config left as configured because a server sets `gracefulShutdown` (#1621). */
-const leftAsConfiguredLine = (command: string): string =>
-  `${command}: this config has a server that sets \`gracefulShutdown\`, so its servers run exactly as configured and their standard output is not shown here. ` +
-  "To see it, add `stdout: 'pipe'` to the `webServer` entry that did not start or was not ready in time, and run again " +
-  'with a reporter that prints to the terminal (`list`, `line` or `dot`) and without `quiet: true`: Playwright then prints that output.\n';
+/** The pointer for servers left as configured, read from the marker (#1621, #1632). */
+function leftAsConfiguredLines(outputFile: string, command: string): string[] {
+  const marker = leftAsConfiguredMarker(outputFile);
+  if (!fs.existsSync(marker)) return [];
+  const why =
+    fs.readFileSync(marker, 'utf8') === 'windows'
+      ? 'on Windows StyleProof runs the configured servers exactly as configured, so'
+      : 'this config has a server that sets `gracefulShutdown`, so its servers run exactly as configured and';
+  return [
+    `${command}: ${why} their standard output is not shown here. ` +
+      "To see it, add `stdout: 'pipe'` to the `webServer` entry that did not start or was not ready in time, and run again " +
+      'with a reporter that prints to the terminal (`list`, `line` or `dot`) and without `quiet: true`: Playwright then prints that output.\n',
+  ];
+}
 
 /**
  * The capture side of {@link captureServerOutput}: `see` notes Playwright's own report that the
@@ -219,9 +236,8 @@ export function serverOutputTail(outputFile: string) {
     },
     failureLines(command: string): string[] {
       if (!failure) return [];
-      const lines = wrappedServerLines(outputFile, command, failure);
       // A server left as configured kept its output to itself: say how to see it, whichever server failed.
-      return fs.existsSync(leftAsConfiguredMarker(outputFile)) ? [...lines, leftAsConfiguredLine(command)] : lines;
+      return [...wrappedServerLines(outputFile, command, failure), ...leftAsConfiguredLines(outputFile, command)];
     },
   };
 }

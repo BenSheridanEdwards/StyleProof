@@ -576,12 +576,56 @@ test('markLeftAsConfigured: marks a gracefulShutdown server with no stdout of it
       ['DEBUG prints it', graceful, 'pw:webserver', false],
     ]) {
       fs.rmSync(leftAsConfiguredMarker(file), { force: true });
-      assert.equal(markLeftAsConfigured(configured, file, { debug }), marks, why);
+      assert.equal(markLeftAsConfigured(configured, file, { platform: 'linux', debug }), marks, why);
       assert.equal(fs.existsSync(leftAsConfiguredMarker(file)), marks, why);
     }
     assert.equal(JSON.stringify(graceful), before);
-    markLeftAsConfigured(graceful, file, { debug: '' });
+    markLeftAsConfigured(graceful, file, { platform: 'linux', debug: '' });
     assert.deepEqual(fs.readdirSync(dir), ['out.log.left-as-configured'], 'nothing else is written');
+  } finally {
+    rmTmp(dir);
+  }
+});
+
+test('on Windows every config whose output Playwright drops gets the pointer, with the Windows reason (#1632)', () => {
+  const dir = mkTmp('styleproof-left-on-windows-');
+  try {
+    const file = path.join(dir, 'out.log');
+    const graceful = { command: 'a', gracefulShutdown: { signal: 'SIGTERM', timeout: 5000 } };
+    for (const [why, configured, debug, marks] of [
+      ['no gracefulShutdown', { command: 'a' }, '', true],
+      ['gracefulShutdown', graceful, '', true],
+      ['its own stdout', { command: 'a', stdout: 'pipe' }, '', false],
+      ['DEBUG prints it', { command: 'a' }, 'pw:webserver', false],
+    ]) {
+      fs.rmSync(leftAsConfiguredMarker(file), { force: true });
+      assert.equal(markLeftAsConfigured(configured, file, { platform: 'win32', debug }), marks, why);
+      const tail = serverOutputTail(file);
+      assert.deepEqual(tail.failureLines('styleproof-map'), [], 'nothing before a failure');
+      tail.see('Error: Process from config.webServer was not able to start. Exit code: 1');
+      const lines = tail.failureLines('styleproof-map');
+      assert.equal(lines.length, marks ? 1 : 0, why);
+      if (!marks) continue;
+      assert.match(
+        lines[0],
+        /^styleproof-map: on Windows StyleProof runs the configured servers exactly as configured/,
+      );
+      assert.match(lines[0], /add `stdout: 'pipe'`/);
+      assert.doesNotMatch(lines[0], /gracefulShutdown/, 'not the real reason on Windows');
+    }
+  } finally {
+    rmTmp(dir);
+  }
+});
+
+test('a long server line is cut between whole characters', () => {
+  const dir = mkTmp('styleproof-server-emoji-');
+  try {
+    const file = path.join(dir, 'out.log');
+    fs.writeFileSync(file, `x${'🎨'.repeat(600)}\n`);
+    const tail = serverOutputTail(file);
+    tail.see('Process from config.webServer was not able to start. Exit code: 1');
+    assert.ok(tail.failureLines('m').includes(`[WebServer] x${'🎨'.repeat(499)}… (101 more characters)\n`));
   } finally {
     rmTmp(dir);
   }
