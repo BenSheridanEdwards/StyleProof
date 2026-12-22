@@ -171,7 +171,10 @@ export function certificationLines(
   afterDir: string,
   confidence: { ledger: ConfidenceLedgerFile | null; summary: ConfidenceSummary },
   elevatedNavigableChromeAdds = 0,
-): string[] {
+): {
+  lines: string[];
+  failure?: { missingRegisteredPages: number; unprovenDeterminism: ('base' | 'head')[]; message: string };
+} {
   const baseLedger = readCoverageLedgerLenient(beforeDir);
   const headLedger = readCoverageLedgerLenient(afterDir);
   const beforeInventories = readInventories(beforeDir);
@@ -186,21 +189,32 @@ export function certificationLines(
   const hasConfidence = baseLedger !== null || headLedger !== null || confidence.ledger !== null || sidecarPresent;
   const hasInvChange = inv.delta.removed.length > 0 || inv.delta.added.length > 0;
   const hasResidue = res.residue.length > 0 || res.armed;
-  if (!hasConfidence && !hasInvChange && !hasResidue) return [];
+  if (!hasConfidence && !hasInvChange && !hasResidue) return { lines: [] };
   const coverage = auditCoverage(bundleSurfaceKeys(afterDir, headLedger?.expected ?? null), headLedger);
+  const det = auditDeterminism(
+    withCaptureDeterminism(beforeDir, baseLedger),
+    withCaptureDeterminism(afterDir, headLedger),
+  );
+  const sides = (['base', 'head'] as const).filter((side) => det[side] === 'unproven');
+  const missing = coverage.uncovered;
   const lines = [
     coverageLine(coverage, explicitExclusionCount(headLedger)),
-    determinismLine(
-      auditDeterminism(withCaptureDeterminism(beforeDir, baseLedger), withCaptureDeterminism(afterDir, headLedger)),
-    ),
+    determinismLine(det),
     inventoryLine(inv, hasCapturedInventory(beforeInventories, afterInventories), elevatedNavigableChromeAdds),
     // Only with residue or an armed gate, so an ordinary bundle keeps its short block.
     ...(hasResidue ? [dataResidueLine(res)] : []),
     confidenceLine(confidence.ledger, confidence.summary, sidecarPresent),
   ];
   const issues = lines.filter(isCertificationIssue);
-  if (issues.length === 0) return [];
-  return ['**Certification**', ...issues, ''];
+  const result = { lines: issues.length ? ['**Certification**', ...issues, ''] : [] };
+  if (!missing.length && !sides.length) return result;
+  const reasons = ['✗ Certification failed.'];
+  if (missing.length) reasons.push(`Missing registered page${missing.length === 1 ? '' : 's'}: ${missing.length}.`);
+  if (sides.length) reasons.push(`Determinism unproven on ${sides.join(' and ')}.`);
+  return {
+    ...result,
+    failure: { missingRegisteredPages: missing.length, unprovenDeterminism: sides, message: reasons.join(' ') },
+  };
 }
 
 export function liveTextFreezeLines(audit: LiveTextAudit): string[] {

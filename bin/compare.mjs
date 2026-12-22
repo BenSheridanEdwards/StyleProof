@@ -13,6 +13,7 @@ import {
   resolveStyleProofConfigPath,
   specPathForCwd,
 } from '../dist/config.js';
+import { assertValidCoverage } from '../dist/confidence-ledger.js';
 import { COVERAGE_LEDGER } from '../dist/coverage.js';
 import { readPolicyConfigFile } from '../dist/policy-snapshot.js';
 import { detectPackageManagerPlan } from '../dist/ci.js';
@@ -302,6 +303,7 @@ export function withCaptureDirs(name, inputs, read) {
       afterSha: inputs.expectedAfterSha,
     });
 
+    assertValidCoverage(beforeDir, afterDir);
     const result = withStyleMapReadScope(() => read(sourceBinding));
     const evidenceBinding = captureEvidenceBindingReceipt(beforeDir, afterDir);
     if (JSON.stringify(evidenceBinding) !== JSON.stringify(initialEvidenceBinding)) {
