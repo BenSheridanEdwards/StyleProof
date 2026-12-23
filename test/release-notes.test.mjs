@@ -74,25 +74,25 @@ function assertMigrationLink(changelog, readme, packageVersion) {
     .replace(/[[\].]/g, '')
     .replace(/ /g, '-');
 
-  const migrationLink = [...readme.matchAll(/\[([^\]]+)\]\(CHANGELOG\.md#([^)]+)\)/g)].find(
+  const migrationLink = [...readme.matchAll(/\[([^\]]+)\]\(\.\.\/CHANGELOG\.md#([^)]+)\)/g)].find(
     ([, label]) => label === `${version} changelog`,
   );
 
-  assert.ok(migrationLink, `the README must link to the ${version} migration list`);
-  assert.equal(migrationLink[2], anchor, 'the README migration link must match the release heading anchor');
+  assert.ok(migrationLink, `the upgrade guide must link to the ${version} migration list`);
+  assert.equal(migrationLink[2], anchor, 'the upgrade guide link must match the release heading anchor');
 }
 
-test('the README migration link targets the major version CHANGELOG heading', () => {
+test('the upgrade guide link targets the major version CHANGELOG heading', () => {
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  const upgrading = fs.readFileSync(path.join(root, 'docs/upgrading.md'), 'utf8');
   const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assertMigrationLink(changelog, readme, version);
+  assertMigrationLink(changelog, upgrading, version);
 });
 
 for (const version of ['9.0.1', '9.1.0']) {
-  test(`the ${version} README migration link still targets 9.0.0`, () => {
+  test(`the ${version} migration link still targets 9.0.0`, () => {
     const changelog = '## [9.0.0] - 2026-10-29\n';
-    const readme = '[9.0.0 changelog](CHANGELOG.md#900---2026-10-29)';
+    const readme = '[9.0.0 changelog](../CHANGELOG.md#900---2026-10-29)';
     assertMigrationLink(changelog, readme, version);
     assert.throws(() => assertMigrationLink(changelog, readme.replace('#900', '#901'), version));
     assert.throws(() => assertMigrationLink(changelog, '', version));

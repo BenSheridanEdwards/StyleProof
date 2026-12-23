@@ -31,9 +31,13 @@ export function trustReasons(run) {
       run.invRemovals ? `${run.invRemovals} unacknowledged removal(s)` : '0 removals',
     ),
   ];
-  if (run.total > 0 || run.greenfieldNewSurfaces > 0) {
+  if (run.hasReviewableEvidence) {
     reasons.push(
-      check('reviewable-changes', 'found', `${run.total} style, ${run.greenfieldNewSurfaces} new surface(s)`),
+      check(
+        'reviewable-changes',
+        'found',
+        `${run.total} paired finding(s), ${run.newSurfaces} head-only, ${run.removedSurfaces} baseline-only`,
+      ),
     );
   }
   if (run.reachBlocking > 0) {

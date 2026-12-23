@@ -533,9 +533,16 @@ function summaryLine() {
     : `✓ ${diagnostic}`;
 }
 printSection(summaryLine());
+function specChangeSource({ spec, changedBy, specRef }) {
+  if (changedBy === 'base')
+    return `the base branch changed the capture spec ${spec} after this branch started; both sides were measured with this branch's older version (update the branch from the base)`;
+  if (specRef)
+    return `both sides were measured with the capture spec ${spec} from ${specRef.slice(0, 12)} (--spec-ref)`;
+  return `the capture spec ${spec} differs between the base and this pull request; both sides were measured with the pull request's version`;
+}
 if (specChange) {
   printSection(
-    `${specChangeHeld ? '✗' : 'ℹ'} the capture spec ${specChange.spec} differs between the base and this pull request; both sides were measured with the pull request's version` +
+    `${specChangeHeld ? '✗' : 'ℹ'} ${specChangeSource(specChange)}` +
       (specChange.fileCount === null
         ? ' and with the files beside it (the list was not available)'
         : specChange.fileCount
@@ -601,9 +608,11 @@ try {
         determinismVerdict,
         residueFails,
         invRemovals,
-        total,
+        total: reviewableTotal,
         reachBlocking,
-        greenfieldNewSurfaces,
+        hasReviewableEvidence: gateHasReviewableEvidence,
+        newSurfaces,
+        removedSurfaces,
         partialBaseline,
         baselineAttribution,
         headOnlyVolatile,
@@ -611,7 +620,15 @@ try {
         baseOnlyVolatile,
       }),
       exitCode,
-      exitReason: exitReason(exitCode, { certifiesFully, bound: sourceBinding.status === 'bound', clean }),
+      exitReason:
+        exitCode === 1 &&
+        (coverageBlocks ||
+          determinismBlocks ||
+          (criticalAudit.armed && (criticalFails || criticalAudit.failing.length)))
+          ? gateHasReviewableEvidence
+            ? 'required evidence failed and reviewable differences found'
+            : 'required evidence failed'
+          : exitReason(exitCode, { certifiesFully, bound: sourceBinding.status === 'bound', clean }),
     },
   });
   fs.writeFileSync(auditPath, `${JSON.stringify(audit, null, 2)}\n`);

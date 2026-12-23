@@ -642,7 +642,7 @@ test('report.identical-folded.md is byte for byte the report.md main writes for 
     assert.deepEqual(headings(read('report.md')), ['### Get started and Choose buttons', '### Save button']);
     assert.deepEqual(Object.keys(files).sort(), [...Object.keys(main), 'report.identical-folded.md'].sort());
     for (const file of Object.keys(main).filter((f) => !['report.md', 'report.html'].includes(f)))
-      assert.equal(files[file], main[file], file);
+      assert.equal(asMain[file], main[file], file);
   } finally {
     rmTmp(root);
   }

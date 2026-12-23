@@ -336,7 +336,7 @@ const GET_STARTED_GROUP = (page) => ({
 const CHOOSE_GROUP = (maps = true) => ({
   page: 'pricing @ 1280',
   where: maps ? where('pricing', 'Choose buttons') : [],
-  pairs: ['Before: the first choose button'],
+  pairs: ['Before: both changed Choose buttons'],
 });
 
 /** A link on home and a badge on pricing, each beside that page's buttons and changed its own way. */

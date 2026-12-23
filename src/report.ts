@@ -1,3 +1,4 @@
+import { escapeInlineMarkdown } from './code-span.js';
 import { createSectionRegistry } from './report/section-meta.js';
 import { finishSections } from './report/change-sections.js';
 import type { ReportBlock } from './report/sections.js';
@@ -42,10 +43,16 @@ import {
 import {
   applyCriticalObligationReceipts,
   auditCriticalObligations,
+  criticalFailureSummary,
   type CriticalObligationAudit,
   type DeclaredCriticalObligations,
 } from './critical-obligations.js';
-import { resolveBundleConfidence, summarizeConfidence, type ConfidenceSummary } from './confidence-ledger.js';
+import {
+  assertValidCoverage,
+  resolveBundleConfidence,
+  summarizeConfidence,
+  type ConfidenceSummary,
+} from './confidence-ledger.js';
 import { formatUndeclaredPageListBlock, formatUndeclaredPageListLine, readUndeclaredPageList } from './page-list.js';
 import {
   assessComparisonTruth,
@@ -241,6 +248,7 @@ export type ReportResult = {
   criticalStates?: CriticalObligationAudit;
   /** Presentation-vs-certification coherence. Any false value must fail closed. */
   reportConsistency: ReportConsistency;
+  certificationFailure?: ReturnType<typeof certificationLines>['failure'];
   /** Public baseline capture failures; raw exception details are deliberately excluded. */
   baselineFailures: BaselineFailureReceipt[];
   partialBaseline: boolean;
@@ -564,8 +572,27 @@ function evidenceLines(input: {
   ];
 }
 
+// Each folded or unfolded version has its own spare bytes after layout.
+function expandCriticalKeys(
+  versions: (string[] | undefined)[],
+  critical: CriticalObligationAudit | undefined,
+  budget: number,
+  placeholder: string,
+  remaining: string,
+): void {
+  for (const lines of versions) {
+    if (!lines) continue;
+    const at = lines.indexOf(placeholder);
+    if (at < 0) throw new Error('report byte budget cannot show critical verdict; increase maxReportBytes');
+    const available = budget - Buffer.byteLength(lines.join('\n') + '\n') + Buffer.byteLength(remaining);
+    const detail = criticalFailureSummary(critical, escapeInlineMarkdown, available);
+    if (detail) lines[at] = placeholder.slice(0, -remaining.length) + detail;
+  }
+}
+
 function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: boolean): ReportResult {
   const { beforeDir, afterDir, outDir, gateMode = 'certify' } = opts;
+  assertValidCoverage(beforeDir, afterDir);
   const includeContent = opts.includeContent === true;
   const migration = opts.migration === true;
 
@@ -635,9 +662,20 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 
   // 3. Render report.md: verdict first (above the fold), then the product-state warning when it
   // fires — never the certification checklist first, and never a green product-state peer card.
-  const md = new ReportMarkdown(opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES, ctx.layout === 'visual-first');
+  const reportBudget = opts.maxReportBytes ?? DEFAULT_MAX_REPORT_BYTES;
+  const md = new ReportMarkdown(reportBudget, ctx.layout === 'visual-first');
   const named = ctx.layout === 'visual-first' ? namedStructureElevation(ctx, elevation, surfaceKeyOf) : [];
   md.optional = namedStructureLines(named);
+  const { lines: certIssues, failure: certificationFailure } = certificationLines(
+    beforeDir,
+    afterDir,
+    { ledger: confidenceLedger, summary: confidence },
+    elevation.chrome.count,
+  );
+  const critical = gates.criticalStates;
+  const failure = critical?.armed
+    ? new Set([...critical.unresolved, ...critical.failing, ...critical.contradictory]).size
+    : 0;
   const headlineInput = (fold?: FoldResult) => ({
     ...(ctx.layout === 'visual-first'
       ? sectionSummary(
@@ -672,7 +710,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     rawCounts: comparison.rawCounts,
     baseline,
     confidenceBlocked: confidence.counts.inaccessible > 0,
-    comparisonBlocked: comparison.blocksCertification,
+    comparisonBlocked: comparison.blocksCertification || Boolean(failure || certificationFailure),
     reachBlocking: reach?.blocking ?? 0,
     liveTextFreezeViolated: comparison.liveTextFreezeViolated,
   });
@@ -690,12 +728,23 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   specChangeLines(readSpecChange(beforeDir, afterDir), { approval: opts.specChangeApproval === true }).forEach(
     (appended) => md.lines.push(appended),
   );
-  const opening =
+  const bodyOpening =
     ctx.layout === 'visual-first'
       ? reportOpening(headline, openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)))
       : [...openingWarnings(productStateWarningLines(comparison, gates.legacyPairs)), ...headline.lines];
+  // Reserve only the verdict and count until the findings and omission notices are laid out.
+  const verdict = '✗ **Certification failed**. ';
+  const remaining = `(+${failure} more)`;
+  const lead = failure ? [verdict + remaining, ''] : [];
+  if (certificationFailure) lead.push(certificationFailure.message, '');
+  const opening = [...lead, ...bodyOpening];
   opening.forEach((appended) => md.lines.push(appended));
   reachStrip.forEach((appended) => md.lines.push(appended));
+  if (failure || certificationFailure) {
+    md.trimToBudget();
+    if (md.cut())
+      throw new Error('report byte budget cannot show critical verdict and warnings; increase maxReportBytes');
+  }
   if (ctx.layout !== 'visual-first') stateCoverageLines(ctx).forEach((appended) => md.lines.push(appended));
   md.trimToBudget();
   // A byte cap must never leave the verdict visible while silently dropping reach evidence.
@@ -716,12 +765,15 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     surfaceKeyOf,
   });
 
+  const cropNotice: string[] = [];
   if (ctx.layout !== 'visual-first' && ctx.crops.omitted > 0) {
-    md.append([
-      '',
-      `_${ctx.crops.omitted} crop(s) omitted by crop size or report budget limits ` +
-        `(${ctx.crops.maxFiles} files / ${ctx.crops.maxBytes / 1_000_000} MB, \`--max-crop-files\` / \`--max-crop-bytes\`); every change is still listed and counted; full findings remain in the original diff input (not included in the report artifact)._`,
-    ]);
+    if (failure) cropNotice.push('', `_${ctx.crops.omitted} crop(s) omitted by crop size or report budget limits._`);
+    else
+      md.append([
+        '',
+        `_${ctx.crops.omitted} crop(s) omitted by crop size or report budget limits ` +
+          `(${ctx.crops.maxFiles} files / ${ctx.crops.maxBytes / 1_000_000} MB, \`--max-crop-files\` / \`--max-crop-bytes\`); every change is still listed and counted; full findings remain in the original diff input (not included in the report artifact)._`,
+      ]);
   }
 
   const downscaledLines = (n: number) =>
@@ -729,12 +781,6 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
   const downscaledBlock = md.append(downscaledLines(ctx.crops.downscaled));
 
   // Evidence (failures/warnings only) collapses by default under the fold.
-  const certIssues = certificationLines(
-    beforeDir,
-    afterDir,
-    { ledger: confidenceLedger, summary: confidence },
-    elevation.chrome.count,
-  );
   // "Nothing else" when restyles exist but no advisory content / inventory issues.
   const inventoryTouched = certIssues.some((l) => /Inventory/.test(l));
   if (
@@ -762,6 +808,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     comparison,
     comparability: gates.comparability,
     reportConsistency,
+    ...(certificationFailure ? { certificationFailure } : {}),
     baselineFailures: baseline.failures,
     undeclaredOnBase: baseline.undeclaredOnBase,
     content: {
@@ -811,6 +858,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
 
   // The versions after report.md, when it is folded: report.html and the PR comment fall back to them.
   const fallbacks = finishMarkdown(ctx, md, {
+    requireNotices: Boolean(failure),
     fold: ctx.layout === 'visual-first' && opts.foldPages !== false,
     pages: changed.pages,
     banner: changed.banner,
@@ -828,17 +876,22 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
       }),
     ),
     // Every page key when the opening line is too long to list them (it says they are below).
-    notices: [...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
+    notices: [...cropNotice, ...findingsNotice, ...(pageList ? pageListBlockLines(pageList) : [])],
     downscaled: { block: downscaledBlock, lines: downscaledLines },
     headline: {
       opening,
-      folded: (f) =>
-        reportOpening(
+      folded: (f) => [
+        ...lead,
+        ...reportOpening(
           headlineParts(headlineInput(f), true),
           openingWarnings(visualFirstProductStateWarningLines(comparison, gates.legacyPairs)),
         ),
+      ],
     },
   });
+  if (failure) {
+    expandCriticalKeys([md.lines, fallbacks.unfolded, fallbacks.identical], critical, reportBudget, lead[0], remaining);
+  }
   artifacts.unfoldedMd = fallbacks.unfolded;
   artifacts.identicalMd = fallbacks.identical;
 
@@ -855,6 +908,7 @@ function generateStyleMapReportInternal(opts: ReportOptions, includeStructure: b
     ...(gates.legacyPairs ? { legacyPairs: gates.legacyPairs } : {}),
     ...(gates.criticalStates ? { criticalStates: gates.criticalStates } : {}),
     reportConsistency,
+    ...(certificationFailure ? { certificationFailure } : {}),
     baselineFailures: baseline.failures,
     partialBaseline: baseline.failures.length > 0,
     confidence,
@@ -881,6 +935,7 @@ function finishMarkdown(
   ctx: RenderCtx,
   md: ReportMarkdown,
   a: {
+    requireNotices: boolean;
     fold: boolean;
     pages: Parameters<typeof foldAcrossPages>[1];
     banner: ChromeBanner | undefined;
@@ -899,7 +954,7 @@ function finishMarkdown(
       for (const [i, line] of cropGapLines(gaps, limits).entries()) target.lines.splice(a.gapIndex + i, 0, line);
     }
     if (a.captured) target.append([a.captured]);
-    target.finish(a.evidence, a.notices);
+    target.finish(a.evidence, a.notices, a.requireNotices);
   };
   if (!a.fold) {
     layOut(md, ctx.cropGaps ?? []);

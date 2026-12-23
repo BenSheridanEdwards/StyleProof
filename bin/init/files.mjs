@@ -39,11 +39,11 @@ export function pathStateWithin(file, trustedRoot) {
 }
 
 /** Classify a repository-generated destination relative to the current directory. */
-export const generatedPathState = (file) => pathStateWithin(file, '.');
+export const generatedPathState = (file, root = '.') => pathStateWithin(file, root);
 
-export function readRegularTextFile(file) {
+export function readRegularTextFile(file, root = '.') {
   try {
-    return generatedPathState(file).kind === 'file' ? fs.readFileSync(file, 'utf8') : undefined;
+    return generatedPathState(file, root).kind === 'file' ? fs.readFileSync(file, 'utf8') : undefined;
   } catch {
     return undefined;
   }
@@ -76,8 +76,8 @@ function writableDestination(file, state) {
 }
 
 /** Write `contents` to `file` → `{ wrote, exists, unmanaged? }`. Existing files need `force`. */
-export function writeFileSafe(file, contents, { force = false } = {}) {
-  const state = generatedPathState(file);
+export function writeFileSafe(file, contents, { force = false, root = '.' } = {}) {
+  const state = generatedPathState(file, root);
   const exists = state.kind !== 'missing';
   if (exists && (state.kind !== 'file' || !accessible(file, fs.constants.R_OK)))
     return { wrote: false, exists: true, unmanaged: true };

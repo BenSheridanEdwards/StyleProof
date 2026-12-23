@@ -245,3 +245,88 @@ test('styleproof setup --storybook passes the flag to the scaffold and its check
     rmTmp(root);
   }
 });
+
+test('changing the path, losing the spec or mentioning Storybook in a comment cannot convert an app install', () => {
+  const root = project();
+  try {
+    assert.equal(init(root).status, 0);
+    const spec = path.join(root, 'e2e/styleproof.spec.ts');
+    for (const args of [['--dir', 'other/sb.spec.ts'], [], []]) {
+      const before = written(root);
+      const result = init(root, ['--storybook', ...args]);
+      assert.equal(result.status, 2, result.stderr);
+      assert.deepEqual(written(root), before);
+      if (args.length) fs.appendFileSync(spec, '\n// storybookSurfaces()\n');
+      else fs.rmSync(spec, { force: true });
+    }
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('a pnpm workspace installs at the root and runs the capture from the package', () => {
+  const root = mkTmp();
+  try {
+    const pkg = path.join(root, 'apps', 'web');
+    fs.mkdirSync(pkg, { recursive: true });
+    assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+    fs.writeFileSync(
+      path.join(root, 'package.json'),
+      JSON.stringify({ packageManager: 'pnpm@10.0.0', workspaces: ['apps/*'] }),
+    );
+    fs.writeFileSync(path.join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9');
+    fs.writeFileSync(path.join(pkg, 'package.json'), '{"name":"web"}');
+    const setup = (args) =>
+      spawnSync(process.execPath, [CLI, 'setup', '--project-dir', 'apps/web', '--storybook', ...args], {
+        cwd: root,
+        encoding: 'utf8',
+      });
+    const plan = setup(['--dry-run']);
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.match(plan.stdout, /pnpm add --save-dev/);
+    const result = setup(['--skip-install', '--skip-browser']);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.existsSync(path.join(pkg, '.github')), false);
+    assert.equal(read(pkg, 'e2e/styleproof.spec.ts'), storybookSpecTemplate());
+    const workflow = yaml.load(read(root, '.github/workflows/styleproof.yml'));
+    const steps = workflow.jobs.capture.steps;
+    const install = steps.find((s) => s.run === 'pnpm install --frozen-lockfile');
+    assert.equal(install['working-directory'], undefined);
+    for (const cmd of ['styleproof-init', 'styleproof-ci', 'styleproof-policy']) {
+      const capture = steps.find((s) => s.run?.includes(cmd + '.mjs'));
+      assert.equal(capture['working-directory'], 'apps/web');
+      assert.equal(spawnSync('bash', ['-n'], { input: capture.run }).status, 0);
+    }
+    assert.equal(init(pkg, ['--check']).status, 0);
+  } finally {
+    rmTmp(root);
+  }
+});
+
+test('setup checks the lockfile and Storybook tooling before it writes files', (t) => {
+  const root = mkTmp();
+  t.after(() => rmTmp(root));
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  const manifest = (deps) =>
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ devDependencies: deps }));
+  const run = () => init(root, ['--storybook']);
+  manifest({});
+  fs.writeFileSync(path.join(root, '.gitignore'), 'package-lock.json\n');
+  fs.writeFileSync(path.join(root, 'package-lock.json'), '{}');
+  assert.match(run().stderr, /Git ignores package-lock.json/);
+  fs.unlinkSync(path.join(root, 'package-lock.json'));
+  fs.writeFileSync(path.join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9');
+  for (const tool of ['histoire', '@ladle/react']) {
+    manifest({ [tool]: '1' });
+    const result = run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Histoire or Ladle/);
+    assert.equal(fs.existsSync(path.join(root, 'e2e')), false);
+  }
+  manifest({ '@storybook/angular': '9' });
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Angular.*--server-command/);
+  assert.match(read(root, '.github/workflows/styleproof.yml'), /corepack install --global pnpm@11\.7\.0/);
+  assert.match(read(root, 'playwright.styleproof.config.ts'), /workers: '100%'/);
+});

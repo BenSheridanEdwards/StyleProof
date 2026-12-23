@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readSpecChange } from '../dist/map-store/spec-change.js';
 import { mkTmp, rmTmp } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +25,9 @@ const PLAYWRIGHT_STANDIN = `#!/bin/sh
 if [ "$1" = "install" ]; then exit 0; fi
 mkdir -p "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR"
 printf '{}' > "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/home@900.json"
-cp e2e/styleproof.spec.ts "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-spec.ts"
+spec=visual/moved.spec.ts
+if [ ! -f "$spec" ]; then spec=e2e/styleproof.spec.ts; fi
+cp "$spec" "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-spec.ts"
 if [ -f e2e/helper.ts ]; then cp e2e/helper.ts "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-helper.ts"; fi
 cp app.txt "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-app.txt"
 printf '%s' "\${STYLEPROOF_HEAD_SPEC_ON_BASE:-unset}" > "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/captured-page-list-check.txt"
@@ -82,13 +85,17 @@ function pullRequest(root, edit, before = () => {}) {
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-qm', 'base']);
   const base = git(repo, ['rev-parse', 'HEAD']);
-  const baseSpec = fs.readFileSync(path.join(repo, 'e2e', 'styleproof.spec.ts'), 'utf8');
+  const readSpec = () => {
+    const spec = path.join(repo, 'e2e', 'styleproof.spec.ts');
+    return fs.existsSync(spec) ? fs.readFileSync(spec, 'utf8') : undefined;
+  };
+  const baseSpec = readSpec();
   fs.writeFileSync(path.join(repo, 'app.txt'), 'head-app\n');
   edit(repo);
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-qm', 'head']);
   const head = git(repo, ['rev-parse', 'HEAD']);
-  const headSpec = fs.readFileSync(path.join(repo, 'e2e', 'styleproof.spec.ts'), 'utf8');
+  const headSpec = readSpec();
 
   const bin = path.join(repo, 'node_modules', '.bin');
   fs.mkdirSync(bin, { recursive: true });
@@ -190,8 +197,13 @@ test(
     }),
 );
 
-for (const [title, edit] of [
+for (const [title, edit, before] of [
   ['changes only the app', () => {}],
+  [
+    'changes only a helper, on a base with no generated Playwright config,',
+    (repo) => fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
+    (repo) => fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts')),
+  ],
   [
     'changes only a helper beside the spec',
     (repo) => fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
@@ -199,7 +211,7 @@ for (const [title, edit] of [
 ]) {
   test(`a pull request that ${title} runs each side's own harness, as before`, { timeout: 60_000 }, () =>
     withRoot('styleproof-ci-spec-same-', (root) => {
-      const pr = pullRequest(root, edit);
+      const pr = pullRequest(root, edit, before);
       assert.equal(pr.headSpec, pr.baseSpec);
       const run = runGeneratedMapStep(root, pr);
       assert.equal(run.captured('base', 'captured-helper.ts'), 'export const helper = "base";\n');
@@ -216,6 +228,186 @@ const editSpec = (repo) => {
   const spec = path.join(repo, 'e2e', 'styleproof.spec.ts');
   fs.writeFileSync(spec, fs.readFileSync(spec, 'utf8').replace("from: '/',", "from: '/',\n  expected: ['index'],"));
 };
+
+const marked = (root) =>
+  readSpecChange(path.join(root, 'styleproof-maps', 'base'), path.join(root, 'styleproof-maps', 'head'));
+const moveSpec = (repo) => {
+  fs.mkdirSync(path.join(repo, 'visual'));
+  fs.renameSync(path.join(repo, 'e2e', 'styleproof.spec.ts'), path.join(repo, 'visual', 'moved.spec.ts'));
+  fs.writeFileSync(path.join(repo, 'styleproof.config.json'), '{"spec":"visual/moved.spec.ts"}\n');
+};
+
+// #1628: each of these ran the pull request's spec on the base with nothing to say so.
+const dropGenerated = (repo) => {
+  fs.unlinkSync(path.join(repo, 'styleproof.config.json'));
+  fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts'));
+};
+const rewriteMoved = (repo) => {
+  moveSpec(repo);
+  fs.writeFileSync(path.join(repo, 'visual', 'moved.spec.ts'), '// a much smaller spec\n');
+};
+for (const [title, edit, before] of [
+  ['moves the spec', moveSpec],
+  [
+    'moves a spec that the base config names',
+    moveSpec,
+    (repo) => fs.writeFileSync(path.join(repo, 'styleproof.config.json'), '{"spec":"e2e/styleproof.spec.ts"}\n'),
+  ],
+  ['moves and rewrites the spec of a project that has no generated files on the base', rewriteMoved, dropGenerated],
+  [
+    'adds a smaller spec at a new path and keeps the old one',
+    (repo) => {
+      const old = fs.readFileSync(path.join(repo, 'e2e', 'styleproof.spec.ts'));
+      rewriteMoved(repo);
+      fs.writeFileSync(path.join(repo, 'e2e', 'old.spec.ts'), old);
+    },
+    dropGenerated,
+  ],
+  [
+    'moves the spec of a project that has no generated files on the base',
+    (repo) => {
+      moveSpec(repo);
+      fs.writeFileSync(path.join(repo, 'playwright.styleproof.config.ts'), 'export default {};\n');
+    },
+    (repo) => {
+      fs.unlinkSync(path.join(repo, 'styleproof.config.json'));
+      fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts'));
+    },
+  ],
+  [
+    'edits the spec and adds the Playwright config the base lacks',
+    (repo) => {
+      editSpec(repo);
+      fs.writeFileSync(path.join(repo, 'playwright.styleproof.config.ts'), 'export default {};\n');
+    },
+    (repo) => fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts')),
+  ],
+]) {
+  test(`a pull request that ${title} is marked for a person to review`, { timeout: 60_000 }, () =>
+    withRoot('styleproof-ci-spec-held-', (root) => {
+      const pr = pullRequest(root, edit, before);
+      const run = runGeneratedMapStep(root, pr);
+      assert.equal(run.captured('base', 'captured-app.txt'), 'base-app\n');
+      assert.equal(run.captured('base', 'captured-spec.ts'), run.captured('head', 'captured-spec.ts'));
+      assert.equal(marked(root)?.markedSide, 'base');
+      assert.equal(marked(root).changedBy, undefined, 'the pull request changed it');
+    }),
+  );
+}
+
+for (const [title, before, edit] of [
+  [
+    'adopts StyleProof',
+    (repo) => {
+      fs.rmSync(path.join(repo, 'e2e'), { recursive: true });
+      fs.unlinkSync(path.join(repo, 'styleproof.config.json'));
+      fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts'));
+    },
+    (repo) => {
+      fs.mkdirSync(path.join(repo, 'e2e'));
+      fs.writeFileSync(path.join(repo, 'e2e', 'styleproof.spec.ts'), '// first spec\n');
+      fs.writeFileSync(path.join(repo, 'playwright.styleproof.config.ts'), 'export default {};\n');
+    },
+  ],
+  [
+    'only adds the Playwright config the base lacks',
+    (repo) => fs.unlinkSync(path.join(repo, 'playwright.styleproof.config.ts')),
+    (repo) => fs.writeFileSync(path.join(repo, 'playwright.styleproof.config.ts'), 'export default {};\n'),
+  ],
+]) {
+  test(`a pull request that ${title} is not held: nothing measured before was dropped`, { timeout: 60_000 }, () =>
+    withRoot('styleproof-ci-spec-first-', (root) => {
+      const pr = pullRequest(root, edit, before);
+      const run = runGeneratedMapStep(root, pr);
+      assert.equal(run.captured('base', 'captured-app.txt'), 'base-app\n');
+      assert.equal(marked(root), null);
+      assert.equal(run.outputs.specChanged, undefined);
+    }),
+  );
+}
+
+const withSpecRef = (ref) => (script) => script.replace(/--spec-ref-if-missing "[^"]+"/, `--spec-ref "${ref}"`);
+
+test('an explicit --spec-ref is marked when a commit holds another spec, and only then', { timeout: 90_000 }, () => {
+  withRoot('styleproof-ci-spec-ref-same-', (root) => {
+    const pr = pullRequest(root, () => {});
+    runGeneratedMapStep(root, pr, withSpecRef(pr.head));
+    assert.equal(marked(root), null, 'every commit holds the same spec');
+  });
+  withRoot('styleproof-ci-spec-ref-head-', (root) => {
+    const pr = pullRequest(root, editSpec);
+    runGeneratedMapStep(root, pr, withSpecRef(pr.head));
+    assert.equal(marked(root).specRef, undefined, "the ref holds the pull request's own spec");
+  });
+  withRoot('styleproof-ci-spec-ref-base-', (root) => {
+    const pr = pullRequest(root, editSpec);
+    const run = runGeneratedMapStep(root, pr, withSpecRef(pr.base));
+    assert.equal(run.captured('head', 'captured-spec.ts'), pr.baseSpec);
+    assert.equal(marked(root).specRef, pr.base, 'neither side ran the pull request’s spec');
+  });
+});
+
+test('an explicit --spec-ref that brings another helper to the base is marked too', { timeout: 60_000 }, () =>
+  withRoot('styleproof-ci-spec-ref-helper-', (root) => {
+    const pr = pullRequest(root, (repo) =>
+      fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
+    );
+    const run = runGeneratedMapStep(root, pr, withSpecRef(pr.head));
+    assert.equal(run.captured('base', 'captured-helper.ts'), 'export const helper = "head";\n');
+    assert.equal(marked(root)?.markedSide, 'base');
+  }),
+);
+
+test(
+  'a branch behind the base that changed a helper itself is not told that it changed nothing',
+  { timeout: 60_000 },
+  () =>
+    withRoot('styleproof-ci-spec-stale-helper-', (root) => {
+      const pr = pullRequest(root, (repo) =>
+        fs.writeFileSync(path.join(repo, 'e2e', 'helper.ts'), 'export const helper = "head";\n'),
+      );
+      git(pr.repo, ['checkout', '-q', '-b', 'upstream', pr.base]);
+      editSpec(pr.repo);
+      git(pr.repo, ['commit', '-qam', 'spec changed on the base branch']);
+      const base = git(pr.repo, ['rev-parse', 'HEAD']);
+      git(pr.repo, ['checkout', '-q', 'main']);
+      runGeneratedMapStep(root, { ...pr, base });
+      assert.equal(marked(root).changedBy, undefined);
+      assert.ok(marked(root).files.some((file) => file.path === 'e2e/helper.ts' && file.changed));
+    }),
+);
+
+test('a branch behind a base that changed the spec is told so (#1629)', { timeout: 60_000 }, () =>
+  withRoot('styleproof-ci-spec-stale-', (root) => {
+    const pr = pullRequest(root, () => {});
+    git(pr.repo, ['checkout', '-q', '-b', 'upstream', pr.base]);
+    editSpec(pr.repo);
+    git(pr.repo, ['commit', '-qam', 'spec changed on the base branch']);
+    const base = git(pr.repo, ['rev-parse', 'HEAD']);
+    git(pr.repo, ['checkout', '-q', 'main']);
+    const run = runGeneratedMapStep(root, { ...pr, base });
+    assert.equal(run.captured('base', 'captured-spec.ts'), pr.headSpec);
+    assert.match(run.log, /changed on the base branch and not in this pull request \(update the branch from the base/);
+    assert.equal(marked(root).changedBy, 'base');
+  }),
+);
+
+test('a held spec never restores a stored map of the base, whatever stored it', { timeout: 120_000 }, () =>
+  withRoot('styleproof-ci-spec-probe-', (root) => {
+    const pr = pullRequest(root, editSpec);
+    const remote = path.join(root, 'remote.git');
+    git(root, ['init', '--bare', '-q', remote]);
+    git(pr.repo, ['remote', 'add', 'origin', remote]);
+    git(pr.repo, ['push', '-q', 'origin', `${pr.head}:refs/heads/main`]);
+    const trusted = (script) => script.replace(/ --no-(store|upload)\b/g, '');
+    // The base commit's own map, stored by an ordinary run.
+    runGeneratedMapStep(root, { ...pr, head: pr.base }, trusted);
+    git(pr.repo, ['checkout', '-q', pr.head]);
+    const run = runGeneratedMapStep(root, pr, trusted);
+    assert.match(run.log, new RegExp(`side=base sha=${pr.base} base_hit=miss cold_reason=ancestor_spec_ref`));
+    assert.equal(marked(root)?.markedSide, 'base');
+  }),
+);
 
 // The map store keys a bundle by commit and compatibility key. A base captured with the head's spec
 // carries the marked key, so it can never be restored as that commit's ordinary map, and it is not

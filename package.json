@@ -1,7 +1,7 @@
 {
   "name": "styleproof",
   "version": "10.3.0",
-  "description": "Catch every CSS change before it ships — review PRs and certify refactors by the browser's computed styles, not pixels. Works with any styling system.",
+  "description": "Prove a CSS refactor or Tailwind migration changed nothing. Compares the browser's computed styles, not pixels, and names every value that moved. Works with any styling system.",
   "keywords": [
     "playwright",
     "css",
@@ -60,6 +60,9 @@
     "docs/product-state-comparability.md",
     "docs/forced-state-capture.md",
     "docs/setup.md",
+    "docs/guide.md",
+    "docs/upgrading.md",
+    "docs/change-reach.md",
     "docs/REFERENCE.md",
     "README.md",
     "CHANGELOG.md",

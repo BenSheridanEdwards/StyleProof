@@ -27,9 +27,10 @@ import { pageBoxes, writeWhereMap, whereReceipt, whereMapLine, type WhereMap } f
 import { pad, paddedRect, unionVisibleBoxes, type Box } from './geometry.js';
 import { codeValue, escapeHtmlAttribute } from '../code-span.js';
 import { STATE_LAYER_NAMES, type ElementEntry, type StyleMap } from '../capture.js';
+import { POINTER_FOCUS } from '../capture/forced-states.js';
 import { layer, type Finding, type PropChange } from '../diff.js';
 import { isNonValue, prettyLabel, summarizeProps, summarizePropsWithFollowOns } from '../change-groups.js';
-import { sectionNoun, sectionText, type SectionSubject, sectionTitle, shortText } from './section-title.js';
+import { plural, sectionNoun, sectionText, type SectionSubject, sectionTitle, shortText } from './section-title.js';
 import { presentationBeforeMap } from '../path-correspondence.js';
 import { intersects, rectToBox, screenshotRectOf, union, unionRects, visible } from './geometry.js';
 import { clip, differs, paintedBoxes } from './member-paint.js';
@@ -71,6 +72,12 @@ function stateLayerFold(findings: Finding[]): string[] {
 
 export type PairState = 'rest' | (typeof STATE_LAYER_NAMES)[number];
 
+/** The states a section states in words: every screenshot layer, plus pointer focus, which has CSS only. */
+type StatedState = Exclude<PairState, 'rest'> | typeof POINTER_FOCUS;
+const STATED_STATES: readonly StatedState[] = STATE_LAYER_NAMES.flatMap((state) =>
+  state === 'focus' ? [state, POINTER_FOCUS] : [state],
+);
+
 export type ChangeSection = {
   title: string;
   noun: string;
@@ -93,7 +100,7 @@ export type ChangeSection = {
  * element's own state is always its own clause. Nothing is counted across owners.
  */
 export type StateSource = {
-  state: Exclude<PairState, 'rest'>;
+  state: StatedState;
   /** The element's own state made this change. */
   own: boolean;
   /** The owner paths that made it (none for the element's own state). */
@@ -119,7 +126,7 @@ type StatedKey = (changes: StateFinding[]) => string;
  * clause, as main collapses identical blocks.
  */
 function elementSources(findings: StateFinding[], keyOf: StatedKey): StateSource[] {
-  return STATE_LAYER_NAMES.flatMap((state) => {
+  return STATED_STATES.flatMap((state) => {
     const byOwner = new Map<string, StateFinding[]>();
     for (const f of findings.filter((finding) => finding.state === state)) {
       const owner = ownState(f) ? '' : f.path;
@@ -368,7 +375,7 @@ type CssRow = { key: string; head: string; line: string; owners: string[] };
 
 /**
  * One element's CSS rows in main's order: resting rows (colour first, followers last), then each
- * state owner's rows with states in STATE_LAYER_NAMES order, whatever order the map lists them in.
+ * state owner's rows with states in STATED_STATES order, whatever order the map lists them in.
  * A state row lists every owner path that makes it, for main's owner heading and ×N.
  */
 function elementRows(findings: Finding[], summarize: PropertySummary): CssRow[] {
@@ -376,7 +383,7 @@ function elementRows(findings: Finding[], summarize: PropertySummary): CssRow[] 
     const line = tableLine(row);
     return { key: `\n${line}`, head: '', line, owners: [] };
   });
-  const rank = (f: StateFinding) => (STATE_LAYER_NAMES as readonly string[]).indexOf(f.state);
+  const rank = (f: StateFinding) => (STATED_STATES as readonly string[]).indexOf(f.state);
   const owners = new Map<string, StateFinding[]>();
   for (const f of findings.filter(isStateFinding).sort((l, r) => rank(l) - rank(r))) {
     const owned = owners.get(f.path);
@@ -973,6 +980,38 @@ function firstMemberFrame(
   }
 }
 
+/** The maps that say where members sit in a pair's screenshots, or undefined when a state has no map on a side. */
+function pairMaps(ctx: RenderCtx, input: SectionInput, state: PairState): [StyleMap, StyleMap] | undefined {
+  if (state === 'rest') return input.maps;
+  const before = stateLocationMap(ctx, ctx.beforeDir, `${input.surface}.${state}`);
+  const after = stateLocationMap(ctx, ctx.afterDir, `${input.surface}.${state}`);
+  // Align base paths to the head, as the rest maps are, so a path names the same element on both sides.
+  return before && after ? [presentationBeforeMap(before, after), after] : undefined;
+}
+
+/**
+ * Whether both crops of `box`, as written, hold every member whole wherever that side shows it. The
+ * image text then says the group is shown, not only its first member (#1606).
+ */
+function holdsGroup(ctx: RenderCtx, input: SectionInput, state: PairState, box: Box, pngs: [PNG, PNG]): boolean {
+  const { paths } = input.section;
+  const maps = paths.length > 1 ? pairMaps(ctx, input, state) : undefined;
+  if (!maps) return false;
+  const written = writtenRects(ctx, { box, pngA: pngs[0], pngB: pngs[1] });
+  return paths.every((path) => {
+    const shown = ([0, 1] as const).filter(
+      (side) => isExposed(maps[side], path, pngs[side].height) && !hiddenByAncestor(maps[side], path),
+    );
+    return (
+      shown.length > 0 &&
+      shown.every((side) => {
+        const rect = screenshotRectOf(maps[side].elements[path]);
+        return !!rect && contains(written[side], rectToBox(rect));
+      })
+    );
+  });
+}
+
 function sectionFrame(
   ctx: RenderCtx,
   input: SectionInput,
@@ -980,18 +1019,11 @@ function sectionFrame(
   state: PairState,
   [moved, mainOnly]: [boolean, boolean] = [true, false],
 ) {
-  const { section, surface } = input;
+  const { section } = input;
   if (section.paths.length <= 1) return;
-  const stateSurface = `${surface}.${state}`;
-  let maps = input.maps;
-  if (state !== 'rest') {
-    const before = stateLocationMap(ctx, ctx.beforeDir, stateSurface);
-    const after = stateLocationMap(ctx, ctx.afterDir, stateSurface);
-    // Rest locations do not say where members sit in a state screenshot, so keep main's frame without both state maps.
-    if (!before || !after) return;
-    // Align base paths to the head, as the rest maps are, so a path names the same element on both sides.
-    maps = [presentationBeforeMap(before, after), after];
-  }
+  const maps = pairMaps(ctx, input, state);
+  // Rest locations do not say where members sit in a state screenshot, so keep main's frame without both state maps.
+  if (!maps) return;
   const rect = (side: 0 | 1, path: string) => screenshotRectOf(maps[side].elements[path]);
   const [before, after] = pngs;
   const group = unionRects(
@@ -1079,6 +1111,13 @@ function renderStatePair(ctx: RenderCtx, input: SectionInput, state: PairState, 
   return framedPair(ctx, input, state, pngs, sectionFrame(ctx, input, pngs, state, [false, false]));
 }
 
+/** What a pair of a whole section shows: every member when the crop holds them all, else the first. */
+function groupWords(section: ChangeSection, whole: boolean): string {
+  const count = section.paths.length;
+  if (whole) return `${count === 2 ? 'both' : `all ${count}`} changed ${plural(section.noun)}`;
+  return `${count > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}`;
+}
+
 function framedPair(
   ctx: RenderCtx,
   input: SectionInput,
@@ -1098,7 +1137,7 @@ function framedPair(
   }
   const what = member
     ? `one changed ${section.noun}`
-    : `${section.paths.length > 1 ? 'the first' : 'the'} ${section.title.toLowerCase().replace(/s$/, '')}`;
+    : groupWords(section, holdsGroup(ctx, input, state, cropBox, [pngA, pngB]));
   const pair = renderCropPair(ctx, {
     surface: input.surface,
     suffix: String(++input.seq.crop),

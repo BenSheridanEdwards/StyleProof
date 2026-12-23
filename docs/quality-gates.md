@@ -72,3 +72,13 @@ These proposals await maintainer agreement; they are not implemented here:
 The eight canonical headings live in `scripts/eight-section-pr-body.mjs` and are
 enforced by `scripts/validate-pr-body.mjs`. The PR body must distinguish observed
 proof from assumptions and retain warnings and limitations.
+
+## Browser suite evidence
+
+Repository CI runs the full browser suite in seven file-level shards alongside the
+unit matrix on Node 22.13.0 (the supported floor), 22, and 24. The `e2e (node 22)`
+aggregate compares completed test IDs against a separately collected full
+inventory and requires the five-run determinism receipt. Missing, duplicated,
+skipped, failed, or retried tests fail verification.
+The `e2e-shard-*` artifacts are kept for 1 day and used only by the `e2e (node 22)`
+check. Local `pnpm run test:e2e` still runs the complete suite.

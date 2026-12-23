@@ -115,8 +115,13 @@ export function formatUndeclaredPageListBlock(list: UndeclaredPageList): string[
   ];
 }
 
-/** The same message for the commit status description (plain text, within GitHub's 140 characters). */
-export function formatUndeclaredPageListStatus(list: UndeclaredPageList): string {
+/**
+ * The same message for the commit status description (plain text, within GitHub's 140 characters).
+ * `review`: the run has changes to review, which the status then says first (#1611).
+ */
+export function formatUndeclaredPageListStatus(list: UndeclaredPageList, { review = false } = {}): string {
+  if (review)
+    return `Changes to review on the ${pageCount(list.pages.length)} compared; no page list is declared, so other pages may be missing`;
   const compared =
     list.found === 'links'
       ? `Compared ${pageCount(list.pages.length)} found from your site's links`
@@ -236,11 +241,15 @@ export function formatRequiredPageListStatus({ approval }: { approval: boolean }
 /** The comment's last line for the same case: what turns the check green. */
 function formatRequiredPageListFooter({
   approval,
+  advisoryMode,
   statusContext,
 }: {
   approval: boolean;
+  advisoryMode: boolean;
   statusContext: string;
 }): string {
+  if (advisoryMode)
+    return `_This job fails, and the **${statusContext}** check is not green, until the capture spec declares its pages; add the list above. Style changes stay advisory (config \`blocking: 'advisory'\`)._`;
   return approval
     ? `_The **${statusContext}** check stays red until the capture spec declares its pages. With the list above in it, a reviewer can tick **Approve all changes** on the next run. A tick only counts once \`.github/workflows/styleproof-approve.yml\` is on your default branch._`
     : '_Certify mode fails this check until the capture spec declares its pages; add the list above._';
@@ -250,19 +259,21 @@ function formatRequiredPageListFooter({
  * The PR comment's part in #1623, decided here so the Action's script stays small: `withTop` opens
  * the summary with the page list to paste and `footer` replaces the incomplete-evidence line, but
  * only when report.json marks the missing page list as the only gap of a review-gate, migration or
- * certify run. Otherwise `withTop` returns the summary unchanged and `footer` is null.
+ * certify run. Otherwise `withTop` returns the summary unchanged and `footer` is null. `advisoryMode`:
+ * config `blocking: 'advisory'` makes such a run advisory. The job still fails for the list, so the
+ * comment still says so; it has no approval box, so it says "pass", never "be approved" (#1631).
  */
 export function requiredPageListComment(
   report: { pageListRequired?: unknown; pageList?: UndeclaredPageList | null } | null | undefined,
   options: { trustState: string; advisoryMode: boolean; approval: boolean; statusContext: string },
 ): { withTop: (summary: string) => string; footer: string | null } {
   const list = report?.pageListRequired === true ? report.pageList : null;
-  if (!list || options.trustState !== 'CERTIFICATION_FAILED' || options.advisoryMode) {
+  if (!list || options.trustState !== 'CERTIFICATION_FAILED') {
     return { withTop: (summary) => summary, footer: null };
   }
-  const { approval, statusContext } = options;
+  const { approval, advisoryMode, statusContext } = options;
   return {
     withTop: (summary) => withRequiredPageListTop(summary, list, { approval }),
-    footer: formatRequiredPageListFooter({ approval, statusContext }),
+    footer: formatRequiredPageListFooter({ approval, advisoryMode, statusContext }),
   };
 }

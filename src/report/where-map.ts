@@ -34,6 +34,8 @@ const FADE = 0.55;
 /** The map's minimum height for its width, from the approved preview (1280 × 340). */
 const MIN_ASPECT = 340 / 1280;
 const VIEW_MARGIN = 48;
+/** The most of its height the top or bottom edge may move in, so a map keeps at least half: a thin strip does not show where on the page a change is (#1606). */
+const MAX_TRIM = 1 / 4;
 
 /** Boxes of the given rects that intersect the page, clipped to it. */
 export function pageBoxes(rects: Rect[], page: { w: number; h: number }): Box[] {
@@ -157,7 +159,10 @@ export function writeWhereMap(
   const boxes = pageBoxes(spec.rects, page);
   if (boxes.length === 0) return null;
   // The map's top and bottom rest on plain background too, so it does not cut a line of text (#1593).
-  const view = snapWindow(whereView(page, boxes), pad(boxes.reduce(union), RING_PAD), [spec.page], {
+  const start = whereView(page, boxes);
+  const trim = Math.floor(start.h * MAX_TRIM);
+  const middle = { ...start, y: start.y + trim, h: start.h - 2 * trim };
+  const view = snapWindow(start, union(pad(boxes.reduce(union), RING_PAD), middle), [spec.page], {
     maxW: page.w,
     maxH: page.h,
     maxArea: page.w * page.h,

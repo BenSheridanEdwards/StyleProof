@@ -27,6 +27,10 @@ const PALETTE: [string, [number, number, number]][] = [
   ['gray', [128, 128, 128]],
   ['red', [229, 57, 53]],
   ['orange', [245, 124, 0]],
+  // Deep shades, so a deep orange is not nearest to the bright red, nor a deep red to the deep orange (#1611).
+  ['orange', [180, 83, 9]],
+  ['red', [160, 27, 27]],
+  ['lime', [128, 128, 0]],
   ['amber', [255, 179, 0]],
   ['yellow', [253, 216, 53]],
   ['lime', [124, 179, 66]],

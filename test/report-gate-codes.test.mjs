@@ -34,17 +34,17 @@ test('the demo report shows no internal gate code (QA1-02)', () => {
   assertNoCodes('docs/demo/report.html', read('docs/demo/report.html'));
 });
 
-test('the README live report and its PR comment show no internal gate code (QA1-02)', () => {
+test('the example live report and its PR comment show no internal gate code (QA1-02)', () => {
   for (const file of ['report.md', 'report.html', 'comment.md']) {
     assertNoCodes(`docs/readme/live-report/${file}`, read(`docs/readme/live-report/${file}`));
   }
-  const readme = read('README.md');
-  const embedded = readme.slice(
-    readme.indexOf('<!-- styleproof-report -->'),
-    readme.indexOf('_Tick **Approve all changes**'),
+  const page = read('docs/example-report.md');
+  const embedded = page.slice(
+    page.indexOf('<!-- styleproof-report -->'),
+    page.indexOf('_Tick **Approve all changes**'),
   );
-  assert.ok(embedded.length > 100, 'README embeds the live report comment');
-  assertNoCodes('README report block', embedded);
+  assert.ok(embedded.length > 100, 'the example page embeds the live report comment');
+  assertNoCodes('example report block', embedded);
 });
 
 test('the PR comment built from the demo report shows no internal gate code (QA1-02)', () => {

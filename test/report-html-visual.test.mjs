@@ -220,7 +220,7 @@ test('change cards show maps, clean pairs, CSS, paths, pages and captured covera
     /<use href="#sp-page-\d+"\/>/,
     /<image id="sp-page-\d+" href="data:image\/png;base64,/,
     /<span class="side before">Before<\/span>/,
-    /<img class="shot before"[^>]+alt="Before: the first card title"/,
+    /<img class="shot before"[^>]+alt="Before: both changed card titles"/,
     /<details class="more css"><summary>Show the CSS/,
     /class="selector"/,
     /class="sw"/,

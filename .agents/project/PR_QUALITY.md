@@ -26,7 +26,8 @@ order, and none may be placeholder-only:
 
 ## Proof
 
-- Screenshots are committed to the branch (normally under `docs/proof/<scope>/`)
+- Screenshots are committed to the branch (normally under `docs/proof/<scope>/`), linked by commit SHA, and deleted
+  from `main` after the merge, so the repository does not grow
   and embedded inline; bare links, local paths, and relative paths are not proof.
 - Capture/diff/report changes paste a privacy-clean generated report excerpt.
 - Behaviour/CLI/guard changes paste real command or test output.

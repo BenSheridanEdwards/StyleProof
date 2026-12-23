@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   decodeSpecPathEnv,
   encodeSpecPath,
-  harnessMissingAtRef,
   SPEC_PATH_ENV,
   validateRepoRelativeSpecPath,
 } from '../bin/spec-path-env.mjs';
@@ -26,31 +25,4 @@ test('spec path environment rejects malformed base64, invalid UTF-8, repository 
   }
   assert.equal(validateRepoRelativeSpecPath('a'.repeat(4096)), 'a'.repeat(4096));
   assert.throws(() => validateRepoRelativeSpecPath('a'.repeat(4097)), /4096 UTF-8 bytes/);
-});
-
-test('first-adoption harness selection treats spec and Playwright config independently', () => {
-  const spec = 'e2e/styleproof.spec.ts';
-  const scenarios = [
-    { files: [spec, 'playwright.styleproof.config.ts'], missing: false },
-    { files: [spec], missing: true },
-    { files: ['playwright.styleproof.config.ts'], missing: true },
-    { files: [], missing: true },
-  ];
-  for (const scenario of scenarios) {
-    const existing = new Set(scenario.files);
-    assert.equal(
-      harnessMissingAtRef(spec, '', (file) => existing.has(file)),
-      scenario.missing,
-    );
-  }
-
-  const probed = [];
-  assert.equal(
-    harnessMissingAtRef(spec, 'packages/hud', (file) => {
-      probed.push(file);
-      return true;
-    }),
-    false,
-  );
-  assert.deepEqual(probed, ['packages/hud/e2e/styleproof.spec.ts', 'packages/hud/playwright.styleproof.config.ts']);
 });

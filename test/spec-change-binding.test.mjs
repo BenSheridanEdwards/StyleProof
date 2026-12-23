@@ -193,6 +193,33 @@ test('the sentence names the spec and the files taken with it, changed ones firs
   );
 });
 
+test('the sentence says when the pull request did not make the change (#1628, #1629)', () => {
+  const [stale] = specChangeLines({ ...LISTED, changedBy: 'base' }, { approval: true });
+  assert.match(
+    stale,
+    /The base branch changed the capture spec \(`e2e\/styleproof\.spec\.ts`\) after this branch started/,
+  );
+  assert.match(stale, /Update this branch from the base and run again/);
+  assert.match(stale, /or have a reviewer approve this run as it is\.$/);
+  const [pinned] = specChangeLines({ ...LISTED, specRef: BASE });
+  assert.match(pinned, new RegExp(`from commit \`${BASE.slice(0, 12)}\`\\*\\* \\(\`--spec-ref\`\\), which is not`));
+  assert.doesNotMatch(pinned, /differs between the base and this pull request/);
+  // The sidecar is untrusted: only the known value and a commit id reach the sentence.
+  for (const [extra, expected] of [
+    [
+      { changedBy: 'base', specRef: BASE },
+      { changedBy: 'base', specRef: BASE },
+    ],
+    [{ changedBy: 'someone', specRef: '** bad' }, {}],
+  ]) {
+    const change = read((root) => {
+      maps(root);
+      record(root, { specChanged: { ...bound.specChanged, ...extra } });
+    });
+    assert.deepEqual(change, { ...LISTED, ...expected });
+  }
+});
+
 test('an approval of a held spec change is bound to the spec and every file taken with it', () => {
   const held = (change) => ({ surfaces: [], specChange: { held: true, ...change } });
   const digest = (diff) => reviewDiffDigest(diff, 'STYLE_REVIEW_REQUIRED');

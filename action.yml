@@ -1361,7 +1361,7 @@ runs:
               ? `_Advisory-only mode: StyleProof is advisory for this repository. Review the changed or new surfaces in the report; the **${statusContext}** check remains green._`
               : `_Advisory-only mode: no reviewable changes detected — the **${statusContext}** check remains green._`;
             const certifyGuidance = changed
-              ? '_Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. Review them; to accept, rebuild the map with `styleproof-map` and rerun the report._'
+              ? '_Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. The change becomes part of the base after merge. To allow intended changes in a pull request, use review-gate or advisory mode._'
               : '_Certify mode: no reviewable computed-style changes — certification passes._';
             const untrustedCertifyGuidance = `_Fork PR — these maps were captured in an untrusted job that ran the fork's code, so StyleProof cannot certify this pull request${changed && certifyGate ? '; the certify gate fails this job on the changed or new surfaces' : ''}. A maintainer must review the report before merging._`;
             const migrationPendingGuidance = `_Migration mode: tick **Approve all changes** to turn the **${statusContext}** check green — write access required, and not the pull request author. The report shows **Changed styles**, **New surfaces**, and **New/removed elements**. A new push that changes styles or structure re-opens it._`;
@@ -1550,7 +1550,7 @@ runs:
           const { formatRequiredPageListStatus, formatUndeclaredPageListStatus } =
             await import(`${process.env.GITHUB_ACTION_PATH}/dist/page-list.js`);
           const pageListStatus = reportJson.pageListUndeclared === true
-            ? formatUndeclaredPageListStatus(reportJson.pageList ?? { declared: false, found: 'captured', pages: [], removed: [], spec: null })
+            ? formatUndeclaredPageListStatus(reportJson.pageList ?? { declared: false, found: 'captured', pages: [], removed: [], spec: null }, { review: trustState === 'STYLE_REVIEW_REQUIRED' })
             : null;
           if (certify && context.eventName === 'workflow_run') {
             const { captureRunSuperseded } = await import(`${process.env.GITHUB_ACTION_PATH}/dist/comment-supersession.js`);
@@ -1611,7 +1611,7 @@ runs:
             return { response: await github.rest.repos.createCommitStatus(parameters), state: parameters.state };
           };
           const approved = approval.approved;
-          const decision = decideReviewStatus({ trustState, approved, advisoryMode, untrustedCapture, certify });
+          const decision = decideReviewStatus({ trustState, approved, advisoryMode, untrustedCapture, certify, pageListRequired: reportJson.pageListRequired === true });
           const approvalRequired = decision.approvable && (untrustedCapture || !advisoryMode);
           // An advisory same-repo comment has no approval box, so its status never asks for a tick (#1611).
           const advisoryWithoutBox = advisoryMode && !untrustedCapture;
@@ -1655,8 +1655,8 @@ runs:
               : 'Data residue must be fixed or acknowledged — approval cannot clear it',
             INVENTORY_REMOVAL_UNACKNOWLEDGED: 'Navigable removal must be fixed or acknowledged',
             // The missing page list alone (#1623) says so; every other incomplete evidence keeps its sentence.
-            CERTIFICATION_FAILED: reportJson.pageListRequired === true && !advisoryMode
-              ? formatRequiredPageListStatus({ approval: !certify })
+            CERTIFICATION_FAILED: reportJson.pageListRequired === true
+              ? formatRequiredPageListStatus({ approval: !certify && !advisoryMode })
               : 'Evidence incomplete on named surface+SHA — not a base recapture failure',
             PARTIAL_BASELINE: formatPartialBaselineStatusDescription(baselineFailures),
             DEGRADED_BASELINE: formatDegradedBaselineStatusDescription(baseCaptureFailed),
@@ -1821,7 +1821,7 @@ runs:
         if node -e "process.exit(require('./styleproof-diff.json').specChange?.held === true ? 0 : 1)" 2>/dev/null; then
           echo 'The capture spec differs between the base and this pull request, and certify mode does not accept that: see the PR comment.' >&2
         else
-          echo 'Style changes detected — review the PR comment. To accept, rebuild the map with styleproof-map and rerun the report.' >&2
+          echo 'Certify mode accepts no difference, so the certify gate fails this job. The change becomes part of the base after merge. To allow intended changes in a pull request, use review-gate or advisory mode.' >&2
         fi
         exit 1
 

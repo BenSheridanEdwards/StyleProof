@@ -20,6 +20,19 @@ function asMainNote(line) {
 }
 
 /**
+ * A pair that holds its whole group says "both changed Choose buttons"; main's image text, and the
+ * section's metadata, name only the first member there (#1606).
+ */
+function asMainImageText(line) {
+  if (line.startsWith('| <img '))
+    return line.replace(/(?:both|all \d+) changed ([^"]+?)s(?=")/g, (_, name) => `the first ${name.toLowerCase()}`);
+  return line.replace(
+    /(?:both|all%20\d+)%20changed%20((?:(?!%22).)+?)s(?=%22)/g,
+    (_, name) => `the%20first%20${name.toLowerCase()}`,
+  );
+}
+
+/**
  * A folded report.md laid out as before #1544, for tests that pin the rest of the output to main's
  * bytes. Since #1544 a folded section reads: sentence, its "On" line, then each page's group (a
  * "Shown on" line, that page's Where maps and its crop pairs). Main put every Where map above the
@@ -30,7 +43,7 @@ function asMainNote(line) {
  * and a section from one page, which has neither, is left as it is.
  */
 export function mainLayout(md) {
-  const lines = md.split('\n').flatMap(asMainNote);
+  const lines = md.split('\n').flatMap(asMainNote).map(asMainImageText);
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const folded = /^_On [^:]+_$/.test(lines[i]) && lines[i + 1] === '' && SHOWN_LINE.test(lines[i + 2] ?? '');
@@ -91,7 +104,7 @@ export function mainLayoutManifest(outDir) {
   const md = mainLayout(read('report.md'));
   files['report.md'] = sha256(md);
   files['report.html'] = sha256(rendered(md, outDir));
-  if (files['report.identical-folded.md'])
-    files['report.identical-folded.md'] = sha256(mainLayout(read('report.identical-folded.md')));
+  for (const twin of ['report.identical-folded.md', 'report.unfolded.md'])
+    if (files[twin]) files[twin] = sha256(mainLayout(read(twin)));
   return files;
 }

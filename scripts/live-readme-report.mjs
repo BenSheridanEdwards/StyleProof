@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// One-shot: capture the real demo and write the StyleProof report the README inlines.
+// One-shot: capture the real demo and write the StyleProof report docs/example-report.md inlines.
 // Not a stitched gallery — the product report is the receipt.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -68,10 +68,10 @@ fs.rmSync(res.reportJsonPath, { force: true });
 fs.rmSync(work, { recursive: true, force: true });
 
 const report = fs.readFileSync(res.reportMdPath, 'utf8');
-// The README shows the PR comment, whose images must resolve from the repository root.
+// docs/example-report.md shows the PR comment, whose images must resolve from docs/.
 const inlined = report
-  .replaceAll('(crops/', '(docs/readme/live-report/crops/')
-  .replaceAll('src="crops/', 'src="docs/readme/live-report/crops/');
+  .replaceAll('(crops/', '(readme/live-report/crops/')
+  .replaceAll('src="crops/', 'src="readme/live-report/crops/');
 const summary = reportCommentSummary(inlined, { keepImages: true });
 const comment = [
   '<!-- styleproof-report -->',

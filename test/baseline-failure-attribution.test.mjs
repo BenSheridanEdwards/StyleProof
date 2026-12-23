@@ -185,9 +185,9 @@ test('diff CLI: partial baseline with base-capture-failed=false names surface+SH
 
 test('published Action-copy proof stays in lockstep with Action footers and status formatters', () => {
   const fixture = JSON.parse(
-    fs.readFileSync(path.join(here, '../docs/proof/honest-baseline-attribution/baseline-failures.json'), 'utf8'),
+    fs.readFileSync(path.join(here, 'fixtures/baseline-attribution/baseline-failures.json'), 'utf8'),
   );
-  const proof = fs.readFileSync(path.join(here, '../docs/proof/action-baseline-copy/action-copy.md'), 'utf8');
+  const proof = fs.readFileSync(path.join(here, 'fixtures/baseline-attribution/action-copy.md'), 'utf8');
   const action = fs.readFileSync(ACTION_YML, 'utf8');
   const partial = action.match(/PARTIAL_BASELINE: \(useReviewGate\s*\? '([^']*)'\s*: '([^']*)'\)/);
   assert.ok(partial);

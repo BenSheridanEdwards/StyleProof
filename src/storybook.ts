@@ -108,8 +108,12 @@ function assertSupportedStorybook(staticDir: string): void {
   } catch {
     return; // no readable project.json: do not guess
   }
-  const match = typeof version === 'string' ? /^(\d+)\.(\d+)\./.exec(version) : null;
+  const match = typeof version === 'string' ? /^v?(\d+)\.(\d+)(?:[.+-]|$)/.exec(version) : null;
   if (!match) return;
+  if (typeof version === 'string' && /^v?0\.0\.0-/.test(version))
+    fail(
+      `Cannot verify the Storybook version of canary build ${version}. Use a numbered release. ${STORYBOOK_SUPPORT}`,
+    );
   const [major, minor] = [Number(match[1]), Number(match[2])];
   if (major < 8 || (major === 8 && minor < 5))
     fail(
@@ -170,6 +174,7 @@ const LONGEST_SUFFIX = '@99999.placeholder-shown.png';
 
 /** Why `id` cannot name a capture file or travel in a URL, or undefined when it can. */
 export function unsafeStoryIdReason(id: string): string | undefined {
+  if (!id.length) return 'is empty';
   if (id.includes('/') || id.includes('\\')) return 'contains a path separator';
   if (id === '.' || id === '..' || id.includes('..')) return "contains '..' or is a dot name";
   const isControl = (code: number) => code < 0x20 || (code >= 0x7f && code <= 0x9f); // NUL included
@@ -353,6 +358,11 @@ export function storybookSurfaces(options: StorybookSurfaceOptions = {}): Storyb
   // An empty list would fall through to widths detected from the page, whose @media rules are Storybook's.
   if (options.widths?.length === 0)
     fail('widths is empty. Give at least one width, such as widths: [1280], or leave the option out for 1280.');
+  if (
+    options.widths !== undefined &&
+    (!Array.isArray(options.widths) || !options.widths.every((width) => Number.isSafeInteger(width) && width > 0))
+  )
+    fail('widths must be a list of positive whole numbers, such as widths: [1280].');
   const buildDir = path.resolve(options.cwd ?? process.cwd(), staticDir);
   assertSupportedStorybook(buildDir);
   const stories = storyEntries(readIndex(path.join(buildDir, 'index.json'), shown), shown);

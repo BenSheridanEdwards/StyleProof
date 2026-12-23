@@ -343,7 +343,7 @@ function warnUntraversed(shadowHosts: number, sameOriginFrames: number): void {
   warn(
     `styleproof: ${shadowHosts} shadow host(s) and ${sameOriginFrames} same-origin iframe(s) were ` +
       'NOT traversed — styles inside shadow roots and frames are not captured or diffed. A refactor inside ' +
-      'one would be reported as identical. See README "Limitations".',
+      'one would be reported as identical. See docs/what-it-catches.md.',
   );
 }
 

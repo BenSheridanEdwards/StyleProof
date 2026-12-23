@@ -261,3 +261,96 @@ test('CLI reports an unusable HTML cap as exit 2 without a stack trace', (t) => 
   assert.match(child.stderr, /increase the budget/);
   assert.doesNotMatch(child.stderr, /at renderReportHtml/);
 });
+
+test('report CLI refuses clean certification for missing registered coverage despite a comparable pair', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  for (const [dir, pin] of [
+    [dirs.beforeDir, 'a'],
+    [dirs.afterDir, 'b'],
+  ]) {
+    writeCapture(
+      dir,
+      'other@1440',
+      { ...surfaceMap(0, 0), metadata: { surfaceKey: 'other', productState: { id: 'ready', revision: 'v1' } } },
+      null,
+    );
+    stampCertifyingFixture(dir, pin.repeat(40));
+  }
+  const ledger = path.join(dirs.afterDir, 'styleproof-coverage.json');
+  const original = JSON.parse(fs.readFileSync(ledger, 'utf8'));
+  fs.writeFileSync(ledger, JSON.stringify({ ...original, expected: ['home', 'home'] }));
+  const cli = fileURLToPath(new URL('../bin/styleproof-report.mjs', import.meta.url));
+  const child = spawnSyncBounded(
+    process.execPath,
+    [
+      cli,
+      dirs.beforeDir,
+      dirs.afterDir,
+      '--out',
+      dirs.outDir,
+      '--expected-before-sha',
+      'a'.repeat(40),
+      '--expected-after-sha',
+      'b'.repeat(40),
+    ],
+    { cwd: dirs.root, encoding: 'utf8' },
+  );
+  const read = (ext) => fs.readFileSync(path.join(dirs.outDir, 'report.' + ext), 'utf8');
+  const json = JSON.parse(read('json'));
+  assert.equal(json.comparison.status, 'comparable');
+  assert.equal(json.comparison.blocksCertification, false);
+  assert.equal(child.status, 1, child.stderr + child.stdout);
+  assert.doesNotMatch(child.stdout, /✓/);
+  for (const text of [child.stdout, read('md'), read('html')])
+    assert.match(text, /Certification failed.*Missing registered page: 1/);
+  assert.deepEqual(json.certificationFailure, {
+    missingRegisteredPages: 1,
+    unprovenDeterminism: [],
+    message: '✗ Certification failed. Missing registered page: 1.',
+  });
+});
+test('report CLI rejects corrupt coverage on either side before writing reports', (t) => {
+  const dirs = tmpDirs();
+  t.after(() => rmTmp(dirs.root));
+  for (const [dir, pin] of [
+    [dirs.beforeDir, 'a'],
+    [dirs.afterDir, 'b'],
+  ]) {
+    writeCapture(
+      dir,
+      'other@1440',
+      { ...surfaceMap(0, 0), metadata: { surfaceKey: 'other', productState: { id: 'ready', revision: 'v1' } } },
+      null,
+    );
+    stampCertifyingFixture(dir, pin.repeat(40));
+  }
+
+  const cli = fileURLToPath(new URL('../bin/styleproof-report.mjs', import.meta.url));
+  for (const [side, dir] of [
+    ['base', dirs.beforeDir],
+    ['head', dirs.afterDir],
+  ]) {
+    const file = path.join(dir, 'styleproof-coverage.json');
+    const raw = fs.readFileSync(file, 'utf8');
+    for (const bad of [
+      '{PRIVATE',
+      `{"version":1,${raw.trimStart().slice(1)}`,
+      JSON.stringify({ ...JSON.parse(raw), discovery: 'PRIVATE' }),
+      JSON.stringify({ ...JSON.parse(raw), exclude: { PRIVATE: '' } }),
+      JSON.stringify({ ...JSON.parse(raw), determinism: 'PRIVATE' }),
+    ]) {
+      fs.writeFileSync(file, bad);
+      const child = spawnSyncBounded(process.execPath, [cli, dirs.beforeDir, dirs.afterDir, '--out', dirs.outDir], {
+        cwd: dirs.root,
+        encoding: 'utf8',
+      });
+      const log = child.stdout + child.stderr;
+      assert.equal(child.status, 2, log);
+      assert.match(log, new RegExp('corrupt coverage ledger.*' + side + '.*recapture'));
+      assert.doesNotMatch(log, /PRIVATE|✓/);
+      assert(!fs.existsSync(path.join(dirs.outDir, 'report.json')));
+    }
+    fs.writeFileSync(file, raw);
+  }
+});

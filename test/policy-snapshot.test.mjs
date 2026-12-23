@@ -123,6 +123,8 @@ test('the capture side refuses a settings file it would carry into a dot-folder,
     '.github/workflows/x.yml',
     'node_modules/styleproof/index.js',
     'styleproof.config.mjs',
+    'styleproof-report/critical.json',
+    'node_modules./x.json',
   ]) {
     const dir = checkout(t, { 'styleproof.config.json': JSON.stringify({ productState: { critical: configured } }) });
     assert.throws(() => collectPolicySnapshot(dir), /cannot carry to the report job/, configured);
@@ -155,6 +157,11 @@ for (const [why, source, reason] of [
     ['a configured path inside .github', '.github/workflows/x.yml', /dot-file or dot-folder/],
     ['a configured path inside node_modules', 'node_modules/styleproof/index.js', /inside node_modules/],
     ['a configured path inside Node_Modules', 'Node_Modules/styleproof/index.js', /inside node_modules/],
+    ['a node_modules segment with a trailing dot', 'node_modules./x.json', /ends in a dot or a space/],
+    ['a config name with a trailing space', 'styleproof.config.mjs ', /ends in a dot or a space/],
+    ["the Action's own JSON", 'styleproof-diff.json', /writes its own output there/],
+    ["the Action's own log", 'styleproof-diff.txt', /writes its own output there/],
+    ["a file in the Action's report folder", 'StyleProof-Report/report.md', /writes its own output there/],
   ].map(([why, critical, reason]) => [
     why,
     snapshotText({ version: 1, config: { productState: { critical } }, files: { [critical]: 'x' } }),
@@ -257,15 +264,15 @@ test('applying writes the files back into the empty workspace; a refused snapsho
 
   // Names that collide are refused before the first file is written, whatever order they come in.
   for (const files of [
-    { 'styleproof-report/report.md': '# planted', 'styleproof-report/report.md/x': '{}' },
-    { 'styleproof-report/report.md/x': '{}', 'styleproof-report/report.md': '# planted' },
+    { 'state/critical.json': '# planted', 'state/critical.json/x': '{}' },
+    { 'state/critical.json/x': '{}', 'state/critical.json': '# planted' },
   ]) {
     fs.writeFileSync(
       path.join(folder, POLICY_SNAPSHOT_FILE),
       snapshotText({
         version: 1,
         config: {
-          productState: { critical: 'styleproof-report/report.md', legacyPairs: 'styleproof-report/report.md/x' },
+          productState: { critical: 'state/critical.json', legacyPairs: 'state/critical.json/x' },
         },
         files,
       }),
@@ -295,6 +302,27 @@ test('applying into a workspace that already holds a settings file, or a link on
   fs.mkdirSync(linked);
   fs.symlinkSync(dir, path.join(linked, 'state'));
   assert.throws(() => applyPolicySnapshot(folder, linked), /state\/c\.json is already in the workspace/);
+});
+
+test('a file that appears after the check is never overwritten', (t) => {
+  const dir = mkTmp('styleproof-policy-race-');
+  t.after(() => rmTmp(dir));
+  const folder = path.join(dir, 'policy');
+  const workspace = path.join(dir, 'workspace');
+  fs.mkdirSync(folder);
+  fs.mkdirSync(workspace);
+  fs.writeFileSync(
+    path.join(folder, POLICY_SNAPSHOT_FILE),
+    snapshotText({ version: 1, config: {}, files: { 'styleproof.reach.json': '{"from":"snapshot"}' } }),
+  );
+  const target = path.join(workspace, 'styleproof.reach.json');
+  const { mkdirSync } = fs;
+  t.mock.method(fs, 'mkdirSync', (...args) => {
+    fs.writeFileSync(target, 'mine');
+    return mkdirSync(...args);
+  });
+  assert.throws(() => applyPolicySnapshot(folder, workspace), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(target, 'utf8'), 'mine');
 });
 
 test('the settings file the diff and report commands read is checked again, data only', (t) => {
@@ -393,4 +421,40 @@ test('--policy-config gives styleproof-diff and styleproof-report the settings, 
     );
     assert.equal(ran(), !flag.length, label);
   }
+});
+
+const CRITICAL = 'styleproof.critical-states.json';
+
+test('a default critical-states link to a missing file stops the capture job instead of reading as no policy (#1638)', (t) => {
+  const dir = checkout(t, {});
+  fs.symlinkSync('policy.json', path.join(dir, CRITICAL));
+  assert.throws(() => collectPolicySnapshot(dir), /styleproof\.critical-states\.json links to a missing file/);
+
+  const out = path.join(dir, 'out');
+  const run = spawnSync(process.execPath, [POLICY, '--out', out], { cwd: dir, encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /links to a missing file\. Restore its target, or delete the link/);
+  // The report job then has no snapshot, so it cannot mistake the broken link for no policy.
+  assert.equal(applyPolicySnapshot(out, checkout(t, {})).applied, false);
+
+  const policy = '{ "home": "required" }\n';
+  fs.writeFileSync(path.join(dir, 'policy.json'), policy);
+  const restored = spawnSync(process.execPath, [POLICY, '--out', out], { cwd: dir, encoding: 'utf8' });
+  assert.equal(restored.status, 0, restored.stderr);
+  const workspace = checkout(t, {});
+  assert.equal(applyPolicySnapshot(out, workspace).applied, true);
+  assert.equal(fs.readFileSync(path.join(workspace, CRITICAL), 'utf8'), policy);
+});
+
+test('no critical-states file, an unused default link and other dangling settings links are still accepted', (t) => {
+  assert.deepEqual(collectPolicySnapshot(checkout(t, {})).files, {});
+  const configured = checkout(t, {
+    'styleproof.config.json': '{ "productState": { "critical": "state/critical.json" } }',
+    'state/critical.json': '{}\n',
+  });
+  fs.symlinkSync('gone.json', path.join(configured, CRITICAL));
+  assert.deepEqual(Object.keys(collectPolicySnapshot(configured).files), ['state/critical.json']);
+  const other = checkout(t, {});
+  fs.symlinkSync('gone.json', path.join(other, 'styleproof.inventory.json'));
+  assert.deepEqual(collectPolicySnapshot(other).files, {});
 });

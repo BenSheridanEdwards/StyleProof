@@ -8,6 +8,7 @@ import { sectionNoun, plural, type SectionSubject } from './section-title.js';
 import { colorNameIfClose, toHex } from '../describe.js';
 import { codeValue, escapeInlineMarkdown } from '../code-span.js';
 import { prettyLabel, isNonValue } from '../change-groups.js';
+import { POINTER_FOCUS } from '../capture/forced-states.js';
 
 export type StateProp = PropChange & { pseudo?: string; painted?: true };
 
@@ -119,6 +120,7 @@ function fragmentList(fragments: string[]): string {
 export const STATE_WORDS: Record<string, string> = {
   hover: 'hovered',
   focus: 'focused',
+  [POINTER_FOCUS]: 'focused with a pointer',
   active: 'pressed',
   checked: 'checked',
   disabled: 'disabled',

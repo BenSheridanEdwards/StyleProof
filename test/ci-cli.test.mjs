@@ -1143,9 +1143,8 @@ printf '{}' > "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/home@900.json"
       assert.equal(git(repo, ['rev-parse', 'HEAD']), head);
       assert.ok(fs.existsSync(path.join(mapRoot, 'head', 'home@900.json')));
 
-      // A spec MOVE plus --spec-ref must skip the overlay with a log line, not
-      // die exit 2 ("--spec is missing at --spec-ref"): the overlay concept
-      // doesn't apply when each side renders its own spec path.
+      // A spec MOVE plus --spec-ref must not die exit 2. Both sides run the ref's spec at its new
+      // path: two specs could never be compared, so the pair is held for a person (#1628).
       fs.rmSync(mapRoot, { recursive: true, force: true });
       const withRef = runCi(
         ['--base', base, '--head', head, '--spec-ref', head, '--base-dir', mapRoot, '--force'],
@@ -1153,7 +1152,9 @@ printf '{}' > "$STYLEPROOF_BASEDIR/$STYLEMAP_DIR/home@900.json"
         repo,
       );
       assert.equal(withRef.status, 0, withRef.stderr + withRef.stdout);
-      assert.match(withRef.stderr, /spec path moved between base .* skipping the overlay/);
+      assert.match(withRef.stderr, /overlaying 1 spec-harness file\(s\) from \w+ for base capture/);
+      const sidecar = JSON.parse(fs.readFileSync(path.join(mapRoot, 'styleproof-ci-outputs.json'), 'utf8'));
+      assert.equal(sidecar.specChanged.spec, 'new.spec.ts');
     } finally {
       rmTmp(root);
     }

@@ -235,7 +235,7 @@ const footers = {
   advisory:
     '_Advisory-only mode: StyleProof is advisory for this repository. Review the changed or new surfaces in the report; the **StyleProof** check remains green._',
   certify:
-    '_Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. Review them; to accept, rebuild the map with `styleproof-map` and rerun the report._',
+    '_Certify mode: the report shows changed or new surfaces, so the certify gate fails this job. The change becomes part of the base after merge. To allow intended changes in a pull request, use review-gate or advisory mode._',
   'review-gate':
     '_Tick **Approve all changes** to turn the **StyleProof** check green — write access required, and not the pull request author. One tick signs off every changed or new surface. A new push that changes styles or surfaces re-opens it._',
 };
@@ -556,4 +556,11 @@ test('the footer names every new and gone page in plain words', () => {
     '_`a` and `b` are new and `c` is gone in this pull request. Certify mode accepts no difference, so this job fails; the change becomes part of the base once this pull request is merged, and review-gate or advisory mode is the way to let them through inside a pull request._',
   );
   assert.match(certify(['a', 'b', 'c', 'd', 'e', 'f', 'g'], []), /^_`a`, `b`, `c`, `d`, `e` and 2 more are new in/);
+});
+
+test('the failing certify step explains how to handle an intentional change', () => {
+  const result = spawnSync('bash', ['-c', step('Fail on diff').run], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /accepts no difference.*part of the base after merge.*review-gate or advisory/);
+  assert.doesNotMatch(result.stderr, /rebuild the map/);
 });

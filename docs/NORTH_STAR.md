@@ -1,12 +1,16 @@
 # StyleProof North Star
 
-> Last updated: 2026-10-23. Drafted from a grilling session with Ben Sheridan-Edwards. Approved by Ben Sheridan-Edwards.
+> Last updated: 2026-12-21 (first use, and the limit of the end state). Drafted from a grilling session with Ben Sheridan-Edwards. The 2026-10-23 version was approved by Ben Sheridan-Edwards.
 
 ## What StyleProof is
 
 StyleProof's job is a **deterministic way to see visual regressions on the frontend**. It opens the app states you care about in a real browser, compares base and head by **computed CSS** — resolved longhands, pseudo-elements, layout boxes, motion longhands, and forced `:hover`/`:focus`/`:active` deltas — and posts the evidence to the pull request. Intentional changes get approved. Unexpected changes block.
 
 StyleProof is **not a screenshot diff**. Screenshots appear in the report so humans can see the change, but they are evidence for the reader, not the comparison the gate runs on. The gate compares browser-computed styles, which makes it deterministic across environments — no antialiasing or rasterisation flake — and safe as a required CI check.
+
+## The first use
+
+Lead with one use: **prove that a CSS refactor or Tailwind migration changed nothing.** Screenshot tools are weakest there, because they flag noise and cannot name the cause. Everyday review stays supported and comes second. [ADR 0012](../.agents/decisions/0012-feature-freeze.md) freezes features until outside teams use it.
 
 ## Who it's for
 
@@ -35,7 +39,7 @@ automatic comments alone tell us nothing about repeat review.
 
 ## The end state
 
-A deterministic visual report that shows **all visual changes with 100% confidence**. The report must be:
+A deterministic visual report that shows **every computed-style change on the pages and states it captured**, and says plainly what it did not capture. The report must be:
 
 - **Deterministic** — the same inputs produce the same output, every time, across runners.
 - **Complete** — every declared surface is captured; a registered-but-uncaptured surface fails the gate rather than passing silently.
@@ -55,7 +59,7 @@ A deterministic visual report that shows **all visual changes with 100% confiden
 
 The current report is honest and well-engineered, but it is a **markdown comment**, not a visual report. The content is right; the presentation is wrong for the end state. The redesign:
 
-> The visual-first report described above supersedes items 4, 6 and 7. Highlight boxes appear only on the small Where map, never on the before/after crops (item 4). The PR comment carries every change section, not a one-line summary per change (item 6). Pairs sit side by side and stack on narrow screens; no slider shipped (item 7, explored in `docs/spikes/crop-compare/`). The items below are kept as the record of the grilling session.
+> The visual-first report described above supersedes items 4, 6 and 7. Highlight boxes appear only on the small Where map, never on the before/after crops (item 4). The PR comment carries every change section, not a one-line summary per change (item 6). Pairs sit side by side and stack on narrow screens; no slider shipped (item 7, explored in [a spike since removed](https://github.com/BenSheridanEdwards/StyleProof/tree/f99339f/docs/spikes/crop-compare)). The items below are kept as the record of the grilling session.
 
 1. **Crops are the product.** A reviewer opens the report to see what changed, not to read a status. The crop is the main event — full-width, before/after side by side — with the verdict demoted to a thin strip at the top.
 2. **Confidence strip at the top.** Either `100% confidence` or a plain-language warning about what to fix to improve the result. Not a wall of gate jargon — one line a human can act on.

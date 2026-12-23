@@ -42,6 +42,9 @@ const LIMIT =
 const CRAWL_LINE = `StyleProof compared the 2 pages it found by following your site's own links. ${LIMIT} To check that too, add \`expected: ['about-html', 'index']\` to \`e2e/styleproof.spec.ts\`.`;
 const CRAWL_STATUS =
   "Compared 2 pages found from your site's links; with no declared page list, StyleProof cannot tell if these are all of your pages";
+// #1611: the status is what a new user reads first, so it says there are changes to review.
+const CRAWL_REVIEW_STATUS =
+  'Changes to review on the 2 pages compared; no page list is declared, so other pages may be missing';
 const VAGUE_FOOTER = /Repair the named evidence in the report/;
 const VAGUE_STATUS = 'Evidence incomplete on named surface+SHA — not a base recapture failure';
 
@@ -176,8 +179,12 @@ test('the line says what was compared, what cannot be told and exactly what to a
     const status = formatUndeclaredPageListStatus(list);
     assert.doesNotMatch(status, JARGON);
     assert.ok(status.length <= 140, `GitHub's status limit: ${status}`);
+    const review = formatUndeclaredPageListStatus(list, { review: true });
+    assert.doesNotMatch(review, JARGON);
+    assert.ok(review.length <= 140, `GitHub's status limit: ${review}`);
   }
   assert.equal(formatUndeclaredPageListStatus(CRAWL_LIST), CRAWL_STATUS);
+  assert.equal(formatUndeclaredPageListStatus(CRAWL_LIST, { review: true }), CRAWL_REVIEW_STATUS);
 });
 
 // ── the shared verdict ───────────────────────────────────────────────────────
@@ -560,7 +567,7 @@ test('the advisory status is green with a plain sentence; review-gate stays red 
   await advisory.runStep('comment');
   await advisory.runStep('status');
   assert.equal(advisory.statuses[0].state, 'success');
-  assert.equal(advisory.statuses[0].description, formatUndeclaredPageListStatus(CRAWL_LIST));
+  assert.equal(advisory.statuses[0].description, CRAWL_REVIEW_STATUS);
   assert.notEqual(advisory.statuses[0].description, VAGUE_STATUS);
 
   const gate = reviewRun({

@@ -8,25 +8,25 @@
 
 On the Docs link, the text colour changes from `#a5f3fc` to `#fca5a5` when hovered, the outline colour changes from `#5eead4` to `#fca5a5` when focused, and the text colour changes from `#2dd4bf` to `#f87171` when pressed. At rest it looks the same.
 
-<img src="docs/readme/live-report/crops/demo-button-900-3-1-where.png" width="320" alt="Where on demo-button @ 900: Docs link highlighted"><br><sub>Where: Docs link on demo-button @ 900</sub>
+<img src="readme/live-report/crops/demo-button-900-3-1-where.png" width="320" alt="Where on demo-button @ 900: Docs link highlighted"><br><sub>Where: Docs link on demo-button @ 900</sub>
 
 **While hovered**
 
 | Before                                                                                                                   | After                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| <img src="docs/readme/live-report/crops/demo-button-900-1-before.png" width="340" alt="Before: the docs link in :hover"> | <img src="docs/readme/live-report/crops/demo-button-900-1-after.png" width="340" alt="After: the docs link in :hover"> |
+| <img src="readme/live-report/crops/demo-button-900-1-before.png" width="340" alt="Before: the docs link in :hover"> | <img src="readme/live-report/crops/demo-button-900-1-after.png" width="340" alt="After: the docs link in :hover"> |
 
 **While focused**
 
 | Before                                                                                                                   | After                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| <img src="docs/readme/live-report/crops/demo-button-900-2-before.png" width="340" alt="Before: the docs link in :focus"> | <img src="docs/readme/live-report/crops/demo-button-900-2-after.png" width="340" alt="After: the docs link in :focus"> |
+| <img src="readme/live-report/crops/demo-button-900-2-before.png" width="340" alt="Before: the docs link in :focus"> | <img src="readme/live-report/crops/demo-button-900-2-after.png" width="340" alt="After: the docs link in :focus"> |
 
 **While pressed**
 
 | Before                                                                                                                    | After                                                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| <img src="docs/readme/live-report/crops/demo-button-900-3-before.png" width="340" alt="Before: the docs link in :active"> | <img src="docs/readme/live-report/crops/demo-button-900-3-after.png" width="340" alt="After: the docs link in :active"> |
+| <img src="readme/live-report/crops/demo-button-900-3-before.png" width="340" alt="Before: the docs link in :active"> | <img src="readme/live-report/crops/demo-button-900-3-after.png" width="340" alt="After: the docs link in :active"> |
 
 <details>
 <summary>Show the CSS</summary>
@@ -61,11 +61,11 @@ On the Docs link, the text colour changes from `#a5f3fc` to `#fca5a5` when hover
 
 The Save button changes padding from `14px 28px` to `18px 32px` and background from teal to red. It is now 8px taller and 8px wider.
 
-<img src="docs/readme/live-report/crops/demo-button-900-4-1-where.png" width="320" alt="Where on demo-button @ 900: Save button highlighted"><br><sub>Where: Save button on demo-button @ 900</sub>
+<img src="readme/live-report/crops/demo-button-900-4-1-where.png" width="320" alt="Where on demo-button @ 900: Save button highlighted"><br><sub>Where: Save button on demo-button @ 900</sub>
 
 | Before                                                                                                           | After                                                                                                          |
 | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| <img src="docs/readme/live-report/crops/demo-button-900-4-before.png" width="340" alt="Before: the save button"> | <img src="docs/readme/live-report/crops/demo-button-900-4-after.png" width="340" alt="After: the save button"> |
+| <img src="readme/live-report/crops/demo-button-900-4-before.png" width="340" alt="Before: the save button"> | <img src="readme/live-report/crops/demo-button-900-4-after.png" width="340" alt="After: the save button"> |
 
 <details>
 <summary>Show the CSS</summary>

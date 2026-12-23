@@ -182,9 +182,16 @@ export function selectObservedNavs(hrefs: Iterable<string | null | undefined>, o
 /** Set by `styleproof-ci` on a base capture that runs the pull request's changed capture spec
  *  (#1624). That spec's page list describes the head, so the base's own links are not held to it:
  *  a page the pull request adds is missing on the base, and one it removes is still linked there.
- *  The head capture keeps the full check. Any process can set the variable (a pull request's own
- *  Playwright config included), so the capture that honours it logs that it did, naming no side. */
+ *  Only a capture into `base` honours the variable, and it logs that it did; the head keeps the full check. */
 export const HEAD_SPEC_ON_BASE_ENV = 'STYLEPROOF_HEAD_SPEC_ON_BASE';
+
+/**
+ * Whether this crawl's links are not held to the spec's page list: only a base capture that runs the
+ * head's spec. Every other folder is held to the list, however its path is written, because a pull
+ * request's own Playwright config can set these variables (#1628).
+ */
+export const pageListRelaxed = (env: NodeJS.ProcessEnv): boolean =>
+  env[HEAD_SPEC_ON_BASE_ENV] === '1' && env.STYLEMAP_DIR === 'base';
 
 /** Reconciliation of a rendered nav against a declared `expected` universe, strict in BOTH directions:
  *  `missing` = a nav regression, `unexpected` = a route with no owner, `staleExclusions` = a rotted opt-out. */

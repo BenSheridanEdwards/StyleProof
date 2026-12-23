@@ -2,6 +2,7 @@
 // Visual diff report: side-by-side before/after crops of every changed region plus
 // the exact property changes, as markdown ready for a PR comment.
 // Exit 0 = no changes, 1 = report generated, 2 = usage error.
+import { criticalFailureSummary } from '../dist/critical-obligations.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateStyleMapReport } from '../dist/report.js';
@@ -171,7 +172,9 @@ if (sourceBindingFailed) {
       '⚠ UNVERIFIED DIAGNOSTIC: No reviewable computed-style changes',
     );
     const labeled =
-      relabeled === markdown ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.\n\n${markdown}` : relabeled;
+      relabeled === markdown
+        ? `> ⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified. StyleProof was not told which commits these captures came from, so this report certifies nothing.\n\n${markdown}`
+        : relabeled;
     // report.md is written as main writes it; a twin's entry is replaced, never written through.
     if (file !== result.reportMdPath) replaceFile(file, labeled);
     else fs.writeFileSync(file, labeled);
@@ -234,7 +237,17 @@ function summaryLine() {
   if ((result.reach?.blocking ?? 0) > 0) {
     return `✗ reach gate — ${result.reach.blocking} changed CSS rule(s) or reach evidence gap(s) never matched (changeReach: 'gate') — report written for review`;
   }
-  const prefix = sourceBindingFailed ? '⚠ UNVERIFIED DIAGNOSTIC:' : '✓';
+  return unchangedSummary();
+}
+
+function unchangedSummary() {
+  const prefix = criticalFailure
+    ? 'Compared pairs only,'
+    : sourceBindingFailed
+      ? '⚠ UNVERIFIED DIAGNOSTIC:'
+      : result.certificationFailure
+        ? 'Compared pairs only,'
+        : '✓';
   if (!includeContent) return `${prefix} no reviewable computed-style changes — content/structure not evaluated`;
   if (contentChanges > 0) {
     return `${prefix} no reviewable computed-style changes — ${contentChanges} advisory content/structure change(s) written`;
@@ -242,9 +255,15 @@ function summaryLine() {
   return `${prefix} no reviewable computed-style or advisory content/structure changes`;
 }
 
+const criticalFailure = criticalFailureSummary(result.criticalStates, (key) => key.replace(/\p{Cc}/gu, ' '));
+if (criticalFailure) {
+  console.log('✗ Certification failed. ' + criticalFailure);
+  if (sourceBindingFailed) console.log('⚠ UNVERIFIED DIAGNOSTIC: source binding was not verified.');
+}
 if (consistencyFailed) {
   console.log(`⚠ report consistency: ${result.reportConsistency.reason} — not a clean no-change (fail closed)`);
 }
+if (result.certificationFailure) console.log(result.certificationFailure.message);
 console.log(summaryLine());
 console.log(`report: ${result.reportMdPath}`);
 if (includeContent && contentChanges > 0) {
@@ -258,6 +277,7 @@ if (includeContent && contentChanges > 0) {
 // Exit 1 when there is anything to review or any evidence that cannot certify.
 const armedFailure = (audit, keys) => Boolean(audit?.armed) && keys.some((key) => (audit[key]?.length ?? 0) > 0);
 const clean =
+  !result.certificationFailure &&
   (result.reach?.blocking ?? 0) === 0 &&
   changedSurfaces === 0 &&
   oneSidedSurfaces === 0 &&

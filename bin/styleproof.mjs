@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The unified `styleproof <command>` dispatcher: every noun execs its styleproof-* CLI.
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exitWhenDrained } from './cli.mjs';
@@ -57,6 +58,7 @@ const HELP = [
   '  styleproof report main --out styleproof-report',
   '',
   'Run styleproof <command> --help for command-specific options.',
+  'Run styleproof --version for the installed version.',
   'Existing styleproof-* commands remain supported for backwards compatibility.',
   '',
 ].join('\n');
@@ -64,6 +66,12 @@ const HELP = [
 const [command, ...args] = process.argv.slice(2);
 if (!command || ['-h', '--help', 'help'].includes(command)) {
   process.stdout.write(HELP);
+  process.exit(0);
+}
+
+if (['-v', '--version', 'version'].includes(command)) {
+  const manifest = path.join(binDir, '..', 'package.json');
+  process.stdout.write(`${JSON.parse(fs.readFileSync(manifest, 'utf8')).version}\n`);
   process.exit(0);
 }
 

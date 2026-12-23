@@ -37,6 +37,11 @@ export type ReviewStatusInput = {
   untrustedCapture: boolean;
   /** Certify mode: a style diff fails like a certification failure and is never approvable. */
   certify?: boolean;
+  /**
+   * The missing page list is the only gap and it fails the job (report.json `pageListRequired`), so
+   * the status is red too, even when config `blocking: 'advisory'` makes a review-gate run advisory (#1631).
+   */
+  pageListRequired?: boolean;
 };
 
 export type ReviewStatusDecision = {
@@ -53,12 +58,16 @@ export function decideReviewStatus({
   advisoryMode,
   untrustedCapture,
   certify = false,
+  pageListRequired = false,
 }: ReviewStatusInput): ReviewStatusDecision {
   const reviewable = trustState === 'STYLE_REVIEW_REQUIRED' && !certify;
   // A base that could not be captured is a failed capture, red in every mode (#1615): nothing was compared.
   if (trustState === 'DEGRADED_BASELINE') return { state: 'failure', approvable: false, awaitingMaintainer: false };
   if (!untrustedCapture) {
-    const green = advisoryMode || trustState === 'NO_REVIEWABLE_STYLE_CHANGES' || (reviewable && approved);
+    const green =
+      (advisoryMode && !(pageListRequired && trustState === 'CERTIFICATION_FAILED')) ||
+      trustState === 'NO_REVIEWABLE_STYLE_CHANGES' ||
+      (reviewable && approved);
     return { state: green ? 'success' : 'failure', approvable: reviewable, awaitingMaintainer: false };
   }
   // A clean fork verdict is only the fork's own claim, so it needs sign-off too.

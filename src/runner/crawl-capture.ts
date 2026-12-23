@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { types } from 'node:util';
 import {
   HEAD_SPEC_ON_BASE_ENV,
+  pageListRelaxed,
   crawlCoverageError,
   dedupIdentity,
   selectCrawlLinks,
@@ -427,7 +428,7 @@ export function defineCrawlCapture(options: CrawlOptions): void {
             exclude,
           )
         : null;
-      if (gap && process.env[HEAD_SPEC_ON_BASE_ENV] === '1') {
+      if (gap && pageListRelaxed(process.env)) {
         process.stderr.write(
           `styleproof: ${HEAD_SPEC_ON_BASE_ENV}=1, so this capture's links are not held to the spec's page list; the gap it found:\n${gap}\n`,
         );

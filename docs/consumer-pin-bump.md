@@ -81,5 +81,5 @@ Copy into the consumer PR description:
 
 ## See also
 
-- [Upgrading to 7.0.0](../README.md#upgrading-to-700) in the README
+- [Upgrading](upgrading.md)
 - [docs/REFERENCE.md](REFERENCE.md) for Action inputs and workflow shapes

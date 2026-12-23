@@ -35,6 +35,8 @@ export const DEFAULT_POLICY_FILES = [
 const POLICY_KEYS = ['blocking', 'gateInventoryRemovals', 'changeReach', 'productState'] as const;
 const PRODUCT_STATE_KEYS = ['requireIdentity', 'legacyPairs', 'critical'] as const;
 const PATH_KEYS = ['legacyPairs', 'critical'] as const;
+/** What the Action itself writes at the top of the report job's workspace, after the settings files. */
+const ACTION_OUTPUTS = ['styleproof-diff.json', 'styleproof-diff.txt', 'styleproof-report'];
 const SNAPSHOT_LABEL = 'the StyleProof settings snapshot';
 
 /**
@@ -43,7 +45,8 @@ const SNAPSHOT_LABEL = 'the StyleProof settings snapshot';
  * letters included); refused are paths that leave the repository or are not plain, and names the
  * report job's tools or git would read for something other than settings: a StyleProof config
  * file, anything inside a dot-file or dot-folder (`.git`, `.npmrc`, `.github`), and anything
- * inside `node_modules`. Names are compared without case, as a case-insensitive disk would.
+ * inside `node_modules`, the Action's own output names, and a segment ending in a dot or a space,
+ * which Windows reads as the name without it (`node_modules.`). Names are compared without case, as a case-insensitive disk would.
  */
 export function uncarriablePathReason(name: string): string | null {
   if (name === '') return 'it is empty';
@@ -53,10 +56,12 @@ export function uncarriablePathReason(name: string): string | null {
   const segments = name.split('/');
   if (segments.includes('')) return 'it has an empty path segment';
   if (segments.includes('..')) return 'it leaves the repository';
+  if (segments.some((segment) => /[. ]$/.test(segment))) return 'a path segment ends in a dot or a space';
   if (segments.some((segment) => segment.startsWith('.'))) return 'it is or is inside a dot-file or dot-folder';
   if (segments.some((segment) => segment.toLowerCase() === 'node_modules')) return 'it is inside node_modules';
   if (segments.some((segment) => segment.toLowerCase().startsWith('styleproof.config.')))
     return 'it is a StyleProof config file name';
+  if (ACTION_OUTPUTS.includes(segments[0].toLowerCase())) return 'the StyleProof Action writes its own output there';
   return null;
 }
 
@@ -136,9 +141,15 @@ export function collectPolicySnapshot(root: string): PolicySnapshot {
   const files: Record<string, string> = {};
   const names = policyFileNames(picked);
   checkWritableNames(names);
+  const criticalFile = picked.productState?.critical ?? CRITICAL_STATES_LEDGER.file;
   for (const name of names) {
     const file = path.join(root, name);
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file)) {
+      // Skipping a dangling link would tell the report job that no critical states were declared.
+      if (name === criticalFile && fs.lstatSync(file, { throwIfNoEntry: false }))
+        refuse(`${name} links to a missing file. Restore its target, or delete the link to declare no critical states`);
+      continue;
+    }
     if (!fs.statSync(file).isFile()) refuse(`${name} is not a regular file`);
     files[name] = fs.readFileSync(file, 'utf8');
   }

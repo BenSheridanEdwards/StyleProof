@@ -13,7 +13,8 @@ The north star lists three open decisions about the visual-first report:
 3. whether the in-browser viewer replaces the PR comment, or the comment stays as a thin summary.
 
 The same document already settles them in its redesign note: "Pairs sit side by side and stack on
-narrow screens; no slider shipped (item 7, explored in `docs/spikes/crop-compare/`)" and "The PR
+narrow screens; no slider shipped (item 7, explored in `docs/spikes/crop-compare/`)" (since removed, kept at
+[f99339f](https://github.com/BenSheridanEdwards/StyleProof/tree/f99339f/docs/spikes/crop-compare)) and "The PR
 comment carries every change section, not a one-line summary per change (item 6)". The visual-first
 renderer on `main` follows that note. This ADR records the answers so the open list stops reading
 as unfinished work.

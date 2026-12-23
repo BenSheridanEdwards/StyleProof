@@ -16,7 +16,7 @@ const generateStyleMapReport = withLegacyReportLayout(generateStyleMapReportWith
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const actionYml = fs.readFileSync(path.join(root, 'action.yml'), 'utf8');
-const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+const guide = fs.readFileSync(path.join(root, 'docs/guide.md'), 'utf8');
 const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
 const deliveryContractPath = path.join(root, 'docs', 'report-delivery-contract.md');
 const nativeRequire = createRequire(import.meta.url);
@@ -458,7 +458,7 @@ test('report delivery rejects malformed contract identity instead of guessing', 
   );
 });
 
-test('Action metadata, generated comment, and README expose one linked-delivery contract', () => {
+test('Action metadata, generated comment, and guide expose one linked-delivery contract', () => {
   assert.doesNotMatch(actionYml, /inline images for public repos/);
   assert.match(actionYml, /report-storage/);
   assert.match(actionYml, /buildReportDelivery/);
@@ -477,9 +477,9 @@ test('Action metadata, generated comment, and README expose one linked-delivery 
     /--image-base-url/,
   );
 
-  assert.match(readme, /PR comment is the same linked summary for public and private repositories/);
-  assert.match(readme, /Every report viewer needs an authenticated GitHub session/);
-  assert.match(readme, /If publication or receipt verification fails, StyleProof posts no delivery claim/);
+  assert.match(guide, /PR comment is the same linked summary for public and private repositories/);
+  assert.match(guide, /Every report viewer needs an authenticated GitHub session/);
+  assert.match(guide, /If publication or receipt verification fails, StyleProof posts no delivery claim/);
   assert.match(changelog, /Action report delivery now uses one commit-bound GitHub blob link/);
 });
 

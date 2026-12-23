@@ -100,6 +100,7 @@ holds until a check exists.
 | Done means the hosted `required` check is green on the latest commit. | `required` job in `ci.yml` |
 | Every behaviour change ships a test; every bug fix ships the test that fails without it. | **Not enforced yet** (review) |
 | Breaking changes ship only in a major release, with migration notes in the CHANGELOG. | **Not enforced yet** (review) |
+| No new features and no 11.0.0 until the freeze ends ([ADR 0012](decisions/0012-feature-freeze.md)). | **Not enforced yet** (review) |
 
 ## Evidence quality standard
 
