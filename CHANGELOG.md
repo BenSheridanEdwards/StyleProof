@@ -7,6 +7,40 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [10.4.0] - 2026-12-24
+
+> **StyleProof 10.4.0: a clean result needs complete evidence, and a pull request that edits its capture spec gets a report**
+>
+> A minor release of the 10.x line. An existing install needs no migration steps to update, except a two-job or
+> split install, which also runs `npx styleproof-init --upgrade` (see below).
+>
+> **What is new:**
+>
+> - **A pull request that changes its capture spec is compared, not failed.** Both sides are measured with the pull
+>   request's spec, and a person must approve the run in every gating mode except certify, where it fails.
+> - **Pointer focus is checked separately from keyboard focus**, so a focus cue that only mouse users lose is reported.
+> - **A new install is told how to declare its pages** when a missing page list is the only thing that blocks a pass.
+> - **Setup reaches a first report on more projects**, workspaces included.
+> - `styleproof --version` prints the version, and `styleproof-diff` accepts `--spec-change-advisory`.
+>
+> **What changes without you asking:**
+>
+> - A missing registered page or unproven determinism now fails certification, so a run that was green can turn red.
+> - Empty critical policies, duplicate JSON keys and misplaced product state options now stop a comparison with exit 2.
+> - In a review-gate or migration run with config `blocking: 'advisory'`, a missing page list turns the status red.
+>   It was green.
+> - The commit status for a missing page list has new text. A script or rule that matches the old text needs the new one.
+>
+> **How you get it:** update the package and the Action together. Workflows on `@v10` get the Action once the alias
+> moves; for the package run `npm install --save-dev styleproof@^10` (or `pnpm add -D styleproof@^10`, or
+> `yarn add -D styleproof@^10`) and commit the lockfile. The package version is part of the capture compatibility key,
+> so CI re-captures the base once. A map that you captured by hand with an older version has no pointer focus layer: a
+> comparison with a new capture names that layer as not captured, so capture both sides with 10.4.0. A two-job or split
+> install must also run `npx styleproof-init --upgrade`, because its workflow now uses `actions/download-artifact@v8`;
+> until then the generated `styleproof-init --check` step fails.
+>
+> StyleProof is now in a feature freeze until 2027-06-21.
+
 ### Changed
 
 - The README is one page and leads with one use: proving that a CSS refactor changed nothing. The detail moved to
@@ -110,11 +144,6 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
     site with an `expected` page list, the base capture no longer fails because the base's links differ
     from the pull request's list, so a page the pull request adds is reviewed as new. The head capture
     keeps the full check.
-  - Not held yet: a spec moved or renamed to a path the base does not have, a spec edit while the base
-    has no `playwright.styleproof.config.ts`, and an explicit `--spec-ref`
-    ([#1628](https://github.com/BenSheridanEdwards/StyleProof/issues/1628)). A branch that is behind a
-    base which changed the spec is told its spec differs; updating the branch resolves it
-    ([#1629](https://github.com/BenSheridanEdwards/StyleProof/issues/1629)).
 - The two-job and split workflows that `styleproof-init` writes download the capture's artifact with
   `actions/download-artifact@v8` instead of `@v6`. Version 6 runs on Node.js 20, so every report job
   showed GitHub's Node.js 20 deprecation warning; version 8 runs on Node.js 24, as every other action

@@ -8,29 +8,21 @@ The [feature freeze](.agents/decisions/0012-feature-freeze.md) decides what may 
 
 ## In progress
 
-- Close-out before the six-month pause, 21 and 22 Dec 2026. Branch `ccr-f1a87321-36665z`;
-  [thread](https://claude.ai/code/session_01Kn83FXLKkmx9ZZivcvW14s); pull request:
-  [#1642](https://github.com/BenSheridanEdwards/StyleProof/pull/1642). It takes in
-  [#1617](https://github.com/BenSheridanEdwards/StyleProof/pull/1617) and
-  [#1641](https://github.com/BenSheridanEdwards/StyleProof/pull/1641) (which replaces #1634, #1635, #1639 and #1640),
-  freezes features, cuts the README to one page, removes merged proof files and finished notes, and fixes every open
-  issue.
+- Release 10.4.0, 23 and 24 Dec 2026. Branch `ccr-f1a87321-36665z`;
+  [thread](https://claude.ai/code/session_01Kn83FXLKkmx9ZZivcvW14s);
+  [pull request](https://github.com/BenSheridanEdwards/StyleProof/pulls?q=head%3Accr-f1a87321-36665z).
 
 ## Queued
 
 In order.
 
-1. Merge the close-out pull request with a merge commit, then release.
-2. **npm publishing, before npm refuses the current token (around January 2027).** Trusted publishing was set up in
+1. **npm publishing, before npm refuses the current token (around January 2027).** Trusted publishing was set up in
    [#1588](https://github.com/BenSheridanEdwards/StyleProof/pull/1588), but 10.3.0 still went out with the `NPM_TOKEN`
    fallback: npm names a person as its publisher. Register the trusted publisher on npmjs.com just before the next
    release. Once a release log says "published by GitHub Actions", remove `NODE_AUTH_TOKEN` and the fallback, delete the
    secret and revoke the token.
-3. Run five outside trials with [docs/outside-trials.md](docs/outside-trials.md).
-4. Decide on [#1580](https://github.com/BenSheridanEdwards/StyleProof/pull/1580) (own section for size and position) and
-   [#1582](https://github.com/BenSheridanEdwards/StyleProof/pull/1582) (recovery of a capped report). Both have open
-   blocking review findings.
-5. `ci.yml` still uses `actions/download-artifact@v6` in two places. It is a gate file, so the owner changes it.
+2. Run five outside trials with [docs/outside-trials.md](docs/outside-trials.md).
+3. `ci.yml` still uses `actions/download-artifact@v6` in two places. It is a gate file, so the owner changes it.
 
 ## Known limits, accepted
 
@@ -53,12 +45,16 @@ Found in reviews and left as they are. Open an issue only when a user meets one.
 
 ## Waiting
 
-- Feature pull requests [#1429](https://github.com/BenSheridanEdwards/StyleProof/pull/1429) and
-  [#1433](https://github.com/BenSheridanEdwards/StyleProof/pull/1433), until the freeze ends.
+- Closed unmerged on 2026-12-23; their issues were closed as not planned on 2026-12-09, and the branches stay:
+  [#1580](https://github.com/BenSheridanEdwards/StyleProof/pull/1580) and
+  [#1582](https://github.com/BenSheridanEdwards/StyleProof/pull/1582) (open blocking review findings),
+  [#1429](https://github.com/BenSheridanEdwards/StyleProof/pull/1429) and
+  [#1433](https://github.com/BenSheridanEdwards/StyleProof/pull/1433) (features, stopped by the freeze).
 - Change Reach clock-control investigation, parked.
 
 ## Done
 
+- 2026-12-23: [#1642](https://github.com/BenSheridanEdwards/StyleProof/pull/1642), close-out before the six-month pause.
 - 2026-12-15: [#1637](https://github.com/BenSheridanEdwards/StyleProof/pull/1637), critical policy checks.
 - 2026-12-15: [#1633](https://github.com/BenSheridanEdwards/StyleProof/pull/1633), pointer-only focus capture.
 - 2026-12-13: [#1630](https://github.com/BenSheridanEdwards/StyleProof/pull/1630), page-list guidance at install.
