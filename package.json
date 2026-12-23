@@ -1,6 +1,6 @@
 {
   "name": "styleproof",
-  "version": "10.3.0",
+  "version": "10.4.0",
   "description": "Prove a CSS refactor or Tailwind migration changed nothing. Compares the browser's computed styles, not pixels, and names every value that moved. Works with any styling system.",
   "keywords": [
     "playwright",
